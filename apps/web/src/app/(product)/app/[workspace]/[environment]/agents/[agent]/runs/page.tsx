@@ -24,9 +24,10 @@ export default async function AgentRunsPage({ params }: Props) {
   const page = await loadAgentPage(workspace, environment, agentKey);
   const { agent, base } = page;
   const query = { ...clearedQuery, agent: agent.key };
-  const list = await readForPage(workspace, (context) =>
-    listRuns(context, environment, query),
-  );
+  const { list, canManage } = await readForPage(workspace, async (context) => ({
+    list: await listRuns(context, environment, query),
+    canManage: context.capabilities.has("agents:manage"),
+  }));
 
   return (
     <>
@@ -52,7 +53,11 @@ export default async function AgentRunsPage({ params }: Props) {
               paged={Boolean(list.nextCursor)}
               order="Most recently active first"
             />
-            <RunsTable base={base} runs={list.runs} />
+            <RunsTable
+              base={base}
+              runs={list.runs}
+              stops={{ workspace, environment, canManage }}
+            />
           </DataPanel>
           {list.nextCursor ? (
             <p className="mt-2.5">

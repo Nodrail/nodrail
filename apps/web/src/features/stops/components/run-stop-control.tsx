@@ -1,11 +1,10 @@
 "use client";
 
 import { ConfirmDialog } from "@/components/app/confirm-dialog";
-import { FormField } from "@/components/app/form-field";
 import { StatusBadge } from "@/components/app/status-badge";
 import type { RunStopDto } from "@/contracts/v1/stops";
 import { formatUtc } from "@/lib/time";
-import { resumeRunAction, stopRunAction } from "../actions";
+import { runStopConfirm } from "../run-stop-confirm";
 import { stoppedBy } from "../stop-words";
 
 type Props = {
@@ -28,7 +27,6 @@ export function RunStopControl({
   canManage,
 }: Props) {
   const { stop } = run;
-  const target = { workspace, environment, runId: run.id };
   return (
     <section
       aria-label="Stop or resume this run"
@@ -55,46 +53,12 @@ export function RunStopControl({
         )}
       </div>
       {canManage ? (
-        stop ? (
-          <ConfirmDialog
-            key="resume"
-            triggerLabel="Resume run"
-            triggerVariant="outline"
-            kicker="Resume run"
-            title={`Resume ${run.key}?`}
-            confirmLabel="Resume run"
-            confirmVariant="default"
-            action={resumeRunAction.bind(null, target)}
-          >
-            <p>
-              The rules decide this run&apos;s calls again. Calls denied while
-              it was stopped aren&apos;t retried for the agent.
-            </p>
-          </ConfirmDialog>
-        ) : (
-          <ConfirmDialog
-            key="stop"
-            triggerLabel="Stop run"
-            kicker="Stop run"
-            title={`Stop ${run.key}?`}
-            confirmLabel="Stop run"
-            action={stopRunAction.bind(null, target)}
-          >
-            <p>
-              Every call in this run is denied until a person resumes it. The
-              agent is told why and that it can be resumed.
-            </p>
-            <FormField
-              id={`stop-reason-${run.id}`}
-              name="reason"
-              label="Reason"
-              hint="The agent sees this in every denial."
-              maxLength={500}
-              autoComplete="off"
-              required
-            />
-          </ConfirmDialog>
-        )
+        <ConfirmDialog
+          key={stop ? "resume" : "stop"}
+          triggerLabel={stop ? "Resume run" : "Stop run"}
+          triggerVariant={stop ? "outline" : undefined}
+          {...runStopConfirm({ workspace, environment, run })}
+        />
       ) : null}
     </section>
   );
