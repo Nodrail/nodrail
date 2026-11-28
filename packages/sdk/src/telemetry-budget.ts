@@ -45,6 +45,43 @@ export function modelMatches(glob: string, model: string) {
   return new RegExp(`^${parts.join(".*")}$`).test(model);
 }
 
+/**
+ * Claude Code's model aliases, as an Agent call's `model` or an agent's
+ * frontmatter names them, and the model families each can start: `opus`
+ * is whichever `claude-opus-*` the host picks. `opusplan` plans on Opus and
+ * works on Sonnet, so it is both. A `[1m]` suffix asks for the long context
+ * of the same family.
+ */
+const MODEL_ALIASES = new Map<string, readonly string[]>([
+  ["opus", ["opus"]],
+  ["sonnet", ["sonnet"]],
+  ["haiku", ["haiku"]],
+  ["opusplan", ["opus", "sonnet"]],
+]);
+
+/**
+ * Whether a lever's glob names the model a subagent being started declares.
+ * A full model name is matched as it is. An alias matches when the glob
+ * names any model of its family: it matches `claude-<family>-`, as
+ * `claude-opus-*` and `*opus*` do, or it is that family's version or glob
+ * (`claude-opus-4-*`, `claude-opus-4-5`), since the alias may stand for it.
+ */
+export function leverMatches(glob: string, declared: string) {
+  const alias = /^([a-z]+)(\[1m\])?$/i.exec(declared);
+  const families = alias
+    ? MODEL_ALIASES.get(alias[1]!.toLowerCase())
+    : undefined;
+  if (!families || modelMatches(glob, declared))
+    return modelMatches(glob, declared);
+  return families.some((family) => {
+    const prefix = `claude-${family}-`;
+    return (
+      modelMatches(glob, prefix) ||
+      glob.split("*", 1)[0]!.toLowerCase().startsWith(prefix)
+    );
+  });
+}
+
 /** What a telemetry budget counts: measured spend, or measured tokens. */
 export const telemetryMeasure = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("spend"), model: modelGlob.nullable() }).strict(),
@@ -211,7 +248,7 @@ export function standingRefusal(
     (budget) =>
       budget.state === "lever" &&
       budget.lever &&
-      modelMatches(budget.lever.model, model),
+      leverMatches(budget.lever.model, model),
   );
   return lever?.lever ? leverReason(lever.id, lever.lever) : null;
 }

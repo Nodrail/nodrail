@@ -291,6 +291,48 @@ describe("connected mode, end to end", () => {
     expect(result.out).toContain('"permissionDecision":"deny"');
   });
 
+  test("with telemetry budgets, the policy hook also runs as a session starts, next to the observation", async () => {
+    const plain = await applied();
+    const before = JSON.parse(plain.p.read(".claude/settings.json"));
+    const policyOn = (settings: typeof before, event: string) =>
+      (settings.hooks[event] ?? []).flatMap(
+        (group: { hooks: { command: string }[] }) =>
+          group.hooks.filter(({ command }) =>
+            command.includes("nodrail policy hook"),
+          ),
+      );
+    // Without them a session start asks nothing.
+    expect(policyOn(before, "SessionStart")).toEqual([]);
+
+    const { p } = await applied({ rules: telemetryRules });
+    const settings = JSON.parse(p.read(".claude/settings.json"));
+    const pre = settings.hooks.PreToolUse[0].hooks[0].command;
+    expect(policyOn(settings, "SessionStart")).toEqual([
+      { type: "command", command: pre },
+    ]);
+    // A session start is told, never refused: it never blocks on the hook.
+    expect(policyOn(settings, "SessionStart")[0]).not.toHaveProperty(
+      "onFailure",
+    );
+    expect(
+      settings.hooks.SessionStart.some(
+        (group: { hooks: { command: string }[] }) =>
+          group.hooks.some(({ command }) => command.includes(" observe ")),
+      ),
+    ).toBe(true);
+    expect((await p.run("status")).out).not.toContain("SessionStart");
+
+    // status notices the session start hook gone.
+    settings.hooks.SessionStart = settings.hooks.SessionStart.filter(
+      (group: { hooks: { command: string }[] }) =>
+        !group.hooks.some(({ command }) => command === pre),
+    );
+    p.write(".claude/settings.json", JSON.stringify(settings));
+    expect((await p.run("status")).out).toContain(
+      "the policy hook on SessionStart is gone",
+    );
+  });
+
   test("first apply sends locked evidence and contract pins through preview and publish", async () => {
     const { cloud } = await applied({ rules: verifiedRules });
     expect(cloud.published[0]?.intended).toMatchObject({
@@ -852,6 +894,22 @@ describe("connected mode, end to end", () => {
     expect(step.code).toBe(0);
   });
 });
+
+const telemetryRules = `- required_engine_version: 6
+- rule: Read anything
+  tool: files
+  operation: file.read
+  resource: { kind: file, match: any }
+  effect: allow
+- budget: Run spend
+  id: run-spend
+  spend: { source: telemetry }
+  limit: 2000
+  per: run
+  across: run
+  models:
+    - { model: "claude-opus-*", deny_subagents_at_percent: 50 }
+`;
 
 const verifiedRules = `- required_engine_version: 5
 - contracts:

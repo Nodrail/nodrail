@@ -79,6 +79,7 @@ describe("run limits and path locks", () => {
       observe: hook(observe),
       steps: null,
       settle: null,
+      start: null,
       telemetry: null,
       session: hook(policy),
     };

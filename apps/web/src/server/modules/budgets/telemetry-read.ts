@@ -1,10 +1,11 @@
 import "server-only";
-import { modelMatches, type TelemetryBudget } from "@nodrail/sdk";
+import type { TelemetryBudget } from "@nodrail/sdk";
 import type { TelemetryBudgetStandingDto } from "@/contracts/v1/telemetry-budgets";
 import type { WorkspaceContext } from "@/server/db/context";
 import type { RunPolicy } from "@/server/modules/runs/history";
 import {
   dayOf,
+  MACHINE_KEY,
   measuredUsage,
   stateOf,
   telemetryLimits,
@@ -52,7 +53,10 @@ async function recentRuns(context: WorkspaceContext, environmentId: string) {
   return rows.map((row) => row.run_ref);
 }
 
-/** Names for what each window counts: a connected run's key, a person's name. */
+/**
+ * Names for what each window counts: a connected run's key, a person's
+ * name, or the machine whose usage counts as its own (it acts for nobody).
+ */
 async function labels(context: WorkspaceContext, environmentId: string) {
   const runs: { key_ref: string; key: string }[] = await context.manager.query(
     `SELECT DISTINCT ON (key_ref) key_ref, key FROM nodrail.runs
@@ -67,16 +71,24 @@ async function labels(context: WorkspaceContext, environmentId: string) {
        WHERE m.workspace_id = $1`,
       [context.workspaceId],
     );
+  const machines: { id: string; name: string }[] = await context.manager.query(
+    `SELECT id::text, name FROM nodrail.installations WHERE workspace_id = $1`,
+    [context.workspaceId],
+  );
   const runKeys = new Map(runs.map((row) => [row.key_ref, row.key]));
   const names = new Map(people.map((row) => [row.user_id, row.display_name]));
+  const machineNames = new Map(machines.map((row) => [row.id, row.name]));
   const run = (ref: string) => runKeys.get(ref) ?? `run ${ref.slice(0, 8)}`;
+  const who = (key: string) =>
+    key.startsWith(MACHINE_KEY)
+      ? `Machine ${machineNames.get(key.slice(MACHINE_KEY.length)) ?? "no longer enrolled"}, acting for nobody`
+      : (names.get(key) ?? "A former member");
   return (group: UsageGroup, key: string | null): string | null => {
     if (key === null) return null;
     const [first = "", ref = ""] = key.split("/");
     if (group === "run") return run(key);
-    if (group === "person") return names.get(key) ?? "A former member";
-    if (group === "person-run")
-      return `${names.get(first) ?? "A former member"} · ${run(ref)}`;
+    if (group === "person") return who(key);
+    if (group === "person-run") return `${who(first)} · ${run(ref)}`;
     return run(ref);
   };
 }
@@ -120,14 +132,17 @@ export async function telemetryStatus(
     const standings = shown.length
       ? shown
       : [{ key: null, used: 0, through: null }];
-    for (const row of standings)
+    for (const row of standings) {
+      // The console shows any lever whose share is passed: past it,
+      // starting a subagent on its model is denied.
+      const judged = stateOf(budget, row.used, () => true);
       out.push({
         id: declared,
         name: budget.name,
         unit: budget.unit,
         used: row.used,
         limit: budget.limit,
-        state: stateOf(budget, row.used, null, modelMatches).state,
+        state: judged.state,
         window: {
           per: budget.per,
           across: budget.across,
@@ -135,7 +150,9 @@ export async function telemetryStatus(
         },
         measuredThrough: row.through?.toISOString() ?? null,
         scope: label(group, row.key),
+        ...(judged.state === "lever" ? { lever: judged.lever } : {}),
       });
+    }
   }
   return out;
 }

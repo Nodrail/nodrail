@@ -12,12 +12,14 @@ import { GET as standingRoute } from "@/app/api/v1/runtime/budgets/standing/rout
 import { GET as budgetsRoute } from "@/app/api/v1/budgets/route";
 import { withRuntime, withWorkspace } from "@/server/db/context";
 import { TelemetryBudgets9999980000000 } from "@/server/db/migrations/9999980000000-TelemetryBudgets";
+import { PersonWindowErasure9999980100000 } from "@/server/db/migrations/9999980100000-PersonWindowErasure";
 import {
   budgetStatus,
   telemetryBudgetStatus,
 } from "@/server/modules/budgets/read";
 import { telemetryStanding } from "@/server/modules/budgets/telemetry-standing";
 import { listLocalRuns } from "@/server/modules/reporting/list";
+import { removeMember } from "@/server/modules/team/members";
 import { runRefOf } from "@/server/modules/usage/sessions";
 import {
   backendTestDatabase,
@@ -146,7 +148,11 @@ const actsFor = (agent: TestAgent, userId: string) =>
 
 const standing = (token: string, query: Record<string, string> = {}) =>
   withRuntime(token, "budgets:reserve", (context) =>
-    telemetryStanding(context, { run: RUN, session: SESSION, ...query }),
+    telemetryStanding(context, {
+      run_ref: runRefOf(RUN),
+      session: SESSION,
+      ...query,
+    }),
   );
 
 const byId = (answer: Awaited<ReturnType<typeof standing>>, id: string) =>
@@ -234,6 +240,15 @@ describe("where telemetry budgets stand for a host's run", () => {
     expect(sonnet).not.toHaveProperty("lever");
     // The main agent asks with no model: no lever applies to it.
     expect(byId(await standing(token), "run-spend").state).toBe("ok");
+    // Claude Code's aliases name a family: `opus` is a claude-opus-* model.
+    for (const model of ["opus", "opus[1m]", "opusplan"])
+      expect(byId(await standing(token, { model }), "run-spend")).toMatchObject(
+        { state: "lever", lever: { model: "claude-opus-*" } },
+      );
+    for (const model of ["sonnet", "haiku"])
+      expect(byId(await standing(token, { model }), "run-spend").state).toBe(
+        "ok",
+      );
   });
 
   test("a person's day counts only their usage today, of the budget's types and model", async () => {
@@ -327,7 +342,7 @@ describe("where telemetry budgets stand for a host's run", () => {
     await standing(token);
     await standing(token);
     expect(await runWindows()).toEqual([
-      { window_key: `run:${run.id}`, run_id: run.id, run_key: RUN },
+      { window_key: `run:${run.id}`, run_id: run.id, run_key: null },
     ]);
     const [noted] = await admin.query(
       "SELECT run_ref, session_ref, run_id FROM nodrail.run_sessions WHERE workspace_id = $1",
@@ -345,6 +360,43 @@ describe("where telemetry budgets stand for a host's run", () => {
         [w.id],
       ),
     ).toEqual([]);
+  });
+
+  test("per-run windows of the environment and of a person name the run by its hash only", async () => {
+    const { w, agent, token } = await workspaceWithToken();
+    await actsFor(agent, w.owner.userId);
+    await publish(
+      w,
+      `${POLICY.slice(0, POLICY.indexOf("- budget: Run spend"))}- budget: Run tokens
+  id: run-tokens
+  tokens: { source: telemetry }
+  limit: 1000
+  per: run
+  across: environment
+- budget: My run tokens
+  id: my-run-tokens
+  tokens: { source: telemetry }
+  limit: 1000
+  per: run
+  across: person
+`,
+    );
+    await standing(token);
+    const windows = await admin.query(
+      `SELECT window_key, run_key, user_id FROM nodrail.budget_windows
+       WHERE workspace_id = $1 ORDER BY window_key`,
+      [w.id],
+    );
+    const ref = runRefOf(RUN);
+    expect(windows).toEqual([
+      { window_key: `run-ref:${ref}`, run_key: null, user_id: null },
+      {
+        window_key: `run-ref:${ref}:person:${w.owner.userId}`,
+        run_key: null,
+        user_id: w.owner.userId,
+      },
+    ]);
+    expect(JSON.stringify(windows)).not.toContain("acme");
   });
 
   test("a call with no run counts nothing against a run's budget", async () => {
@@ -383,7 +435,7 @@ describe("the standing route", () => {
   test("answers a host credential with the standing, and nobody else", async () => {
     const { token } = await rig();
     const query = new URLSearchParams({
-      run: RUN,
+      run_ref: runRefOf(RUN),
       session: SESSION,
       model: "claude-opus-4-1[1m]",
     });
@@ -394,12 +446,14 @@ describe("the standing route", () => {
     expect((await get(null, query.toString())).status).toBe(401);
   });
 
-  test("refuses a malformed session, model or an unknown parameter", async () => {
+  test("refuses a malformed session, model, run hash, a raw run key or an unknown parameter", async () => {
     const { token } = await rig();
     for (const query of [
       "session=nope",
       "model=claude%20opus",
-      `run=${"x".repeat(201)}`,
+      "run_ref=nope",
+      // The raw key never travels in a URL, so it isn't a parameter.
+      `run=${encodeURIComponent(RUN)}`,
       "prompt=secret",
     ])
       expect((await get(token, query)).status).toBe(422);
@@ -451,6 +505,39 @@ describe("the console's Budgets page", () => {
     expect(named.standings.find(({ id }) => id === "run-spend")?.scope).toBe(
       RUN,
     );
+  });
+
+  test("past a lever's share, the console says which lever, whatever model asked", async () => {
+    const { w, agent } = await rig();
+    await usage(w, { installation: agent.installationId, cost: "12" });
+    const status = await withWorkspace(w.owner, w.id, (context) =>
+      telemetryBudgetStatus(context, "development"),
+    );
+    expect(status.standings.find(({ id }) => id === "run-spend")).toMatchObject(
+      {
+        used: 1200,
+        state: "lever",
+        lever: { model: "claude-opus-*", atPercent: 50 },
+      },
+    );
+  });
+
+  test("a person's window from a machine acting for nobody shows as that machine, as the hook counts it", async () => {
+    const { w, agent, token } = await rig();
+    await usage(w, {
+      installation: agent.installationId,
+      tokens: { type: "output", count: 700 },
+    });
+    expect(byId(await standing(token), "opus-output").used).toBe(700);
+    const status = await withWorkspace(w.owner, w.id, (context) =>
+      telemetryBudgetStatus(context, "development"),
+    );
+    expect(
+      status.standings.find(({ id }) => id === "opus-output"),
+    ).toMatchObject({
+      used: 700,
+      scope: `Machine ${agent.key}-dev, acting for nobody`,
+    });
   });
 
   test("a budget with nothing measured shows one empty standing; a viewer sees none", async () => {
@@ -527,6 +614,43 @@ describe("isolation", () => {
       ),
     );
     expect(mine).toHaveLength(1);
+  });
+});
+
+describe("removing a person", () => {
+  test("takes their person windows with them", async () => {
+    const { w, agent, token } = await rig();
+    const someone = await addMember(w, "viewer");
+    await actsFor(agent, someone.userId);
+    await standing(token);
+    const theirs = () =>
+      admin.query(
+        "SELECT id FROM nodrail.budget_windows WHERE workspace_id = $1 AND user_id = $2",
+        [w.id, someone.userId],
+      );
+    expect(await theirs()).toHaveLength(1);
+    await withWorkspace(w.owner, w.id, (context) =>
+      removeMember(context, someone.userId),
+    );
+    expect(await theirs()).toEqual([]);
+  });
+
+  test("the app can delete a person's window and no other", async () => {
+    const { w, token } = await rig();
+    await standing(token);
+    const kept = () =>
+      admin.query(
+        "SELECT across FROM nodrail.budget_windows WHERE workspace_id = $1",
+        [w.id],
+      );
+    expect(await kept()).toEqual([{ across: "environment" }]);
+    await withWorkspace(w.owner, w.id, (context) =>
+      context.manager.query(
+        "DELETE FROM nodrail.budget_windows WHERE workspace_id = $1",
+        [w.id],
+      ),
+    );
+    expect(await kept()).toEqual([{ across: "environment" }]);
   });
 });
 
@@ -630,7 +754,7 @@ describe("budget run events are reported, not rejected", () => {
 test("the migration goes down and up: person windows, and their checks", async () => {
   await withMigrationScratch(
     `${backendTestDatabase().database}_budgets`,
-    [TelemetryBudgets9999980000000],
+    [TelemetryBudgets9999980000000, PersonWindowErasure9999980100000],
     async ({ owner, seed, ownerUrl }) => {
       const column = () =>
         seed.query(
@@ -674,6 +798,16 @@ test("the migration goes down and up: person windows, and their checks", async (
          WHERE conname = 'reported_events_run_event'`,
       );
       expect(definition[0].def).toContain("budget.measured");
+      // The app may delete a person's window only.
+      const erasure = () =>
+        seed.query(
+          `SELECT has_table_privilege('nodrail_app', 'nodrail.budget_windows', 'DELETE') AS may,
+                  EXISTS (SELECT 1 FROM pg_policies WHERE tablename = 'budget_windows'
+                            AND policyname = 'person_erasure') AS policy`,
+        );
+      expect(await erasure()).toEqual([{ may: true, policy: true }]);
+      await owner.undoLastMigration();
+      expect(await erasure()).toEqual([{ may: false, policy: false }]);
       // Down takes the person windows and the column out.
       await owner.undoLastMigration();
       expect(await column()).toEqual([]);

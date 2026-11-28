@@ -105,7 +105,7 @@ const settingsWhy = (want: DesiredSettings) =>
     want.telemetry ? `; ${usageWhy(want.telemetry)}` : ""
   }`;
 
-/** Settings' hooks with nodrail's set: the policy hook, observation, steps, settlement. */
+/** Settings' hooks with nodrail's set: the policy hook, session start, steps, settlement. */
 function ourHooks(
   hooks: Record<string, unknown>,
   preToolUse: unknown[],
@@ -115,8 +115,10 @@ function ourHooks(
     ...hooks,
     PreToolUse: [...withoutOurs(preToolUse), want.hook],
   };
-  // The observation and the session heartbeat both start a session.
-  all = withOurs(all, "SessionStart", want.observe, want.session);
+  // The observation, and the policy hook once: the session heartbeat when
+  // connected, else with telemetry budgets, the hook that tells a start of
+  // a budget already used up.
+  all = withOurs(all, "SessionStart", want.observe, want.session ?? want.start);
   for (const event of SESSION_EVENTS)
     if (event !== "SessionStart") all = withOurs(all, event, want.session);
   for (const event of STEP_EVENTS) all = withOurs(all, event, want.steps);

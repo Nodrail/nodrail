@@ -28,6 +28,16 @@ const states: Record<
   exhausted: { tone: "danger", text: "Used up · work denied" },
 };
 
+/**
+ * A standing's state in words. Past a lever's share, it names the lever:
+ * starting a subagent on that model is denied, other work goes on.
+ */
+export function stateLabel({ state, lever }: TelemetryBudgetStandingDto) {
+  if (state === "lever" && lever)
+    return `Past ${lever.atPercent} % · subagents on ${lever.model} denied`;
+  return states[state].text;
+}
+
 /** Used of limit, in the budget's unit, with how much of it is gone. */
 export function usedLabel(standing: TelemetryBudgetStandingDto) {
   const { unit, used, limit } = standing;
@@ -82,7 +92,7 @@ export function TelemetryBudgets({
                   <td>{usedLabel(standing)}</td>
                   <td>
                     <StatusBadge tone={states[standing.state].tone}>
-                      {states[standing.state].text}
+                      {stateLabel(standing)}
                     </StatusBadge>
                   </td>
                   <td>

@@ -8,8 +8,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { forgetStandings } from "../src/hook-budgets.ts";
+import { forgetStandings } from "../src/hook-budget-standing.ts";
 import { hookCommand } from "../src/hook-command.ts";
+import { runRef } from "../src/reporting-spans.ts";
 import { sessionRef } from "../src/session-ref.ts";
 import type { TelemetryBudgetStanding } from "../src/telemetry-budget.ts";
 import { compilePolicies } from "../src/yaml.ts";
@@ -66,7 +67,10 @@ const agent = (input: Record<string, unknown>) => ({
 });
 
 /** A project whose hook runs the rules above, connected or reporting only. */
-function setup(mode: "on" | "watch" | null) {
+function setup(
+  mode: "on" | "watch" | null,
+  extra: Record<string, string> = {},
+) {
   const root = mkdtempSync(join(tmpdir(), "nodrail-telemetry-budget-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   cleanup.push(homeAt(root));
@@ -87,6 +91,7 @@ function setup(mode: "on" | "watch" | null) {
       HOST_TOKEN: "test-token",
       NODRAIL_URL: HOOK_DESTINATION.url,
       CLAUDE_PROJECT_DIR: root,
+      ...extra,
     },
     self: [join(root, "sender.test.mjs")],
     readStdin: async () => JSON.stringify(stdin),
@@ -146,6 +151,21 @@ function controlPlane(
   return { send, standings };
 }
 
+/**
+ * A control plane that says a lever is passed whenever a subagent's model
+ * is declared, whatever it is: the hook still judges whether the lever
+ * names that model.
+ */
+function leverForAnyModel(policyDigest: string) {
+  const plane = controlPlane(policyDigest, () => {
+    const [last] = plane.standings().slice(-1);
+    return Response.json({
+      budgets: [standing(last?.searchParams.get("model") ? "lever" : "ok")],
+    });
+  });
+  return plane;
+}
+
 const denied = (stdout: string) =>
   JSON.parse(stdout).hookSpecificOutput as {
     permissionDecision: string;
@@ -166,8 +186,9 @@ describe("connected: the control plane says where telemetry budgets stand", () =
     const { run, plane } = connectedWithin();
     expect(await run(bash)).toEqual({ code: 0, stdout: "", stderr: "" });
     const [asked] = plane.standings();
+    // The run by its key's hash: a URL ends up in access logs.
     expect(Object.fromEntries(asked!.searchParams)).toEqual({
-      run: "shared",
+      run_ref: runRef("shared"),
       session: sessionRef("s1"),
     });
     const [, init] = plane.send.mock.calls.find(([url]) =>
@@ -199,12 +220,7 @@ describe("connected: the control plane says where telemetry budgets stand", () =
 
   test("a subagent on a lever's model is denied past its share; the main agent goes on", async () => {
     const { run, policyDigest } = setup("on");
-    const plane = controlPlane(policyDigest, async () => {
-      const [last] = plane.standings().slice(-1);
-      return Response.json({
-        budgets: [standing(last?.searchParams.get("model") ? "lever" : "ok")],
-      });
-    });
+    const plane = leverForAnyModel(policyDigest);
     const started = await run(
       agent({ subagent_type: "reviewer", model: "claude-opus-4-1" }),
     );
@@ -244,6 +260,53 @@ describe("connected: the control plane says where telemetry budgets stand", () =
     expect((await run(agent({ subagent_type: "../reviewer" }))).stdout).toBe(
       "",
     );
+  });
+
+  test("Claude Code's model aliases match the lever of their family, in the call and in a definition", async () => {
+    const { run, root, policyDigest } = setup("on");
+    const plane = leverForAnyModel(policyDigest);
+    for (const model of ["opus", "opus[1m]", "opusplan"]) {
+      forgetStandings();
+      const started = await run(agent({ subagent_type: "x", model }));
+      expect(denied(started.stdout).permissionDecisionReason).toBe(LEVER);
+      expect(plane.standings().at(-1)?.searchParams.get("model")).toBe(model);
+    }
+    for (const model of ["sonnet", "haiku"]) {
+      forgetStandings();
+      expect((await run(agent({ subagent_type: "x", model }))).stdout).toBe("");
+    }
+    mkdirSync(join(root, ".claude", "agents"), { recursive: true });
+    writeFileSync(
+      join(root, ".claude", "agents", "planner.md"),
+      "---\nname: planner\nmodel: opus\n---\nPlan.\n",
+    );
+    forgetStandings();
+    const planner = await run(agent({ subagent_type: "planner" }));
+    expect(denied(planner.stdout).permissionDecisionReason).toBe(LEVER);
+  });
+
+  test("a definition in the person's own ~/.claude/agents declares the model too; the project's comes first", async () => {
+    const home = mkdtempSync(join(tmpdir(), "nodrail-telemetry-home-"));
+    cleanup.push(() => rmSync(home, { recursive: true, force: true }));
+    const { run, root, policyDigest } = setup("on", { HOME: home });
+    const plane = leverForAnyModel(policyDigest);
+    mkdirSync(join(home, ".claude", "agents"), { recursive: true });
+    writeFileSync(
+      join(home, ".claude", "agents", "critic.md"),
+      "---\nname: critic\nmodel: opus\n---\nCriticize.\n",
+    );
+    const critic = await run(agent({ subagent_type: "critic" }));
+    expect(denied(critic.stdout).permissionDecisionReason).toBe(LEVER);
+    expect(plane.standings().at(-1)?.searchParams.get("model")).toBe("opus");
+    // The project's definition of the same type wins, as Claude Code's does.
+    mkdirSync(join(root, ".claude", "agents"), { recursive: true });
+    writeFileSync(
+      join(root, ".claude", "agents", "critic.md"),
+      "---\nname: critic\nmodel: sonnet\n---\nCriticize.\n",
+    );
+    forgetStandings();
+    expect((await run(agent({ subagent_type: "critic" }))).stdout).toBe("");
+    expect(plane.standings().at(-1)?.searchParams.get("model")).toBe("sonnet");
   });
 
   test("an answer is reused for ten seconds per run, never written to disk", async () => {

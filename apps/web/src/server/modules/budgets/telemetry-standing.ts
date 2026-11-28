@@ -1,5 +1,5 @@
 import "server-only";
-import { modelMatches, type TelemetryBudget } from "@nodrail/sdk";
+import { leverMatches, type TelemetryBudget } from "@nodrail/sdk";
 import {
   telemetryStandingQuery,
   type TelemetryBudgetStandingDto,
@@ -13,8 +13,7 @@ import {
 } from "@/server/modules/runtime/policy-revision";
 import {
   installationPerson,
-  noteSession,
-  runRefOf,
+  noteSessionRef,
 } from "@/server/modules/usage/sessions";
 import {
   dayOf,
@@ -30,10 +29,12 @@ import {
 // (no reservations), with each budget's window row locked FOR SHARE while
 // it is read, so the window can't be retired under the answer.
 
-/** Who is asking: this installation's run, and the person it acts for. */
+/**
+ * Who is asking: this installation's run, by its key's hash (the raw key is
+ * never sent here), and the person it acts for.
+ */
 type Asker = {
   context: RuntimeContext;
-  run: string | null;
   runRef: string | null;
   /** The connected run of this installation with that key, if any. */
   runId: string | null;
@@ -44,7 +45,6 @@ type Asker = {
 type WindowRow = {
   key: string;
   runId: string | null;
-  runKey: string | null;
   userId: string | null;
   day: { key: string; start: Date; end: Date } | null;
 };
@@ -58,30 +58,27 @@ type Day = ReturnType<typeof dayOf>;
  */
 function windowRow(
   budget: TelemetryBudget,
-  { run, runId, person }: Asker,
+  { runRef, runId, person }: Asker,
   day: Day,
 ): WindowRow | null {
-  const base = { runId: null, runKey: null, userId: null, day };
+  const base = { runId: null, userId: null, day };
   const dayKey = day ? `:day:${day.key}` : "";
   const perRun = budget.per === "run";
-  if (perRun && !run) return null;
+  if (perRun && !runRef) return null;
   if (budget.across === "run")
-    return runId
-      ? { ...base, key: `run:${runId}${dayKey}`, runId, runKey: run }
-      : null;
+    return runId ? { ...base, key: `run:${runId}${dayKey}`, runId } : null;
   if (budget.across === "person")
     return person
       ? {
           ...base,
           key: perRun
-            ? `run-key:${run}:person:${person}`
+            ? `run-ref:${runRef}:person:${person}`
             : `person:${person}${dayKey}`,
-          runKey: perRun ? run : null,
           userId: person,
         }
       : null;
   return perRun
-    ? { ...base, key: `run-key:${run}`, runKey: run }
+    ? { ...base, key: `run-ref:${runRef}` }
     : { ...base, key: `day${dayKey}` };
 }
 
@@ -122,7 +119,7 @@ async function shareWindow(
     `INSERT INTO nodrail.budget_windows
        (workspace_id, environment_id, budget_key, window_key, per, across,
         run_id, run_key, user_id, step_key, day, timezone, starts_at, ends_at, unit)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, NULL, $10, $11, $12, $13, $14)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, NULL, $8, NULL, $9, $10, $11, $12, $13)
      ON CONFLICT (workspace_id, environment_id, budget_key, window_key)
      DO NOTHING`,
     [
@@ -133,7 +130,6 @@ async function shareWindow(
       budget.per,
       budget.across,
       row.runId,
-      row.runKey,
       row.userId,
       row.day?.key ?? null,
       row.day ? budget.timezone : null,
@@ -162,7 +158,11 @@ async function standingOf(
     ? await measuredUsage(asker.context.manager, budget, filter)
     : [];
   const used = total?.used ?? 0;
-  const judged = stateOf(budget, used, model, modelMatches);
+  const judged = stateOf(
+    budget,
+    used,
+    (lever) => model !== null && leverMatches(lever.model, model),
+  );
   return {
     id: declared,
     name: budget.name,
@@ -180,13 +180,21 @@ async function standingOf(
   };
 }
 
-async function connectedRun(context: RuntimeContext, run: string | null) {
-  if (!run) return null;
+/** This installation's connected run whose key hashes to `runRef`, if any. */
+async function connectedRun(context: RuntimeContext, runRef: string | null) {
+  if (!runRef) return null;
   const [found]: { id: string }[] = await context.manager.query(
     `SELECT id FROM nodrail.runs
      WHERE workspace_id = $1 AND environment_id = $2 AND installation_id = $3
-       AND key = $4`,
-    [context.workspaceId, context.environmentId, context.installationId, run],
+       AND key_ref = $4
+     ORDER BY created_at DESC
+     LIMIT 1`,
+    [
+      context.workspaceId,
+      context.environmentId,
+      context.installationId,
+      runRef,
+    ],
   );
   return found?.id ?? null;
 }
@@ -203,9 +211,22 @@ export async function telemetryStanding(
 ): Promise<TelemetryStandingDto> {
   const query = parseInput(telemetryStandingQuery, rawQuery);
   await requirePolicyOwnership(context);
-  const run = query.run ?? null;
-  if (run && query.session)
-    await noteSession(context, { run, session: query.session });
+  const runRef = query.run_ref ?? null;
+  const runId = await connectedRun(context, runRef);
+  const person = await installationPerson(context);
+  if (runRef && query.session)
+    await noteSessionRef(
+      {
+        manager: context.manager,
+        workspaceId: context.workspaceId,
+        environmentId: context.environmentId,
+        installationId: context.installationId,
+        userId: person,
+        projectId: context.enrollmentProjectId ?? null,
+        runId,
+      },
+      { runRef, session: query.session },
+    );
   const limits = telemetryLimits(
     liveRunPolicy((await liveRevision(context))?.run_policy),
   );
@@ -213,14 +234,7 @@ export async function telemetryStanding(
   const [{ now }]: { now: Date }[] = await context.manager.query(
     "SELECT clock_timestamp() AS now",
   );
-  const asker: Asker = {
-    context,
-    run,
-    runRef: run ? runRefOf(run) : null,
-    runId: await connectedRun(context, run),
-    person: await installationPerson(context),
-    now,
-  };
+  const asker: Asker = { context, runRef, runId, person, now };
   // Windows are held in one order, budget by budget, as permits hold theirs.
   const ordered = [...limits].sort((a, b) =>
     a.budget.id < b.budget.id ? -1 : a.budget.id > b.budget.id ? 1 : 0,

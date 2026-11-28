@@ -1,6 +1,7 @@
 import "server-only";
 import {
   isTelemetryBudget,
+  type ModelLever,
   type NumericBudget,
   type TelemetryBudget,
 } from "@nodrail/sdk";
@@ -50,6 +51,9 @@ export type UsageFilter = {
   runRefs?: string[];
 };
 
+/** How a person's window names a machine acting for nobody: `installation:<id>`. */
+export const MACHINE_KEY = "installation:";
+
 /**
  * The counted window's grouping, for the console: none, by run key hash, by
  * installation and run (`across: run`), by person, or by person and run.
@@ -57,12 +61,18 @@ export type UsageFilter = {
 export type UsageGroup =
   "none" | "run" | "installation-run" | "person" | "person-run";
 
+/**
+ * Who a person's window is: the person, or, for usage from a machine that
+ * acts for nobody, that machine, which the hook counts as itself.
+ */
+const PERSON_KEY = `coalesce(p.user_id::text, '${MACHINE_KEY}' || p.installation_id::text)`;
+
 const GROUP_KEYS: Record<UsageGroup, string> = {
   none: "NULL::text",
   run: "p.run_ref",
   "installation-run": "p.installation_id::text || '/' || p.run_ref",
-  person: "p.user_id::text",
-  "person-run": "p.user_id::text || '/' || p.run_ref",
+  person: PERSON_KEY,
+  "person-run": `${PERSON_KEY} || '/' || p.run_ref`,
 };
 
 const totalsRow = z.object({
@@ -137,22 +147,18 @@ export const dayOf = (budget: TelemetryBudget, now: Date) =>
     : null;
 
 /**
- * Where a budget stands at `used`: used up at its limit, past a lever's
- * share for the declared `model`, or ok.
+ * Where a budget stands at `used`: used up at its limit, past the share of
+ * a lever that `applies` (the hook: one whose glob names the declared
+ * model of a subagent being started; the console: any), or ok.
  */
 export function stateOf(
   budget: TelemetryBudget,
   used: number,
-  model: string | null,
-  matches: (glob: string, model: string) => boolean,
+  applies: (lever: ModelLever) => boolean,
 ) {
   if (used >= budget.limit) return { state: "exhausted" as const };
-  const lever = model
-    ? budget.models.find(
-        (each) =>
-          matches(each.model, model) &&
-          used * 100 >= budget.limit * each.atPercent,
-      )
-    : undefined;
+  const lever = budget.models.find(
+    (each) => used * 100 >= budget.limit * each.atPercent && applies(each),
+  );
   return lever ? { state: "lever" as const, lever } : { state: "ok" as const };
 }

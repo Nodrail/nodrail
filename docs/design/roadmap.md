@@ -351,13 +351,14 @@ Every new route is described in its milestone's own OpenAPI module, `apps/web/sr
 
 ### M2: telemetry budgets
 
-- `GET /api/v1/runtime/budgets/standing?run=&session=&model=` (scope `budgets:reserve`; `model` is the declared model of a subagent being started) answers `TelemetryStandingDto`:
+- `GET /api/v1/runtime/budgets/standing?run_ref=&session=&model=` (scope `budgets:reserve`; `model` is the declared model of a subagent being started) answers `TelemetryStandingDto`. As built, M2 sends `run_ref` (the run key's hash) instead of the raw `run` key first planned here, so the key never lands in a URL that access logs keep; the server finds the connected run by `runs.key_ref`:
 
   ```
   { budgets: [{ id, name, unit: "usd_cents" | "tokens", used, limit, state: "ok" | "lever" | "exhausted", window: { per, across, endsAt | null }, measuredThrough: string | null, lever?: { model, atPercent } }] }
   ```
 
-- `packages/sdk/src/hook-budgets.ts`'s `hookBudgetAuthority` gains `standing()`, which calls it only when the policy has telemetry budgets.
+- The hook asks it only when the policy has telemetry budgets. As built, this is not a `hookBudgetAuthority(...).standing()` method in `hook-budgets.ts` (`hookBudgetAuthority` answers one numeric reservation and stays unchanged) but M2's own module `packages/sdk/src/hook-budget-standing.ts`, with the exports `telemetryRefusal(stdin, options, { target, env })` (why the work an event starts is denied, or null), `startNotice(stdin, refusal)` (what a SessionStart/SubagentStart is told) and `declaredModel(event, env)`; `hook-evaluate.ts` calls them. Lever globs are matched with `leverMatches()` in `telemetry-budget.ts`, which resolves Claude Code's aliases (`opus` → `claude-opus-*`), on both the hook and the server.
+- `nodrail apply` adds the policy hook to Claude Code's `SessionStart` when the policy has telemetry budgets (`DesiredSettings.start`, merged with `withOurs` next to `observe`). M5's `want.session` also puts the policy hook on `SessionStart` for connected projects; when both land, keep one policy hook group on `SessionStart` (`start` only matters where `session` is null).
 - **When the hook asks:**
   - On `SessionStart` and `SubagentStart`.
   - On `PreToolUse` at most once per call key. It reuses the answer for 10 s per run (cached in memory per hook process only; never on disk).

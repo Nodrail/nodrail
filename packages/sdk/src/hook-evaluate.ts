@@ -15,7 +15,7 @@ import {
   startNotice,
   telemetryRefusal,
   type StandingTarget,
-} from "./hook-budgets.ts";
+} from "./hook-budget-standing.ts";
 import {
   runLimitGate,
   sendTouches,

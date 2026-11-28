@@ -84,6 +84,7 @@ export {
   anyLimit,
   exhaustedReason,
   isTelemetryBudget,
+  leverMatches,
   leverModel,
   leverReason,
   modelMatches,

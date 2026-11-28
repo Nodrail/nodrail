@@ -1,4 +1,9 @@
-import { guardsOf, limitsOf, SESSION_HEARTBEAT_EVENTS } from "@nodrail/sdk";
+import {
+  guardsOf,
+  limitsOf,
+  SESSION_HEARTBEAT_EVENTS,
+  telemetryBudgetsOf,
+} from "@nodrail/sdk";
 import { launcherTail, launchShell } from "./launcher.ts";
 import { claudeMarketplace, claudePluginSettings } from "./plugins.ts";
 import { stringify } from "yaml";
@@ -52,6 +57,12 @@ export type DesiredSettings = {
    * budgets, which need them.
    */
   settle: HookGroup | null;
+  /**
+   * The same policy hook on SessionStart, next to the observation: only
+   * when the policy has telemetry budgets, so a session that starts with one
+   * already used up is told so (a session start is never refused).
+   */
+  start: HookGroup | null;
   /** The agent's own usage telemetry: `env` entries and the headers helper. */
   telemetry: AgentUsage | null;
   /**
@@ -123,6 +134,17 @@ export const usesOutcomes = (effective: string) => {
     compiled.ok &&
     guardsOf(compiled.document).some((guard) => guard.kind === "failures")
   );
+};
+
+/**
+ * Whether the effective policy has telemetry budgets (engine level 6): the
+ * hook asks where they stand as a session starts, so it must see SessionStart.
+ */
+export const usesTelemetryBudgets = (effective: string) => {
+  const compiled = compilePolicies([
+    { name: "effective.yaml", text: effective },
+  ]);
+  return compiled.ok && telemetryBudgetsOf(compiled.document).length > 0;
 };
 
 /** How nodrail's own hook command starts, to find it among others. */
@@ -236,13 +258,14 @@ export function claudeCodeSetup(input: {
 
 /**
  * The policy hook on each event it needs: every call, and the steps and
- * outcomes when the policy keeps runs or numeric budgets, or for connected reporting.
+ * outcomes when the policy keeps runs or numeric budgets, or for connected
+ * reporting, and the session start when it has telemetry budgets.
  */
 function policyHooks(
   command: string,
   cloud: boolean,
   effective: string,
-): Pick<DesiredSettings, "hook" | "steps" | "settle" | "session"> {
+): Pick<DesiredSettings, "hook" | "steps" | "settle" | "session" | "start"> {
   return {
     hook: {
       matcher: "*",
@@ -264,6 +287,10 @@ function policyHooks(
         ? { matcher: "*", hooks: [{ type: "command", command }] }
         : null,
     session: cloud ? { hooks: [{ type: "command", command }] } : null,
+    // Told, never refused: a session start doesn't block on it either.
+    start: usesTelemetryBudgets(effective)
+      ? { hooks: [{ type: "command", command }] }
+      : null,
   };
 }
 

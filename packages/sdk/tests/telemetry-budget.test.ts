@@ -15,6 +15,7 @@ import { runEventSpan } from "../src/reporting-spans.ts";
 import {
   amountText,
   exhaustedReason,
+  leverMatches,
   leverModel,
   leverReason,
   modelMatches,
@@ -317,6 +318,33 @@ describe("model globs and levers", () => {
     );
   });
 
+  test("a lever matches Claude Code's model aliases by family", () => {
+    for (const glob of [
+      "claude-opus-*",
+      "*opus*",
+      "claude-*",
+      "*",
+      "claude-opus-4-*",
+      "claude-opus-4-5",
+    ])
+      for (const alias of ["opus", "opus[1m]", "OPUS", "opusplan"])
+        expect([glob, alias, leverMatches(glob, alias)]).toEqual([
+          glob,
+          alias,
+          true,
+        ]);
+    for (const glob of ["claude-sonnet-*", "*haiku*", "claude-opus-4-5"])
+      expect(leverMatches(glob, "haiku")).toBe(glob === "*haiku*");
+    // opusplan works on Sonnet too.
+    expect(leverMatches("claude-sonnet-*", "opusplan")).toBe(true);
+    expect(leverMatches("claude-opus-*", "sonnet")).toBe(false);
+    // Full names are matched as they are; other words are no alias.
+    expect(leverMatches("claude-opus-*", "claude-opus-4-1")).toBe(true);
+    expect(leverMatches("claude-opus-*", "claude-sonnet-4-5")).toBe(false);
+    expect(leverMatches("claude-opus-*", "constructor")).toBe(false);
+    expect(leverMatches("opus", "opus")).toBe(true);
+  });
+
   test("inherit, nothing or a name that can't be a model never matches a lever", () => {
     expect(leverModel("inherit")).toBeNull();
     expect(leverModel(undefined)).toBeNull();
@@ -392,6 +420,12 @@ describe("the words a standing is denied with", () => {
     expect(
       standingRefusal({ budgets: [lever] }, { model: "claude-opus-4-1" }),
     ).toContain("is past 50 %");
+    expect(standingRefusal({ budgets: [lever] }, { model: "opus" })).toContain(
+      "is past 50 %",
+    );
+    expect(
+      standingRefusal({ budgets: [lever] }, { model: "sonnet" }),
+    ).toBeNull();
     expect(
       standingRefusal({ budgets: [lever, standing({})] }, { model: null }),
     ).toContain("used $20.13");

@@ -71,10 +71,9 @@ describe("TelemetryBudgets", () => {
         ]}
       />,
     );
-    expect(screen.getByText("Past a model lever")).toHaveAttribute(
-      "data-tone",
-      "warning",
-    );
+    expect(
+      screen.getByText("Past 50 % · subagents on claude-opus-* denied"),
+    ).toHaveAttribute("data-tone", "warning");
   });
 
   test("says why there is nothing to show to someone who can't see the windows", () => {

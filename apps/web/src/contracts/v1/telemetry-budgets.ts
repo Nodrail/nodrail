@@ -1,6 +1,6 @@
 import type { TelemetryBudgetStanding, TelemetryStanding } from "@nodrail/sdk";
 import { z } from "zod";
-import { runKeyText, sessionRef } from "./coordination";
+import { sessionRef } from "./coordination";
 
 // Telemetry budgets (M2): limits on what the agents' own usage telemetry
 // measured, in US cents or tokens. The control plane counts them from the
@@ -25,12 +25,17 @@ export type TelemetryBudgetStandingDto = TelemetryBudgetStanding & {
 export type TelemetryStandingDto = TelemetryStanding;
 
 /**
- * The standing query: the run's raw key (as the access check sends it),
- * the session's hash, and the declared model of a subagent being started.
+ * The standing query: the run key's hash (`run_ref`, as reports and
+ * `runs.key_ref` name it; never the raw key, which can name a repository
+ * and a branch, in a URL that access logs keep), the session's hash, and
+ * the declared model of a subagent being started.
  */
 export const telemetryStandingQuery = z
   .object({
-    run: runKeyText.optional(),
+    run_ref: z
+      .string()
+      .regex(/^[0-9a-f]{32}$/)
+      .optional(),
     session: sessionRef.optional(),
     model: z
       .string()
