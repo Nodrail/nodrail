@@ -1,4 +1,4 @@
-import { guardsOf, isAccountable } from "@nodrail/sdk";
+import { guardsOf, limitsOf } from "@nodrail/sdk";
 import { launcherTail, launchShell } from "./launcher.ts";
 import { claudeMarketplace, claudePluginSettings } from "./plugins.ts";
 import { stringify } from "yaml";
@@ -54,6 +54,13 @@ export type DesiredSettings = {
   settle: HookGroup | null;
   /** The agent's own usage telemetry: `env` entries and the headers helper. */
   telemetry: AgentUsage | null;
+  /**
+   * The same policy hook on SessionStart and SessionEnd, for a project
+   * connected to a control plane: the session's heartbeats, which keep it
+   * among the active runs and give back its run slot and path locks when
+   * it ends. Never a decision: neither event is ever refused.
+   */
+  session: HookGroup | null;
 };
 type HookGroup = {
   matcher?: string;
@@ -69,6 +76,9 @@ export const STEP_EVENTS = ["SubagentStart", "SubagentStop"] as const;
 
 /** Outcome events: the hook settles budgets on them (never judges a call). */
 export const SETTLE_EVENTS = ["PostToolUse", "PostToolUseFailure"] as const;
+
+/** Session events: heartbeats for the control plane (connected projects only). */
+export const SESSION_EVENTS = ["SessionStart", "SessionEnd"] as const;
 
 /**
  * Whether the effective policy records runs: every document past version 1.
@@ -90,11 +100,7 @@ export const usesLimits = (effective: string) => {
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
-  return (
-    compiled.ok &&
-    isAccountable(compiled.document) &&
-    compiled.document.limits.length > 0
-  );
+  return compiled.ok && limitsOf(compiled.document).length > 0;
 };
 
 /**
@@ -230,7 +236,7 @@ function policyHooks(
   command: string,
   cloud: boolean,
   effective: string,
-): Pick<DesiredSettings, "hook" | "steps" | "settle"> {
+): Pick<DesiredSettings, "hook" | "steps" | "settle" | "session"> {
   return {
     hook: {
       matcher: "*",
@@ -251,6 +257,7 @@ function policyHooks(
       cloud || usesOutcomes(effective)
         ? { matcher: "*", hooks: [{ type: "command", command }] }
         : null,
+    session: cloud ? { hooks: [{ type: "command", command }] } : null,
   };
 }
 

@@ -1,0 +1,86 @@
+// Run limits and path locks (engine level 6) in the CLI: plan refuses to
+// activate them without a control-plane connection, and apply's session
+// hooks are only for connected projects.
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test } from "vitest";
+import { claudeSteps } from "../src/setup/claude-settings.ts";
+import { locked, RESOURCES } from "./support/setup-project.ts";
+
+const COORDINATED = `- required_engine_version: 6
+- rule: Edit
+  tool: files
+  operation: file.edit
+  resource: { kind: file, match: any }
+  effect: allow
+- run_limit: Two runs at a time
+  id: two-runs
+  max_active_runs: 2
+- path_lock: Migrations
+  id: migrations
+  exclusive_paths: ["db/migrations/**"]
+`;
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const remove of cleanup.splice(0)) remove();
+});
+
+describe("run limits and path locks", () => {
+  test("plan refuses them locally, and apply writes nothing", async () => {
+    const p = await locked({ ...RESOURCES, "policies/base.yaml": COORDINATED });
+    // The lock asks for engine level 6, so an older nodrail refuses it.
+    expect(p.read("nodrail.lock.yaml")).toContain("\nengine: 6\n");
+    const { code, out } = await p.run("plan");
+    expect(code).toBe(1);
+    expect(out).toContain(
+      "Run limit two-runs: run limits and path locks are enforced only on a control-plane-managed connection; the hook would deny every call.",
+    );
+    expect(out).toContain(
+      "Path lock migrations: run limits and path locks are enforced only on a control-plane-managed connection; the hook would deny every change to its paths.",
+    );
+    expect((await p.run("apply", "--yes")).code).toBe(1);
+    expect(existsSync(join(p.cwd, ".claude/settings.json"))).toBe(false);
+  });
+
+  test("a local project gets no session heartbeat hooks", async () => {
+    const p = await locked();
+    // Without level 6 syntax the lock says 5, as it did before level 6.
+    expect(p.read("nodrail.lock.yaml")).toContain("\nengine: 5\n");
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const settings = JSON.parse(p.read(".claude/settings.json")) as {
+      hooks: Record<string, unknown>;
+    };
+    expect(settings.hooks.SessionEnd).toBeUndefined();
+  });
+
+  test("the session hook sits next to the observation at start, and both are ours to take out", () => {
+    const hook = (command: string) => ({
+      hooks: [{ type: "command" as const, command }],
+    });
+    const policy = `nodrail policy hook "$CLAUDE_PROJECT_DIR/.nodrail/effective.yaml" --agent lead`;
+    const observe = `nodrail observe "$CLAUDE_PROJECT_DIR" --detach`;
+    const want = {
+      agent: "lead",
+      hook: { matcher: "*", ...hook(policy) },
+      mcpServers: {},
+      plugins: { marketplaces: {}, enabled: {} },
+      observe: hook(observe),
+      steps: null,
+      settle: null,
+      telemetry: null,
+      session: hook(policy),
+    };
+    const root = mkdtempSync(join(tmpdir(), "nodrail-session-hooks-"));
+    cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+    const [settings] = claudeSteps(root, undefined, want);
+    const hooks = (settings!.value as { hooks: Record<string, unknown> }).hooks;
+    expect(hooks.SessionStart).toEqual([hook(observe), hook(policy)]);
+    expect(hooks.SessionEnd).toEqual([hook(policy)]);
+    const [again] = claudeSteps(root, undefined, { ...want, session: null });
+    const kept = (again!.value as { hooks: Record<string, unknown> }).hooks;
+    expect(kept.SessionStart).toEqual([hook(observe)]);
+    expect(kept.SessionEnd).toBeUndefined();
+  });
+});

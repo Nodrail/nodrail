@@ -376,6 +376,16 @@ describe("connected mode, end to end", () => {
       "PostToolUseFailure",
     ])
       expect(settings.hooks[event]?.[0]?.hooks[0]?.command).toBe(pre.command);
+    // Connected, the session's start and end are heartbeats for the
+    // control plane's active runs, next to the observation at start.
+    expect(settings.hooks.SessionEnd).toEqual([
+      { hooks: [{ type: "command", command: pre.command }] },
+    ]);
+    expect(
+      settings.hooks.SessionStart.map(
+        (group: { hooks: { command: string }[] }) => group.hooks[0]!.command,
+      ),
+    ).toContain(pre.command);
     // References only: the credential never reaches a file.
     expect(JSON.parse(p.read(CONNECT_FILE))).toMatchObject({
       decide: "cloud",

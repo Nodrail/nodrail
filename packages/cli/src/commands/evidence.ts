@@ -21,9 +21,9 @@ import {
   declaredGateId,
   declaredGates,
   evidenceOf,
+  isAccountable,
   type EvidenceContract,
   type PolicyDocument,
-  isAccountable,
 } from "@nodrail/sdk";
 import {
   checkValue,

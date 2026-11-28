@@ -5,6 +5,7 @@ import {
   isNodrailHook,
   MCP_FILE,
   SETTINGS_FILE,
+  SESSION_EVENTS,
   SETTLE_EVENTS,
   STEP_EVENTS,
   type DesiredSettings,
@@ -114,20 +115,22 @@ function ourHooks(
     ...hooks,
     PreToolUse: [...withoutOurs(preToolUse), want.hook],
   };
-  all = withOurs(all, "SessionStart", want.observe);
+  // The observation and the session heartbeat both start a session.
+  all = withOurs(all, "SessionStart", want.observe, want.session);
+  all = withOurs(all, "SessionEnd", want.session);
   for (const event of STEP_EVENTS) all = withOurs(all, event, want.steps);
   for (const event of SETTLE_EVENTS) all = withOurs(all, event, want.settle);
   return all;
 }
 
-/** An event's hooks with nodrail's group set, or taken out; dropped once empty. */
+/** An event's hooks with nodrail's groups set, or taken out; dropped once empty. */
 function withOurs(
   hooks: Record<string, unknown>,
   event: string,
-  group: unknown,
+  ...ours: unknown[]
 ): Record<string, unknown> {
   const had = Array.isArray(hooks[event]) ? (hooks[event] as unknown[]) : [];
-  const groups = [...withoutOurs(had), ...(group ? [group] : [])];
+  const groups = [...withoutOurs(had), ...ours.filter(Boolean)];
   const { [event]: _, ...rest } = hooks;
   return groups.length > 0 ? { ...rest, [event]: groups } : rest;
 }
@@ -319,7 +322,7 @@ function undoHooks(value: Record<string, unknown>) {
   const rest = { ...(hooks as Record<string, unknown>) };
   for (const event of [
     "PreToolUse",
-    "SessionStart",
+    ...SESSION_EVENTS,
     ...STEP_EVENTS,
     ...SETTLE_EVENTS,
   ]) {

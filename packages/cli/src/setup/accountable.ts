@@ -6,14 +6,18 @@
 // setup can't enforce.
 import {
   BUDGET_LABELS,
+  COORDINATION_NEEDS_CONNECTION,
+  hasContracts,
+  isAccountable,
+  limitsOf,
+  pathLocksOf,
+  runLimitsOf,
   declaredGateId,
   declaredGates,
   evidenceOf,
   type EvidenceNeed,
   type NumericBudget,
   type PolicyDocument,
-  isAccountable,
-  hasContracts,
 } from "@nodrail/sdk";
 import { ledgerDirectory, nodrailDirectory } from "@nodrail/sdk/hook-runs";
 import { compilePolicies } from "@nodrail/sdk/yaml";
@@ -44,9 +48,9 @@ export function effectiveDocument(effective: string): PolicyDocument | null {
   return last.document;
 }
 
-/** The numeric budgets of a version 4 or later document, else none. */
+/** The numeric budgets of a version 4 or 5 document, else none. */
 export const limitsIn = (document: PolicyDocument | null): NumericBudget[] =>
-  document && isAccountable(document) ? document.limits : [];
+  document ? limitsOf(document) : [];
 
 /** Each evidence requirement with the gate it is on and its index there. */
 export function evidenceNeeds(document: PolicyDocument | null) {
@@ -211,6 +215,28 @@ export const budgetText = (line: BudgetLine) =>
 export const evidenceText = (line: EvidenceLine) =>
   `gate ${line.gate} #${line.index + 1}: ${line.evidence}, ${line.authority}; producers ${line.producers.join(", ")}; ${line.failure ? `! ${line.failure}` : line.read}`;
 
+/**
+ * Run limits and path locks (engine level 6) count runs on every machine,
+ * so only a control-plane-managed connection enforces them; anywhere else
+ * the hook would deny what they cover, so plan refuses to activate them.
+ */
+function coordinationProblems(
+  document: PolicyDocument | null,
+  connected: boolean,
+) {
+  if (!document || connected) return [];
+  return [
+    ...runLimitsOf(document).map(
+      ({ id }) =>
+        `Run limit ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every call.`,
+    ),
+    ...pathLocksOf(document).map(
+      ({ id }) =>
+        `Path lock ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every change to its paths.`,
+    ),
+  ];
+}
+
 /** What plan shows of numeric budgets and evidence requirements. */
 export type Accountable = { budgets: BudgetLine[]; evidence: EvidenceLine[] };
 
@@ -292,6 +318,7 @@ export function accountablePlan(input: {
     },
   );
   const problems = [
+    ...coordinationProblems(document, input.connected === "cloud"),
     ...budgets.flatMap((b) =>
       b.failure ? [`Budget ${b.id} is across: environment: ${b.failure}.`] : [],
     ),

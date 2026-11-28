@@ -1,6 +1,10 @@
 import { createHash } from "node:crypto";
 import {
-  ENGINE_VERSION,
+  COORDINATED_DOCUMENT_VERSION,
+  COORDINATION_ENGINE_LEVEL,
+} from "@nodrail/sdk";
+import {
+  compilePolicies,
   type Catalog,
   type ProjectResolution,
 } from "@nodrail/sdk/yaml";
@@ -8,7 +12,11 @@ import { Document, isScalar, parse, Scalar, visit } from "yaml";
 import { z } from "zod";
 import { workspaceDigest, type Hashed } from "./workspace.ts";
 import { lockedContracts } from "../contracts/changes.ts";
-import type { CompiledContracts, ResolvedShape } from "../contracts/engine.ts";
+import {
+  ACCOUNTABLE_ENGINE_LEVEL,
+  type CompiledContracts,
+  type ResolvedShape,
+} from "../contracts/engine.ts";
 
 const isRecord = (value: unknown) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -115,6 +123,24 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
 # against it and refuses to export anything that differs.
 `;
 
+/**
+ * The engine level a lock asks for, so a nodrail that can't read its policy
+ * refuses it, and one that can is never refused for being older: level 5,
+ * what every lock has said since locks have had a level, or 6 once the
+ * effective policy uses level 6 syntax (document version 5). A project
+ * that uses none of it keeps its lock byte for byte.
+ */
+function engineFor(effective: string | null) {
+  if (!effective) return ACCOUNTABLE_ENGINE_LEVEL;
+  const compiled = compilePolicies([
+    { name: "effective.yaml", text: effective },
+  ]);
+  return compiled.ok &&
+    compiled.document.version === COORDINATED_DOCUMENT_VERSION
+    ? COORDINATION_ENGINE_LEVEL
+    : ACCOUNTABLE_ENGINE_LEVEL;
+}
+
 /** The lock for a resolved project. Same inputs, same bytes, on any machine. */
 export function lockFor(input: {
   resolution: ProjectResolution;
@@ -130,7 +156,7 @@ export function lockFor(input: {
   const { resolution, manifest, catalog, effective, content } = input;
   const lock: Lock = {
     lock: content === null ? LOCK_SCHEMA : LOCK_WORKSPACE,
-    engine: ENGINE_VERSION,
+    engine: engineFor(effective),
     manifest: { path: manifest.path, sha256: sha256(manifest.text) },
     modules: resolution.modules
       .map((use) => {
