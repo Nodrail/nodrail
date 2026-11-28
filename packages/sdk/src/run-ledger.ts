@@ -38,6 +38,17 @@ export {
   type Settlement,
 } from "./budget-ledger.ts";
 export {
+  MAX_STOP_REASON,
+  latestStop,
+  resumeInLedger,
+  stopInLedger,
+  stopReason,
+  stopRefusal,
+  type RunResumed,
+  type RunStopped,
+  type StopChange,
+} from "./run-stop.ts";
+export {
   dayWindow,
   isTimeZone,
   localDate,

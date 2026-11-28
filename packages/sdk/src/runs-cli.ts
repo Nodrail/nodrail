@@ -5,36 +5,52 @@ import {
   readRuns,
   type Environment,
 } from "./ledger.ts";
-import type { RunEvent } from "./runs.ts";
+import { isAgentEvent, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
 
 const time = (at: string) => at.slice(0, 16).replace("T", " ");
 
-function describe(event: RunEvent) {
-  if (event.type === "step.started") return `${event.agent} started`;
-  if (event.type === "step.finished") {
+type Describers = {
+  [Type in RunEvent["type"]]: (
+    event: Extract<RunEvent, { type: Type }>,
+  ) => string;
+};
+
+/** One line for each kind of event, as people read the ledger. */
+const describers: Describers = {
+  "step.started": (event) => `${event.agent} started`,
+  "step.finished": (event) => {
     const findings = event.findings.length
       ? ` (${event.findings.join(", ")})`
       : "";
     return `${event.agent} finished: ${event.verdict ?? "no receipt"}${findings}`;
-  }
-  if (event.type === "connection.call") {
+  },
+  action: (event) =>
+    `${event.agent} ${event.tool} ${event.operation}: ${event.outcome}`,
+  "action.result": (event) =>
+    `${event.agent} call ${event.key} ${event.execution}`,
+  "run.stopped": (event) =>
+    `run stopped by ${event.guard ? `guard ${event.guard}` : "a person"}: ${event.reason}`,
+  "run.resumed": () => "run resumed by a person",
+  "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [
       input ? `input ${input.state}` : null,
       result ? `result ${result.state}` : null,
     ].filter(Boolean);
     return `${event.agent} ${connection} ${operation} through its connector: ${execution}${checks.length ? ` (${checks.join(", ")})` : ""}`;
-  }
-  if (event.type === "budget.reserved")
-    return `${event.agent} ${event.tool} ${event.operation}: budget ${event.budget} reserved ${event.amount} ${event.unit}`;
-  if (event.type === "budget.settled")
-    return `budget reservation ${event.key} ${event.state} (by ${event.by}${event.note ? `: ${event.note}` : ""})`;
-  if (event.type === "budget.measured")
-    return `${event.agent} ${event.tool} ${event.operation}: measured ${event.path} ${event.amount ?? "unknown"}`;
-  return `${event.agent} ${event.tool} ${event.operation}: ${event.outcome}`;
-}
+  },
+  "budget.reserved": (event) =>
+    `${event.agent} ${event.tool} ${event.operation}: budget ${event.budget} reserved ${event.amount} ${event.unit}`,
+  "budget.settled": (event) =>
+    `budget reservation ${event.key} ${event.state} (by ${event.by}${event.note ? `: ${event.note}` : ""})`,
+  "budget.measured": (event) =>
+    `${event.agent} ${event.tool} ${event.operation}: measured ${event.path} ${event.amount ?? "unknown"}`,
+};
+
+const describe = (event: RunEvent) =>
+  (describers[event.type] as (event: RunEvent) => string)(event);
 
 /** One line per step and per held action; allowed actions are only counted. */
 function show(run: string, events: RunEvent[], out: Out) {
@@ -71,6 +87,7 @@ function report(runs: { run: string; events: RunEvent[] }[], out: Out) {
   };
   for (const { events } of runs)
     for (const event of events) {
+      if (!isAgentEvent(event)) continue;
       const tally = of(event.agent);
       if (event.type === "step.finished") {
         tally.steps += 1;

@@ -1,0 +1,573 @@
+// Loop guards and stopped runs through the real hook: Claude Code events into
+// `nodrail-policy hook`, in a scratch git repository, with the ledger where it
+// really goes. A guard denies the repeat and names it; a stopped run denies
+// every call until a person resumes it; watch mode only reports.
+import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
+import { stringify } from "yaml";
+import { describe, expect, test } from "vitest";
+import { runPolicyCommandLine } from "../src/command-line.ts";
+import { compilePolicies } from "../src/compile.ts";
+import { reportedVerdict, type Observed } from "../src/hook-telemetry.ts";
+import { readRun } from "../src/ledger.ts";
+import { runEventSpan } from "../src/reporting-spans.ts";
+import { runHook } from "../src/run-hook.ts";
+import type { RunEvent } from "../src/runs.ts";
+import {
+  latestStop,
+  ledgerStop,
+  resumeInLedger,
+  stopInLedger,
+  stopReason,
+  stopRefusal,
+  tellStop,
+} from "../src/run-stop.ts";
+import { cli } from "./run-cli.ts";
+import { hookAnswer, scratchRepo } from "./support/hook-answers.ts";
+
+const GIT_TESTS = 30_000;
+
+const SHELL = `- rule: Shell
+  tool: shell
+  operation: command.compound
+  resource: { kind: command, match: any }
+  effect: allow
+- rule: Look around
+  command: { prefix: ls }
+  effect: allow
+`;
+
+const GUARDED = `- required_engine_version: 6
+${SHELL}- guard: Same call again and again
+  id: no-repeats
+  repeats: 5
+  tool: shell
+- guard: Failing call breaker
+  id: breaker
+  failures: 3
+`;
+
+const STOPPING = `- required_engine_version: 6
+${SHELL}- guard: Same call again and again
+  id: no-repeats
+  repeats: 2
+  then: stop_run
+`;
+
+function place(rules: string) {
+  const { repo, file } = scratchRepo(rules, "nodrail-stop-", "feature/loop");
+  return {
+    repo,
+    file,
+    ledger: join(repo, ".git", "nodrail", "runs"),
+    run: `${basename(repo)}/feature/loop`,
+  };
+}
+
+type Place = ReturnType<typeof place>;
+
+let calls = 0;
+const event = (repo: string, name: string, command: string, id?: string) =>
+  JSON.stringify({
+    hook_event_name: name,
+    session_id: "s-1",
+    cwd: repo,
+    tool_name: "Bash",
+    tool_input: { command },
+    tool_use_id: id ?? `t${(calls += 1)}`,
+  });
+
+const bash = async (at: Place, command: string, id?: string) =>
+  hookAnswer(
+    (await cli(["hook", at.file], event(at.repo, "PreToolUse", command, id)))
+      .stdout,
+  );
+const outcome = (at: Place, command: string, id: string, failed: boolean) =>
+  cli(
+    ["hook", at.file],
+    event(at.repo, failed ? "PostToolUseFailure" : "PostToolUse", command, id),
+  );
+
+const digestOf = (command: string) =>
+  `sha256:${createHash("sha256")
+    .update(JSON.stringify({ command }))
+    .digest("hex")}`;
+
+describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
+  test("the sixth identical call is denied, naming the repeat; another input goes ahead", async () => {
+    const at = place(GUARDED);
+    for (let index = 0; index < 5; index += 1)
+      expect((await bash(at, "ls -la")).permissionDecision).toBe("allow");
+    expect(await bash(at, "ls -la")).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason:
+        "Nodrail: guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry.",
+    });
+    // Repeating the denied call keeps it denied: denied attempts count.
+    expect((await bash(at, "ls -la")).permissionDecisionReason).toContain(
+      "6 times in a row (limit 5)",
+    );
+    expect((await bash(at, "ls src")).permissionDecision).toBe("allow");
+    const actions = readRun(at.ledger, at.run).filter(
+      (entry) => entry.type === "action",
+    );
+    expect(actions.map((entry) => entry.input_sha256)).toEqual([
+      ...Array(7).fill(digestOf("ls -la")),
+      digestOf("ls src"),
+    ]);
+    expect(actions.map((entry) => entry.outcome)).toEqual([
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+      "allow",
+      "deny",
+      "deny",
+      "allow",
+    ]);
+    // The ledger holds the digest only, never the command.
+    expect(JSON.stringify(readRun(at.ledger, at.run))).not.toContain("ls -la");
+  });
+
+  test("three identical failures open the breaker; a success closes it", async () => {
+    const at = place(GUARDED);
+    for (const id of ["f1", "f2", "f3"]) {
+      expect((await bash(at, "ls missing", id)).permissionDecision).toBe(
+        "allow",
+      );
+      await outcome(at, "ls missing", id, true);
+    }
+    expect((await bash(at, "ls missing", "f4")).permissionDecisionReason).toBe(
+      "Nodrail: guard breaker: shell failed with the same input 3 times in a row (limit 3). Change the approach or the input, then retry.",
+    );
+    const results = readRun(at.ledger, at.run).filter(
+      (entry) => entry.type === "action.result",
+    );
+    expect(results).toEqual(
+      ["f1", "f2", "f3"].map((id) => ({
+        type: "action.result",
+        step: null,
+        agent: "main",
+        at: expect.any(String),
+        key: `claude-code:${id}`,
+        input_sha256: digestOf("ls missing"),
+        execution: "failed",
+      })),
+    );
+    // A different call by the agent closes the breaker; a success records one.
+    expect((await bash(at, "ls", "o1")).permissionDecision).toBe("allow");
+    await outcome(at, "ls", "o1", false);
+    // A repeated outcome adds nothing: the first word stands.
+    await outcome(at, "ls", "o1", true);
+    expect((await bash(at, "ls missing", "f5")).permissionDecision).toBe(
+      "allow",
+    );
+    const last = readRun(at.ledger, at.run).filter(
+      (entry) => entry.type === "action.result",
+    );
+    expect(last.map((entry) => entry.execution)).toEqual([
+      "failed",
+      "failed",
+      "failed",
+      "succeeded",
+    ]);
+  });
+
+  test("then: stop_run stops the run; every call is denied until a person resumes it", async () => {
+    const at = place(STOPPING);
+    await bash(at, "ls");
+    await bash(at, "ls");
+    const tripped = await bash(at, "ls");
+    expect(tripped.permissionDecisionReason).toBe(
+      "Nodrail: guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry.",
+    );
+    const stop = latestStop(readRun(at.ledger, at.run));
+    expect(stop).toEqual({
+      type: "run.stopped",
+      at: expect.any(String),
+      by: "guard",
+      guard: "no-repeats",
+      reason:
+        "guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry.",
+    });
+    // Even a call a rule allows is denied now, and isn't recorded.
+    const before = readRun(at.ledger, at.run).length;
+    expect((await bash(at, "pwd && ls")).permissionDecisionReason).toBe(
+      `Nodrail: run ${at.run} was stopped (guard): guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry. A person can resume it in the console or with nodrail resume.`,
+    );
+    expect(readRun(at.ledger, at.run)).toHaveLength(before);
+    expect(resumeInLedger(at.ledger, at.run, new Date())).toEqual({
+      changed: true,
+      stop: null,
+    });
+    expect(readRun(at.ledger, at.run).at(-1)).toMatchObject({
+      type: "run.resumed",
+      by: "person",
+    });
+    expect((await bash(at, "pwd && ls")).permissionDecision).toBe("allow");
+  });
+
+  test("watch mode reports would_deny and never stops the run", () => {
+    const at = place(STOPPING);
+    const compiled = compilePolicies([{ name: "rules.yaml", text: STOPPING }]);
+    if (!compiled.ok) throw new Error("did not compile");
+    const seen: Observed[] = [];
+    const options = {
+      document: compiled.document,
+      now: new Date(),
+      unmatched: "deny" as const,
+      watch: true,
+      observe: (item: Observed) => seen.push(item),
+    };
+    const env = { ...process.env, HOME: at.repo };
+    for (let index = 0; index < 4; index += 1)
+      runHook(event(at.repo, "PreToolUse", "ls", `w${index}`), options, env);
+    expect(seen.map(reportedVerdict)).toEqual([
+      "allow",
+      "allow",
+      "would_deny",
+      "would_deny",
+    ]);
+    expect(latestStop(readRun(at.ledger, at.run))).toBeNull();
+  });
+});
+
+describe("a person stopping a local run", { timeout: GIT_TESTS }, () => {
+  test("rules with no ledger still honour nodrail stop, and a resume lets calls through", async () => {
+    const at = place(SHELL);
+    expect((await bash(at, "ls")).permissionDecision).toBe("allow");
+    expect(ledgerStop({ cwd: at.repo, session_id: "s-1" }, process.env)).toBe(
+      null,
+    );
+    expect(
+      stopInLedger(at.ledger, at.run, {
+        reason: "  wrong\n branch  ",
+        at: new Date(),
+      }),
+    ).toMatchObject({ changed: true, stop: { reason: "wrong branch" } });
+    // Stopping again keeps the first reason.
+    expect(
+      stopInLedger(at.ledger, at.run, { reason: "again", at: new Date() }),
+    ).toMatchObject({ changed: false, stop: { reason: "wrong branch" } });
+    expect(await bash(at, "ls")).toMatchObject({
+      permissionDecision: "deny",
+      permissionDecisionReason: `Nodrail: run ${at.run} was stopped (person): wrong branch. A person can resume it in the console or with nodrail resume.`,
+    });
+    expect(resumeInLedger(at.ledger, at.run, new Date()).changed).toBe(true);
+    expect(resumeInLedger(at.ledger, at.run, new Date())).toEqual({
+      changed: false,
+      stop: null,
+    });
+    expect((await bash(at, "ls")).permissionDecision).toBe("allow");
+  });
+
+  test("a run with a ledger checks the stop before the rules", async () => {
+    const at = place(GUARDED);
+    stopInLedger(at.ledger, at.run, { reason: "enough", at: new Date() });
+    expect((await bash(at, "ls")).permissionDecisionReason).toBe(
+      `Nodrail: run ${at.run} was stopped (person): enough. A person can resume it in the console or with nodrail resume.`,
+    );
+  });
+
+  test("a stop needs a reason; an unreadable ledger blocks rather than ignoring a stop", async () => {
+    const at = place(SHELL);
+    expect(() =>
+      stopInLedger(at.ledger, at.run, { reason: " \n", at: new Date() }),
+    ).toThrow("A stop needs a reason.");
+    stopInLedger(at.ledger, at.run, { reason: "x", at: new Date() });
+    const file = spawnSync("ls", [at.ledger], { encoding: "utf8" })
+      .stdout.trim()
+      .split("\n")
+      .find((name) => name.endsWith(".jsonl"))!;
+    writeFileSync(join(at.ledger, file), "not json\n{}\n");
+    const answer = await bash(at, "ls");
+    expect(answer.permissionDecision).toBe("deny");
+    expect(answer.permissionDecisionReason).toContain("can't be read");
+  });
+
+  test("stop words: one line, at most 500 characters, and a clean sentence", () => {
+    expect(stopReason(`a${"b".repeat(600)}`)).toHaveLength(500);
+    expect(stopRefusal("r", { by: "guard", reason: "loops. " })).toBe(
+      "Nodrail: run r was stopped (guard): loops. A person can resume it in the console or with nodrail resume.",
+    );
+  });
+});
+
+const DIGEST = (text: string) =>
+  createHash("sha256").update(text).digest("hex");
+
+/** A folder connected to a control plane that `serve` answers for. */
+function connected(rules: string) {
+  const at = place(rules);
+  const commit = (...args: string[]) =>
+    spawnSync("git", args, { cwd: at.repo });
+  commit("add", "rules.yaml");
+  commit(
+    "-c",
+    "user.email=t@example.com",
+    "-c",
+    "user.name=T",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "-m",
+    "one",
+  );
+  const digest = DIGEST(rules);
+  const workspace = "a".repeat(64);
+  const destination = {
+    url: "https://nodrail.example",
+    decide: "cloud",
+    enforce: "on",
+    workspace: "acme",
+    environment: "development",
+    credential: { fromEnv: "HOST_TOKEN" },
+  };
+  const manifest = stringify({ connect: destination });
+  writeFileSync(join(at.repo, "nodrail.yaml"), manifest);
+  writeFileSync(
+    join(at.repo, "nodrail.lock.yaml"),
+    stringify({
+      manifest: { sha256: DIGEST(manifest) },
+      effective: { sha256: digest },
+      workspace: { sha256: workspace },
+    }),
+  );
+  const config = join(at.repo, ".git", "connect.json");
+  writeFileSync(
+    config,
+    JSON.stringify({
+      ...destination,
+      lock: "../nodrail.lock.yaml",
+      workspace_revision: workspace,
+      policy_digest: digest,
+    }),
+  );
+  const hook = async (
+    stdin: string,
+    access: (url: URL) => Record<string, unknown>,
+    told: { path: string; body: unknown }[] = [],
+  ) => {
+    const out: string[] = [];
+    const err: string[] = [];
+    await runPolicyCommandLine(["hook", "--connect", config], {
+      log: (text) => out.push(text),
+      error: (text) => err.push(text),
+      write: (text) => out.push(text),
+      writeError: (text) => err.push(text),
+      readStdin: async () => stdin,
+      home: at.repo,
+      env: {
+        HOME: at.repo,
+        HOST_TOKEN: "host-test",
+        NODRAIL_URL: destination.url,
+      },
+      fetch: async (input, init) => {
+        const url = new URL(input instanceof Request ? input.url : input);
+        if (url.pathname.endsWith("/runtime/policy"))
+          return Response.json({ source: { digest, text: rules } });
+        if (url.pathname.endsWith("/runtime/access"))
+          return Response.json({
+            agent: "host-test",
+            paused: false,
+            workspace: "acme",
+            environment: "development",
+            project_id: null,
+            ...access(url),
+          });
+        if (url.pathname.endsWith("/runtime/runs/stop")) {
+          told.push({
+            path: url.pathname,
+            body: JSON.parse(init?.body as string),
+          });
+          return Response.json({ stopped: true });
+        }
+        return new Response(null, { status: 404 });
+      },
+    });
+    return { answer: hookAnswer(out.join("")), stderr: err.join("") };
+  };
+  return { ...at, hook };
+}
+
+describe("a connected run", { timeout: GIT_TESTS }, () => {
+  test("the access check names the run, and a stopped run is refused first", async () => {
+    const at = connected(GUARDED);
+    const asked: (string | null)[] = [];
+    const { answer } = await at.hook(
+      event(at.repo, "PreToolUse", "ls"),
+      (url) => {
+        asked.push(url.searchParams.get("run"));
+        return {
+          paused: true,
+          reason: "Access for host-test is paused: rotating keys",
+          run_stopped: {
+            at: "2026-11-28T10:00:00.000Z",
+            by: "person",
+            reason: "Stop: the branch is wrong",
+          },
+        };
+      },
+    );
+    expect(asked).toEqual([at.run]);
+    expect(answer.permissionDecisionReason).toBe(
+      `Nodrail: run ${at.run} was stopped (person): Stop: the branch is wrong. A person can resume it in the console or with nodrail resume.`,
+    );
+    const paused = await at.hook(event(at.repo, "PreToolUse", "ls"), () => ({
+      paused: true,
+      reason: "Access for host-test is paused: rotating keys",
+      run_stopped: null,
+    }));
+    expect(paused.answer.permissionDecisionReason).toBe(
+      "Nodrail: Access for host-test is paused: rotating keys",
+    );
+  });
+
+  test("a guard's stop is told to the control plane, which then holds the stop", async () => {
+    const at = connected(STOPPING);
+    const told: { path: string; body: unknown }[] = [];
+    const free = () => ({ run_stopped: null });
+    await at.hook(event(at.repo, "PreToolUse", "ls"), free, told);
+    await at.hook(event(at.repo, "PreToolUse", "ls"), free, told);
+    const tripped = await at.hook(
+      event(at.repo, "PreToolUse", "ls"),
+      free,
+      told,
+    );
+    expect(tripped.answer.permissionDecisionReason).toContain(
+      "guard no-repeats",
+    );
+    expect(told).toEqual([
+      {
+        path: "/api/v1/runtime/runs/stop",
+        body: {
+          run: at.run,
+          guard: "no-repeats",
+          reason:
+            "guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry.",
+        },
+      },
+    ]);
+    // The ledger keeps the stop as history, but the control plane holds it:
+    // resumed there, the run's calls go ahead again.
+    expect(latestStop(readRun(at.ledger, at.run))?.by).toBe("guard");
+    const after = await at.hook(
+      event(at.repo, "PreToolUse", "pwd && ls"),
+      free,
+      told,
+    );
+    expect(after.answer.permissionDecision).toBe("allow");
+  });
+
+  test("telling the control plane can fail; the hook only warns", async () => {
+    const stop = { run: "r", guard: "g", reason: "loops" };
+    expect(
+      await tellStop(
+        {
+          url: "https://nodrail.example",
+          token: "t",
+          fetch: async () => new Response(null, { status: 503 }),
+        },
+        stop,
+      ),
+    ).toBe(
+      "Nodrail: guard g stopped run r here, but the control plane answered 503; it still denies the repeated call.\n",
+    );
+    expect(
+      await tellStop(
+        {
+          url: "https://nodrail.example",
+          token: "t",
+          fetch: async () => {
+            throw new Error("offline");
+          },
+        },
+        stop,
+      ),
+    ).toContain("couldn't be told (offline)");
+  });
+});
+
+describe("what leaves the machine", { timeout: GIT_TESTS }, () => {
+  const span = (entry: RunEvent) =>
+    runEventSpan({ run: "r", event: entry, host: "claude-code", machine: "m" })
+      .attributes;
+  const at = "2026-11-28T10:00:00.000Z";
+
+  test("an action carries its input digest, a result its execution", () => {
+    const input = digestOf("ls");
+    expect(
+      span({
+        type: "action",
+        step: null,
+        agent: "main",
+        at,
+        tool: "shell",
+        operation: "command.run",
+        outcome: "allow",
+        input_sha256: input,
+      }),
+    ).toMatchObject({ "nodrail.input_sha256": input });
+    expect(
+      span({
+        type: "action.result",
+        step: "s1",
+        agent: "dev",
+        at,
+        key: "claude-code:t1",
+        input_sha256: input,
+        execution: "failed",
+      }),
+    ).toMatchObject({
+      "nodrail.run.event": "action.result",
+      "nodrail.execution": "failed",
+      "nodrail.agent": "dev",
+      "nodrail.step": "s1",
+    });
+  });
+
+  test("a stop reports who and which guard, never why", () => {
+    const stopped = span({
+      type: "run.stopped",
+      at,
+      by: "guard",
+      guard: "no-repeats",
+      reason: "secret words",
+    });
+    expect(stopped).toMatchObject({
+      "nodrail.run.event": "run.stopped",
+      "nodrail.stop.by": "guard",
+      "nodrail.stop.guard": "no-repeats",
+      "nodrail.agent": "main",
+    });
+    expect(JSON.stringify(stopped)).not.toContain("secret");
+    expect(span({ type: "run.resumed", at, by: "person" })).toMatchObject({
+      "nodrail.stop.by": "person",
+    });
+  });
+
+  test("nodrail-policy runs show lists stops, resumes and results", async () => {
+    const where = place(GUARDED);
+    process.env.NODRAIL_LEDGER = where.ledger;
+    try {
+      await bash(where, "ls", "r1");
+      await outcome(where, "ls", "r1", false);
+      stopInLedger(where.ledger, where.run, {
+        reason: "lunch",
+        at: new Date(),
+      });
+      resumeInLedger(where.ledger, where.run, new Date());
+      const shown = (await cli(["runs", "show", where.run])).stdout;
+      expect(shown).toContain("main call claude-code:r1 succeeded");
+      expect(shown).toContain("run stopped by a person: lunch");
+      expect(shown).toContain("run resumed by a person");
+      const report = await cli(["runs", "report"]);
+      expect(report.code).toBe(0);
+    } finally {
+      delete process.env.NODRAIL_LEDGER;
+    }
+  });
+});

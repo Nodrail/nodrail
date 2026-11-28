@@ -175,6 +175,50 @@ export const runEvent = z.discriminatedUnion("type", [
       measure_tokens: z.literal(true).optional(),
       /** The host's id for the call (`host:tool_use_id`), when it gave one. */
       key: budgetKey.optional(),
+      /**
+       * `fingerprint` of the call's input, which loop guards compare: the
+       * digest only, never the input. Missing in entries written before it.
+       */
+      input_sha256: digest.optional(),
+    })
+    .strict(),
+  /**
+   * What became of a call that went ahead, as the host's outcome event said
+   * (PostToolUse or PostToolUseFailure): joined to its action by `key`.
+   */
+  z
+    .object({
+      type: z.literal("action.result"),
+      step: stepId.nullable(),
+      agent: runName,
+      at,
+      key: budgetKey,
+      input_sha256: digest.optional(),
+      execution: z.enum(["succeeded", "failed"]),
+    })
+    .strict(),
+  /**
+   * The run is stopped: every call is denied until it is resumed. By a
+   * person (`nodrail stop`), or by a loop guard with `then: stop_run`. The
+   * reason stays in the ledger; reports carry who stopped it, never why.
+   */
+  z
+    .object({
+      type: z.literal("run.stopped"),
+      at,
+      by: z.enum(["person", "guard"]),
+      guard: z
+        .string()
+        .regex(/^[a-z0-9][a-z0-9_-]{0,62}$/)
+        .optional(),
+      reason: z.string().min(1).max(500),
+    })
+    .strict(),
+  z
+    .object({
+      type: z.literal("run.resumed"),
+      at,
+      by: z.literal("person"),
     })
     .strict(),
   /**
@@ -251,6 +295,16 @@ export const runEvent = z.discriminatedUnion("type", [
 ]);
 export type RunEvent = z.infer<typeof runEvent>;
 
+/** The run's own events, stopped and resumed, which belong to no agent or step. */
+export type RunStateEvent = Extract<
+  RunEvent,
+  { type: "run.stopped" | "run.resumed" }
+>;
+/** Everything an agent did in the run: every event but the run's own. */
+export type AgentEvent = Exclude<RunEvent, RunStateEvent>;
+export const isAgentEvent = (event: RunEvent): event is AgentEvent =>
+  event.type !== "run.stopped" && event.type !== "run.resumed";
+
 /** The run an action belongs to, in recorded order, and the step taking it. */
 export const runContext = z
   .object({
@@ -290,8 +344,15 @@ function lastWorkBefore(
   const named = new Set(requirement.since);
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    // A budget's bookkeeping is about a call already in the run, not new work.
-    if (!event || event.type.startsWith("budget.")) continue;
+    // A budget's bookkeeping, or a call's result, is about a call already
+    // in the run, not new work; stopping a run is no agent's work.
+    if (
+      !event ||
+      !isAgentEvent(event) ||
+      event.type.startsWith("budget.") ||
+      event.type === "action.result"
+    )
+      continue;
     if (named.has(event.agent)) return index;
     if (changedWork(event, requirement, checkers)) return index;
   }
@@ -324,7 +385,8 @@ export function requirementMet(
   let latest: Extract<RunEvent, { type: "step.finished" }> | null = null;
   for (let index = after + 1; index < events.length; index += 1) {
     const event = events[index];
-    if (event?.agent !== requirement.agent) continue;
+    if (!event || !isAgentEvent(event) || event.agent !== requirement.agent)
+      continue;
     if (event.type === "step.started") startedAfter.add(event.step);
     if (event.type === "step.finished" && sameRevision(event.subject))
       latest = event;
@@ -363,13 +425,14 @@ export type BudgetState = {
   effect: PolicyBudget["effect"];
 };
 
-const stepOf = (event: RunEvent) => event.step;
+const stepOf = (event: AgentEvent) => event.step;
 
 /** Whether this budget covers the action being decided, and what it counts. */
 function inScope(budget: PolicyBudget, run: RunContext, agent: string) {
   if (budget.agent !== null && budget.agent !== agent) return null;
   const step = run.step?.id ?? null;
   return (event: RunEvent) =>
+    isAgentEvent(event) &&
     (budget.per === "run" || stepOf(event) === step) &&
     (budget.agent === null || event.agent === budget.agent);
 }

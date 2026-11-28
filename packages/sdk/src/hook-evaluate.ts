@@ -16,6 +16,7 @@ import { policyDigestWarning } from "./hook-policy-digest.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
 import {
   decideToolCall,
+  parseEvent,
   toolIntegrity,
   type LocalHookOptions,
 } from "./local-hook.ts";
@@ -23,6 +24,7 @@ import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
 import { protectedPaths } from "./rules-guard.ts";
 import { runHook } from "./run-hook.ts";
+import { connectedStops, ledgerStop, stopRefusal } from "./run-stop.ts";
 
 const identityOf = (values: HookRun["values"]) => ({
   agent: values.agent,
@@ -100,9 +102,10 @@ export async function evaluateHook(
   const observe = copilot
     ? (item: Observed) => notices.push(item)
     : base.observe;
+  const stops = connectedStops(evidence, input.settings);
   const prepare = prepareCalls({
     run,
-    base: { ...base, observe },
+    base: { ...base, observe, ...stops.options },
     env,
     connected,
     watch,
@@ -112,10 +115,14 @@ export async function evaluateHook(
   });
   const finish = (result: HookResult, patch: boolean) =>
     reportPatch(execution.finish(result, patch), notices, base.observe);
-  return answer(
-    io,
-    await decideForHost(input.event, guards.connections, prepare, finish),
+  const decided = await decideForHost(
+    input.event,
+    guards.connections,
+    prepare,
+    finish,
   );
+  await stops.tell((text) => io.writeError(text));
+  return answer(io, decided);
 }
 
 async function recordHookStep(
@@ -171,9 +178,15 @@ function prepareCalls(input: {
             file: run.values.evidence,
             config: connected ? connected.evidence : undefined,
           });
+    // Rules that keep no ledger still honour a local `nodrail stop`.
+    const stopped =
+      runs || caller.accessRefusal || base.controlPlaneStops
+        ? null
+        : localStop(event, env);
     const options = {
       ...base,
       ...caller,
+      ...stopped,
       watch: watch && !integrity && !caller.accessRefusal,
       evidence,
     };
@@ -189,6 +202,26 @@ function prepareCalls(input: {
         : result;
     };
   };
+}
+
+/** The refusal for a call in a run stopped in the local ledger, or null. */
+function localStop(stdin: string, env: Environment) {
+  const event = parseEvent(stdin);
+  if (!event) return null;
+  try {
+    const found = ledgerStop(event, env);
+    return found
+      ? {
+          accessRefusal: stopRefusal(found.run, found.stop),
+          pausedRun: found.run,
+        }
+      : null;
+  } catch (error) {
+    // The ledger couldn't be read: the stop it may hold can't be ignored.
+    return {
+      accessRefusal: `Nodrail: ${(error as Error).message} So this action is blocked.`,
+    };
+  }
 }
 
 function deniedPatch(item: Observed, result: HookResult): Observed {

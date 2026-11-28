@@ -9,6 +9,7 @@ import { policyRefusal } from "./hook-policy-error.ts";
 import { parseEvent } from "./local-hook.ts";
 import { runKey, type Environment } from "./run-key.ts";
 import { sessionRef } from "./session-ref.ts";
+import { stopRefusal } from "./run-stop.ts";
 
 const accessReply = z.object({
   agent: z.string().min(1),
@@ -19,7 +20,21 @@ const accessReply = z.object({
   workspace: z.string(),
   environment: z.string(),
   project_id: z.uuid().nullable(),
+  /** The run named by `run`, when a person or a loop guard stopped it. */
+  run_stopped: z
+    .object({
+      at: z.string(),
+      reason: z.string().min(1),
+      by: z.enum(["person", "guard"]),
+      guard: z.string().optional(),
+    })
+    .nullable()
+    .optional(),
 });
+/** The host whose calls are checked, and the environment its runs are named in. */
+type AccessHost = { host?: string; env?: Environment };
+type AccessReply = z.infer<typeof accessReply>;
+
 const unavailable =
   "Nodrail: fresh agent access status is unavailable, so this connected call is blocked. Restore connectivity to the control plane.";
 
@@ -27,10 +42,7 @@ export function accessChecks(
   config: RemoteConfig | null | undefined,
   settings: HookConnection | null,
   entry?: string,
-  {
-    host = "claude-code",
-    env = process.env,
-  }: { host?: string; env?: Environment } = {},
+  { host = "claude-code", env = process.env }: AccessHost = {},
 ) {
   return async (
     stdin: string,
@@ -55,23 +67,23 @@ export function accessChecks(
 }
 
 /**
- * The run and the session the call belongs to, so the control plane can
- * join the session's measured usage to the run: the run's raw key, as the
- * ledger names it (never pinned from here), and the session's hash. None
- * without a session, or when git can't say which run it is.
+ * The call's run and session: the run's raw key, as the ledger names it
+ * (never pinned from here), so the control plane can say whether the run is
+ * stopped, and with a session its hash, so measured usage joins the run.
+ * Unknown is no run; without a session only the run is sent.
  */
 function runOf(
   event: { session_id?: unknown; cwd?: unknown },
   env: Environment,
-) {
+): { run?: string; session?: string } {
   const session = nonEmptyText(event.session_id);
-  if (!session) return {};
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   try {
     const run = runKey(cwd, session, env, { pin: false });
-    return run ? { run, session: sessionRef(session) } : {};
+    if (!run) return {};
+    return session ? { run, session: sessionRef(session) } : { run };
   } catch {
-    // Without the run, access is still checked; only the join waits.
+    // Without the run, access is still checked; only the join and the stop wait.
     return {};
   }
 }
@@ -104,31 +116,48 @@ async function checkAccess(
     );
     if (!response.ok)
       return { accessRefusal: (await policyRefusal(response)) ?? unavailable };
-    const access = accessReply.parse(await response.json());
-    if (
-      access.workspace !== settings.workspace ||
-      access.environment !== settings.environment ||
-      (access.project_id !== null && access.project_id !== settings.project_id)
-    )
-      return {
-        accessRefusal:
-          "Nodrail: this credential belongs to a different project or environment. Run nodrail apply.",
-      };
-    return {
-      caller: access.agent,
-      ...(access.admission_id
-        ? { admission: { id: access.admission_id, call } }
-        : {}),
-      ...(access.paused
-        ? {
-            pausedAgents: access.paused_agents?.length
-              ? access.paused_agents
-              : [access.agent],
-            accessRefusal: `Nodrail: ${access.reason ?? `access for ${access.agent} is paused.`}`,
-          }
-        : {}),
-    };
+    return accessResult(accessReply.parse(await response.json()), settings, {
+      call,
+      run: joined.run ?? null,
+    });
   } catch {
     return { accessRefusal: unavailable };
   }
+}
+
+/** What the reply lets the call do: bound elsewhere, stopped, paused or admitted. */
+function accessResult(
+  access: AccessReply,
+  settings: Extract<HookConnection, { decide: "cloud" }>,
+  { call, run }: { call: string; run: string | null },
+) {
+  if (
+    access.workspace !== settings.workspace ||
+    access.environment !== settings.environment ||
+    (access.project_id !== null && access.project_id !== settings.project_id)
+  )
+    return {
+      accessRefusal:
+        "Nodrail: this credential belongs to a different project or environment. Run nodrail apply.",
+    };
+  // A stopped run is refused first, before a paused agent.
+  if (access.run_stopped && run)
+    return {
+      caller: access.agent,
+      accessRefusal: stopRefusal(run, access.run_stopped),
+    };
+  return {
+    caller: access.agent,
+    ...(access.admission_id
+      ? { admission: { id: access.admission_id, call } }
+      : {}),
+    ...(access.paused
+      ? {
+          pausedAgents: access.paused_agents?.length
+            ? access.paused_agents
+            : [access.agent],
+          accessRefusal: `Nodrail: ${access.reason ?? `access for ${access.agent} is paused.`}`,
+        }
+      : {}),
+  };
 }

@@ -3,13 +3,24 @@ import { pick, upward, type Path } from "./positions.ts";
 import type { Collector } from "./rules-file.ts";
 
 type Item = Pick<Compiled, "compiled" | "entry">;
-export type Sections = Record<"rules" | "gates" | "budgets", Item[]>;
-const sectionLabel = { rules: "Rule", gates: "Gate", budgets: "Budget" };
+export type Sections = Record<"rules" | "gates" | "budgets", Item[]> & {
+  guards?: Item[];
+};
+const sectionLabel = {
+  rules: "Rule",
+  gates: "Gate",
+  budgets: "Budget",
+  guards: "Guard",
+};
 
 /** The fields of the file a compiled field comes from, first match wins. */
 const fileFields: Record<string, Path[]> = {
-  id: [["id"], ["rule"], ["gate"], ["budget"]],
-  name: [["title"], ["rule"], ["gate"], ["budget"]],
+  id: [["id"], ["rule"], ["gate"], ["budget"], ["guard"]],
+  name: [["title"], ["rule"], ["gate"], ["budget"], ["guard"]],
+  count: [["repeats"], ["failures"]],
+  kind: [["repeats"], ["failures"]],
+  tool: [["tool"]],
+  operation: [["operation"]],
   effect: [["effect"], ["otherwise"]],
   agentKey: [["agent"]],
   installationName: [["installation"]],
@@ -54,7 +65,7 @@ export function reportSchemaIssues(
         : "rules"
     ) as keyof Sections;
     const index = typeof issue.path[1] === "number" ? issue.path[1] : null;
-    const item = index === null ? undefined : sections[section][index];
+    const item = index === null ? undefined : sections[section]?.[index];
     const field = issue.path.slice(2).join(".");
     collector.error(
       item

@@ -1,0 +1,144 @@
+// What a tool call records in its run's ledger: its action, with the
+// input's digest; what it sets aside in numeric budgets; the stop a loop
+// guard makes; and its result once the host says how it went.
+import { randomUUID } from "node:crypto";
+import { nonEmptyText } from "./actions.ts";
+import { reservationsFor } from "./budget-ledger.ts";
+import { isChange } from "./changes.ts";
+import {
+  callerOf,
+  inputDigest,
+  type judgeToolCall,
+  type LocalHookOptions,
+} from "./local-hook.ts";
+import { limitsOf } from "./policies.ts";
+import { stopReason } from "./run-stop.ts";
+import type { Step } from "./run-steps.ts";
+import type { RunEvent } from "./runs.ts";
+
+type Event = Record<string, unknown>;
+type Decision = NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
+
+export type OutcomeOptions = Pick<
+  LocalHookOptions,
+  "host" | "keyHost" | "now" | "report"
+>;
+
+const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
+
+const KEY = /^[a-z][a-z0-9-]{0,31}:[\x21-\x7e]{1,200}$/;
+
+/** The call's key, `host:tool_use_id`, or null when the host gave no id. */
+export function callKey(event: Event, options: OutcomeOptions) {
+  const id = nonEmptyText(event.tool_use_id);
+  const key = `${options.keyHost ?? options.host ?? "claude-code"}:${id}`;
+  return id && KEY.test(key) ? key : null;
+}
+
+/**
+ * What a call that goes ahead sets aside in each numeric budget that covers
+ * it. Without a key from the host it can never be settled: it stays counted.
+ */
+export function reserve(
+  event: Event,
+  options: LocalHookOptions,
+  call: {
+    key: string | null;
+    decision: Decision;
+    action: { tool: string; operation: string };
+    step: string | null;
+    agent: string;
+  },
+) {
+  const limits = call.decision.limits ?? [];
+  if (!limits.length) return [];
+  const host = options.keyHost ?? options.host ?? "claude-code";
+  return reservationsFor(limits, limitsOf(options.document), {
+    key: call.key ?? `${host}:unkeyed-${randomUUID()}`,
+    tool: call.action.tool,
+    operation: call.action.operation,
+    step: call.step,
+    agent: call.agent,
+    at: options.now.toISOString(),
+    input_sha256: inputDigest(event.tool_input),
+  });
+}
+
+export function actionEntry(
+  event: Event,
+  options: LocalHookOptions,
+  call: {
+    key: string | null;
+    step: Step | null;
+    action: NonNullable<ReturnType<typeof judgeToolCall>["action"]>;
+    decision: Decision;
+    ahead: boolean;
+  },
+): Extract<RunEvent, { type: "action" }> {
+  const { key, step, action, decision, ahead } = call;
+  const measureTokens =
+    SUBAGENT_TOOLS.has(nonEmptyText(event.tool_name) ?? "") &&
+    limitsOf(options.document).some((limit) => limit.measure.kind === "tokens");
+  const input = inputDigest(event.tool_input);
+  return {
+    type: "action",
+    step: step?.id ?? null,
+    agent: callerOf(event, options).agent,
+    at: options.now.toISOString(),
+    tool: action.tool,
+    operation: action.operation,
+    outcome: decision.outcome,
+    change: isChange(action) && ahead,
+    ...(measureTokens ? { measure_tokens: true } : {}),
+    ...(key ? { key } : {}),
+    ...(input ? { input_sha256: input } : {}),
+  };
+}
+
+/**
+ * A loop guard with `then: stop_run` that denied this call stops the run
+ * too, in the same lock, unless the hook only watches. Its reason is the
+ * guard's own words, never the call's input.
+ */
+export function guardStop(
+  decision: Decision,
+  options: LocalHookOptions,
+): Extract<RunEvent, { type: "run.stopped" }> | null {
+  if (options.watch || decision.reason !== "guard") return null;
+  const guard = decision.guards?.find(
+    ({ id }) => id === decision.matchedRuleId,
+  );
+  if (!guard?.stopsRun) return null;
+  return {
+    type: "run.stopped",
+    at: options.now.toISOString(),
+    by: "guard",
+    guard: guard.id,
+    reason: stopReason(decision.explanation),
+  };
+}
+
+/**
+ * A call's result, joined to its action by key, for loop guards' breakers:
+ * PostToolUse says it succeeded, PostToolUseFailure that it failed. Only a
+ * call recorded as an action has one, and only once: the first word stands.
+ */
+export function resultEntry(
+  events: readonly RunEvent[],
+  admission: RunEvent | undefined,
+  outcome: { key: string; at: string; failed: boolean },
+): Extract<RunEvent, { type: "action.result" }> | null {
+  const { key, at, failed } = outcome;
+  if (admission?.type !== "action") return null;
+  if (events.some((e) => e.type === "action.result" && e.key === key))
+    return null;
+  return {
+    type: "action.result",
+    step: admission.step,
+    agent: admission.agent,
+    at,
+    key,
+    ...(admission.input_sha256 ? { input_sha256: admission.input_sha256 } : {}),
+    execution: failed ? "failed" : "succeeded",
+  };
+}

@@ -19,7 +19,7 @@ import {
   type BudgetLabel,
   type NumericBudget,
 } from "./policies.ts";
-import type { RunContext, RunEvent } from "./runs.ts";
+import { isAgentEvent, type RunContext, type RunEvent } from "./runs.ts";
 import { valueAt } from "./shapes/validate.ts";
 
 /** The name actions outside any step are recorded under (as runs.ts). */
@@ -133,6 +133,7 @@ function windowed(
   const step = run.step?.id ?? null;
   const day = budget.timezone ? dayWindow(now, budget.timezone) : null;
   return (event) => {
+    if (!isAgentEvent(event)) return false;
     if (budget.agent !== null && event.agent !== budget.agent) return false;
     if (budget.per === "step" && event.step !== step) return false;
     if (day) {

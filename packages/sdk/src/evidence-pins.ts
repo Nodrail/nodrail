@@ -1,8 +1,9 @@
+import { isAccountable } from "./document-kinds.ts";
 import type { PolicyDocument } from "./policies.ts";
 
 /** The evidence bindings and addresses a connected hook will query. */
 export function evidencePins(document: PolicyDocument) {
-  if (document.version !== 4) return undefined;
+  if (!isAccountable(document)) return undefined;
   const bindings = Object.entries(document.evidence).map(
     ([evidence, contract]) => ({
       evidence,

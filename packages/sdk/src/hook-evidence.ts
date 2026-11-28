@@ -16,12 +16,12 @@ import {
   parseEvent,
   type LocalHookOptions,
 } from "./local-hook.ts";
-import { evidenceOf, type PolicyDocument } from "./policies.ts";
+import { evidenceOf, isAccountable, type PolicyDocument } from "./policies.ts";
 import { subjectReader } from "./run-steps.ts";
 import type { EvidenceReader, RemoteStatus } from "./run-evidence.ts";
 
 const hasEvidence = (document: PolicyDocument) =>
-  document.version === 4 &&
+  isAccountable(document) &&
   document.gates.some((gate) => evidenceOf(gate).length > 0);
 
 /** Local events, read at most once per evidence. */

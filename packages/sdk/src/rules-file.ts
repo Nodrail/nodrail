@@ -22,9 +22,11 @@ import {
   budgetItem,
   contractsItem,
   gateItem,
+  guardItem,
   type ContractsEntry,
   type BudgetFields,
   type GateFields,
+  type GuardFields,
 } from "./run-entries.ts";
 
 export {
@@ -39,10 +41,12 @@ export {
  * 2 adds `op: contains` with a list; 3 adds gates and budgets (document
  * version 2); 4 adds declared contracts: a `contracts` entry and gate
  * requirements with `where`, `authority` and `subject` (document version 3).
+ * 5 adds numeric budgets and evidence (document version 4); 6 adds loop
+ * guards, run limits, path locks and telemetry budgets (document version 5).
  * Engines up to 3 refuse a file that asks for 4, so a contract is never
  * read with its checks ignored.
  */
-export const ENGINE_VERSION = 5;
+export const ENGINE_VERSION = 6;
 
 const MAX_FILE_BYTES = 1024 * 1024;
 
@@ -115,6 +119,7 @@ function kindOf(item: unknown) {
     "gate",
     "budget",
     "contracts",
+    "guard",
   ])
     if (key in item) return key;
   return null;
@@ -126,11 +131,23 @@ export type State = {
   rules: Map<string, Located<RuleFields & { rule: string }>>;
   gates: Map<string, Located<GateFields & { gate: string }>>;
   budgets: Map<string, Located<BudgetFields & { budget: string }>>;
+  /** Loop guards, engine version 6. */
+  guards: Map<string, Located<GuardFields & { guard: string }>>;
   /** The one `contracts` entry, engine version 4. */
   contracts?: Located<{ contracts: ContractsEntry }>;
   /** The engine version each file asks for, by file name. */
   levels?: Map<string, number>;
 };
+
+/** Nothing read yet. */
+export const emptyState = (): State => ({
+  lists: new Map(),
+  macros: new Map(),
+  rules: new Map(),
+  gates: new Map(),
+  budgets: new Map(),
+  guards: new Map(),
+});
 
 /** Where a named entry goes, and where its problems are reported. */
 type Target<T> = {
@@ -211,6 +228,7 @@ const schemas = {
   gate: gateItem,
   budget: budgetItem,
   contracts: contractsItem,
+  guard: guardItem,
 };
 
 /** The file as YAML entries, or null with every problem reported. */
@@ -236,7 +254,7 @@ function parseEntries(source: PolicySource, collector: Collector) {
   if (!isSeq(doc.contents)) {
     collector.error(
       start,
-      "A rules file is a list of list, macro, rule, gate and budget entries.",
+      "A rules file is a list of list, macro, rule, gate, budget and guard entries.",
     );
     return null;
   }
@@ -269,7 +287,7 @@ function checkEntry(
   if (!schema || !isMap(doc.getIn([index], true))) {
     collector.error(
       here,
-      "Expected a list, macro, rule, gate, budget, contracts or required_engine_version entry.",
+      "Expected a list, macro, rule, gate, budget, guard, contracts or required_engine_version entry.",
     );
     return null;
   }
@@ -352,6 +370,12 @@ function addEntry(
     return mergeNamed(
       { store: state.budgets, kind, collector },
       value.budget as string,
+      located,
+    );
+  if (kind === "guard")
+    return mergeNamed(
+      { store: state.guards, kind, collector },
+      value.guard as string,
       located,
     );
   mergeNamed(

@@ -1,15 +1,27 @@
 // Which kind of policy document is which, for code that reads any version.
 import type { EvidenceNeed, NumericBudget } from "./accountable-document.ts";
+import type { LoopGuard } from "./loop-guard.ts";
 import type { PolicyDocument, PolicyGate } from "./policies.ts";
 
-/** A document that carries declared contracts: version 3 or 4. */
-export type ContractsDocument = Extract<PolicyDocument, { version: 3 | 4 }>;
+/** A document that carries declared contracts: version 3 and later. */
+export type ContractsDocument = Extract<PolicyDocument, { version: 3 | 4 | 5 }>;
 export const hasContracts = (
   document: PolicyDocument,
 ): document is ContractsDocument => document.version >= 3;
-/** The numeric budgets of a document; only version 4 has any. */
+/**
+ * A document with evidence and numeric budgets: version 4, and version 5,
+ * which is version 4 plus its own arrays.
+ */
+export type AccountableDocument = Extract<PolicyDocument, { version: 4 | 5 }>;
+export const isAccountable = (
+  document: PolicyDocument,
+): document is AccountableDocument => document.version >= 4;
+/** The numeric budgets of a document; only version 4 and later have any. */
 export const limitsOf = (document: PolicyDocument): NumericBudget[] =>
-  document.version === 4 ? document.limits : [];
+  isAccountable(document) ? document.limits : [];
+/** The loop guards of a document; only version 5 has any. */
+export const guardsOf = (document: PolicyDocument): LoopGuard[] =>
+  document.version === 5 ? document.guards : [];
 /** A gate's evidence requirements; only version 4 has any. */
 export const evidenceOf = (gate: PolicyGate): EvidenceNeed[] =>
   "evidence" in gate && gate.evidence ? gate.evidence : [];

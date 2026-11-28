@@ -1,0 +1,1924 @@
+{
+  "version": 1,
+  "description": "Loop guards (engine level 6, document version 5): each case's guards, the run history, the call being decided and what every engine decides.",
+  "cases": [
+    {
+      "id": "repeats-allows-the-limit",
+      "description": "Four identical calls in a row allow a fifth.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 4
+        }
+      }
+    },
+    {
+      "id": "repeats-denies-the-next",
+      "description": "Five identical calls in a row, then a sixth: denied.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "no-repeats",
+        "held": ["no-repeats"],
+        "streaks": {
+          "no-repeats": 5
+        },
+        "explanation": "guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "denied-attempts-count",
+      "description": "A denied repeat counts, so repeating it stays denied.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "deny",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "no-repeats",
+        "held": ["no-repeats"],
+        "streaks": {
+          "no-repeats": 6
+        },
+        "explanation": "guard no-repeats: shell ran with the same input 6 times in a row (limit 5). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "other-input-breaks",
+      "description": "A call with another input breaks the streak.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 2
+        }
+      }
+    },
+    {
+      "id": "other-tool-breaks",
+      "description": "The same input to another tool is another call.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "files",
+          "operation": "file.read",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 0
+        }
+      }
+    },
+    {
+      "id": "other-agents-dont-break",
+      "description": "Another agent's calls neither count nor break a streak.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": "s1",
+          "agent": "dev",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": "s1",
+          "agent": "dev",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": "s1",
+          "agent": "dev",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": "s1",
+          "agent": "dev",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": "s1",
+          "agent": "dev",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "no-repeats",
+        "held": ["no-repeats"],
+        "streaks": {
+          "no-repeats": 5
+        },
+        "explanation": "guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "agents-count-apart",
+      "description": "A step agent's own streak is its own.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "dev"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 0
+        }
+      }
+    },
+    {
+      "id": "tool-narrows",
+      "description": "A guard on files ignores shell calls.",
+      "guards": [
+        {
+          "id": "files-only",
+          "name": "Files only",
+          "kind": "repeats",
+          "count": 2,
+          "tool": "files",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {}
+      }
+    },
+    {
+      "id": "agent-narrows",
+      "description": "A guard for dev ignores main.",
+      "guards": [
+        {
+          "id": "dev-only",
+          "name": "Dev only",
+          "kind": "repeats",
+          "count": 2,
+          "tool": null,
+          "operation": null,
+          "agent": "dev",
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {}
+      }
+    },
+    {
+      "id": "operation-narrows",
+      "description": "A guard on command.compound ignores command.run.",
+      "guards": [
+        {
+          "id": "compound",
+          "name": "Compound",
+          "kind": "repeats",
+          "count": 2,
+          "tool": "shell",
+          "operation": "command.compound",
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {}
+      }
+    },
+    {
+      "id": "no-digest-never-identical",
+      "description": "An entry written before digests is never identical.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 0
+        }
+      }
+    },
+    {
+      "id": "call-without-digest",
+      "description": "A call whose input has no digest matches nothing.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": null,
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 0
+        }
+      }
+    },
+    {
+      "id": "breaker-trips",
+      "description": "Three identical failures in a row deny the next identical call.",
+      "guards": [
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f2",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "breaker",
+        "held": ["breaker"],
+        "streaks": {
+          "breaker": 3
+        },
+        "explanation": "guard breaker: shell failed with the same input 3 times in a row (limit 3). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "breaker-below",
+      "description": "Two failures leave the breaker closed.",
+      "guards": [
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "breaker": 2
+        }
+      }
+    },
+    {
+      "id": "breaker-success-closes",
+      "description": "A success closes the breaker.",
+      "guards": [
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f2",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:ok",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:ok",
+          "execution": "succeeded",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "breaker": 0
+        }
+      }
+    },
+    {
+      "id": "breaker-other-call-closes",
+      "description": "Any other call by the agent closes the breaker.",
+      "guards": [
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f2",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:o",
+          "input_sha256": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "breaker": 0
+        }
+      }
+    },
+    {
+      "id": "breaker-denied-repeat-stays",
+      "description": "A denied repeat has no outcome, so the breaker stays open.",
+      "guards": [
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f2",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "deny",
+          "change": false,
+          "key": "claude-code:d",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "breaker",
+        "held": ["breaker"],
+        "streaks": {
+          "breaker": 3
+        },
+        "explanation": "guard breaker: shell failed with the same input 3 times in a row (limit 3). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "breaker-first-word-stands",
+      "description": "A call's first result stands.",
+      "guards": [
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f2",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "succeeded",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "breaker",
+        "held": ["breaker"],
+        "streaks": {
+          "breaker": 3
+        },
+        "explanation": "guard breaker: shell failed with the same input 3 times in a row (limit 3). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "both-guards",
+      "description": "Both guards report; the first that holds wins.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        },
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f0",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f0",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f1",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f1",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f2",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f2",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f3",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f3",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "tool": "shell",
+          "operation": "command.run",
+          "outcome": "allow",
+          "change": false,
+          "key": "claude-code:f4",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        },
+        {
+          "type": "action.result",
+          "step": null,
+          "agent": "main",
+          "at": "2026-11-28T10:00:00.000Z",
+          "key": "claude-code:f4",
+          "execution": "failed",
+          "input_sha256": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      ],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "deny",
+        "matchedRuleId": "no-repeats",
+        "held": ["no-repeats", "breaker"],
+        "streaks": {
+          "no-repeats": 5,
+          "breaker": 5
+        },
+        "explanation": "guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry."
+      }
+    },
+    {
+      "id": "empty-history",
+      "description": "No history counts nothing.",
+      "guards": [
+        {
+          "id": "no-repeats",
+          "name": "No repeats",
+          "kind": "repeats",
+          "count": 5,
+          "tool": "shell",
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        },
+        {
+          "id": "breaker",
+          "name": "Breaker",
+          "kind": "failures",
+          "count": 3,
+          "tool": null,
+          "operation": null,
+          "agent": null,
+          "then": "deny"
+        }
+      ],
+      "history": [],
+      "call": {
+        "tool": "shell",
+        "operation": "command.run",
+        "input": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "agent": "main"
+      },
+      "expected": {
+        "outcome": "allow",
+        "held": [],
+        "streaks": {
+          "no-repeats": 0,
+          "breaker": 0
+        }
+      }
+    }
+  ]
+}
