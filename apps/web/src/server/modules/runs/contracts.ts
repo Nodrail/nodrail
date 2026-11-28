@@ -26,7 +26,7 @@ import {
  * as the engine treats a call it has no checked values for.
  */
 
-type V3 = Extract<PolicyDocument, { version: 3 | 4 }>;
+type V3 = Extract<PolicyDocument, { version: 3 | 4 | 5 }>;
 type Values = NonNullable<SimulationInput["values"]>;
 type WithWhere = {
   effect: string;

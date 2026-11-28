@@ -36,7 +36,7 @@ import { ReportedByPerson } from "./reported-base";
 )
 @Check(
   "reported_events_run_event",
-  `("kind" = 'run.event') = ("run_event" IS NOT NULL AND "run" IS NOT NULL) AND ("run_event" IS NULL OR "run_event" IN ('step.started', 'step.finished', 'action'))`,
+  `("kind" = 'run.event') = ("run_event" IS NOT NULL AND "run" IS NOT NULL) AND ("run_event" IS NULL OR "run_event" IN ('step.started', 'step.finished', 'action', 'connection.call', 'budget.reserved', 'budget.settled', 'budget.measured', 'action.result', 'run.stopped', 'run.resumed'))`,
 )
 @Check("reported_events_details", `length("details"::text) <= 4000`)
 export class ReportedEvent extends ReportedByPerson {

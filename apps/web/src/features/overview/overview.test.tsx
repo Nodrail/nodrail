@@ -127,6 +127,7 @@ const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
   },
   status: "held",
   usage: null,
+  stop: null,
   ...overrides,
 });
 

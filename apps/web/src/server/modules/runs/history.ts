@@ -1,8 +1,10 @@
 import "server-only";
 import {
   MAIN_AGENT,
+  isAccountable,
   simulate,
   type Descriptor,
+  type LoopGuard,
   type PolicyBudget,
   type PolicyDocument,
   type PolicyGate,
@@ -54,6 +56,11 @@ export type RunPolicy = {
   inputs?: Record<string, InputContract>;
   /** Each rule's typed `where`, by logical rule id: a rule row has no place for it. */
   where?: Record<string, CompiledCondition[]>;
+  /**
+   * From a document version 5 (engine level 6): its loop guards, by logical
+   * id. A version stores them exactly when it was version 5.
+   */
+  guards?: LoopGuard[];
 } & Partial<
   /**
    * From a document version 4 (engine level 5), kept whole: numeric budgets
@@ -100,8 +107,9 @@ function runDocument(
   live: RunPolicy,
 ): PolicyDocument {
   const { receipts, gates, budgets, briefs, inputs, where } = live;
-  const { limits, evidence } = live;
-  const accountable = limits !== undefined || evidence !== undefined;
+  const { limits, evidence, guards } = live;
+  const accountable =
+    limits !== undefined || evidence !== undefined || guards !== undefined;
   if (!receipts && !accountable) return { version: 2, ...base, gates, budgets };
   const pinned = receipts ?? {};
   const contracts = {
@@ -125,12 +133,14 @@ function runDocument(
     })),
   };
   if (!accountable) return { version: 3, ...contracts };
-  return {
-    version: 4,
+  const accounted = {
     ...contracts,
     limits: limits ?? [],
     evidence: evidence ?? {},
   };
+  return guards
+    ? { version: 5, ...accounted, guards }
+    : { version: 4, ...accounted };
 }
 
 /** A version as one engine document: version 1 without gates or budgets. */
@@ -389,8 +399,9 @@ async function decideRules(
       : null;
   // Numeric budgets are counted by Cloud's own ledger (budgets/reserve.ts),
   // never by the engine here: it has no ledger, so it would hold them all.
-  const decided =
-    document.version === 4 ? { ...document, limits: [] } : document;
+  const decided = isAccountable(document)
+    ? { ...document, limits: [] }
+    : document;
   const result = decideHandback(
     simulate({
       document: decided,

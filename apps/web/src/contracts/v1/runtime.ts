@@ -18,7 +18,10 @@ export const policyDigest = z.string().regex(/^[0-9a-f]{64}$/);
 
 export const idempotencyKey = z.string().min(1).max(128);
 
-/** The access check's run: the raw run key, as runs take it. */
+/**
+ * The access check's `run`: the raw run key the hook's ledger names the call's
+ * run with, `runKey(cwd, session, env, { pin: false })`.
+ */
 export const accessRun = z.string().min(1).max(200);
 /** The access check's session: the session id's hash (`session_ref`). */
 export const accessSession = z.string().regex(/^[0-9a-f]{32}$/);

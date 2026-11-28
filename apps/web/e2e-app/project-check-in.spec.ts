@@ -112,11 +112,11 @@ test("the generated check finds a redacted decision from the installed project h
     await expect(pause).toBeHidden();
     expect(await hook("git status")).toBe("");
     expect(await hook("git status", { agent_id: "unnamed" })).toContain(
-      "Access is paused for support",
+      "Access for support is paused",
     );
     expect(
       await hook("git status", { agent_id: "known", agent_type: "support" }),
-    ).toContain("Access is paused for support");
+    ).toContain("Access for support is paused");
     await page.goto(`${base}/activity`);
     await expect(async () => {
       await page.reload();

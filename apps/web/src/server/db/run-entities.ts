@@ -7,13 +7,15 @@ import {
   OptionalSeq,
   OptionalText,
   OptionalTime,
+  OptionalUuid,
   Text,
   Uuid,
   inWorkspace,
   keyPattern,
+  member,
   schema,
 } from "./columns";
-import { Environment, Installation } from "./entities";
+import { Environment, Installation, WorkspaceMembership } from "./entities";
 
 /**
  * One piece of work, named by the integration. A run belongs to the
@@ -27,6 +29,15 @@ import { Environment, Installation } from "./entities";
 @Index("runs_installation", ["workspaceId", "installationId"])
 @Index("runs_key_ref", ["workspaceId", "environmentId", "keyRef"])
 @Check("runs_key", `length("key") BETWEEN 1 AND 200`)
+@Index("runs_stopped", ["workspaceId", "environmentId"], {
+  where: `"stopped_at" IS NOT NULL`,
+})
+@Check(
+  "runs_stop",
+  `("stopped_at" IS NULL) = ("stop_reason" IS NULL) AND ("stopped_by" IS NULL OR "stopped_by_guard" IS NULL)`,
+)
+@Check("runs_stop_reason", `length("stop_reason") BETWEEN 1 AND 500`)
+@Check("runs_stopped_by_guard", `"stopped_by_guard" ~ ${keyPattern}`)
 export class Run {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -40,10 +51,21 @@ export class Run {
   @Text({ insert: false, update: false }) keyRef!: string;
   @Clock() createdAt!: Date;
   @Clock() lastActivityAt!: Date;
+  /**
+   * Set while the run is stopped: every call in it is denied until a person
+   * resumes it. By a person (`stopped_by`) or a loop guard on the host
+   * (`stopped_by_guard`), never both; the reason is required.
+   */
+  @OptionalTime() stoppedAt!: Date | null;
+  @OptionalUuid() stoppedBy!: string | null;
+  @OptionalText() stopReason!: string | null;
+  @OptionalText() stoppedByGuard!: string | null;
   @Fk(() => Environment, inWorkspace("environment_id"))
   environment!: Relation<Environment>;
   @Fk(() => Installation, inWorkspace("installation_id"))
   installation!: Relation<Installation>;
+  @Fk(() => WorkspaceMembership, member("stopped_by"), { nullable: true })
+  stopper!: Relation<WorkspaceMembership> | null;
 }
 
 /** One agent's work in a run, as its installation reported it. */

@@ -18,6 +18,7 @@ import {
 import { escapeLike, sinceFor } from "@/server/modules/activity/source";
 import type { RunUsageDto } from "@/contracts/v1/usage";
 import { connectedRunKey, usageByRun } from "@/server/modules/usage/reads";
+import { stopColumns, stopRow, toStop } from "@/server/modules/stops/columns";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 const PAGE_SIZE = 50;
@@ -45,6 +46,7 @@ const summaryRow = z.object({
     }),
   ),
   holding: z.custom<RunHoldDto>().nullable(),
+  ...stopRow,
 });
 
 const decisionCallers = `
@@ -89,7 +91,8 @@ const summarySelect = `
           FROM nodrail.action_requests ar
           WHERE ar.workspace_id = r.workspace_id AND ar.run_id = r.id AND ar.access_epoch > 0
           ORDER BY ar.run_seq DESC NULLS LAST, ar.created_at DESC
-          LIMIT 1) AS holding
+          LIMIT 1) AS holding,
+         ${stopColumns}
   FROM nodrail.runs r
   JOIN nodrail.installations i
     ON i.workspace_id = r.workspace_id AND i.id = r.installation_id
@@ -147,6 +150,7 @@ const toSummary = (
     : null,
   status: statusOf(row),
   usage,
+  stop: toStop(row),
 });
 
 /** Runs with an action this outcome describes; the event list's outcomes. */

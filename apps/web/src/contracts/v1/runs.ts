@@ -7,6 +7,7 @@ import { z } from "zod";
 import type { BudgetStandingDto } from "./budgets";
 import type { ContractEventDto } from "./contract-events";
 import type { ContractCheckDto } from "./contract-explain";
+import type { RunStopDto } from "./stops";
 import { outcomeLabels } from "./glossary";
 import type { RunUsageDto } from "./usage";
 
@@ -80,6 +81,8 @@ export type RunSummaryDto = {
   status: RunStatus;
   /** Measured by the agents' own telemetry; null when none arrived. */
   usage: RunUsageDto | null;
+  /** Set while a person or a loop guard has the run stopped: its calls are denied. */
+  stop: RunStopDto | null;
 };
 
 export type RunStepDto = {

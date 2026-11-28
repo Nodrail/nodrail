@@ -59,6 +59,8 @@ export const activityCatalog = {
   verifier_created: change("Evidence verifier added"),
   verifier_revoked: change("Evidence verifier revoked"),
   budget_reconciled: change("Budget reservation reconciled"),
+  run_stopped: change("Run stopped"),
+  run_resumed: change("Run resumed"),
 } as const satisfies Record<string, Entry>;
 
 export type DecisionCode = keyof typeof activityCatalog;

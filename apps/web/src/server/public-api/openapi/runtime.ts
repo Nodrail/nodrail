@@ -135,7 +135,9 @@ export const runtimeOperations = [
           .describe("Required for enrolled hosts"),
         run: accessRun
           .optional()
-          .describe("The run key the call belongs to, with session"),
+          .describe(
+            "The call's run key, as the hook's ledger names it; the answer then says whether the run is stopped, and with session the session's usage joins the run",
+          ),
         session: accessSession
           .optional()
           .describe("The host session's hash: sha256(session id)[0:32]"),
@@ -149,6 +151,16 @@ export const runtimeOperations = [
         environment: z.string(),
         paused_agents: z.array(z.string()).optional(),
         reason: z.string().optional(),
+        run_stopped: z
+          .object({
+            at: z.string(),
+            reason: z.string(),
+            by: z.enum(["person", "guard"]),
+            guard: z.string().optional(),
+          })
+          .nullable()
+          .optional()
+          .describe("With `run`: the run's stop, or null while it runs"),
       }),
     },
   ),

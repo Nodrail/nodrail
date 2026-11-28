@@ -1,5 +1,5 @@
 import "server-only";
-import { hasContracts, type PolicyDocument } from "@nodrail/sdk";
+import { hasContracts, isAccountable, type PolicyDocument } from "@nodrail/sdk";
 import { renderPolicies } from "@nodrail/sdk/yaml";
 import { isMap, isSeq, parseDocument } from "yaml";
 import { VERSION_NOT_RENDERABLE_MESSAGE } from "@/contracts/v1/policies";
@@ -13,7 +13,7 @@ import type { Issue } from "./run-policy";
  * refused plainly (409 `VERSION_NOT_RENDERABLE`, with why), never a failure.
  */
 export function fileOf(document: PolicyDocument) {
-  if (document.version === 4)
+  if (isAccountable(document))
     throw new AppError(
       "VERSION_NOT_RENDERABLE",
       VERSION_NOT_RENDERABLE_MESSAGE,
@@ -134,7 +134,7 @@ export function uncheckedEvidence(
   document: PolicyDocument,
   lineOf: (name: string) => number,
 ): Issue[] {
-  if (document.version !== 4) return [];
+  if (!isAccountable(document)) return [];
   return document.gates.flatMap((gate) =>
     (gate.evidence ?? []).map((need) => ({
       line: lineOf(gate.name),

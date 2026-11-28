@@ -1,3 +1,4 @@
+import { stopReason } from "./stops";
 import { z } from "zod";
 import { connectAgentInput } from "./agents";
 import { apiTokenExpiries, createApiTokenInput } from "./api-tokens";
@@ -46,6 +47,16 @@ export const policyImpactBody = z.strictObject({
 
 export const okResponse = z.strictObject({ ok: z.literal(true) });
 
-export const agentAccessBody = z.strictObject({
-  status: z.enum(["active", "paused"]),
-});
+/**
+ * Pausing takes an optional reason, which the hook's denials show; resuming
+ * clears it, so a reason goes only with a pause.
+ */
+export const agentAccessBody = z
+  .strictObject({
+    status: z.enum(["active", "paused"]),
+    reason: stopReason.optional(),
+  })
+  .refine((body) => body.status === "paused" || body.reason === undefined, {
+    path: ["reason"],
+    message: "Only a pause takes a reason",
+  });

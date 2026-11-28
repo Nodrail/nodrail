@@ -342,7 +342,7 @@ test("real apply enrolls the machine and one installed hook checks each admitted
     );
     expect(
       (await runCachedHook({ agent_id: "unnamed-delegate" })).out,
-    ).toContain("Access is paused for publisher");
+    ).toContain("Access for publisher is paused");
     expect((await runCachedHook()).out).toBe("");
     await withWorkspace(w.owner, w.id, (context) =>
       resumeAgent(context, "publisher"),

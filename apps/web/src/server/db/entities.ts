@@ -295,6 +295,10 @@ export class PolicyWorkspaceLock {
   "agents_paused",
   `("access_status" = 'paused') = ("paused_at" IS NOT NULL)`,
 )
+@Check(
+  "agents_pause_reason",
+  `"pause_reason" IS NULL OR ("access_status" = 'paused' AND length("pause_reason") BETWEEN 1 AND 500)`,
+)
 export class Agent {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -305,6 +309,8 @@ export class Agent {
   @Int({ default: 1 }) accessEpoch!: number;
   @OptionalTime() pausedAt!: Date | null;
   @OptionalUuid() pausedBy!: string | null;
+  /** Why a person paused it, shown in the hook's denials; cleared on resume. */
+  @OptionalText() pauseReason!: string | null;
   @Clock() createdAt!: Date;
   @OptionalTime() archivedAt!: Date | null;
   @Fk(() => Workspace, { workspace_id: "id" }) workspace!: Relation<Workspace>;

@@ -1,6 +1,13 @@
 import "server-only";
 import { fingerprint } from "@nodrail/sdk/protocol";
-import type { PolicyDocument } from "@nodrail/sdk";
+import {
+  guardsOf,
+  hasContracts,
+  isAccountable,
+  type AccountableDocument,
+  type ContractsDocument,
+  type PolicyDocument,
+} from "@nodrail/sdk";
 import type { RunPolicy } from "@/server/modules/runs/history";
 
 // Gates and budgets of a rules file, as a policy version stores them.
@@ -67,17 +74,12 @@ export function planRunPolicy(
     ...budget,
     id: idFor(budget.id),
   }));
-  const runPolicy: RunPolicy =
-    document.version === 4
-      ? {
-          gates,
-          budgets,
-          ...contractsOf(document, idFor),
-          ...accountableOf(document, idFor),
-        }
-      : document.version === 3
-        ? { gates, budgets, ...contractsOf(document, idFor) }
-        : { gates, budgets };
+  const runPolicy: RunPolicy = {
+    gates,
+    budgets,
+    ...(hasContracts(document) ? contractsOf(document, idFor) : {}),
+    ...(isAccountable(document) ? accountableOf(document, idFor) : {}),
+  };
   return {
     runPolicy,
     issues,
@@ -85,20 +87,23 @@ export function planRunPolicy(
   };
 }
 
-type Accountable = Extract<PolicyDocument, { version: 4 }>;
-
 /**
- * What only a version 4 document has, kept whole too: its numeric budgets
- * by logical id like the others, and the evidence contracts its gates'
- * `evidence` requirements read (those stay on each gate).
+ * What only a version 4 or later document has, kept whole too: its numeric
+ * budgets by logical id like the others, and the evidence contracts its
+ * gates' `evidence` requirements read (those stay on each gate). Version 5
+ * adds its loop guards, by logical id.
  */
 function accountableOf(
-  document: Accountable,
+  document: AccountableDocument,
   idFor: (id: string) => string,
-): Pick<RunPolicy, "limits" | "evidence"> {
+): Pick<RunPolicy, "limits" | "evidence" | "guards"> {
+  const guards = guardsOf(document);
   return {
     limits: document.limits.map((limit) => ({ ...limit, id: idFor(limit.id) })),
     evidence: document.evidence,
+    ...(document.version === 5
+      ? { guards: guards.map((guard) => ({ ...guard, id: idFor(guard.id) })) }
+      : {}),
   };
 }
 
@@ -108,7 +113,7 @@ function accountableOf(
  * by its logical id. Briefs and inputs only when declared.
  */
 function contractsOf(
-  document: Extract<PolicyDocument, { version: 3 | 4 }>,
+  document: ContractsDocument,
   idFor: (id: string) => string,
 ): Omit<RunPolicy, "gates" | "budgets"> {
   const where = Object.fromEntries(
@@ -147,6 +152,7 @@ function entriesOf(policy: RunPolicy | null) {
     ...policy.gates,
     ...policy.budgets,
     ...(policy.limits ?? []),
+    ...(policy.guards ?? []),
     ...contractEntries(
       policy.evidence,
       "evidence",

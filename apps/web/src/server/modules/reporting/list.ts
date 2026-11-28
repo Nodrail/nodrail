@@ -126,7 +126,7 @@ const runEventRow = z.object({
   project: z.string(),
   host: z.string(),
   run: z.string(),
-  run_event: z.enum(["step.started", "step.finished", "action"]),
+  run_event: z.string(),
   step: z.string().nullable(),
   agent: z.string().nullable(),
   details: z.record(z.string(), z.unknown()),
@@ -175,13 +175,22 @@ function runFrom(rows: RunEventRow[], userId: string): LocalRunDto {
   const first = rows[0]!;
   const steps = new Map<string, Step>();
   const actions = { allowed: 0, denied: 0, other: 0 };
+  let stop: LocalRunDto["stop"] = null;
   for (const row of rows) {
     if (row.run_event === "action") {
       const outcome = text(row.details.outcome);
       if (outcome === "allow") actions.allowed++;
       else if (outcome === "deny") actions.denied++;
       else actions.other++;
-    } else if (row.step)
+    } else if (
+      row.run_event === "run.stopped" ||
+      row.run_event === "run.resumed"
+    )
+      stop = row.run_event === "run.stopped" ? localStop(row) : null;
+    else if (
+      row.step &&
+      (row.run_event === "step.started" || row.run_event === "step.finished")
+    )
       steps.set(row.step, stepFrom(steps.get(row.step), row));
   }
   return {
@@ -198,6 +207,24 @@ function runFrom(rows: RunEventRow[], userId: string): LocalRunDto {
     steps: [...steps.values()],
     actions,
     usage: null,
+    stop,
+  };
+}
+
+/** The words a local stop is shown with: its reason never left the machine. */
+export const LOCAL_STOP_REASON =
+  "Stopped on the machine; the reason stays there.";
+
+/** A reported stop: a loop guard's, or the reporting person's own. */
+function localStop(row: RunEventRow): NonNullable<LocalRunDto["stop"]> {
+  const guard = text(row.details.stopGuard);
+  return {
+    at: row.occurred_at.toISOString(),
+    by:
+      text(row.details.stopBy) === "guard" && guard
+        ? { kind: "guard", guard }
+        : { kind: "person", name: row.display_name },
+    reason: LOCAL_STOP_REASON,
   };
 }
 
