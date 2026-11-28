@@ -12,6 +12,7 @@ import { cleanRevision } from "@nodrail/sdk/revision";
 import { SUBMIT_EXIT } from "../src/commands/evidence.ts";
 import { CONTRACTS_FILE, EVIDENCE_FILE } from "../src/setup/accountable.ts";
 import { codexHookCommand } from "../src/setup/codex.ts";
+import { ACTIONS_ENV, actionsFetch } from "./support/actions-job.ts";
 import { fakeIo } from "./support/fake-io.ts";
 import {
   codexTools,
@@ -518,27 +519,14 @@ describe("nodrail evidence submit", () => {
       join(p.cwd, "result.json"),
       JSON.stringify({ status: "passed", tests: 3 }),
     );
-    const seen: { url: string; init?: RequestInit }[] = [];
-    const queue = [...answers];
-    const fetcher = (async (url: string | URL, init?: RequestInit) => {
-      const target = String(url);
-      seen.push({ url: target, init });
-      if (target.startsWith("https://actions.example/"))
-        return new Response(JSON.stringify({ value: "jwt.from.actions" }));
-      const next = queue.shift()!;
-      if (next instanceof Error) throw next;
-      return next;
-    }) as unknown as typeof fetch;
+    const { fetcher, seen } = actionsFetch(answers);
     const io = fakeIo({
       cwd: p.cwd,
       home: p.home,
       fetch: fetcher,
       env: {
         ...p.env,
-        NODRAIL_URL: "https://nodrail.example",
-        ACTIONS_ID_TOKEN_REQUEST_URL:
-          "https://actions.example/token?api-version=2.0",
-        ACTIONS_ID_TOKEN_REQUEST_TOKEN: "actions-request-token",
+        ...ACTIONS_ENV,
         GITHUB_SHA: SHA,
       },
     });

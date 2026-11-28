@@ -5,8 +5,8 @@ import type {
   OutcomeInsightsDto,
   PrOutcomeDto,
 } from "@/contracts/v1/outcomes";
-import type { LocalRunDto } from "@/contracts/v1/reporting";
 import { RunItem } from "@/features/reporting/components/local-run-item";
+import { localRun } from "../../../../tests/support/local-run-fixture";
 import { outcomeLine, outcomeState } from "../presentation";
 import { OutcomeInsight } from "./outcome-insight";
 import { RunOutcomePanel } from "./run-outcome-panel";
@@ -188,22 +188,7 @@ describe("outcome insight", () => {
 
 describe("local runs", () => {
   test("a local run shows the PR its branch merged as", () => {
-    const run: LocalRunDto = {
-      id: "local-1",
-      run: "f".repeat(32),
-      project: "desk",
-      projectBound: true,
-      machine: "a".repeat(32),
-      host: "claude-code",
-      person: "Owner",
-      mine: true,
-      startedAt: "2026-11-20T10:00:00.000Z",
-      lastAt: "2026-11-20T10:05:00.000Z",
-      steps: [],
-      actions: { allowed: 1, denied: 0, other: 0 },
-      usage: null,
-      outcome: outcome(),
-    };
+    const run = localRun({ outcome: outcome() });
     const { rerender } = render(<RunItem run={run} />);
     expect(
       screen.getByText(

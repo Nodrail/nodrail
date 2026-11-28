@@ -12,7 +12,10 @@ import { Client } from "pg";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as evidenceRoute from "@/app/api/v1/evidence/route";
 import * as statusRoute from "@/app/api/v1/evidence/status/route";
-import type { EvidenceStatusDto } from "@/contracts/v1/evidence";
+import {
+  MAX_EVIDENCE_BODY_BYTES,
+  type EvidenceStatusDto,
+} from "@/contracts/v1/evidence";
 import { compileContracts } from "@/contracts/v1/shapes-engine";
 import { withWorkspace } from "@/server/db/context";
 import { applyRetention } from "@/server/maintenance/retention";
@@ -44,11 +47,13 @@ import {
 } from "./world";
 import {
   actionsClaims,
+  ciPost,
   forger,
   jwt,
   KID,
   now,
   ORIGIN,
+  refusesUnsigned,
   REPOSITORY_ID,
   useIssuer,
   WORKFLOW,
@@ -712,25 +717,10 @@ inEachMode(() => {
   });
 
   describe("route", () => {
-    const post = (body: string, headers: Record<string, string>) =>
-      evidenceRoute.POST(
-        new NextRequest(`${ORIGIN}/api/v1/evidence`, {
-          method: "POST",
-          body,
-          headers: { "content-type": "application/json", ...headers },
-        }),
-      );
+    const post = ciPost(evidenceRoute.POST, "evidence");
 
     test("answers refusals with their code", async () => {
-      const missing = await post("{}", {});
-      expect(missing.status).toBe(401);
-      expect(await missing.json()).toMatchObject({
-        error: { code: "token-invalid" },
-      });
-      const big = await post(JSON.stringify({ value: "x".repeat(20_000) }), {
-        authorization: "Bearer a.b.c",
-      });
-      expect(big.status).toBe(413);
+      await refusesUnsigned(post, MAX_EVIDENCE_BODY_BYTES);
       const garbage = await post("{}", { authorization: "Bearer not-a-jwt" });
       expect(garbage.status).toBe(401);
     });

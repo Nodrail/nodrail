@@ -9,7 +9,8 @@ import {
 } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { afterAll, beforeAll } from "vitest";
+import { NextRequest } from "next/server";
+import { afterAll, beforeAll, expect } from "vitest";
 import { GITHUB_ACTIONS_ISSUER } from "@/contracts/v1/evidence";
 import { jwksKeySource, type KeySource } from "@/server/modules/evidence/oidc";
 
@@ -87,3 +88,32 @@ export const actionsClaims = (
   actor_id: "77",
   ...overrides,
 });
+
+/** POSTs a raw body to a CI route, as a job would. */
+export const ciPost =
+  (route: (request: NextRequest) => Promise<Response>, path: string) =>
+  (body: string, headers: Record<string, string>) =>
+    route(
+      new NextRequest(`${ORIGIN}/api/v1/${path}`, {
+        method: "POST",
+        body,
+        headers: { "content-type": "application/json", ...headers },
+      }),
+    );
+
+/** A CI route refuses a missing token and a body over `maxBytes`, by code. */
+export async function refusesUnsigned(
+  post: ReturnType<typeof ciPost>,
+  maxBytes: number,
+) {
+  const missing = await post("{}", {});
+  expect(missing.status).toBe(401);
+  expect(await missing.json()).toMatchObject({
+    error: { code: "token-invalid" },
+  });
+  const big = await post(JSON.stringify({ value: "x".repeat(maxBytes) }), {
+    authorization: "Bearer a.b.c",
+  });
+  expect(big.status).toBe(413);
+  expect(await big.json()).toMatchObject({ error: { code: "too-large" } });
+}

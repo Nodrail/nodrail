@@ -1,11 +1,12 @@
 import "server-only";
-import { NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
 import {
   outcomeRejections,
   type OutcomeRejection,
 } from "@/contracts/v1/outcomes";
-import { EvidenceError } from "@/server/modules/evidence/errors";
+import {
+  evidenceFailure,
+  refusalResponse,
+} from "@/server/modules/evidence/errors";
 
 /**
  * A PR outcome submission refused for one stated reason. The token, the
@@ -26,10 +27,6 @@ export class OutcomeError extends Error {
  * else, which the shared handler answers.
  */
 export function outcomeFailure(error: unknown) {
-  if (!(error instanceof OutcomeError || error instanceof EvidenceError))
-    return null;
-  return NextResponse.json(
-    { error: { code: error.code, request_id: randomUUID() } },
-    { status: error.status, headers: { "Cache-Control": "no-store" } },
-  );
+  if (error instanceof OutcomeError) return refusalResponse(error);
+  return evidenceFailure(error);
 }

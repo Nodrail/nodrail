@@ -13,6 +13,7 @@ import { batches } from "../src/commands/outcome.ts";
 import { computeOutcomes, type Outcome } from "../src/outcomes/compute.ts";
 import { gitIn } from "../src/outcomes/git.ts";
 import { githubPulls, type Pull } from "../src/outcomes/pulls.ts";
+import { ACTIONS_ENV, actionsFetch } from "./support/actions-job.ts";
 import { fakeIo } from "./support/fake-io.ts";
 
 const DAY = 86_400_000;
@@ -401,43 +402,33 @@ describe("GitHub's API", () => {
 
 // ── The command, end to end ─────────────────────────────────────────────────
 
-type Seen = { url: string; init?: RequestInit };
+/** GitHub's API as it answers which PRs a commit belongs to. */
+function githubApi(url: string) {
+  if (!url.startsWith(API)) return null;
+  const sha = /commits\/([0-9a-f]+)\/pulls/.exec(url)![1]!;
+  const pulls = (history.pulls.get(sha) ?? []).map((p) => ({
+    number: p.number,
+    merged_at: p.mergedAt,
+    merge_commit_sha: p.mergeSha,
+    head: { ref: p.headRef, sha: p.headSha },
+    base: { ref: p.baseRef },
+  }));
+  return new Response(JSON.stringify(pulls));
+}
 
 function job(
   answers: (Response | Error)[] = [],
   env: Record<string, string> = {},
 ) {
-  const seen: Seen[] = [];
-  const queue = [...answers];
-  let tokens = 0;
-  const fetcher = (async (url: string | URL, init?: RequestInit) => {
-    const target = String(url);
-    seen.push({ url: target, init });
-    if (target.startsWith("https://actions.example/"))
-      return new Response(JSON.stringify({ value: `jwt-${(tokens += 1)}` }));
-    if (target.startsWith(API)) {
-      const sha = /commits\/([0-9a-f]+)\/pulls/.exec(target)![1]!;
-      const pulls = (history.pulls.get(sha) ?? []).map((p) => ({
-        number: p.number,
-        merged_at: p.mergedAt,
-        merge_commit_sha: p.mergeSha,
-        head: { ref: p.headRef, sha: p.headSha },
-        base: { ref: p.baseRef },
-      }));
-      return new Response(JSON.stringify(pulls));
-    }
-    const next = queue.shift()!;
-    if (next instanceof Error) throw next;
-    return next;
-  }) as unknown as typeof fetch;
+  const { fetcher, seen } = actionsFetch(answers, {
+    token: (n) => `jwt-${n}`,
+    other: githubApi,
+  });
   const io = fakeIo({
     cwd: history.ci,
     fetch: fetcher,
     env: {
-      NODRAIL_URL: "https://nodrail.example",
-      ACTIONS_ID_TOKEN_REQUEST_URL:
-        "https://actions.example/token?api-version=2.0",
-      ACTIONS_ID_TOKEN_REQUEST_TOKEN: "actions-request-token",
+      ...ACTIONS_ENV,
       GITHUB_REPOSITORY: "acme/shop",
       GITHUB_REPOSITORY_ID: "4242",
       GITHUB_TOKEN: "ghs_read_only",

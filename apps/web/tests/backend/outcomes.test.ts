@@ -11,7 +11,10 @@ import { beforeAll, describe, expect, test } from "vitest";
 import * as outcomesRoute from "@/app/api/v1/outcomes/route";
 import { GET as insightsRoute } from "@/app/api/v1/insights/outcomes/route";
 import { PATCH as verifierRoute } from "@/app/api/v1/verifiers/[id]/route";
-import type { PrOutcomeItem } from "@/contracts/v1/outcomes";
+import {
+  MAX_OUTCOME_BODY_BYTES,
+  type PrOutcomeItem,
+} from "@/contracts/v1/outcomes";
 import { withWorkspace } from "@/server/db/context";
 import { createApiToken } from "@/server/modules/api-tokens";
 import { applyRetention } from "@/server/maintenance/retention";
@@ -35,11 +38,13 @@ import { toWire } from "@/server/public-api/wire";
 import { PrOutcomes9999990000000 } from "@/server/db/migrations/9999990000000-PrOutcomes";
 import {
   actionsClaims,
+  ciPost,
   forger,
   jwt,
   now,
   REPOSITORY,
   REPOSITORY_ID,
+  refusesUnsigned,
   useIssuer,
   WORKFLOW,
 } from "./oidc-issuer";
@@ -788,25 +793,10 @@ describe("cost per merged and surviving PR", () => {
 });
 
 describe("the route", () => {
-  const post = (body: string, headers: Record<string, string>) =>
-    outcomesRoute.POST(
-      new NextRequest("https://nodrail.test/api/v1/outcomes", {
-        method: "POST",
-        body,
-        headers: { "content-type": "application/json", ...headers },
-      }),
-    );
+  const post = ciPost(outcomesRoute.POST, "outcomes");
 
   test("answers refusals with their code", async () => {
-    const missing = await post("{}", {});
-    expect(missing.status).toBe(401);
-    expect(await missing.json()).toMatchObject({
-      error: { code: "token-invalid" },
-    });
-    const big = await post(JSON.stringify({ x: "x".repeat(70_000) }), {
-      authorization: "Bearer a.b.c",
-    });
-    expect(big.status).toBe(413);
+    await refusesUnsigned(post, MAX_OUTCOME_BODY_BYTES);
     const text = await post("not json", { authorization: "Bearer a.b.c" });
     expect(text.status).toBe(422);
   });

@@ -11,6 +11,7 @@ import {
 } from "@/contracts/v1/usage";
 import { reportWindows } from "@/contracts/v1/reports";
 import { RunItem } from "@/features/reporting/components/local-run-item";
+import { localRun as baseLocalRun } from "../../../../tests/support/local-run-fixture";
 import { RunsTable } from "@/features/runs/components/runs-table";
 import { usageLabel, usdLabel } from "../presentation";
 import { RunUsagePanel } from "./run-usage-panel";
@@ -133,39 +134,8 @@ test("the runs list shows each run's measured usage", () => {
   ).toBeVisible();
 });
 
-const localRun = (overrides: Partial<LocalRunDto> = {}): LocalRunDto => ({
-  id: "local-1",
-  run: "f".repeat(32),
-  project: "desk",
-  projectBound: true,
-  machine: "a".repeat(32),
-  host: "claude-code",
-  person: "Owner",
-  mine: true,
-  startedAt: "2026-11-20T10:00:00.000Z",
-  lastAt: "2026-11-20T10:05:00.000Z",
-  steps: [
-    {
-      step: "s1",
-      agent: "dev",
-      startedAt: "2026-11-20T10:00:00.000Z",
-      finishedAt: "2026-11-20T10:05:00.000Z",
-      verdict: "done",
-      findings: 0,
-      tokens: 1200,
-      usd: 0.04,
-      receipt: null,
-      receiptState: null,
-      receiptContract: null,
-      exchanges: [],
-    },
-  ],
-  actions: { allowed: 1, denied: 0, other: 0 },
-  usage,
-  stop: null,
-  outcome: null,
-  ...overrides,
-});
+const localRun = (overrides: Partial<LocalRunDto> = {}) =>
+  baseLocalRun({ usage, ...overrides });
 
 describe("local runs", () => {
   test("measured and agent-reported figures, each labelled", () => {
