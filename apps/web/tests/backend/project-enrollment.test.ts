@@ -952,6 +952,42 @@ ${yaml}- budget: Shared read allowance
     ).toMatchObject({ enrollmentAgentKeys: ["engineer", "support"] });
   });
 
+  test("a telemetry budget lets the enrolled machine read where it stands; without one it may not", async () => {
+    const w = await createWorkspace();
+    const plain = (
+      await apply(w, w.owner, await reviewed(w, w.owner, project()))
+    ).enrollment!;
+    const standing = (credential: string) =>
+      withRuntime(credential, "budgets:reserve", async () => true);
+    await expect(standing(plain.credential!)).rejects.toMatchObject({
+      code: "FORBIDDEN",
+    });
+
+    // The hook reads a telemetry budget's standing before each call, with
+    // budgets:reserve, whatever the budget is shared across.
+    const other = await createWorkspace();
+    const measured = changedPolicy(
+      project(),
+      `- required_engine_version: 6
+${yaml}- budget: Run spend
+  id: run-spend
+  spend: { source: telemetry }
+  unit: usd_cents
+  limit: 2000
+  per: run
+  across: run
+`,
+    );
+    const enrolled = (
+      await apply(
+        other,
+        other.owner,
+        await reviewed(other, other.owner, measured),
+      )
+    ).enrollment!;
+    await expect(standing(enrolled.credential!)).resolves.toBe(true);
+  });
+
   test("an enrolled or rotated machine may send telemetry and stays fresh after the telemetry grant", async () => {
     const w = await createWorkspace();
     const initial = await reviewed(w, w.owner, project());

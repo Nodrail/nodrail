@@ -1,5 +1,6 @@
 import "server-only";
 import { randomBytes } from "node:crypto";
+import { isTelemetryBudget } from "@nodrail/sdk";
 import type { IssuedCredentialDto } from "@/contracts/v1/agents";
 import type { WorkspaceContext } from "@/server/db/context";
 import { InstallationCredential } from "@/server/db/entities";
@@ -68,7 +69,12 @@ export async function closeCredential(
   return closed.length > 0;
 }
 
-/** Runtime accepts historical pins from the same project and environment. */
+/**
+ * Runtime accepts historical pins from the same project and environment.
+ * `budgets:reserve` comes only with a budget the host must ask the control
+ * plane about: one shared `across: environment`, or any telemetry budget,
+ * whose standing the hook reads before each call.
+ */
 export async function supportedHostScopes(
   context: WorkspaceContext,
   { environmentId, projectId }: { environmentId: string; projectId: string },
@@ -85,7 +91,9 @@ export async function supportedHostScopes(
   return [
     ...HOST_SCOPES,
     ...(rows.some(({ limits }) =>
-      limits?.some(({ across }) => across === "environment"),
+      limits?.some(
+        (limit) => limit.across === "environment" || isTelemetryBudget(limit),
+      ),
     )
       ? ["budgets:reserve"]
       : []),
