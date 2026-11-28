@@ -2,6 +2,7 @@ import "server-only";
 import { z } from "zod";
 import {
   createVerifierInput,
+  updateVerifierInput,
   type EvidenceClosureInput,
   type VerifierDto,
 } from "@/contracts/v1/evidence";
@@ -50,6 +51,7 @@ const verifierRow = z.object({
   job_workflow_ref: z.string(),
   allowed_refs: z.array(z.string()),
   environments: z.array(z.string()),
+  accepts_outcomes: z.boolean(),
   created_by: z.string(),
   created_at: z.date(),
   revoked_at: z.date().nullable(),
@@ -67,6 +69,7 @@ const toDto = (
   jobWorkflowRef: row.job_workflow_ref,
   allowedRefs: row.allowed_refs,
   environments: row.environments,
+  acceptsOutcomes: row.accepts_outcomes,
   audience: evidenceAudience(workspaceId),
   createdBy: row.created_by,
   createdAt: row.created_at.toISOString(),
@@ -75,7 +78,7 @@ const toDto = (
 
 const selectVerifiers = `
   SELECT v.id, v.name, v.repository_id, v.repository, v.job_workflow_ref,
-         v.allowed_refs, v.created_at, v.revoked_at, u.display_name AS created_by,
+         v.allowed_refs, v.accepts_outcomes, v.created_at, v.revoked_at, u.display_name AS created_by,
          ARRAY(SELECT e.slug FROM nodrail.environments e
                WHERE e.workspace_id = v.workspace_id
                  AND e.id = ANY(v.environment_ids)
@@ -178,6 +181,52 @@ export async function revokeVerifier(
       eventType: "evidence.verifier_revoked",
       decisionCode: "verifier_revoked",
       payload: { subject: row.name },
+    });
+  return oneVerifier(context, id);
+}
+
+/**
+ * Lets a verifier's workflow send PR outcomes, or stops it (M3). Its
+ * outcomes already stored stay; a revoked verifier can't be changed.
+ * Setting what is already set changes nothing and audits nothing.
+ */
+export async function updateVerifier(
+  context: WorkspaceContext,
+  id: string,
+  rawInput: unknown,
+): Promise<VerifierDto> {
+  requireVerifierAdmin(context);
+  const input = parseInput(updateVerifierInput, rawInput);
+  if (!z.uuid().safeParse(id).success) throw new AppError("NOT_FOUND");
+  const [current]: { name: string; revoked: boolean }[] =
+    await context.manager.query(
+      `SELECT name, revoked_at IS NOT NULL AS revoked
+       FROM nodrail.evidence_verifiers
+       WHERE workspace_id = $1 AND id = $2
+       FOR UPDATE`,
+      [context.workspaceId, id],
+    );
+  if (!current) throw new AppError("NOT_FOUND");
+  if (current.revoked)
+    throw new AppError("INVALID_INPUT", "A revoked verifier can't be changed.");
+  // An UPDATE answers its rows and how many it changed.
+  const [, changed]: [unknown, number] = await context.manager.query(
+    `UPDATE nodrail.evidence_verifiers SET accepts_outcomes = $3
+     WHERE workspace_id = $1 AND id = $2 AND accepts_outcomes <> $3`,
+    [context.workspaceId, id, input.accepts_outcomes],
+  );
+  if (changed > 0)
+    await recordAudit(context, {
+      eventType: "evidence.verifier_outcomes",
+      decisionCode: input.accepts_outcomes
+        ? "verifier_outcomes_on"
+        : "verifier_outcomes_off",
+      payload: {
+        subject: current.name,
+        detail: input.accepts_outcomes
+          ? "May send PR outcomes"
+          : "May no longer send PR outcomes",
+      },
     });
   return oneVerifier(context, id);
 }

@@ -9,6 +9,7 @@ import { contractEventsQuery } from "./contract-reads";
 import { contractSurfaces } from "./declared-contracts";
 import { POLICY_FILE_MAX_BYTES } from "./policies";
 import { SPEND_BREAKDOWNS, SPEND_RANGES } from "./usage";
+import { OUTCOME_BREAKDOWNS, OUTCOME_RANGES } from "./outcomes";
 
 /**
  * The personal API's queries and bodies. Unlike a page's URL, where anything
@@ -77,6 +78,17 @@ export const runsApiQuery = apiQuery({ ...search, cursor, limit });
 export const spendQuery = apiQuery({
   range: z.enum(SPEND_RANGES).default("7d"),
   by: z.enum(SPEND_BREAKDOWNS).default("model"),
+});
+
+/** Merged PRs in a window (M3). */
+export const outcomesQuery = apiQuery({
+  range: z.enum(OUTCOME_RANGES).default("30d"),
+});
+
+/** PR outcomes and their cost in a window, broken down one way (M3). */
+export const outcomeInsightsQuery = apiQuery({
+  range: z.enum(OUTCOME_RANGES).default("30d"),
+  by: z.enum(OUTCOME_BREAKDOWNS).default("agent"),
 });
 
 export const insightsQuery = apiQuery({

@@ -144,6 +144,18 @@ async function expireUsage(run: (sql: string) => Promise<number>) {
   };
 }
 
+/** PR outcomes go a year after their merge, like the runs they cost. */
+async function expireOutcomes(run: (sql: string) => Promise<number>) {
+  return {
+    prOutcomes: await run(
+      `DELETE FROM nodrail.pr_outcomes WHERE id IN (
+         SELECT id FROM nodrail.pr_outcomes
+         WHERE ${olderThan("merged_at", RUN_DAYS)}
+         LIMIT ${BATCH})`,
+    ),
+  };
+}
+
 /** How many rows one statement changed. */
 async function changed(manager: EntityManager, sql: string) {
   const [, count]: [unknown, number] = await manager.query(sql);
@@ -229,6 +241,7 @@ export async function applyRetention() {
       ),
       ...(await expireContracts(run)),
       ...(await expireUsage(run)),
+      ...(await expireOutcomes(run)),
       audit: await run(
         `UPDATE nodrail.audit_events SET payload_safe = '{}'
          WHERE id IN (

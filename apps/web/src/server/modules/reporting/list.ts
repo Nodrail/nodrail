@@ -17,6 +17,7 @@ import {
   localStepReceipts,
 } from "@/server/modules/contracts/read";
 import { personRunKey, usageByPersonRun } from "@/server/modules/usage/reads";
+import { outcomesByRunRef } from "@/server/modules/outcomes/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 /**
@@ -208,6 +209,7 @@ function runFrom(rows: RunEventRow[], userId: string): LocalRunDto {
     actions,
     usage: null,
     stop,
+    outcome: null,
   };
 }
 
@@ -291,6 +293,11 @@ export async function listLocalRuns(
       run: events[0]!.run,
     })),
   );
+  const outcomes = await outcomesByRunRef(
+    context,
+    environmentId,
+    [...runs.values()].map((events) => events[0]!.run),
+  );
   return [...runs.values()]
     .map((events) => ({
       ...runFrom(events, context.principal.userId),
@@ -298,6 +305,7 @@ export async function listLocalRuns(
         usage.get(
           personRunKey({ userId: events[0]!.user_id, run: events[0]!.run }),
         ) ?? null,
+      outcome: outcomes.get(events[0]!.run) ?? null,
     }))
     .map((run) => ({
       ...run,

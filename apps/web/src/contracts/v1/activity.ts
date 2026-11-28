@@ -61,6 +61,10 @@ export const activityCatalog = {
   workspace_revision_published: change("Intended revision published"),
   verifier_created: change("Evidence verifier added"),
   verifier_revoked: change("Evidence verifier revoked"),
+  verifier_outcomes_on: change("Evidence verifier may send PR outcomes"),
+  verifier_outcomes_off: change(
+    "Evidence verifier no longer sends PR outcomes",
+  ),
   budget_reconciled: change("Budget reservation reconciled"),
   run_stopped: change("Run stopped"),
   run_resumed: change("Run resumed"),

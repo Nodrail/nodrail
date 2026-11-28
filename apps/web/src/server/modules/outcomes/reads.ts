@@ -1,0 +1,295 @@
+import "server-only";
+import { z } from "zod";
+import {
+  type OutcomeBreakdown,
+  type OutcomeInsightsDto,
+  type OutcomeRange,
+  type PrOutcomeDto,
+  type PrOutcomeListDto,
+} from "@/contracts/v1/outcomes";
+import {
+  parseRows,
+  requireCapability,
+  type WorkspaceContext,
+} from "@/server/db/context";
+import { outcomeStats, survived } from "@/lib/outcomes";
+import { addUsd } from "@/lib/usd";
+import { effectiveUsage } from "@/server/modules/usage/effective";
+import {
+  BREAKDOWN,
+  breakdownLabels,
+  visible,
+} from "@/server/modules/usage/reads";
+import { runRefOf } from "@/server/modules/usage/sessions";
+import { findEnvironment } from "@/server/modules/workspaces";
+
+/**
+ * Reading PR outcomes with the measured cost of the run that made each one,
+ * always through effectiveUsage(). A PR's cost is its run's usage (by the
+ * run key's hash, connected or local alike) up to its merge, and after the
+ * previous PR merged from the same branch, so a reused branch name never
+ * counts one PR's work twice. A person who doesn't see the whole workspace
+ * sees every PR but only their own usage in its cost.
+ */
+
+const RANGE_INTERVAL: Record<OutcomeRange, string> = {
+  "7d": "7 days",
+  "30d": "30 days",
+  "90d": "90 days",
+};
+
+/** The most PRs a list answers, newest first. */
+const MAX_LISTED = 500;
+/** The most PRs one insight reads. */
+const MAX_COUNTED = 5000;
+
+/** The key of PRs no measured usage worked on; no model, id or blank is it. */
+export const UNMEASURED_KEY = "(unmeasured)";
+const UNMEASURED_LABEL = "No measured usage";
+
+const outcomeRow = z.object({
+  id: z.uuid(),
+  repository: z.string(),
+  pr_number: z.number(),
+  head_branch: z.string(),
+  merged_at: z.date(),
+  merged_unmodified: z.boolean(),
+  reverted: z.boolean(),
+  churned_lines: z.number().nullable(),
+  lines_added: z.number(),
+  run_key: z.string(),
+  run_ref: z.string(),
+});
+type OutcomeRow = z.infer<typeof outcomeRow>;
+
+const COLUMNS = `o.id, o.repository, o.pr_number, o.head_branch, o.merged_at,
+  o.merged_unmodified, o.reverted, o.churned_lines, o.lines_added, o.run_key,
+  o.run_ref`;
+
+const toDto = (row: OutcomeRow, costUsd: string | null): PrOutcomeDto => {
+  const facts = {
+    reverted: row.reverted,
+    churnedLines: row.churned_lines,
+    linesAdded: row.lines_added,
+  };
+  return {
+    repository: row.repository,
+    prNumber: row.pr_number,
+    headBranch: row.head_branch,
+    mergedAt: row.merged_at.toISOString(),
+    mergedUnmodified: row.merged_unmodified,
+    ...facts,
+    costUsd,
+    survived: survived(facts),
+  };
+};
+
+const costRow = z.object({
+  id: z.uuid(),
+  key: z.string(),
+  cost_usd: z.string().nullable(),
+});
+
+/**
+ * Each outcome's measured cost, grouped by `key` (an expression on `p`, the
+ * usage row): outcome id → key → USD, or null for tokens only. An outcome
+ * with no usage at all is absent.
+ */
+async function costsOf(
+  context: WorkspaceContext,
+  environmentId: string,
+  outcomes: OutcomeRow[],
+  key: string,
+) {
+  const costs = new Map<string, Map<string, string | null>>();
+  if (outcomes.length === 0) return costs;
+  const scope = visible(context, 5);
+  const rows = parseRows(
+    costRow,
+    await context.manager.query(
+      `WITH runs AS (
+         SELECT o.id, o.run_ref, o.merged_at,
+                lag(o.merged_at) OVER (
+                  PARTITION BY o.run_ref ORDER BY o.merged_at, o.id) AS after
+         FROM nodrail.pr_outcomes o
+         WHERE o.workspace_id = $1 AND o.environment_id = $2
+           AND o.run_ref = ANY($3::text[])),
+       effective AS (${effectiveUsage(
+         `p.workspace_id = $1 AND p.environment_id = $2
+          AND p.run_ref = ANY($3::text[]) AND ${scope.where}`,
+       )})
+       SELECT r.id, ${key} AS key, sum(p.cost_usd)::text AS cost_usd
+       FROM runs r
+       JOIN effective p ON p.run_ref = r.run_ref
+        AND p.window_end <= r.merged_at
+        AND (r.after IS NULL OR p.window_end > r.after)
+       WHERE r.id = ANY($4::uuid[])
+       GROUP BY 1, 2`,
+      [
+        context.workspaceId,
+        environmentId,
+        [...new Set(outcomes.map((o) => o.run_ref))],
+        outcomes.map((o) => o.id),
+        ...scope.params,
+      ],
+    ),
+  );
+  for (const row of rows) {
+    const byKey = costs.get(row.id) ?? new Map<string, string | null>();
+    // Written plainly, as every USD figure is ("1", not "1.0000000000").
+    byKey.set(row.key, addUsd(row.cost_usd, null));
+    costs.set(row.id, byKey);
+  }
+  return costs;
+}
+
+/** The whole cost of each outcome's run: null when nothing measured one. */
+async function totalCosts(
+  context: WorkspaceContext,
+  environmentId: string,
+  outcomes: OutcomeRow[],
+) {
+  const costs = await costsOf(context, environmentId, outcomes, "''");
+  return (id: string) => costs.get(id)?.get("") ?? null;
+}
+
+/** PRs merged in the window, newest first, at most `limit`. */
+async function mergedIn(
+  context: WorkspaceContext,
+  environmentId: string,
+  range: OutcomeRange,
+  limit: number,
+) {
+  return parseRows(
+    outcomeRow,
+    await context.manager.query(
+      `SELECT ${COLUMNS} FROM nodrail.pr_outcomes o
+       WHERE o.workspace_id = $1 AND o.environment_id = $2
+         AND o.merged_at >= clock_timestamp() - $3::interval
+       ORDER BY o.merged_at DESC, o.id
+       LIMIT $4`,
+      [context.workspaceId, environmentId, RANGE_INTERVAL[range], limit],
+    ),
+  );
+}
+
+/** `GET /outcomes`: merged PRs in the window with their run's cost. */
+export async function listOutcomes(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  range: OutcomeRange,
+): Promise<PrOutcomeListDto> {
+  requireCapability(context, "workspace:read");
+  const environment = await findEnvironment(context, environmentSlug);
+  const rows = await mergedIn(context, environment.id, range, MAX_LISTED);
+  const cost = await totalCosts(context, environment.id, rows);
+  return { range, outcomes: rows.map((row) => toDto(row, cost(row.id))) };
+}
+
+/**
+ * `GET /insights/outcomes`: per agent, person, project ("repo" in the
+ * console) or model, the PRs merged in the window that its measured usage
+ * worked on, how many were merged unmodified, reverted or survived, the
+ * churn rate, and cost per merged and per surviving PR. A PR worked on by
+ * two models counts once under each, with each one's cost; a PR no
+ * measured usage worked on counts under "No measured usage".
+ */
+export async function outcomeInsights(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  range: OutcomeRange,
+  by: OutcomeBreakdown,
+): Promise<OutcomeInsightsDto> {
+  requireCapability(context, "workspace:read");
+  const environment = await findEnvironment(context, environmentSlug);
+  const rows = await mergedIn(context, environment.id, range, MAX_COUNTED);
+  const costs = await costsOf(context, environment.id, rows, BREAKDOWN[by].key);
+  const prs = new Map<string, PrOutcomeDto[]>();
+  for (const row of rows) {
+    const byKey = costs.get(row.id) ?? new Map([[UNMEASURED_KEY, null]]);
+    for (const [key, cost] of byKey)
+      prs.set(key, [...(prs.get(key) ?? []), toDto(row, cost)]);
+  }
+  const label = await breakdownLabels(
+    context,
+    by,
+    [...prs.keys()].filter((key) => key !== UNMEASURED_KEY),
+  );
+  const answer = [...prs].map(([key, each]) => ({
+    key,
+    label: key === UNMEASURED_KEY ? UNMEASURED_LABEL : label(key),
+    ...outcomeStats(each),
+  }));
+  answer.sort(
+    (a, b) =>
+      Number(a.key === UNMEASURED_KEY) - Number(b.key === UNMEASURED_KEY) ||
+      b.merged - a.merged ||
+      (a.label < b.label ? -1 : 1),
+  );
+  return { by, rows: answer };
+}
+
+/**
+ * The latest merged PR of each run, by the run key's hash, and when `keys`
+ * is given only where the raw key is that too: environment-wide, the
+ * hashes find the rows through pr_outcomes_by_run.
+ */
+async function latestOutcomes(
+  context: WorkspaceContext,
+  environmentId: string,
+  refs: string[],
+  keys: string[] | null,
+) {
+  if (refs.length === 0) return [];
+  const rows = parseRows(
+    outcomeRow,
+    await context.manager.query(
+      `SELECT DISTINCT ON (o.run_ref, o.run_key) ${COLUMNS}
+       FROM nodrail.pr_outcomes o
+       WHERE o.workspace_id = $1 AND o.environment_id = $2
+         AND o.run_ref = ANY($3::text[])
+         AND ($4::text[] IS NULL OR o.run_key = ANY($4::text[]))
+       ORDER BY o.run_ref, o.run_key, o.merged_at DESC, o.id`,
+      [context.workspaceId, environmentId, refs, keys],
+    ),
+  );
+  const cost = await totalCosts(context, environmentId, rows);
+  return rows.map((row) => ({ row, dto: toDto(row, cost(row.id)) }));
+}
+
+/** Connected runs' latest PR outcomes, by their raw run key. */
+export async function outcomesByRunKey(
+  context: WorkspaceContext,
+  environmentId: string,
+  keys: string[],
+): Promise<Map<string, PrOutcomeDto>> {
+  const unique = [...new Set(keys)];
+  const found = await latestOutcomes(
+    context,
+    environmentId,
+    unique.map(runRefOf),
+    unique,
+  );
+  return new Map(found.map(({ row, dto }) => [row.run_key, dto]));
+}
+
+/** Local runs' latest PR outcomes, by the run key's hash they report. */
+export async function outcomesByRunRef(
+  context: WorkspaceContext,
+  environmentId: string,
+  refs: string[],
+): Promise<Map<string, PrOutcomeDto>> {
+  const found = await latestOutcomes(
+    context,
+    environmentId,
+    [...new Set(refs)],
+    null,
+  );
+  const latest = new Map<string, PrOutcomeDto>();
+  // Two repositories can't share a hash; if one ever did, the newest wins.
+  for (const { row, dto } of found) {
+    const held = latest.get(row.run_ref);
+    if (!held || held.mergedAt < dto.mergedAt) latest.set(row.run_ref, dto);
+  }
+  return latest;
+}

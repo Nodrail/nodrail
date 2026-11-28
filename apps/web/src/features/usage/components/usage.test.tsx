@@ -111,6 +111,7 @@ const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
   usage,
   stop: null,
   active: null,
+  outcome: null,
   ...overrides,
 });
 
@@ -162,6 +163,7 @@ const localRun = (overrides: Partial<LocalRunDto> = {}): LocalRunDto => ({
   actions: { allowed: 1, denied: 0, other: 0 },
   usage,
   stop: null,
+  outcome: null,
   ...overrides,
 });
 

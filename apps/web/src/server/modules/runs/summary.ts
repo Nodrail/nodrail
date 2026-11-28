@@ -19,6 +19,8 @@ import { escapeLike, sinceFor } from "@/server/modules/activity/source";
 import type { RunUsageDto } from "@/contracts/v1/usage";
 import { connectedRunKey, usageByRun } from "@/server/modules/usage/reads";
 import { stopColumns, stopRow, toStop } from "@/server/modules/stops/columns";
+import type { PrOutcomeDto } from "@/contracts/v1/outcomes";
+import { outcomesByRunKey } from "@/server/modules/outcomes/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 import {
   RUN_ACTIVITY_SQL,
@@ -128,14 +130,24 @@ async function summaries(
     keyRef: row.key_ref,
   }));
   const usage = await usageByRun(context, environmentId, runs);
+  const outcomes = await outcomesByRunKey(
+    context,
+    environmentId,
+    rows.map((row) => row.key),
+  );
   return rows.map((row, at) =>
-    toSummary(row, usage.get(connectedRunKey(runs[at]!)) ?? null),
+    toSummary(
+      row,
+      usage.get(connectedRunKey(runs[at]!)) ?? null,
+      outcomes.get(row.key) ?? null,
+    ),
   );
 }
 
 const toSummary = (
   row: SummaryRow,
   usage: RunUsageDto | null,
+  outcome: PrOutcomeDto | null,
 ): RunSummaryDto => ({
   id: row.id,
   key: row.key,
@@ -158,6 +170,7 @@ const toSummary = (
   usage,
   stop: toStop(row),
   active: row.active,
+  outcome,
 });
 
 /** Runs with an action this outcome describes; the event list's outcomes. */

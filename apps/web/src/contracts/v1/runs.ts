@@ -10,6 +10,7 @@ import type { ContractEventDto } from "./contract-events";
 import type { ContractCheckDto } from "./contract-explain";
 import type { RunStopDto } from "./stops";
 import { outcomeLabels } from "./glossary";
+import type { PrOutcomeDto } from "./outcomes";
 import type { RunUsageDto } from "./usage";
 
 /** What held an action back: a gate still missing steps, or a used-up budget. */
@@ -86,6 +87,8 @@ export type RunSummaryDto = {
   stop: RunStopDto | null;
   /** Its live sessions now (M5), or null when none works in it. */
   active: RunActivityDto | null;
+  /** The latest merged PR from the run's branch (M3); null when none. */
+  outcome: PrOutcomeDto | null;
 };
 
 export type RunStepDto = {
