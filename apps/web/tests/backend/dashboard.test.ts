@@ -781,9 +781,8 @@ describe("migration", () => {
       ),
     120_000,
   );
-
   test(
-    "records when each kept point last grew, its window's end for those kept before, and takes it back",
+    "records when each kept point last grew, its window's end for those kept before, without holding the table, and takes it back",
     () =>
       withMigrationScratch(
         `${backendTestDatabase().database}_grew_at`,
@@ -792,39 +791,134 @@ describe("migration", () => {
           const column = async () =>
             (
               await seed.query(
-                `SELECT count(*)::int AS n FROM information_schema.columns
+                `SELECT is_nullable FROM information_schema.columns
                  WHERE table_schema = 'nodrail' AND table_name = 'usage_points'
                    AND column_name = 'grew_at'`,
               )
-            )[0].n;
-          expect(await column()).toBe(1);
+            ).map((row: { is_nullable: string }) => row.is_nullable);
+          expect(await column()).toEqual(["NO"]);
           revertMigrationsThrough(ownerUrl, "UsageGrewAt");
-          expect(await column()).toBe(0);
-          // A cumulative total kept before: no workspace needed for this.
+          expect(await column()).toEqual([]);
+          // Cumulative totals kept before, more than one batch of them: no
+          // workspace needed for this.
+          const kept = 2500;
           await seed.query("SET session_replication_role = replica");
           await seed.query(
             `INSERT INTO nodrail.usage_points
                (workspace_id, environment_id, session_ref, host, signal, source,
                 token_type, tokens, temporality, window_start, window_end, point_key)
-             VALUES ($1, $2, $3, 'claude-code', 'metric', 'claude_code.token.usage',
-                     'input', 10, 'cumulative', '2026-11-01T10:00:00Z',
-                     '2026-11-01T10:05:00Z', $4)`,
-            [randomUUID(), randomUUID(), hex(16), hex(32)],
+             SELECT $1, $2, md5(i::text), 'claude-code', 'metric',
+                    'claude_code.token.usage', 'input', 10, 'cumulative',
+                    '2026-11-01T10:00:00Z',
+                    '2026-11-01T10:05:00Z'::timestamptz + i * interval '1 second',
+                    encode(sha256(convert_to(i::text, 'UTF8')), 'hex')
+             FROM generate_series(1, $3::int) i`,
+            [randomUUID(), randomUUID(), kept],
           );
           await seed.query("SET session_replication_role = origin");
+
+          // Run as the migration runner runs it, noting which locks on the
+          // table each backfill batch and each validation holds: the reads
+          // ingest, budgets and the access check make must get through.
+          const runner = owner.createQueryRunner();
+          const migration = new UsageGrewAt9999996100000();
+          const held: { sql: string; modes: string[] }[] = [];
+          const query = runner.query.bind(runner);
+          runner.query = (async (sql: string, ...rest: unknown[]) => {
+            const result = await (query as (...args: unknown[]) => unknown)(
+              sql,
+              ...rest,
+            );
+            if (/^\s*(UPDATE|ALTER TABLE \S+ VALIDATE)/.test(sql))
+              held.push({
+                sql: sql.trim().split(/\s+/).slice(0, 4).join(" "),
+                modes: (
+                  await query(
+                    `SELECT mode FROM pg_locks
+                     WHERE pid = pg_backend_pid()
+                       AND relation = 'nodrail.usage_points'::regclass`,
+                  )
+                ).map((row: { mode: string }) => row.mode),
+              });
+            return result;
+          }) as typeof runner.query;
+          try {
+            if (migration.transaction !== false)
+              await runner.startTransaction();
+            await migration.up(runner);
+            if (runner.isTransactionActive) await runner.commitTransaction();
+            // Down by hand too, so the runner can record it going up.
+            await migration.down(runner);
+          } finally {
+            await runner.release();
+          }
+          const letThrough = [
+            "AccessShareLock",
+            "RowShareLock",
+            "RowExclusiveLock",
+            "ShareUpdateExclusiveLock",
+          ];
+          for (const each of held)
+            expect(
+              each.modes.filter((mode) => !letThrough.includes(mode)),
+              each.sql,
+            ).toEqual([]);
+          // A thousand rows per transaction, and both checks validated alone.
+          const batches = held.filter((each) => each.sql.startsWith("UPDATE"));
+          expect(batches.length).toBeGreaterThanOrEqual(Math.ceil(kept / 1000));
+          expect(
+            held.filter((each) => each.sql.includes("VALIDATE")),
+          ).toHaveLength(2);
+
           await owner.runMigrations();
+          expect(await column()).toEqual(["NO"]);
           const [row] = await seed.query(
-            `SELECT grew_at = window_end AS backfilled,
-                    has_column_privilege('nodrail_maintenance', 'nodrail.usage_points', 'grew_at', 'SELECT') AS granted
+            `SELECT count(*) FILTER (WHERE grew_at = window_end)::int AS backfilled,
+                    has_column_privilege('nodrail_maintenance', 'nodrail.usage_points', 'grew_at', 'SELECT') AS granted,
+                    (SELECT convalidated FROM pg_constraint
+                     WHERE conname = 'usage_points_grew') AS validated,
+                    (SELECT count(*)::int FROM pg_constraint
+                     WHERE conname = 'grew_at_filled') AS leftover
              FROM nodrail.usage_points`,
           );
-          expect(row).toEqual({ backfilled: true, granted: true });
+          expect(row).toEqual({
+            backfilled: kept,
+            granted: true,
+            validated: true,
+            leftover: 0,
+          });
+          // A writer that does not say when a point grew (one deployed
+          // before this) has it at the window's end; made to fire here too,
+          // where the seed skips foreign keys.
+          await seed.query(
+            "ALTER TABLE nodrail.usage_points ENABLE ALWAYS TRIGGER usage_points_grew_at",
+          );
+          await seed.query("SET session_replication_role = replica");
+          const [unnamed] = await seed.query(
+            `INSERT INTO nodrail.usage_points
+               (workspace_id, environment_id, session_ref, host, signal, source,
+                token_type, tokens, temporality, window_start, window_end, point_key)
+             VALUES ($1, $2, $3, 'claude-code', 'metric', 'claude_code.token.usage',
+                     'input', 10, 'cumulative', '2026-11-02T10:00:00Z',
+                     '2026-11-02T10:05:00Z', $4)
+             RETURNING grew_at = window_end AS filled`,
+            [randomUUID(), randomUUID(), hex(16), hex(32)],
+          );
+          expect(unnamed).toEqual({ filled: true });
+          await seed.query("SET session_replication_role = origin");
           // A time outside its window is refused.
           await expect(
             seed.query(
               `UPDATE nodrail.usage_points SET grew_at = window_end + interval '1 second'`,
             ),
           ).rejects.toThrow(/usage_points_grew/);
+          revertMigrationsThrough(ownerUrl, "UsageGrewAt");
+          expect(await column()).toEqual([]);
+          expect(
+            await seed.query(
+              "SELECT 1 FROM pg_proc WHERE proname = 'usage_points_grew_at'",
+            ),
+          ).toEqual([]);
         },
       ),
     120_000,
