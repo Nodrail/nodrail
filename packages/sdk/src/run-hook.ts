@@ -31,7 +31,7 @@ import {
   resultEntry,
   type OutcomeOptions,
 } from "./run-calls.ts";
-import { latestStop, stopRefusal } from "./run-stop.ts";
+import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { type RunEvent } from "./runs.ts";
 import {
   finishedBefore,
@@ -170,6 +170,29 @@ function judgeInRun(
 }
 
 /**
+ * The stop that denies the call before the rules, so not even an allow
+ * passes it. Connected, the control plane holds the stop and the access
+ * check said, except a guard's stop it hasn't confirmed: told again, and
+ * still denied here.
+ */
+function stoppedRun(
+  events: readonly RunEvent[],
+  options: LocalHookOptions,
+  { directory, run }: { directory: string; run: string },
+) {
+  if (!options.controlPlaneStops) return latestStop(events);
+  const pending = pendingGuardStop(events);
+  if (pending?.guard)
+    options.guardStopped?.({
+      run,
+      guard: pending.guard,
+      reason: pending.reason,
+      directory,
+    });
+  return pending;
+}
+
+/**
  * A tool call, decided with the run's history, then recorded in it, while no
  * other hook works on the run: two calls at once can't both pass a budget's
  * last slot, nor be decided without seeing each other.
@@ -183,9 +206,7 @@ function decideAndRecord(
   const step = stepOf(event, options);
   const key = callKey(event, options);
   const events = readRun(directory, run);
-  // A stopped run denies before the rules, so not even an allow passes it.
-  // Connected, the control plane holds the stop and the access check said.
-  const stopped = options.controlPlaneStops ? null : latestStop(events);
+  const stopped = stoppedRun(events, options, { directory, run });
   if (stopped)
     return {
       result: judgeToolCall(stdin, {
@@ -218,7 +239,12 @@ function decideAndRecord(
     if (stop) {
       record(directory, run, stop);
       reported(options, run, stop);
-      options.guardStopped?.({ run, guard: stop.guard!, reason: stop.reason });
+      options.guardStopped?.({
+        run,
+        guard: stop.guard!,
+        reason: stop.reason,
+        directory,
+      });
     }
     // Reserved in the same lock as the decision: no other call can take the
     // slot in between.
@@ -313,7 +339,13 @@ function settleCall(event: Event, options: OutcomeOptions, place: Where) {
       const settled = settle(events, key, failed ? "unknown" : "consumed", at);
       if (settled) entries.push(settled);
       const admission = events[earlierDelivery(events, key)];
-      const result = resultEntry(events, admission, { key, at, failed });
+      // Codex has no PostToolUseFailure, so its PostToolUse doesn't say the
+      // call succeeded: no result is recorded, which neither counts toward
+      // a breaker nor closes it.
+      const result =
+        options.host === "codex"
+          ? null
+          : resultEntry(events, admission, { key, at, failed });
       if (result) entries.push(result);
       if (
         admission?.type === "action" &&

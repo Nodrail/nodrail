@@ -140,6 +140,7 @@ const guardEntry = z.strictObject({
   operation: z.string().optional(),
   step_agent: z.string().nullable().optional(),
   /** `deny`, the default, or `stop_run`. */
+  // oxlint-disable-next-line unicorn/no-thenable -- the roadmap fixes the field as `then: "deny" | "stop_run"`, a string, never a function
   then: z.string().optional(),
   enabled: z.boolean().optional(),
 });

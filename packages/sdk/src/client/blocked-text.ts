@@ -10,6 +10,10 @@ const why: Record<string, string> = {
   no_rule:
     " No rule covers this call. If it should run, add a rule that allows it, then try again.",
   agent_paused: " This agent is paused in Nodrail.",
+  guard:
+    " A loop guard in your rules denies this call: the same call, with the same input, ran or failed too many times in a row. Change the approach or the input, then try again.",
+  run_stopped:
+    " This run is stopped in Nodrail: every call in it is denied until a person resumes it in the console.",
 };
 
 /** Blocks that say the same whatever the request. */

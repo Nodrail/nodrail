@@ -32,7 +32,10 @@ const describers: Describers = {
     `${event.agent} call ${event.key} ${event.execution}`,
   "run.stopped": (event) =>
     `run stopped by ${event.guard ? `guard ${event.guard}` : "a person"}: ${event.reason}`,
-  "run.resumed": () => "run resumed by a person",
+  "run.resumed": (event) =>
+    event.by === "person"
+      ? "run resumed by a person"
+      : "run stop handed to the control plane, which holds it now",
   "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [

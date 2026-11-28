@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { spoolFolder } from "@nodrail/sdk/command-line";
-import { latestStop, readRun } from "@nodrail/sdk/ledger";
+import { latestStop, readRun, record } from "@nodrail/sdk/ledger";
 import { fakeIo } from "./support/fake-io.ts";
 
 const GIT_TESTS = 30_000;
@@ -64,12 +64,33 @@ describe("nodrail stop and resume", { timeout: GIT_TESTS }, () => {
 
   test("a run can be named, as an argument or with --run", async () => {
     const at = repository("main");
+    mkdirSync(at.ledger, { recursive: true });
+    record(at.ledger, "billing-fix", {
+      type: "step.started",
+      step: "s1",
+      agent: "dev",
+      at: new Date().toISOString(),
+    });
     const named = fakeIo({ cwd: at.cwd });
     expect(await named.run("stop", "billing-fix", "--reason", "x")).toBe(0);
     expect(latestStop(readRun(at.ledger, "billing-fix"))?.reason).toBe("x");
     const flag = fakeIo({ cwd: at.cwd });
     expect(await flag.run("resume", "--run", "billing-fix")).toBe(0);
     expect(latestStop(readRun(at.ledger, "billing-fix"))).toBeNull();
+  });
+
+  test("a named run the ledger doesn't have is refused, and nothing is written", async () => {
+    const at = repository();
+    const typo = fakeIo({ cwd: at.cwd });
+    expect(await typo.run("stop", "nope/run", "--reason", "x")).toBe(1);
+    expect(typo.stderr()).toContain(
+      "There is no run nope/run in this folder's ledger, so nothing was stopped. `nodrail-policy runs` lists its runs; leave the name out for this branch's run.",
+    );
+    const resume = fakeIo({ cwd: at.cwd });
+    expect(await resume.run("resume", "--run", "nope/run")).toBe(1);
+    expect(resume.stderr()).toContain("so nothing was resumed");
+    expect(readRun(at.ledger, "nope/run")).toEqual([]);
+    expect(readRun(at.ledger, at.run)).toEqual([]);
   });
 
   test.each([

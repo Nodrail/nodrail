@@ -218,7 +218,12 @@ export const runEvent = z.discriminatedUnion("type", [
     .object({
       type: z.literal("run.resumed"),
       at,
-      by: z.literal("person"),
+      /**
+       * `person`: resumed. `control_plane`: a connected run's guard stop,
+       * handed over once the control plane held it; from then on only its
+       * stop counts (it is never reported).
+       */
+      by: z.enum(["person", "control_plane"]),
     })
     .strict(),
   /**

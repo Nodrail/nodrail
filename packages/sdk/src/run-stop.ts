@@ -32,6 +32,18 @@ export function latestStop(events: readonly RunEvent[]): RunStopped | null {
   return null;
 }
 
+/**
+ * On a control-plane connection, a loop guard's stop the control plane
+ * hasn't confirmed yet: the ledger holds it until it is handed over (a
+ * `run.resumed` by `control_plane`), so the run stays stopped here even
+ * when telling the control plane failed. A person's stop is never one: the
+ * CLI only stops local runs.
+ */
+export function pendingGuardStop(events: readonly RunEvent[]) {
+  const stop = latestStop(events);
+  return stop?.by === "guard" && stop.guard ? stop : null;
+}
+
 /** What a stopped run's calls are told, so the agent stops and says why. */
 export function stopRefusal(
   run: string,
@@ -114,14 +126,17 @@ export function resumeInLedger(
 
 export type GuardStop = { run: string; guard: string; reason: string };
 
+/** A guard's stop to tell the control plane, and the ledger that holds it until then. */
+export type PendingStop = GuardStop & { directory: string };
+
 /** How long telling the control plane of a guard's stop may take. */
 const TELL_TIMEOUT_MS = 3_000;
 
 /**
  * Tells the control plane that a loop guard stopped a connected run, so
- * every call in it is refused there until a person resumes it. The call
- * that tripped the guard is already denied; a failure only warns, and the
- * guard keeps denying the repeat.
+ * every call in it is refused there until a person resumes it. Null once it
+ * holds the stop; otherwise a warning, and the ledger keeps the stop
+ * pending, so the run stays stopped here and the next call tells it again.
  */
 export async function tellStop(
   config: { url: string; token: string; fetch?: typeof fetch },
@@ -143,37 +158,68 @@ export async function tellStop(
       },
     );
     if (response.ok) return null;
-    return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane answered ${response.status}; it still denies the repeated call.\n`;
+    return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane answered ${response.status}; the run stays stopped here, and the next call tells it again.\n`;
   } catch (error) {
-    return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane couldn't be told (${(error as Error).message}); it still denies the repeated call.\n`;
+    return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane couldn't be told (${(error as Error).message}); the run stays stopped here, and the next call tells it again.\n`;
   }
 }
 
 /**
- * Connected, the control plane holds a run's stop: the hook doesn't read the
- * ledger's, and a guard's stop is collected while the call is decided, then
- * told to the control plane once the decision is made. Local, nothing.
+ * The control plane holds a guard's stop now: the ledger's copy is handed
+ * over, so a person's resume in the console is the only one that counts,
+ * and the folder used without the control plane isn't blocked by a stop
+ * resumed there. Under the run's lock; a stop already handed over, or
+ * replaced, is left as it is.
+ */
+export function handOverStop(directory: string, run: string, at: Date) {
+  return withRunLock(directory, run, () => {
+    if (!pendingGuardStop(readRun(directory, run))) return false;
+    const event: RunResumed = {
+      type: "run.resumed",
+      at: at.toISOString(),
+      by: "control_plane",
+    };
+    record(directory, run, event);
+    return true;
+  });
+}
+
+/**
+ * Connected, the control plane holds a run's stop: the hook reads only the
+ * ledger's pending guard stops, and a guard's stop is collected while the
+ * call is decided, then told to the control plane once the decision is
+ * made, and handed over once it holds it. Local, nothing.
  */
 export function connectedStops(
   remote:
     { url: string; token: string; fetch?: typeof fetch } | null | undefined,
   settings: { decide: string } | null,
+  now: () => Date = () => new Date(),
 ) {
   const config = settings?.decide === "cloud" ? remote : null;
-  const stops: GuardStop[] = [];
+  const stops: PendingStop[] = [];
   return {
     options: config
       ? {
           controlPlaneStops: true,
-          guardStopped: (stop: GuardStop) => {
+          guardStopped: (stop: PendingStop) => {
             stops.push(stop);
           },
         }
       : {},
     async tell(warn: (text: string) => void) {
-      for (const stop of config ? stops : []) {
+      for (const { directory, ...stop } of config ? stops : []) {
         const warning = await tellStop(config!, stop);
-        if (warning) warn(warning);
+        if (warning) {
+          warn(warning);
+          continue;
+        }
+        try {
+          handOverStop(directory, stop.run, now());
+        } catch (error) {
+          // Still pending here: the next call tells it again, and is denied.
+          warn(`Nodrail: ${(error as Error).message}\n`);
+        }
       }
     },
   };

@@ -20,6 +20,8 @@ export {
   isAccountable,
   limitsOf,
   numericBudget,
+  pathLocksOf,
+  runLimitsOf,
   sourceOf,
   condition,
   conditionOperators,
@@ -51,6 +53,7 @@ export {
 } from "./policies.ts";
 export {
   explainGuard,
+  guardFinding,
   guardStates,
   loopGuard,
   type GuardCall,

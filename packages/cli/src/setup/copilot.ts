@@ -5,7 +5,7 @@ import type { ProjectSetup, SetupAgent } from "@nodrail/sdk/yaml";
 import { stringify } from "yaml";
 import type { Env } from "../config.ts";
 import type { CompiledContracts } from "../contracts/engine.ts";
-import { observeCommand, usesLimits, usesRuns } from "./claude-code.ts";
+import { observeCommand, usesOutcomes, usesRuns } from "./claude-code.ts";
 import { connectRead } from "./connect.ts";
 import { hookReads, mcpServerEntries } from "./connections.ts";
 import type { Check } from "./plan.ts";
@@ -75,9 +75,10 @@ function hooksFile(
     ...(connected || usesRuns(effective)
       ? { subagentStart: hook(policy), subagentStop: hook(policy) }
       : {}),
-    // Numeric budgets settle on a call's outcome: postToolUse carries it,
-    // success or not, in `toolResult.resultType`.
-    ...(connected || usesLimits(effective)
+    // Numeric budgets settle on a call's outcome, and a `failures` loop
+    // guard counts failed calls: postToolUse carries it, success or not, in
+    // `toolResult.resultType`.
+    ...(connected || usesOutcomes(effective)
       ? { postToolUse: hook(policy) }
       : {}),
     // Copilot asks the person to trust the folder once, then runs both.

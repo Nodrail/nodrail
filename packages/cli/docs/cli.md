@@ -430,7 +430,8 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 | `resume [<run>]`               | Records `run.resumed`; the rules decide the run's calls again                   |
 
 - Without a run (or `--run`), they use the run of the current folder and branch, as the hook names it. On the default branch, where runs are per session, name the run.
+- A run you name must already be in this folder's ledger (`nodrail-policy runs` lists them). A name it doesn't have is refused and nothing is written, so a typo can't report a stop while the real run goes on.
 - The reason is required, one line of at most 500 characters. It stays in the ledger on this machine: reports say a person stopped the run, never why. Stopping a run that is already stopped keeps the first reason.
 - The hook checks the stop before the rules, so not even an allow rule passes it. The agent is told `Nodrail: run <key> was stopped (person): <reason>. A person can resume it in the console or with nodrail resume.`
 - A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
-- In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing.
+- In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing.

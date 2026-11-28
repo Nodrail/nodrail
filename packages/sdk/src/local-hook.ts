@@ -13,6 +13,7 @@ import type { BudgetAuthority } from "./budget-ledger.ts";
 import type { Descriptor } from "./evaluator.ts";
 import type { EvidenceReader } from "./run-evidence.ts";
 import type { PolicyDocument } from "./policies.ts";
+import type { PendingStop } from "./run-stop.ts";
 import { fingerprint, type ActionDescriptor } from "./protocol.ts";
 import type { RunContext, RunEvent, Subject } from "./runs.ts";
 import { HANDBACK_ACTION } from "./hook-runs.ts";
@@ -61,9 +62,11 @@ export type LocalHookOptions = Identity & {
    * check already refused a stopped run, so the ledger's stops aren't read.
    */
   controlPlaneStops?: boolean;
-  /** Told when a loop guard stops the run, so the control plane can be told too. */
-  guardStopped?:
-    ((stop: { run: string; guard: string; reason: string }) => void) | null;
+  /**
+   * Told when a loop guard stops the run, or a stop it made is still
+   * pending, so the control plane can be told too.
+   */
+  guardStopped?: ((stop: PendingStop) => void) | null;
   now: Date;
   /**
    * What to do when no rule covers a call: deny it, or allow it and leave it

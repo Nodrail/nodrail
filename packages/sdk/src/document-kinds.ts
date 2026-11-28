@@ -22,6 +22,12 @@ export const limitsOf = (document: PolicyDocument): NumericBudget[] =>
 /** The loop guards of a document; only version 5 has any. */
 export const guardsOf = (document: PolicyDocument): LoopGuard[] =>
   document.version === 5 ? document.guards : [];
+/**
+ * The run limits and path locks of a document (roadmap §4). Version 5 has
+ * none until M5 adds them, with their types, to this skeleton.
+ */
+export const runLimitsOf = (_document: PolicyDocument): never[] => [];
+export const pathLocksOf = (_document: PolicyDocument): never[] => [];
 /** A gate's evidence requirements; only version 4 has any. */
 export const evidenceOf = (gate: PolicyGate): EvidenceNeed[] =>
   "evidence" in gate && gate.evidence ? gate.evidence : [];

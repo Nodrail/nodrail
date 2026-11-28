@@ -58,11 +58,17 @@ export function accessChecks(
     const agent =
       callerCandidate(event) ?? (event.agent_id ? undefined : entry);
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
-    return checkAccess(config, settings, {
-      call,
-      agent,
-      ...runOf(event, env),
-    });
+    let joined: { run?: string; session?: string };
+    try {
+      joined = runOf(event, env);
+    } catch (error) {
+      // The run couldn't be named (git timed out, say): asked without it,
+      // the control plane couldn't say it is stopped, so the call is blocked.
+      return {
+        accessRefusal: `Nodrail: the run for this call couldn't be named (${(error as Error).message}), so whether it is stopped is unknown and this call is blocked.`,
+      };
+    }
+    return checkAccess(config, settings, { call, agent, ...joined });
   };
 }
 
@@ -70,7 +76,8 @@ export function accessChecks(
  * The call's run and session: the run's raw key, as the ledger names it
  * (never pinned from here), so the control plane can say whether the run is
  * stopped, and with a session its hash, so measured usage joins the run.
- * Unknown is no run; without a session only the run is sent.
+ * None: the call is in no run; without a session only the run is sent.
+ * Throws when the key can't be computed.
  */
 function runOf(
   event: { session_id?: unknown; cwd?: unknown },
@@ -78,14 +85,9 @@ function runOf(
 ): { run?: string; session?: string } {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  try {
-    const run = runKey(cwd, session, env, { pin: false });
-    if (!run) return {};
-    return session ? { run, session: sessionRef(session) } : { run };
-  } catch {
-    // Without the run, access is still checked; only the join and the stop wait.
-    return {};
-  }
+  const run = runKey(cwd, session, env, { pin: false });
+  if (!run) return {};
+  return session ? { run, session: sessionRef(session) } : { run };
 }
 
 async function checkAccess(

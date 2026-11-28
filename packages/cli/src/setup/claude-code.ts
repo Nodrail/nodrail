@@ -1,4 +1,4 @@
-import { isAccountable } from "@nodrail/sdk";
+import { guardsOf, isAccountable } from "@nodrail/sdk";
 import { launcherTail, launchShell } from "./launcher.ts";
 import { claudeMarketplace, claudePluginSettings } from "./plugins.ts";
 import { stringify } from "yaml";
@@ -94,6 +94,22 @@ export const usesLimits = (effective: string) => {
     compiled.ok &&
     isAccountable(compiled.document) &&
     compiled.document.limits.length > 0
+  );
+};
+
+/**
+ * Whether the hook must see each call's outcome: numeric budgets settle on
+ * it, and a `failures` loop guard (engine level 6) counts the failed ones.
+ * Without the outcome events a breaker would never trip.
+ */
+export const usesOutcomes = (effective: string) => {
+  if (usesLimits(effective)) return true;
+  const compiled = compilePolicies([
+    { name: "effective.yaml", text: effective },
+  ]);
+  return (
+    compiled.ok &&
+    guardsOf(compiled.document).some((guard) => guard.kind === "failures")
   );
 };
 
@@ -232,7 +248,7 @@ function policyHooks(
         : null,
     // An outcome is recorded, never judged: a failure here mustn't block.
     settle:
-      cloud || usesLimits(effective)
+      cloud || usesOutcomes(effective)
         ? { matcher: "*", hooks: [{ type: "command", command }] }
         : null,
   };

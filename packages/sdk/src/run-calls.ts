@@ -12,6 +12,7 @@ import {
   type LocalHookOptions,
 } from "./local-hook.ts";
 import { limitsOf } from "./policies.ts";
+import { guardFinding } from "./loop-guard.ts";
 import { stopReason } from "./run-stop.ts";
 import type { Step } from "./run-steps.ts";
 import type { RunEvent } from "./runs.ts";
@@ -97,8 +98,8 @@ export function actionEntry(
 
 /**
  * A loop guard with `then: stop_run` that denied this call stops the run
- * too, in the same lock, unless the hook only watches. Its reason is the
- * guard's own words, never the call's input.
+ * too, in the same lock, unless the hook only watches. Its reason is what
+ * the guard found, never the call's input.
  */
 export function guardStop(
   decision: Decision,
@@ -114,7 +115,8 @@ export function guardStop(
     at: options.now.toISOString(),
     by: "guard",
     guard: guard.id,
-    reason: stopReason(decision.explanation),
+    // What the guard found, without the denial's advice: the run is stopped.
+    reason: stopReason(guardFinding(guard)),
   };
 }
 

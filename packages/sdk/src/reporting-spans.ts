@@ -95,8 +95,9 @@ function eventAttributes(event: RunEvent): Attributes {
         "nodrail.stop.by": event.by,
         ...(event.guard ? { "nodrail.stop.guard": event.guard } : {}),
       };
+    // A guard stop handed over to the control plane is never reported.
     case "run.resumed":
-      return { "nodrail.stop.by": event.by };
+      return event.by === "person" ? { "nodrail.stop.by": event.by } : {};
     case "connection.call":
       return mediatedAttributes(event);
     default:

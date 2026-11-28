@@ -11,6 +11,7 @@ import {
 } from "@nodrail/sdk/command-line";
 import {
   ledgerDirectory,
+  runFile,
   runKey,
   stopInLedger,
   stopReason,
@@ -94,13 +95,21 @@ export function localRun(command: Command, verb: "stop" | "resume") {
     throw new UsageError(
       verb === "stop" ? STOP_USAGE : "Usage: nodrail resume [<run>]",
     );
-  const named = args[0] ?? values.run;
-  const run = named?.trim() || runKey(io.cwd, null, io.env, { pin: false });
+  const named = (args[0] ?? values.run)?.trim();
+  const run = named || runKey(io.cwd, null, io.env, { pin: false });
   if (!run)
     throw new UsageError(
       `There is no run here to ${verb}: name it, as \`nodrail-policy runs\` lists it, or use --run.`,
     );
-  return { directory: ledgerDirectory(io.cwd, io.env), run };
+  const directory = ledgerDirectory(io.cwd, io.env);
+  // A run named by hand must be one the ledger has: a typo would otherwise
+  // report success while the real run goes on. The folder's own run may be
+  // stopped before its first call.
+  if (named && !existsSync(runFile(directory, run)))
+    throw new CliError(
+      `There is no run ${run} in this folder's ledger, so nothing was ${verb === "stop" ? "stopped" : "resumed"}. \`nodrail-policy runs\` lists its runs; leave the name out for this branch's run.`,
+    );
+  return { directory, run };
 }
 
 /**

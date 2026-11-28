@@ -179,8 +179,9 @@ describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
     await bash(at, "ls");
     await bash(at, "ls");
     const tripped = await bash(at, "ls");
+    // The run is stopped: the agent isn't told to retry where every call is denied.
     expect(tripped.permissionDecisionReason).toBe(
-      "Nodrail: guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry.",
+      "Nodrail: guard no-repeats: shell ran with the same input 2 times in a row (limit 2), so the run is stopped. A person can resume it in the console or with nodrail resume.",
     );
     const stop = latestStop(readRun(at.ledger, at.run));
     expect(stop).toEqual({
@@ -189,12 +190,12 @@ describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
       by: "guard",
       guard: "no-repeats",
       reason:
-        "guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry.",
+        "guard no-repeats: shell ran with the same input 2 times in a row (limit 2)",
     });
     // Even a call a rule allows is denied now, and isn't recorded.
     const before = readRun(at.ledger, at.run).length;
     expect((await bash(at, "pwd && ls")).permissionDecisionReason).toBe(
-      `Nodrail: run ${at.run} was stopped (guard): guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry. A person can resume it in the console or with nodrail resume.`,
+      `Nodrail: run ${at.run} was stopped (guard): guard no-repeats: shell ran with the same input 2 times in a row (limit 2). A person can resume it in the console or with nodrail resume.`,
     );
     expect(readRun(at.ledger, at.run)).toHaveLength(before);
     expect(resumeInLedger(at.ledger, at.run, new Date())).toEqual({
@@ -206,6 +207,30 @@ describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
       by: "person",
     });
     expect((await bash(at, "pwd && ls")).permissionDecision).toBe("allow");
+  });
+
+  test("Codex: its PostToolUse doesn't say a call failed, so no result is recorded and the breaker neither trips nor closes", () => {
+    const at = place(GUARDED);
+    const compiled = compilePolicies([{ name: "rules.yaml", text: GUARDED }]);
+    if (!compiled.ok) throw new Error("did not compile");
+    const options = {
+      document: compiled.document,
+      now: new Date(),
+      unmatched: "deny" as const,
+      host: "codex" as const,
+    };
+    const env = { ...process.env, HOME: at.repo };
+    const call = (name: string, id: string) =>
+      runHook(event(at.repo, name, "ls missing", id), options, env);
+    for (const id of ["c1", "c2", "c3", "c4"]) {
+      expect(hookAnswer(call("PreToolUse", id).stdout).permissionDecision).toBe(
+        "allow",
+      );
+      call("PostToolUse", id);
+    }
+    const entries = readRun(at.ledger, at.run);
+    expect(entries.filter((entry) => entry.type === "action")).toHaveLength(4);
+    expect(entries.some((entry) => entry.type === "action.result")).toBe(false);
   });
 
   test("watch mode reports would_deny and never stops the run", () => {
@@ -296,6 +321,7 @@ describe("a person stopping a local run", { timeout: GIT_TESTS }, () => {
 /** A folder connected to a control plane that `serve` answers for. */
 function connected(rules: string) {
   const at = place(rules);
+  const state = { stopStatus: (): number => 200 };
   commitAll(at.repo);
   const { config, digest, destination } = connectFolder(at.repo, rules);
   const hook = async (
@@ -335,14 +361,24 @@ function connected(rules: string) {
             path: url.pathname,
             body: JSON.parse(init?.body as string),
           });
-          return Response.json({ stopped: true });
+          const status = state.stopStatus();
+          return status === 200
+            ? Response.json({ stopped: true })
+            : new Response(null, { status });
         }
         return new Response(null, { status: 404 });
       },
     });
     return { answer: hookAnswer(out.join("")), stderr: err.join("") };
   };
-  return { ...at, hook };
+  return {
+    ...at,
+    hook,
+    /** How the control plane answers a guard's stop from now on. */
+    answerStops(answer: () => number) {
+      state.stopStatus = answer;
+    },
+  };
 }
 
 describe("a connected run", { timeout: GIT_TESTS }, () => {
@@ -399,19 +435,65 @@ describe("a connected run", { timeout: GIT_TESTS }, () => {
           run: at.run,
           guard: "no-repeats",
           reason:
-            "guard no-repeats: shell ran with the same input 2 times in a row (limit 2). Change the approach or the input, then retry.",
+            "guard no-repeats: shell ran with the same input 2 times in a row (limit 2)",
         },
       },
     ]);
-    // The ledger keeps the stop as history, but the control plane holds it:
-    // resumed there, the run's calls go ahead again.
-    expect(latestStop(readRun(at.ledger, at.run))?.by).toBe("guard");
+    // Once the control plane holds the stop, the ledger hands it over: the
+    // stop is history here, so a resume in the console is the one that
+    // counts, and the folder used without the control plane isn't blocked.
+    const entries = readRun(at.ledger, at.run);
+    expect(entries.at(-2)).toMatchObject({ type: "run.stopped", by: "guard" });
+    expect(entries.at(-1)).toMatchObject({
+      type: "run.resumed",
+      by: "control_plane",
+    });
+    expect(latestStop(entries)).toBeNull();
     const after = await at.hook(
       event(at.repo, "PreToolUse", "pwd && ls"),
       free,
       told,
     );
     expect(after.answer.permissionDecision).toBe("allow");
+    expect(told).toHaveLength(1);
+    expect(ledgerStop({ cwd: at.repo, session_id: "s-1" }, process.env)).toBe(
+      null,
+    );
+  });
+
+  test("a guard's stop the control plane wasn't told stays here, and is told again", async () => {
+    const at = connected(STOPPING);
+    const told: { path: string; body: unknown }[] = [];
+    const free = () => ({ run_stopped: null });
+    let down = true;
+    const hook = (command: string) =>
+      at.hook(event(at.repo, "PreToolUse", command), free, told);
+    at.answerStops(() => (down ? 503 : 200));
+    await hook("ls");
+    await hook("ls");
+    const tripped = await hook("ls");
+    expect(tripped.stderr).toContain(
+      "the control plane answered 503; the run stays stopped here, and the next call tells it again.",
+    );
+    // The control plane says the run goes on, but it never had the stop:
+    // another call is still denied, and the stop is told again.
+    const pending = await hook("pwd && ls");
+    expect(pending.answer.permissionDecisionReason).toBe(
+      `Nodrail: run ${at.run} was stopped (guard): guard no-repeats: shell ran with the same input 2 times in a row (limit 2). A person can resume it in the console or with nodrail resume.`,
+    );
+    expect(told).toHaveLength(2);
+    down = false;
+    expect((await hook("pwd && ls")).answer.permissionDecisionReason).toBe(
+      pending.answer.permissionDecisionReason,
+    );
+    expect(told).toHaveLength(3);
+    expect(readRun(at.ledger, at.run).at(-1)).toMatchObject({
+      type: "run.resumed",
+      by: "control_plane",
+    });
+    // Held there now: its access check decides, and here it goes ahead.
+    expect((await hook("pwd && ls")).answer.permissionDecision).toBe("allow");
+    expect(told).toHaveLength(3);
   });
 
   test("telling the control plane can fail; the hook only warns", async () => {
@@ -426,7 +508,7 @@ describe("a connected run", { timeout: GIT_TESTS }, () => {
         stop,
       ),
     ).toBe(
-      "Nodrail: guard g stopped run r here, but the control plane answered 503; it still denies the repeated call.\n",
+      "Nodrail: guard g stopped run r here, but the control plane answered 503; the run stays stopped here, and the next call tells it again.\n",
     );
     expect(
       await tellStop(

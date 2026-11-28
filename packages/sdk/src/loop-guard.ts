@@ -35,6 +35,7 @@ export const loopGuard = z
       .regex(/^[a-z0-9_.-]{1,128}$/)
       .nullable(),
     agent: key.nullable(),
+    // oxlint-disable-next-line unicorn/no-thenable -- the roadmap fixes the field as `then: "deny" | "stop_run"`, a string, never a function
     then: z.enum(["deny", "stop_run"]),
   })
   .strict();
@@ -162,10 +163,21 @@ export function guardStates(
 }
 
 /**
- * Why a guard denies, naming the repeat and never the input. The hook
- * prefixes it with `Nodrail: `.
+ * What a guard found, naming the repeat and never the input: a stop's
+ * reason, and the start of a denial's.
+ */
+export function guardFinding(state: GuardState) {
+  const did = state.kind === "repeats" ? "ran" : "failed";
+  return `guard ${state.id}: ${state.tool} ${did} with the same input ${state.streak} times in a row (limit ${state.limit})`;
+}
+
+/**
+ * Why a guard denies. A plain guard tells the agent to change course and
+ * retry; one with `then: stop_run` says the run is stopped, since retrying
+ * there is denied too. The hook prefixes it with `Nodrail: `.
  */
 export function explainGuard(state: GuardState) {
-  const did = state.kind === "repeats" ? "ran" : "failed";
-  return `guard ${state.id}: ${state.tool} ${did} with the same input ${state.streak} times in a row (limit ${state.limit}). Change the approach or the input, then retry.`;
+  return state.stopsRun
+    ? `${guardFinding(state)}, so the run is stopped. A person can resume it in the console or with nodrail resume.`
+    : `${guardFinding(state)}. Change the approach or the input, then retry.`;
 }

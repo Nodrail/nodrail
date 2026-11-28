@@ -72,6 +72,7 @@ function fieldsOf(
     tool: guard.tool ?? null,
     operation: guard.operation ?? null,
     agent: guard.step_agent ? agentName(guard.step_agent) : null,
+    // oxlint-disable-next-line unicorn/no-thenable -- the roadmap fixes the field as `then: "deny" | "stop_run"`, a string, never a function
     then: then as (typeof THEN)[number],
   };
 }
