@@ -17,7 +17,7 @@ import {
 } from "@/server/db/context";
 import { escapeLike, sinceFor } from "@/server/modules/activity/source";
 import type { RunUsageDto } from "@/contracts/v1/usage";
-import { usageByRunRef } from "@/server/modules/usage/reads";
+import { connectedRunKey, usageByRun } from "@/server/modules/usage/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 const PAGE_SIZE = 50;
@@ -26,6 +26,7 @@ const summaryRow = z.object({
   id: z.uuid(),
   key: z.string(),
   key_ref: z.string(),
+  installation_id: z.uuid(),
   installation_name: z.string(),
   agent_key: z.string().nullable(),
   created_at: z.date(),
@@ -55,7 +56,7 @@ const decisionCallers = `
 
 /** Each run with its counts, its callers and what holds it now. */
 const summarySelect = `
-  SELECT r.id, r.key, r.key_ref, i.name AS installation_name, COALESCE(primary_caller.agent, a.external_key) AS agent_key,
+  SELECT r.id, r.key, r.key_ref, r.installation_id, i.name AS installation_name, COALESCE(primary_caller.agent, a.external_key) AS agent_key,
          r.created_at, r.last_activity_at, r.last_activity_at::text AS cursor_at,
          (SELECT count(*)::int FROM nodrail.run_steps s
           WHERE s.workspace_id = r.workspace_id AND s.run_id = r.id) AS steps,
@@ -113,12 +114,14 @@ async function summaries(
   environmentId: string,
   rows: SummaryRow[],
 ): Promise<RunSummaryDto[]> {
-  const usage = await usageByRunRef(
-    context,
-    environmentId,
-    rows.map((row) => row.key_ref),
+  const runs = rows.map((row) => ({
+    installationId: row.installation_id,
+    keyRef: row.key_ref,
+  }));
+  const usage = await usageByRun(context, environmentId, runs);
+  return rows.map((row, at) =>
+    toSummary(row, usage.get(connectedRunKey(runs[at]!)) ?? null),
   );
-  return rows.map((row) => toSummary(row, usage.get(row.key_ref) ?? null));
 }
 
 const toSummary = (

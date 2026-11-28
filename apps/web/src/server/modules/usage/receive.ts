@@ -13,8 +13,9 @@ import { ingestUsage, type UsageIngest } from "./ingest";
 
 /**
  * One OTLP/HTTP usage route: the credential first, so a caller without one
- * learns nothing about the body; then the export, its allowed points, and
- * the partial-success answer of its signal.
+ * learns nothing about the body; then the export, read outside any
+ * transaction; then its allowed points, kept, and the partial-success
+ * answer of its signal.
  */
 export function usageRoute<T>(input: {
   signal: Exclude<OtlpSignal, "spans">;
@@ -26,14 +27,21 @@ export function usageRoute<T>(input: {
     let result: UsageIngest | undefined;
     const failed = await answer("OTLP", async () => {
       const token = bearerToken(request);
-      result = await withTelemetryWriter(token, async (writer) => {
-        const decoded = await readOtlpExport(request, input.decode);
-        return ingestUsage(
-          writer,
-          input.allowed(decoded),
-          input.received(decoded),
-        );
-      });
+      let decoded: T | undefined;
+      result = await withTelemetryWriter(
+        token,
+        (writer) =>
+          ingestUsage(
+            writer,
+            input.allowed(decoded!),
+            input.received(decoded!),
+          ),
+        // Read once the credential is checked, and before the write opens:
+        // a slow upload holds no connection and no lock.
+        async () => {
+          decoded = await readOtlpExport(request, input.decode);
+        },
+      );
       return {};
     });
     if (result === undefined) return failed;

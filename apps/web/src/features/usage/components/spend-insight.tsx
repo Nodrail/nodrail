@@ -11,6 +11,7 @@ import {
   InsightTable,
   SubHeading,
 } from "@/features/reports/components/insight-parts";
+import { sumUsd } from "@/lib/usd";
 import { tokensLabel, totalTokens, usdLabel } from "../presentation";
 
 const headings: Record<SpendBreakdown, string> = {
@@ -24,15 +25,12 @@ const rangeWords: Record<SpendRange, string> = {
   "24h": "the last 24 hours",
   "7d": "the last 7 days",
   "30d": "the last 30 days",
+  "90d": "the last 90 days",
 };
 
-/** The sum of a breakdown's costs, as text, or null when none was measured. */
-function totalUsd(rows: SpendBreakdownDto["rows"]) {
-  const costs = rows.flatMap((row) =>
-    row.costUsd ? [Number(row.costUsd)] : [],
-  );
-  return costs.length ? String(costs.reduce((a, b) => a + b, 0)) : null;
-}
+/** The sum of a breakdown's costs, exactly, or null when none was measured. */
+export const totalUsd = (rows: SpendBreakdownDto["rows"]) =>
+  sumUsd(rows.map((row) => row.costUsd));
 
 /**
  * Measured spend in the window: what the agents' own telemetry counted,

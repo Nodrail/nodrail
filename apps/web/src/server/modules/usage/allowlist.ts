@@ -158,7 +158,11 @@ function metricBasics(point: MetricPoint) {
     point.temporality !== "unspecified" &&
     point.value !== null;
   if (!counted || !ref || model === undefined || !end) return null;
-  const start = timeOf(point.start) ?? end;
+  // A cumulative total is kept by its series and start: without a start,
+  // each export would look like a new series and its total be added again.
+  const started = timeOf(point.start);
+  if (point.temporality === "cumulative" && !started) return null;
+  const start = started ?? end;
   if (start > end) return null;
   return {
     ref,
@@ -183,7 +187,8 @@ function metricMeasure(point: MetricPoint, value: number) {
 
 /**
  * A Claude Code counter point, or null when it matched but can't be kept:
- * not a delta or cumulative sum, no value, no session, a bad model or type.
+ * not a delta or cumulative sum, a cumulative one without its start, no
+ * value, no session, a bad model or type.
  */
 function metricRow(point: MetricPoint, service: string): UsageRow | null {
   const basics = metricBasics(point);
@@ -197,7 +202,8 @@ function metricRow(point: MetricPoint, service: string): UsageRow | null {
     "agent.name": attributes["agent.name"],
     "session.id": attributes["session.id"],
   });
-  const startNs = point.start === "0" ? point.time : point.start;
+  // A delta without a start covers the moment it names.
+  const startNs = timeOf(point.start) ? point.start : point.time;
   return {
     host: "claude-code",
     signal: "metric",
@@ -284,11 +290,17 @@ function logRows(
   const codex = source === CODEX_EVENT;
   const ref = session(codex ? a["conversation.id"] : a["session.id"]);
   const model = modelOf(a.model);
-  const at = timeOf(record.time) ?? timeOf(record.observed);
+  const atNs = timeOf(record.time) ? record.time : record.observed;
+  const at = timeOf(atNs);
   const measures = measuresOf(source, a);
   if (!ref || model === undefined || !at || !measures) return null;
-  // The request names the event; Codex's has none, so its time does.
-  const request = a.request_id ?? `time:${record.time}`;
+  // The request names the event. Codex's has none, so the time it is kept
+  // at does (the observed time when it has no other), with its sequence
+  // number in the conversation when it says one.
+  const sequence = a["event.sequence"];
+  const request =
+    a.request_id ??
+    `time:${atNs}${sequence === undefined ? "" : `\nsequence:${sequence}`}`;
   return measures.map(({ type, value }) => ({
     host: codex ? "codex" : "claude-code",
     signal: "log",

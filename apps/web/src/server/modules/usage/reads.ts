@@ -17,6 +17,7 @@ import {
   type WorkspaceContext,
 } from "@/server/db/context";
 import { findEnvironment } from "@/server/modules/workspaces";
+import { addUsd, usdUnits } from "@/lib/usd";
 import { effectiveUsage } from "./effective";
 
 /**
@@ -24,24 +25,6 @@ import { effectiveUsage } from "./effective";
  * local run's, and the environment's spend by model, person, project or
  * agent. USD is added as decimals, never as floating point.
  */
-
-const SCALE = 10n ** 10n;
-
-/** A non-negative decimal as units of 1e-10, numeric(20,10)'s scale. */
-function units(value: string): bigint {
-  const [whole = "0", fraction = ""] = value.split(".");
-  return BigInt(whole) * SCALE + BigInt(fraction.padEnd(10, "0").slice(0, 10));
-}
-
-function decimal(value: bigint): string {
-  const fraction = (value % SCALE).toString().padStart(10, "0");
-  const trimmed = fraction.replace(/0+$/, "");
-  return trimmed ? `${value / SCALE}.${trimmed}` : `${value / SCALE}`;
-}
-
-/** The sum, written plainly ("0.05", not "0.0500000000"). */
-const add = (a: string | null, b: string | null) =>
-  a === null && b === null ? null : decimal(units(a ?? "0") + units(b ?? "0"));
 
 export const noTokens = (): TokenCountsDto => ({
   input: 0,
@@ -80,8 +63,8 @@ function summarize(rows: z.infer<typeof usageRow>[]) {
       model = { model: row.model, costUsd: null, tokens: noTokens() };
       usage.byModel.push(model);
     }
-    usage.costUsd = add(usage.costUsd, row.cost_usd);
-    model.costUsd = add(model.costUsd, row.cost_usd);
+    usage.costUsd = addUsd(usage.costUsd, row.cost_usd);
+    model.costUsd = addUsd(model.costUsd, row.cost_usd);
     if (row.token_type && row.tokens !== null) {
       const tokens = Number(row.tokens);
       usage.tokens[row.token_type] += tokens;
@@ -128,22 +111,51 @@ const visible = (context: WorkspaceContext, at: number) => ({
   params: [seesWholeWorkspace(context.role), context.principal.userId],
 });
 
-/** Connected runs' usage, by their key hash, in one environment. */
-export async function usageByRunRef(
+/** A connected run as its usage is found: its installation and key hash. */
+export type ConnectedRun = { installationId: string; keyRef: string };
+
+/** How a connected run's usage is keyed in usageByRun's answer. */
+export const connectedRunKey = (run: ConnectedRun) =>
+  `${run.installationId}/${run.keyRef}`;
+
+/**
+ * Connected runs' usage, in one environment. A run is its installation's:
+ * two machines on the same branch have the same key, and so the same key
+ * hash, but each run counts only the sessions its own installation's
+ * credential sent. The hashes alone pick the rows through
+ * usage_points_by_run; the pairs then keep each run's own.
+ */
+export async function usageByRun(
   context: WorkspaceContext,
   environmentId: string,
-  refs: string[],
+  runs: ConnectedRun[],
 ): Promise<Map<string, RunUsageDto>> {
-  if (refs.length === 0) return new Map();
+  if (runs.length === 0) return new Map();
   return usageBy(
     context,
-    "p.run_ref",
-    "p.workspace_id = $1 AND p.environment_id = $2 AND p.run_ref = ANY($3::text[])",
-    [context.workspaceId, environmentId, refs],
+    "concat(p.installation_id, '/', p.run_ref)",
+    `p.workspace_id = $1 AND p.environment_id = $2
+     AND p.run_ref = ANY($4::text[])
+     AND (p.installation_id, p.run_ref) IN (
+       SELECT * FROM unnest($3::uuid[], $4::text[]))`,
+    [
+      context.workspaceId,
+      environmentId,
+      runs.map((run) => run.installationId),
+      runs.map((run) => run.keyRef),
+    ],
   );
 }
 
-/** Local runs' usage, by `<person>/<run hash>`: each person's own sessions. */
+/** How a local run's usage is keyed in usageByPersonRun's answer. */
+export const personRunKey = (run: { userId: string; run: string }) =>
+  `${run.userId}/${run.run}`;
+
+/**
+ * Local runs' usage: each person's own sessions in their run. The run
+ * hashes pick the rows through usage_points_by_run; the pairs keep each
+ * person's own.
+ */
 export async function usageByPersonRun(
   context: WorkspaceContext,
   environmentId: string,
@@ -154,11 +166,14 @@ export async function usageByPersonRun(
     context,
     "concat(p.user_id, '/', p.run_ref)",
     `p.workspace_id = $1 AND p.environment_id = $2
-     AND concat(p.user_id, '/', p.run_ref) = ANY($3::text[])`,
+     AND p.run_ref = ANY($4::text[])
+     AND (p.user_id, p.run_ref) IN (
+       SELECT * FROM unnest($3::uuid[], $4::text[]))`,
     [
       context.workspaceId,
       environmentId,
-      runs.map(({ userId, run }) => `${userId}/${run}`),
+      runs.map((run) => run.userId),
+      runs.map((run) => run.run),
     ],
   );
 }
@@ -171,20 +186,23 @@ export async function getRunUsage(
 ): Promise<RunUsageDto> {
   if (!z.uuid().safeParse(runId).success) throw new AppError("NOT_FOUND");
   const environment = await findEnvironment(context, environmentSlug);
-  const [run]: { key_ref: string }[] = await context.manager.query(
-    `SELECT key_ref FROM nodrail.runs
-     WHERE workspace_id = $1 AND environment_id = $2 AND id = $3`,
-    [context.workspaceId, environment.id, runId],
-  );
-  if (!run) throw new AppError("NOT_FOUND");
-  const usage = await usageByRunRef(context, environment.id, [run.key_ref]);
-  return usage.get(run.key_ref) ?? emptyUsage();
+  const [row]: { installation_id: string; key_ref: string }[] =
+    await context.manager.query(
+      `SELECT installation_id, key_ref FROM nodrail.runs
+       WHERE workspace_id = $1 AND environment_id = $2 AND id = $3`,
+      [context.workspaceId, environment.id, runId],
+    );
+  if (!row) throw new AppError("NOT_FOUND");
+  const run = { installationId: row.installation_id, keyRef: row.key_ref };
+  const usage = await usageByRun(context, environment.id, [run]);
+  return usage.get(connectedRunKey(run)) ?? emptyUsage();
 }
 
 const RANGE_INTERVAL: Record<SpendRange, string> = {
   "24h": "24 hours",
   "7d": "7 days",
   "30d": "30 days",
+  "90d": "90 days",
 };
 
 /** Each breakdown's key on `p`, and how its rows are named. */
@@ -221,7 +239,7 @@ const UNNAMED: Record<SpendBreakdown, string> = {
 };
 
 /**
- * Measured spend in an environment over the last 24 hours, 7 or 30 days,
+ * Measured spend in an environment over the last 24 hours, 7, 30 or 90 days,
  * by model, person, project ("repo" in the console: the enrolled project)
  * or Nodrail agent; the most expensive first. A person who doesn't see the
  * whole workspace sees only their own.
@@ -269,7 +287,7 @@ export async function spendBreakdown(
   }));
   rows.sort(
     (a, b) =>
-      Number(units(b.costUsd ?? "0") - units(a.costUsd ?? "0")) ||
+      Number(usdUnits(b.costUsd ?? "0") - usdUnits(a.costUsd ?? "0")) ||
       total(b.tokens) - total(a.tokens) ||
       (a.label < b.label ? -1 : 1),
   );

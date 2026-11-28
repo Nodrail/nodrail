@@ -152,11 +152,14 @@ async function asTokenPerson(
  * For the personal API. The token alone decides workspace and person. It is
  * checked, counted, then checked again under lock with the live membership,
  * so a revocation, removal or lower role that commits first always applies.
+ * `admitted` runs between the two, holding no connection and no lock: work
+ * that waits on the caller, such as reading a request body.
  */
 export async function withPersonalToken<T>(
   token: string,
   needs: { scope: ApiTokenScope; access: ApiAccess },
   run: (context: TokenContext) => Promise<T>,
+  admitted?: () => Promise<void>,
 ): Promise<T> {
   const [, prefix, secret] = personalTokenPattern.exec(token) ?? [];
   if (!prefix || !secret) throw new AppError("UNAUTHENTICATED");
@@ -174,6 +177,7 @@ export async function withPersonalToken<T>(
       throw new AppError("INSUFFICIENT_SCOPE", `Requires ${needs.scope}.`);
     return found.user_id;
   });
+  await admitted?.();
 
   return transaction({ userId, workspaceId }, async (manager) => {
     const found = await authenticated(manager, { prefix, secret }, true);

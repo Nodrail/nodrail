@@ -16,7 +16,7 @@ import {
   localStepExchanges,
   localStepReceipts,
 } from "@/server/modules/contracts/read";
-import { usageByPersonRun } from "@/server/modules/usage/reads";
+import { personRunKey, usageByPersonRun } from "@/server/modules/usage/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 /**
@@ -267,7 +267,10 @@ export async function listLocalRuns(
   return [...runs.values()]
     .map((events) => ({
       ...runFrom(events, context.principal.userId),
-      usage: usage.get(`${events[0]!.user_id}/${events[0]!.run}`) ?? null,
+      usage:
+        usage.get(
+          personRunKey({ userId: events[0]!.user_id, run: events[0]!.run }),
+        ) ?? null,
     }))
     .map((run) => ({
       ...run,

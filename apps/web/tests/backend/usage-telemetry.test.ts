@@ -11,6 +11,7 @@ import { sessionRef } from "@nodrail/sdk";
 import { GET as access } from "@/app/api/v1/runtime/access/route";
 import { GET as runUsageRoute } from "@/app/api/v1/runs/[id]/usage/route";
 import { GET as spendRoute } from "@/app/api/v1/insights/spend/route";
+import * as metricsRoute from "@/app/api/v1/otlp/v1/metrics/route";
 import { MAX_USAGE_POINTS_PER_EXPORT } from "@/contracts/v1/telemetry";
 import { withWorkspace } from "@/server/db/context";
 import { toWire } from "@/server/public-api/wire";
@@ -98,6 +99,24 @@ const tokensOf = (kept: Row[], source: string) =>
       .filter((row) => row.source === source && row.token_type)
       .map((row) => [`${row.model}/${row.token_type}`, Number(row.tokens)]),
   );
+
+/** Every counter point of the export is rejected, and nothing kept. */
+async function allRejected(w: TestWorkspace, token: string, body: Body) {
+  const answer = await sendMetrics(token, body, "json");
+  expect(answer.json().partialSuccess.rejectedDataPoints).toBe("6");
+  expect(await rows(w.id)).toHaveLength(0);
+}
+
+/** `GET /insights/spend` with a read token, as JSON. */
+const spendOverHttp = async (w: TestWorkspace, query: string) =>
+  (
+    await spendRoute(
+      new NextRequest(`https://test.invalid/api/v1/insights/spend?${query}`, {
+        headers: { authorization: `Bearer ${await readToken(w)}` },
+      }),
+      { params: Promise.resolve({}) },
+    )
+  ).json();
 
 describe("Claude Code metrics", () => {
   test.each(["protobuf", "json"] as const)(
@@ -245,9 +264,18 @@ describe("Claude Code metrics", () => {
       gauge: { dataPoints: metricsList[1].sum.dataPoints },
     };
     metricsList[2].sum.aggregationTemporality = 0;
-    const answer = await sendMetrics(token, body, "json");
-    expect(answer.json().partialSuccess.rejectedDataPoints).toBe("6");
-    expect(await rows(w.id)).toHaveLength(0);
+    await allRejected(w, token, body);
+  });
+
+  test("a cumulative point without its start is rejected, so a re-send never adds its total again", async () => {
+    const { w, token } = await workspaceWithToken();
+    const body = fixture("claude-code-metrics-cumulative-1.json");
+    for (const metric of body.resourceMetrics[0].scopeMetrics[0].metrics)
+      for (const point of metric.sum.dataPoints) delete point.startTimeUnixNano;
+    expect((await sendMetrics(token, body)).status).toBe(200);
+    await allRejected(w, token, body);
+    // Sent again, still nothing.
+    await allRejected(w, token, body);
   });
 });
 
@@ -313,6 +341,40 @@ describe("events", () => {
       session_ref: sessionRef(CODEX_CONVERSATION),
     });
     nothingForbidden(kept);
+  });
+
+  test("Codex responses with only an observed time are each kept", async () => {
+    const { w, token } = await workspaceWithToken();
+    const body = fixture("codex-logs.json");
+    const records = body.resourceLogs[0].scopeLogs[0].logRecords as Body[];
+    const completed = records.find((record) =>
+      record.attributes.some(
+        (pair: Body) =>
+          pair.key === "event.kind" &&
+          pair.value.stringValue === "response.completed",
+      ),
+    )!;
+    // Two responses in one conversation; the exporter set no record time.
+    const second = structuredClone(completed);
+    second.observedTimeUnixNano = String(
+      BigInt(completed.observedTimeUnixNano) + 5_000_000_000n,
+    );
+    delete completed.timeUnixNano;
+    delete second.timeUnixNano;
+    records.push(second);
+    for (const protocol of ["json", "protobuf"] as const)
+      expect((await sendLogs(token, body, protocol)).status).toBe(200);
+    expect(tokensOf(await rows(w.id), "codex.sse_event")).toEqual({
+      "gpt-5.1-codex/input": 3000,
+      "gpt-5.1-codex/cacheRead": 6000,
+      "gpt-5.1-codex/output": 1200,
+    });
+    const kept = await rows(w.id);
+    // Three measures each, both responses, once each despite the re-send.
+    expect(kept).toHaveLength(6);
+    expect(new Set(kept.map((row) => row.window_end.toISOString())).size).toBe(
+      2,
+    );
   });
 
   test("an api_request with unreadable counts is rejected whole", async () => {
@@ -387,6 +449,21 @@ describe("who sends it", () => {
   test("a personal token: its person, the resource's environment and project", async () => {
     const w = await createWorkspace();
     const secret = await reportingToken(w, w.owner);
+    // The workspace knows the project from its reports.
+    await send(
+      secret,
+      [
+        span("nodrail.run.event", {
+          "nodrail.machine": MACHINE,
+          "nodrail.host": "claude-code",
+          "nodrail.run": "e".repeat(32),
+          "nodrail.run.event": "step.started",
+          "nodrail.agent": "dev",
+          "nodrail.step": "s1",
+        }),
+      ],
+      { projectId: PROJECT },
+    );
     await sendMetrics(
       secret,
       withResource(delta(), { "nodrail.project.id": PROJECT }),
@@ -414,6 +491,97 @@ describe("who sends it", () => {
     );
     expect(named.json()).toEqual({});
     expect(await rows(w.id)).toHaveLength(21);
+  });
+
+  test("a personal token's project the workspace doesn't know is no project", async () => {
+    const w = await createWorkspace();
+    const secret = await reportingToken(w, w.owner);
+    const unknown = randomUUID();
+    await sendMetrics(
+      secret,
+      withResource(delta(), { "nodrail.project.id": unknown }),
+    );
+    await placedAs(w, { project_id: null });
+    const spend = await withWorkspace(w.owner, w.id, (context) =>
+      spendBreakdown(context, "development", "24h", "project"),
+    );
+    expect(spend.rows).toEqual([
+      expect.objectContaining({ key: "", label: "No project" }),
+    ]);
+    // Known from enrollment, the same id is kept.
+    await admin.query(
+      `INSERT INTO nodrail.enrolled_projects (workspace_id, project_id, owner_id)
+       VALUES ($1, $2, $3)`,
+      [w.id, unknown, w.owner.userId],
+    );
+    await sendLogs(
+      secret,
+      withResource(fixture("claude-code-logs.json"), {
+        "nodrail.project.id": unknown,
+      }),
+    );
+    const logged = (await rows(w.id)).filter((row) => row.signal === "log");
+    expect(logged).toHaveLength(15);
+    expect(new Set(logged.map((row) => row.project_id))).toEqual(
+      new Set([unknown]),
+    );
+  });
+
+  test("a slow upload holds no lock while its body is read", async () => {
+    const { w, token, agent } = await workspaceWithToken();
+    const bytes = new TextEncoder().encode(JSON.stringify(delta()));
+    // A body that sends nothing until the test lets it.
+    let finish!: () => void;
+    let reading!: () => void;
+    const started = new Promise<void>((resolve) => (reading = resolve));
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull: (controller) =>
+          new Promise<void>((resolve) => {
+            finish = () => {
+              controller.enqueue(bytes);
+              controller.close();
+              resolve();
+            };
+            reading();
+          }),
+      },
+      { highWaterMark: 0 },
+    );
+    const init = {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body,
+      duplex: "half",
+    };
+    const answer = metricsRoute.POST(
+      new NextRequest(
+        "http://localhost/api/v1/otlp/v1/metrics",
+        init as ConstructorParameters<typeof NextRequest>[1],
+      ),
+    );
+    await started;
+    // Pausing the agent takes its row first: it mustn't wait on the upload.
+    await admin.transaction((manager) =>
+      manager.query(
+        `SELECT 1 FROM nodrail.agents WHERE workspace_id = $1 AND id = $2
+         FOR UPDATE NOWAIT`,
+        [w.id, agent.id],
+      ),
+    );
+    await admin.transaction((manager) =>
+      manager.query(
+        `SELECT 1 FROM nodrail.environments WHERE workspace_id = $1 AND id = $2
+         FOR UPDATE NOWAIT`,
+        [w.id, w.environmentId],
+      ),
+    );
+    finish();
+    expect((await answer).status).toBe(200);
+    expect(await rows(w.id)).toHaveLength(6);
   });
 
   test("another workspace sees none of it", async () => {
@@ -543,6 +711,51 @@ describe("sessions join runs", () => {
     expect(await read.json()).toEqual(toWire(summary.usage));
   });
 
+  test("two installations on the same branch: each run counts only its own sessions", async () => {
+    const w = await createWorkspace();
+    const first = await createAgent(w, "bot");
+    const second = await createAgent(w, "other");
+    const [firstToken, secondToken] = [
+      await issueToken(w, first),
+      await issueToken(w, second),
+    ];
+    const key = "github.com/acme/app/main";
+    const mine = await connectedRun(w, first.installationId, key);
+    const theirs = await connectedRun(w, second.installationId, key);
+    expect(mine.key_ref).toBe(theirs.key_ref);
+    await sendMetrics(firstToken, delta());
+    await accessCheck(firstToken, { run: key, session: SESSION });
+    await accessCheck(secondToken, {
+      run: key,
+      session: sessionRef("another-machine-session"),
+    });
+    const summary = (id: string) =>
+      withWorkspace(w.owner, w.id, (context) =>
+        getRunSummary(context, "development", id),
+      );
+    expect((await summary(mine.id)).usage).toMatchObject({
+      costUsd: "0.05",
+      tokens: { input: 1200, output: 800, cacheRead: 30000 },
+    });
+    expect((await summary(theirs.id)).usage).toBeNull();
+    const listed = await withWorkspace(w.owner, w.id, (context) =>
+      listRuns(context, "development"),
+    );
+    expect(
+      Object.fromEntries(
+        listed.runs.map((run) => [run.id, run.usage?.costUsd ?? null]),
+      ),
+    ).toEqual({ [mine.id]: "0.05", [theirs.id]: null });
+    const reader = await readToken(w);
+    const read = await runUsageRoute(
+      new NextRequest(`https://test.invalid/api/v1/runs/${theirs.id}/usage`, {
+        headers: { authorization: `Bearer ${reader}` },
+      }),
+      { params: Promise.resolve({ id: theirs.id }) },
+    );
+    expect(await read.json()).toMatchObject({ cost_usd: null });
+  });
+
   test("a run with no telemetry has none; an unknown run is not found", async () => {
     const { w, agent } = await workspaceWithToken();
     const run = await connectedRun(w, agent.installationId, "quiet");
@@ -665,14 +878,10 @@ describe("spend", () => {
     expect((await spend("agent")).rows).toEqual([
       expect.objectContaining({ label: "bot", costUsd: "0.05" }),
     ]);
-    const http = await spendRoute(
-      new NextRequest(
-        "https://test.invalid/api/v1/insights/spend?range=7d&by=model",
-        { headers: { authorization: `Bearer ${await readToken(w)}` } },
-      ),
-      { params: Promise.resolve({}) },
-    );
-    expect(await http.json()).toMatchObject({ range: "7d", by: "model" });
+    expect(await spendOverHttp(w, "range=7d&by=model")).toMatchObject({
+      range: "7d",
+      by: "model",
+    });
   });
 
   test("a member who doesn't see the whole workspace sees only their own", async () => {
@@ -695,6 +904,26 @@ describe("spend", () => {
       spendBreakdown(context, "development", "24h", "model"),
     );
     expect(spend.rows).toEqual([]);
+  });
+
+  test("90 days, as Insights' longest window reads it", async () => {
+    const { w, token } = await workspaceWithToken();
+    await sendMetrics(
+      token,
+      fixture("claude-code-metrics-delta.json", 60 * 86_400_000),
+    );
+    const spend = (range: "30d" | "90d") =>
+      withWorkspace(w.owner, w.id, (context) =>
+        spendBreakdown(context, "development", range, "model"),
+      );
+    expect((await spend("30d")).rows).toEqual([]);
+    expect((await spend("90d")).rows.map((row) => row.costUsd)).toEqual([
+      "0.0425",
+      "0.0075",
+    ]);
+    expect(await spendOverHttp(w, "range=90d&by=model")).toMatchObject({
+      range: "90d",
+    });
   });
 });
 

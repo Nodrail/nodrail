@@ -5,14 +5,16 @@ import type { RunSummaryDto } from "@/contracts/v1/runs";
 import {
   MEASURED_USAGE_LABEL,
   REPORTED_USAGE_LABEL,
+  spendRangeFor,
   type RunUsageDto,
   type SpendBreakdownDto,
 } from "@/contracts/v1/usage";
+import { reportWindows } from "@/contracts/v1/reports";
 import { RunItem } from "@/features/reporting/components/local-run-item";
 import { RunsTable } from "@/features/runs/components/runs-table";
 import { usageLabel, usdLabel } from "../presentation";
 import { RunUsagePanel } from "./run-usage-panel";
-import { SpendInsight } from "./spend-insight";
+import { SpendInsight, totalUsd } from "./spend-insight";
 
 const tokens = (input = 0, output = 0, cacheRead = 0, cacheCreation = 0) => ({
   input,
@@ -239,6 +241,32 @@ describe("spend insight", () => {
       within(section).getByText("Nothing measured in this window."),
     ).toBeVisible();
     expect(within(section).getByText("—")).toBeVisible();
+  });
+
+  test("the total is added exactly, as decimals", () => {
+    const row = (key: string, costUsd: string | null) => ({
+      key,
+      label: key,
+      costUsd,
+      tokens: tokens(),
+    });
+    expect(totalUsd([row("a", "0.1"), row("b", "0.2")])).toBe("0.3");
+    expect(
+      totalUsd([row("a", "0.0000000001"), row("b", null), row("c", "2.5")]),
+    ).toBe("2.5000000001");
+    expect(totalUsd([row("a", null)])).toBeNull();
+  });
+
+  test("every Insights window has its own spend range, day for day", () => {
+    expect(reportWindows.map(spendRangeFor)).toEqual(["7d", "30d", "90d"]);
+    const empty = breakdown("model", []);
+    render(
+      <SpendInsight
+        range="90d"
+        spend={{ model: empty, person: empty, project: empty, agent: empty }}
+      />,
+    );
+    expect(screen.getByText(/over the last 90 days/)).toBeVisible();
   });
 
   test("nothing measured: a dash and why", () => {

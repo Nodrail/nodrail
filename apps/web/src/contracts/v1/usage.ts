@@ -4,6 +4,8 @@
  * decimal string, so nothing is rounded on the way.
  */
 
+import type { ReportWindow } from "./reports";
+
 export const TOKEN_TYPES = [
   "input",
   "output",
@@ -43,8 +45,11 @@ export type RunUsageDto = {
   measuredThrough: string | null;
 };
 
-export const SPEND_RANGES = ["24h", "7d", "30d"] as const;
+export const SPEND_RANGES = ["24h", "7d", "30d", "90d"] as const;
 export type SpendRange = (typeof SPEND_RANGES)[number];
+
+/** The spend range that covers an Insights window, day for day. */
+export const spendRangeFor = (days: ReportWindow): SpendRange => `${days}d`;
 export const SPEND_BREAKDOWNS = [
   "model",
   "person",

@@ -17,6 +17,7 @@ import { ReportedByPerson } from "./reported-base";
   "occurredAt",
 ])
 @Index("reported_events_by_run", ["workspaceId", "environmentId", "run"])
+@Index("reported_events_by_project", ["workspaceId", "projectId"])
 @Check("reported_events_source", `"source" = 'local'`)
 @Check("reported_events_kind", `"kind" IN ('decision', 'run.event')`)
 @Check(

@@ -14,7 +14,7 @@ import { DecisionsGlance, RulesInsight } from "./decision-insights";
 import { HealthInsight } from "./health-insight";
 import { GatesInsight, TeamsInsight } from "./run-insights";
 import { SpendInsight } from "@/features/usage/components/spend-insight";
-import { SPEND_BREAKDOWNS, type SpendRange } from "@/contracts/v1/usage";
+import { SPEND_BREAKDOWNS, spendRangeFor } from "@/contracts/v1/usage";
 import { spendBreakdown } from "@/server/modules/usage/reads";
 import { appPath } from "@/lib/product-path";
 
@@ -113,12 +113,9 @@ async function Teams(props: SectionProps) {
   );
 }
 
-/** Spend reads 24 hours, 7 or 30 days: the window, or 30 days at most. */
-const spendRange = (days: ReportWindow): SpendRange =>
-  days === 7 ? "7d" : "30d";
-
 async function Spend(props: SectionProps) {
-  const range = spendRange(props.days);
+  // The same window as the sections around it, so their totals line up.
+  const range = spendRangeFor(props.days);
   const spend = await readForPage(props.workspace, async (context) => {
     const rows = [];
     for (const by of SPEND_BREAKDOWNS)
