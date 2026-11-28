@@ -4,6 +4,7 @@ import { ActivityLink } from "@/features/activity/components/activity-link";
 import { PageTour } from "@/features/guidance/components/page-tour";
 import { Count } from "@/features/runs/components/run-list";
 import { RunTimeline } from "@/features/runs/components/run-timeline";
+import { RunUsagePanel } from "@/features/usage/components/run-usage-panel";
 import { PageHeader } from "@/features/shell/components/page-header";
 import { readForPage } from "@/features/shell/load-view";
 import { formatUtc, timeAgo } from "@/lib/time";
@@ -68,6 +69,7 @@ export default async function RunPage({
             )}
           </Card>
         </div>
+        <RunUsagePanel usage={run.usage} />
       </div>
       <PageTour tour="run" ready />
     </>

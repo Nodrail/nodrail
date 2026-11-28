@@ -1,0 +1,259 @@
+import { render, screen, within } from "@testing-library/react";
+import { describe, expect, test } from "vitest";
+import type { LocalRunDto } from "@/contracts/v1/reporting";
+import type { RunSummaryDto } from "@/contracts/v1/runs";
+import {
+  MEASURED_USAGE_LABEL,
+  REPORTED_USAGE_LABEL,
+  type RunUsageDto,
+  type SpendBreakdownDto,
+} from "@/contracts/v1/usage";
+import { RunItem } from "@/features/reporting/components/local-run-item";
+import { RunsTable } from "@/features/runs/components/runs-table";
+import { usageLabel, usdLabel } from "../presentation";
+import { RunUsagePanel } from "./run-usage-panel";
+import { SpendInsight } from "./spend-insight";
+
+const tokens = (input = 0, output = 0, cacheRead = 0, cacheCreation = 0) => ({
+  input,
+  output,
+  cacheRead,
+  cacheCreation,
+});
+
+const usage: RunUsageDto = {
+  source: "telemetry",
+  costUsd: "0.0504",
+  tokens: tokens(1600, 970, 35000, 2000),
+  byModel: [
+    { model: "claude-haiku-4-5", costUsd: "0.0004", tokens: tokens(100, 20) },
+    {
+      model: "claude-opus-4-5",
+      costUsd: "0.0425",
+      tokens: tokens(1200, 800, 30000, 2000),
+    },
+  ],
+  byScope: {
+    main: tokens(1200, 800, 30000, 2000),
+    subagent: tokens(300, 150, 5000),
+    auxiliary: tokens(),
+  },
+  measuredThrough: "2026-11-20T10:00:00.000Z",
+};
+
+describe("presentation", () => {
+  test("USD never reads as free below a cent, and tokens are compact", () => {
+    expect(usdLabel("0.0504")).toBe("$0.05");
+    expect(usdLabel("0.0042")).toBe("$0.0042");
+    expect(usdLabel("12.5")).toBe("$12.50");
+    expect(usdLabel("0")).toBe("$0.00");
+    expect(usdLabel(null)).toBeNull();
+    expect(usageLabel(usage)).toBe("$0.05 · 39.6K tokens");
+    expect(usageLabel({ costUsd: null, tokens: tokens(1) })).toBe("1 token");
+    expect(usageLabel({ costUsd: null, tokens: tokens() })).toBe("None");
+  });
+});
+
+describe("run usage", () => {
+  test("cost, tokens by type, models and agents, labelled as measured", () => {
+    render(<RunUsagePanel usage={usage} />);
+    const panel = screen.getByRole("region", { name: "Measured usage" });
+    expect(
+      within(panel).getByText(new RegExp(MEASURED_USAGE_LABEL)),
+    ).toBeVisible();
+    expect(within(panel).getByText("$0.05")).toBeVisible();
+    expect(within(panel).getByText("35K tokens")).toBeVisible();
+    const models = within(panel).getByRole("table", { name: "Usage by model" });
+    expect(
+      within(models)
+        .getAllByRole("row")
+        .slice(1)
+        .map((row) => within(row).getAllByRole("cell")[0]!.textContent),
+    ).toEqual(["claude-haiku-4-5", "claude-opus-4-5"]);
+    const agents = within(panel).getByRole("table", {
+      name: "Tokens by agent",
+    });
+    // Only the agents that used tokens.
+    expect(within(agents).getAllByRole("row")).toHaveLength(3);
+    expect(within(agents).getByText("Subagents")).toBeVisible();
+  });
+
+  test("without telemetry, says how it arrives", () => {
+    render(<RunUsagePanel usage={null} />);
+    expect(screen.getByText(/No telemetry from this run/)).toBeVisible();
+  });
+
+  test("tokens only, as Codex measures them", () => {
+    render(
+      <RunUsagePanel
+        usage={{ ...usage, costUsd: null, byModel: [], measuredThrough: null }}
+      />,
+    );
+    expect(screen.getByText("Not measured (tokens only)")).toBeVisible();
+  });
+});
+
+const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
+  id: "run-1",
+  key: "feat-usage",
+  installationName: "laptop",
+  agentKey: "bot",
+  createdAt: new Date().toISOString(),
+  lastActivityAt: new Date().toISOString(),
+  steps: 0,
+  actions: 1,
+  held: 0,
+  agents: [],
+  holding: null,
+  status: "idle",
+  usage,
+  ...overrides,
+});
+
+test("the runs list shows each run's measured usage", () => {
+  render(
+    <RunsTable
+      base="/app/w/dev"
+      runs={[run(), run({ id: "run-2", key: "quiet", usage: null })]}
+    />,
+  );
+  const [measured, quiet] = screen
+    .getAllByRole("row")
+    .filter((row) => row.getAttribute("data-slot") === "run-row");
+  expect(within(measured!).getByText("$0.05 · 39.6K tokens")).toBeVisible();
+  expect(within(measured!).getByText(MEASURED_USAGE_LABEL)).toBeVisible();
+  expect(within(quiet!).queryByText(MEASURED_USAGE_LABEL)).toBeNull();
+  expect(
+    screen.getByRole("columnheader", { name: "Measured usage" }),
+  ).toBeVisible();
+});
+
+const localRun = (overrides: Partial<LocalRunDto> = {}): LocalRunDto => ({
+  id: "local-1",
+  run: "f".repeat(32),
+  project: "desk",
+  projectBound: true,
+  machine: "a".repeat(32),
+  host: "claude-code",
+  person: "Owner",
+  mine: true,
+  startedAt: "2026-11-20T10:00:00.000Z",
+  lastAt: "2026-11-20T10:05:00.000Z",
+  steps: [
+    {
+      step: "s1",
+      agent: "dev",
+      startedAt: "2026-11-20T10:00:00.000Z",
+      finishedAt: "2026-11-20T10:05:00.000Z",
+      verdict: "done",
+      findings: 0,
+      tokens: 1200,
+      usd: 0.04,
+      receipt: null,
+      receiptState: null,
+      receiptContract: null,
+      exchanges: [],
+    },
+  ],
+  actions: { allowed: 1, denied: 0, other: 0 },
+  usage,
+  ...overrides,
+});
+
+describe("local runs", () => {
+  test("measured and agent-reported figures, each labelled", () => {
+    render(<RunItem run={localRun()} />);
+    expect(
+      screen.getByText(`${MEASURED_USAGE_LABEL}: $0.05 · 39.6K tokens`),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        new RegExp(
+          `\\$0\\.04 · 1\\.2K tokens \\(${REPORTED_USAGE_LABEL.toLowerCase()}\\)`,
+        ),
+      ),
+    ).toBeVisible();
+  });
+
+  test("a run whose sessions sent no telemetry says so", () => {
+    render(
+      <RunItem
+        run={localRun({
+          usage: null,
+          steps: [{ ...localRun().steps[0]!, tokens: null, usd: null }],
+        })}
+      />,
+    );
+    expect(
+      screen.getByText(/none received for this run's sessions/),
+    ).toBeVisible();
+    expect(screen.queryByText(/agent-reported/)).toBeNull();
+  });
+});
+
+const breakdown = (
+  by: SpendBreakdownDto["by"],
+  rows: SpendBreakdownDto["rows"],
+): SpendBreakdownDto => ({ range: "7d", by, rows });
+
+describe("spend insight", () => {
+  test("by model, person, repo and agent, with the total", () => {
+    const rows = [
+      {
+        key: "claude-opus-4-5",
+        label: "claude-opus-4-5",
+        costUsd: "0.0425",
+        tokens: tokens(1200, 800),
+      },
+      {
+        key: "gpt-5.1-codex",
+        label: "gpt-5.1-codex",
+        costUsd: null,
+        tokens: tokens(3000, 1200, 6000),
+      },
+    ];
+    render(
+      <SpendInsight
+        range="7d"
+        spend={{
+          model: breakdown("model", rows),
+          person: breakdown("person", [
+            { ...rows[0]!, key: "u", label: "Owner" },
+          ]),
+          project: breakdown("project", []),
+          agent: breakdown("agent", [{ ...rows[0]!, key: "a", label: "bot" }]),
+        }}
+      />,
+    );
+    const section = screen.getByRole("region", {
+      name: "What does agent work cost?",
+    });
+    expect(within(section).getByText(/over the last 7 days/)).toBeVisible();
+    expect(within(section).getAllByText("$0.04").length).toBeGreaterThan(0);
+    expect(
+      within(section).getByRole("table", { name: "Spend by model" }),
+    ).toBeVisible();
+    expect(within(section).getByText("Owner")).toBeVisible();
+    expect(within(section).getByText("bot")).toBeVisible();
+    expect(
+      within(section).getByText("Nothing measured in this window."),
+    ).toBeVisible();
+    expect(within(section).getByText("—")).toBeVisible();
+  });
+
+  test("nothing measured: a dash and why", () => {
+    const empty = breakdown("model", []);
+    render(
+      <SpendInsight
+        range="30d"
+        spend={{ model: empty, person: empty, project: empty, agent: empty }}
+      />,
+    );
+    expect(
+      screen.getByText("No telemetry arrived in this window."),
+    ).toBeVisible();
+    expect(
+      screen.getAllByText("Nothing measured in this window."),
+    ).toHaveLength(4);
+  });
+});
