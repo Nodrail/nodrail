@@ -492,6 +492,17 @@ function unreachableTelemetry() {
   return { project, file };
 }
 
+/** The spool for `file`, where no sender starts: the last failure is too recent. */
+function quietSpool(home: string, file: string) {
+  const folder = spoolFolder(home, file);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "status.json"),
+    JSON.stringify({ retryAfter: Date.now() + 60_000 }),
+  );
+  return folder;
+}
+
 describe("the hook's observer", () => {
   const judged = (stdout: string) => ({
     result: { stdout, stderr: "", exitCode: 0 },
@@ -564,13 +575,7 @@ describe("the hook's observer", () => {
       rules,
       "- required_engine_version: 3\n- rule: Status\n  command: { prefix: git status }\n  effect: allow\n- budget: Calls\n  per: run\n  tool_calls: 10\n  otherwise: deny\n",
     );
-    // No sender is started: the last failure is too recent.
-    const folder = spoolFolder(home, file);
-    mkdirSync(folder, { recursive: true });
-    writeFileSync(
-      join(folder, "status.json"),
-      JSON.stringify({ retryAfter: Date.now() + 60_000 }),
-    );
+    const folder = quietSpool(home, file);
     const restoreHome = homeAt(home);
     try {
       const answer = await cli(
@@ -615,13 +620,7 @@ describe("the hook's observer", () => {
         self: [],
         warn: (text) => warnings.push(text),
       })!;
-      const folder = spoolFolder(home, file);
-      // No sender is started: the last failure is too recent.
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(
-        join(folder, "status.json"),
-        JSON.stringify({ retryAfter: Date.now() + 60_000 }),
-      );
+      const folder = quietSpool(home, file);
       const denied = JSON.stringify({
         hookSpecificOutput: { permissionDecision: "deny" },
       });
