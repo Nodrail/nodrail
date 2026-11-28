@@ -8,6 +8,7 @@ import {
 import { contractEventsQuery } from "./contract-reads";
 import { contractSurfaces } from "./declared-contracts";
 import { POLICY_FILE_MAX_BYTES } from "./policies";
+import { SPEND_BREAKDOWNS, SPEND_RANGES } from "./usage";
 
 /**
  * The personal API's queries and bodies. Unlike a page's URL, where anything
@@ -71,6 +72,12 @@ export const activityApiQuery = apiQuery({
 });
 
 export const runsApiQuery = apiQuery({ ...search, cursor, limit });
+
+/** Measured spend in a window, broken down one way (M1). */
+export const spendQuery = apiQuery({
+  range: z.enum(SPEND_RANGES).default("7d"),
+  by: z.enum(SPEND_BREAKDOWNS).default("model"),
+});
 
 export const insightsQuery = apiQuery({
   days: z

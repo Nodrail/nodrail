@@ -4,6 +4,7 @@ import { existingOperations } from "./existing";
 import { managementOperations } from "./management";
 import { operation, type Auth, type Operation } from "./operation";
 import { runtimeOperations } from "./runtime";
+import { telemetryOperations } from "./m1-telemetry";
 
 const jsonSchema = (schema: z.ZodType, io: "input" | "output" = "input") => {
   const { $schema: _dialect, ...body } = z.toJSONSchema(schema, {
@@ -45,7 +46,11 @@ const getSecurity = (auth: Auth) => {
   if (auth === "cliSession") return [{ cliSession: [] }];
   if (auth === "github") return [{ githubActions: [] }];
   if (typeof auth === "string") return [{ consoleSession: [] }];
-  if ("runtime" in auth) return [{ runtimeCredential: [] }];
+  if ("runtime" in auth)
+    return [
+      { runtimeCredential: [] },
+      ...(auth.personal ? [{ personalToken: [] }] : []),
+    ];
   const bearer = [{ personalToken: [] }, { cliSession: [] }];
   return auth.bearerOnly ? bearer : [...bearer, { consoleSession: [] }];
 };
@@ -187,6 +192,7 @@ export function openApiDocument() {
     ...cliSetupOperations,
     ...managementOperations,
     ...runtimeOperations,
+    ...telemetryOperations,
     operation("get", "/openapi.json", "Read this OpenAPI document", {
       auth: "public",
     }),

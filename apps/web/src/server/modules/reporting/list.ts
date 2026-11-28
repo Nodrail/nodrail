@@ -16,6 +16,7 @@ import {
   localStepExchanges,
   localStepReceipts,
 } from "@/server/modules/contracts/read";
+import { usageByPersonRun } from "@/server/modules/usage/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 /**
@@ -196,6 +197,7 @@ function runFrom(rows: RunEventRow[], userId: string): LocalRunDto {
     lastAt: rows.at(-1)!.occurred_at.toISOString(),
     steps: [...steps.values()],
     actions,
+    usage: null,
   };
 }
 
@@ -219,6 +221,7 @@ export async function listLocalRuns(
   environmentSlug: string,
 ): Promise<LocalRunDto[]> {
   const { params, where } = await scope(context, environmentSlug);
+  const environmentId = params[1] as string;
   const rows = parseRows(
     runEventRow,
     await context.manager.query(
@@ -253,8 +256,19 @@ export async function listLocalRuns(
     RUN_SOURCE,
     sources,
   );
+  const usage = await usageByPersonRun(
+    context,
+    environmentId,
+    [...runs.values()].map((events) => ({
+      userId: events[0]!.user_id,
+      run: events[0]!.run,
+    })),
+  );
   return [...runs.values()]
-    .map((events) => runFrom(events, context.principal.userId))
+    .map((events) => ({
+      ...runFrom(events, context.principal.userId),
+      usage: usage.get(`${events[0]!.user_id}/${events[0]!.run}`) ?? null,
+    }))
     .map((run) => ({
       ...run,
       steps: run.steps.map((step) => ({

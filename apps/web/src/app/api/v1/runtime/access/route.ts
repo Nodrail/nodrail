@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import {
+  accessRun,
+  accessSession,
   idempotencyKey,
   policyDigest,
   runtimeAgent,
@@ -12,6 +14,7 @@ import {
   pinnedRevision,
   requirePolicyOwnership,
 } from "@/server/modules/runtime/policy-revision";
+import { noteSession } from "@/server/modules/usage/sessions";
 import { runtimeRoute } from "@/server/runtime-api";
 
 export const GET = runtimeRoute("policy:read", async (context, { request }) => {
@@ -23,6 +26,12 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
   const call = parseInput(
     idempotencyKey.optional(),
     query.get("call") ?? undefined,
+  );
+  // The run and session a call belongs to, so measured usage joins the run.
+  const run = parseInput(accessRun.optional(), query.get("run") ?? undefined);
+  const session = parseInput(
+    accessSession.optional(),
+    query.get("session") ?? undefined,
   );
   const digest = parseInput(
     policyDigest.nullable(),
@@ -39,6 +48,7 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
   }
   const caller = await runtimeCaller(context, requested);
   const { workspace, environment } = await readRuntimeBinding(context);
+  if (run && session) await noteSession(context, { run, session });
   return NextResponse.json(
     {
       agent: caller.agent,

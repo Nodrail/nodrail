@@ -16,6 +16,8 @@ import {
   type WorkspaceContext,
 } from "@/server/db/context";
 import { escapeLike, sinceFor } from "@/server/modules/activity/source";
+import type { RunUsageDto } from "@/contracts/v1/usage";
+import { usageByRunRef } from "@/server/modules/usage/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 const PAGE_SIZE = 50;
@@ -23,6 +25,7 @@ const PAGE_SIZE = 50;
 const summaryRow = z.object({
   id: z.uuid(),
   key: z.string(),
+  key_ref: z.string(),
   installation_name: z.string(),
   agent_key: z.string().nullable(),
   created_at: z.date(),
@@ -52,7 +55,7 @@ const decisionCallers = `
 
 /** Each run with its counts, its callers and what holds it now. */
 const summarySelect = `
-  SELECT r.id, r.key, i.name AS installation_name, COALESCE(primary_caller.agent, a.external_key) AS agent_key,
+  SELECT r.id, r.key, r.key_ref, i.name AS installation_name, COALESCE(primary_caller.agent, a.external_key) AS agent_key,
          r.created_at, r.last_activity_at, r.last_activity_at::text AS cursor_at,
          (SELECT count(*)::int FROM nodrail.run_steps s
           WHERE s.workspace_id = r.workspace_id AND s.run_id = r.id) AS steps,
@@ -97,12 +100,31 @@ const summarySelect = `
     LIMIT 1
   ) primary_caller ON true`;
 
-function statusOf(row: z.infer<typeof summaryRow>): RunStatus {
+function statusOf(row: SummaryRow): RunStatus {
   if (row.holding) return "held";
   return row.running ? "running" : "idle";
 }
 
-const toSummary = (row: z.infer<typeof summaryRow>): RunSummaryDto => ({
+type SummaryRow = z.infer<typeof summaryRow>;
+
+/** The rows as summaries, with each run's measured usage. */
+async function summaries(
+  context: WorkspaceContext,
+  environmentId: string,
+  rows: SummaryRow[],
+): Promise<RunSummaryDto[]> {
+  const usage = await usageByRunRef(
+    context,
+    environmentId,
+    rows.map((row) => row.key_ref),
+  );
+  return rows.map((row) => toSummary(row, usage.get(row.key_ref) ?? null));
+}
+
+const toSummary = (
+  row: SummaryRow,
+  usage: RunUsageDto | null,
+): RunSummaryDto => ({
   id: row.id,
   key: row.key,
   installationName: row.installation_name,
@@ -121,6 +143,7 @@ const toSummary = (row: z.infer<typeof summaryRow>): RunSummaryDto => ({
       }
     : null,
   status: statusOf(row),
+  usage,
 });
 
 /** Runs with an action this outcome describes; the event list's outcomes. */
@@ -179,7 +202,7 @@ export async function listRuns(
   const page = rows.slice(0, pageSize);
   const last = page.at(-1);
   return {
-    runs: page.map(toSummary),
+    runs: await summaries(context, environment.id, page),
     nextCursor:
       rows.length > pageSize && last
         ? encodeCursor(last.cursor_at, last.id)
@@ -204,7 +227,8 @@ export async function getRunSummary(
     ),
   );
   if (!row) throw new AppError("NOT_FOUND");
-  return toSummary(row);
+  const [summary] = await summaries(context, environment.id, [row]);
+  return summary!;
 }
 
 /** How far back held runs are looked for; older ones are not news. */
@@ -231,5 +255,5 @@ export async function listHeldRuns(
       [context.workspaceId, environment.id, HELD_WITHIN, limit],
     ),
   );
-  return rows.map(toSummary);
+  return summaries(context, environment.id, rows);
 }

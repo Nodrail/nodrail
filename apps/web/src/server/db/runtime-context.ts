@@ -25,7 +25,9 @@ export type RuntimeScope =
   | "policy:read"
   | "decisions:write"
   | "budgets:reserve"
-  | "evidence:read";
+  | "evidence:read"
+  // The host agent's own usage telemetry (OTLP metrics and logs).
+  | "telemetry:write";
 
 export type RuntimeContext = {
   manager: EntityManager;

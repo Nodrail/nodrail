@@ -3,6 +3,7 @@ import { z } from "zod";
 import { InventoryReport } from "@/server/db/inventory-entities";
 import { ReportedEvent } from "@/server/db/reporting-entities";
 import { ContractEvent } from "@/server/db/contract-entities";
+import { RunSession, UsagePoint } from "@/server/db/usage-point-entities";
 import { seesWholeWorkspace, type Role } from "@/contracts/v1/access";
 import {
   changeRoleInput,
@@ -213,6 +214,8 @@ export async function detachMember(
   await manager.delete(InventoryReport, { workspaceId, userId });
   await manager.delete(ReportedEvent, { workspaceId, userId });
   await manager.delete(ContractEvent, { workspaceId, userId });
+  await manager.delete(UsagePoint, { workspaceId, userId });
+  await manager.delete(RunSession, { workspaceId, userId });
   await revokeTokensOf(context, userId);
   await closeInvitesFrom(context, userId);
   if (options.erasedEmail !== undefined) {

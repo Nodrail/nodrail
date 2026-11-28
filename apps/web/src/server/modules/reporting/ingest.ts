@@ -18,6 +18,7 @@ import {
   type ReportedProject,
 } from "@/server/modules/inventory";
 import { keepContractSpan } from "@/server/modules/contracts/ingest";
+import { noteSessionRef } from "@/server/modules/usage/sessions";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 /**
@@ -35,6 +36,8 @@ type Span = ReceivedSpans["spans"][number];
 
 type Event = {
   kind: "decision" | "run.event";
+  /** A run event's session hash, noted for the run; never stored here. */
+  session?: string;
   machine: string | null;
   host: string;
   agent: string | null;
@@ -118,6 +121,7 @@ function runEventOf(span: Span, schema: string): Event | null {
     decision: null,
     runEvent: a["nodrail.run.event"],
     run: a["nodrail.run"],
+    session: a["nodrail.session"],
     step: a["nodrail.step"] ?? null,
     tool: a["nodrail.tool"] ?? null,
     operation: a["nodrail.operation"] ?? null,
@@ -218,6 +222,19 @@ async function keepSpan(
   const at = observedTime(span, now);
   if (!event || at === null || !ids(span)) return false;
   await keepEvent(context, where, span, { ...event, occurredAt: new Date(at) });
+  if (event.run && event.session)
+    await noteSessionRef(
+      {
+        manager: context.manager,
+        workspaceId: context.workspaceId,
+        environmentId: where.environmentId,
+        installationId: null,
+        userId: context.principal.userId,
+        projectId: where.project.id,
+        runId: null,
+      },
+      { runRef: event.run, session: event.session },
+    );
   return true;
 }
 
