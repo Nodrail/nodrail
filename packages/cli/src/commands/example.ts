@@ -28,9 +28,18 @@ export function examplesFolder(from = fileURLToPath(import.meta.url)) {
   }
 }
 
+/**
+ * The example projects: folders with a nodrail.yaml. Other examples, such
+ * as CI workflows (`examples/workflows`), sit beside them and aren't
+ * projects to copy.
+ */
 const examples = (folder: string) =>
   readdirSync(folder, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory())
+    .filter(
+      (entry) =>
+        entry.isDirectory() &&
+        existsSync(join(folder, entry.name, MANIFEST_FILE)),
+    )
     .map((entry) => entry.name)
     .sort();
 

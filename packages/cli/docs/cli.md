@@ -29,18 +29,18 @@ With pnpm, run `pnpm setup` once so pnpm has a folder for global commands, then 
 
 Run these in the folder that holds `nodrail.yaml`, usually the root of your repository. [Playbooks](playbooks.md) explains the project files, the lock and the review output.
 
-| Command                           | What it does                                                   | Exit code                                   |
-| --------------------------------- | -------------------------------------------------------------- | ------------------------------------------- |
-| `add <@nodrail/module \| ./file>` | Adds a catalog module or a local file, and updates the lock    | 0 done, 1 refused                           |
-| `policy lock`                     | Shows the permission changes since the last lock, records them | 0 done or up to date, 1 refused             |
-| `policy export --frozen`          | Prints the locked policy as one rules file                     | 0 printed, 1 anything differs from the lock |
-| `example` (preview)               | Copies an example project out of the package                   | 0 copied, 1 the folder isn't empty          |
-| `plan` (preview)                  | Shows what `nodrail apply` would set up for the team           | 0 could apply, 1 something blocks it (or, with `--require-active`, the current hook is missing, inactive, or in watch mode) |
-| `apply` (preview)                 | Sets the team up on its host, after showing the plan           | 0 done or nothing to do, 1 refused          |
-| `destroy` (preview)               | Takes out what `apply` set up, after showing what              | 0 done or nothing to do, 1 refused          |
-| `observe <folder>` (preview)      | Records the project's status in `~/.nodrail/observations/`; the session-start hook runs it | always 0 |
-| `status` (preview)                | Each host as `apply` set it up, next to what is there now      | 0 in step and enforced, 1 drift, an older revision, the policy not enforced, or nothing set up |
-| `plugin fetch [name]` (preview)   | Copies a plugin from git at its pinned commit                  | 0 done or matches, 1 refused or (`--check`) differs |
+| Command                           | What it does                                                                               | Exit code                                                                                                                   |
+| --------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| `add <@nodrail/module \| ./file>` | Adds a catalog module or a local file, and updates the lock                                | 0 done, 1 refused                                                                                                           |
+| `policy lock`                     | Shows the permission changes since the last lock, records them                             | 0 done or up to date, 1 refused                                                                                             |
+| `policy export --frozen`          | Prints the locked policy as one rules file                                                 | 0 printed, 1 anything differs from the lock                                                                                 |
+| `example` (preview)               | Copies an example project out of the package                                               | 0 copied, 1 the folder isn't empty                                                                                          |
+| `plan` (preview)                  | Shows what `nodrail apply` would set up for the team                                       | 0 could apply, 1 something blocks it (or, with `--require-active`, the current hook is missing, inactive, or in watch mode) |
+| `apply` (preview)                 | Sets the team up on its host, after showing the plan                                       | 0 done or nothing to do, 1 refused                                                                                          |
+| `destroy` (preview)               | Takes out what `apply` set up, after showing what                                          | 0 done or nothing to do, 1 refused                                                                                          |
+| `observe <folder>` (preview)      | Records the project's status in `~/.nodrail/observations/`; the session-start hook runs it | always 0                                                                                                                    |
+| `status` (preview)                | Each host as `apply` set it up, next to what is there now                                  | 0 in step and enforced, 1 drift, an older revision, the policy not enforced, or nothing set up                              |
+| `plugin fetch [name]` (preview)   | Copies a plugin from git at its pinned commit                                              | 0 done or matches, 1 refused or (`--check`) differs                                                                         |
 
 Usage mistakes exit with 2, such as `policy export` without `--frozen`.
 
@@ -115,13 +115,13 @@ nodrail plan --json
 
 One `nodrail.yaml` can set up several hosts with `runtimes: [claude-code, codex, copilot]`; then `--runtime` picks one, on `plan` and on `apply`. Without it, or with a host the file doesn't list, nothing is planned. Each host keeps its own record of what it wrote, so both can be set up in the same folder: a file both need, such as the effective policy, is shared, and a file one host no longer needs stays while the other uses it. For `runtime: claude-code` it plans:
 
-| File | What it holds |
-| --- | --- |
-| `.claude/agents/<name>.md` | Each team member: its description, model, skills to preload, and its instructions as the body |
-| `.claude/skills/<skill>/` | Each member's skill folders, copied |
-| `.nodrail/effective.yaml` | The locked policy, exactly what `policy export --frozen` prints |
-| `.nodrail/protected.txt` | Every file the setup is made from, and every host's folders (`.claude`, `.codex`, `.agents`, `.nodrail`), which the hook keeps from agents |
-| `.claude/settings.json` | `"agent"` set to the team's entry agent, and a `PreToolUse` hook running `nodrail policy hook` on that policy with `onFailure: "block"`. Other settings and hooks stay as they are. |
+| File                       | What it holds                                                                                                                                                                       |
+| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.claude/agents/<name>.md` | Each team member: its description, model, skills to preload, and its instructions as the body                                                                                       |
+| `.claude/skills/<skill>/`  | Each member's skill folders, copied                                                                                                                                                 |
+| `.nodrail/effective.yaml`  | The locked policy, exactly what `policy export --frozen` prints                                                                                                                     |
+| `.nodrail/protected.txt`   | Every file the setup is made from, and every host's folders (`.claude`, `.codex`, `.agents`, `.nodrail`), which the hook keeps from agents                                          |
+| `.claude/settings.json`    | `"agent"` set to the team's entry agent, and a `PreToolUse` hook running `nodrail policy hook` on that policy with `onFailure: "block"`. Other settings and hooks stay as they are. |
 
 With [tool connections](playbooks.md#tool-connections-preview), it also plans `.nodrail/connections.json`, which the hook reads, and, for Claude Code, each connection in `.mcp.json` and in `enabledMcpjsonServers` in `.claude/settings.json`, next to your own servers; for Codex, in `[mcp_servers]` in `.codex/config.toml`. It shows each connection's command line and which secret it gets, checks that each secret is set, and starts nothing: `apply` starts each connection once to list its tools, only after you accept. With [telemetry](playbooks.md#telemetry-preview), it plans `.nodrail/telemetry.json`, passes it to both hosts' hooks, checks the header secrets, and says how sending went.
 
@@ -131,13 +131,13 @@ It also checks that the policy matches the lock, that `claude` 2.1.295 or later 
 
 For `runtime: codex` it plans:
 
-| File | What it holds |
-| --- | --- |
-| `.codex/config.toml` | The entry agent's instructions as `developer_instructions`, and its model. The session you start is the entry agent. |
-| `.codex/agents/<name>.toml` | Each other member: name, description, instructions and model |
-| `.agents/skills/<skill>/` | Each member's skill folders, copied |
-| `.codex/hooks.json` | A `PreToolUse` hook running `nodrail policy hook` on the policy |
-| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for Claude Code |
+| File                                                | What it holds                                                                                                        |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `.codex/config.toml`                                | The entry agent's instructions as `developer_instructions`, and its model. The session you start is the entry agent. |
+| `.codex/agents/<name>.toml`                         | Each other member: name, description, instructions and model                                                         |
+| `.agents/skills/<skill>/`                           | Each member's skill folders, copied                                                                                  |
+| `.codex/hooks.json`                                 | A `PreToolUse` hook running `nodrail policy hook` on the policy                                                      |
+| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for Claude Code                                               |
 
 nodrail owns these files whole: one that is already there and wasn't written by nodrail is `!`. The hook runs with `--host codex`. It checks for `codex` 0.169.0 or later.
 
@@ -150,13 +150,13 @@ Codex runs a project's config and hooks only after you trust them, and nodrail n
 
 For `runtime: copilot` (GitHub Copilot CLI) it plans:
 
-| File | What it holds |
-| --- | --- |
-| `.github/agents/<name>.agent.md` | Each member: name, description and instructions. Start the session as the entry agent with `copilot --agent <entry>`. |
-| `.github/skills/<skill>/` | Each member's skill folders, copied |
-| `.github/mcp.json` | The connections, as MCP servers nodrail starts, when there are any |
-| `.github/hooks/nodrail.json` | A `preToolUse` hook running `nodrail policy hook --host copilot` on the policy, and the session-start observer |
-| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for the other hosts |
+| File                                                | What it holds                                                                                                         |
+| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `.github/agents/<name>.agent.md`                    | Each member: name, description and instructions. Start the session as the entry agent with `copilot --agent <entry>`. |
+| `.github/skills/<skill>/`                           | Each member's skill folders, copied                                                                                   |
+| `.github/mcp.json`                                  | The connections, as MCP servers nodrail starts, when there are any                                                    |
+| `.github/hooks/nodrail.json`                        | A `preToolUse` hook running `nodrail policy hook --host copilot` on the policy, and the session-start observer        |
+| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for the other hosts                                            |
 
 - **How calls are judged:** the hook reads each of Copilot's calls as the Claude Code call it is, so the same rules decide. `bash` is `Bash`, `view` is `Read`, `create` is `Write`, `edit` is `Edit`, `rg` is `Grep`, `task` is a subagent, and `<server>-<tool>` is the connection's tool. An `apply_patch` is judged once per file it names, and the first deny wins.
 - **No asking:** a review is a deny, because Copilot's hook can't ask.
@@ -171,14 +171,14 @@ Copilot runs a project's hooks and MCP servers only in a folder you trust, and n
 
 `plan` starts with the reviewed revision it sets up, from the lock: `Revision: workspace 0d3971b91508, policy 2e28ae1c4035`. `apply` records it for the host in `.nodrail/setup-state.json`, so `plan --json` shows both the revision it would set up (`revision`) and the one each host here was last applied from (`applied`).
 
-Whether apply *could* go ahead (`ready`, the exit code) is one question; whether the host enforces the policy is another. `plan` reports whether the hook is installed and active and whether the locked policy revision is pending. `Policy hook: <state>, <why>` gives the activation detail, also available as `activation` with `--json`:
+Whether apply _could_ go ahead (`ready`, the exit code) is one question; whether the host enforces the policy is another. `plan` reports whether the hook is installed and active and whether the locked policy revision is pending. `Policy hook: <state>, <why>` gives the activation detail, also available as `activation` with `--json`:
 
-| State | Meaning |
-| --- | --- |
-| `verified` | The host said it runs nodrail's hook here. Codex is asked. |
+| State        | Meaning                                                                                                                                                                                                                                                                                           |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `verified`   | The host said it runs nodrail's hook here. Codex is asked.                                                                                                                                                                                                                                        |
 | `configured` | The hook is in place and no settings file turns hooks off: `disableAllHooks` in `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR`), `.claude/settings.local.json` or the managed settings, or `allowManagedHooksOnly` in the managed settings. Claude Code has no trust step and can't be asked. |
-| `inactive` | It doesn't run yet; the reason says what to do, such as trusting the hook in Codex or running `apply`. |
-| `unknown` | The host couldn't be asked, such as `codex` missing from `PATH`. |
+| `inactive`   | It doesn't run yet; the reason says what to do, such as trusting the hook in Codex or running `apply`.                                                                                                                                                                                            |
+| `unknown`    | The host couldn't be asked, such as `codex` missing from `PATH`.                                                                                                                                                                                                                                  |
 
 With `connect:` and `decide: cloud` (see [Connect to Nodrail](playbooks.md#connect-to-nodrail)), `plan` also compares the policy live in that environment with the lock, using your own token for that address (`nodrail login --url <address>`). It reports one of:
 
@@ -239,6 +239,7 @@ source-built CLI 0.5 projects.
    This replaces the source-built 0.5 project hook in place. For an offline
    project that stays offline, use `plan` to check whether it needs to be
    relocked before reapplying.
+
 4. Trust the new folder and hook when the host asks. Before opening a new
    session, disable the standalone Nodrail plugin for that host. Use
    `/plugin disable nodrail@nodrail` in Claude Code or
@@ -342,8 +343,8 @@ Offline except `submit`, and run by a person, never an agent: the setup guard re
 
 `nodrail policy <command>` is [`nodrail-policy <command>`](../../sdk/docs/cli.md), the command line of the open-source engine: the same commands, flags, output and exit codes. It uses no token.
 
-| Command                                      | Reference                                                            |
-| -------------------------------------------- | -------------------------------------------------------------------- |
+| Command                                      | Reference                                                  |
+| -------------------------------------------- | ---------------------------------------------------------- |
 | `policy init <pack>`                         | [Commands and exit codes](../../sdk/docs/cli.md)           |
 | `policy validate`, `compile <rules>`         | [Commands and exit codes](../../sdk/docs/cli.md)           |
 | `policy eval <rules>`                        | [`eval`](../../sdk/docs/cli.md#eval)                       |
@@ -370,19 +371,19 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 
 > **Never give a token that can publish to an agent Nodrail governs.** One holding `rules:write` could rewrite the rules that hold it back. Agents and assistants get `read` tokens.
 
-| Command             | What it does                                                        |
-| ------------------- | ------------------------------------------------------------------- |
-| `login`             | Saves a personal token; `--token-stdin` to pipe it                  |
-| `logout`            | Forgets the saved token                                             |
-| `whoami`            | The person, workspace, role and scopes behind the token             |
-| `activity`          | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run` |
-| `runs`              | Runs; `--q`, `--agent`, `--outcome`, `--range`                      |
-| `run <id>`          | One run and its timeline                                            |
-| `insights`          | Decision and rule numbers; `--days 7`, `30` or `90`                 |
-| `rules pull [file]` | The rules file, to stdout without a file                            |
-| `rules push <file>` | Previews, shows the difference, asks and publishes                  |
+| Command                                | What it does                                                                                      |
+| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| `login`                                | Saves a personal token; `--token-stdin` to pipe it                                                |
+| `logout`                               | Forgets the saved token                                                                           |
+| `whoami`                               | The person, workspace, role and scopes behind the token                                           |
+| `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                               |
+| `runs`                                 | Runs; `--q`, `--agent`, `--outcome`, `--range`                                                    |
+| `run <id>`                             | One run and its timeline                                                                          |
+| `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                               |
+| `rules pull [file]`                    | The rules file, to stdout without a file                                                          |
+| `rules push <file>`                    | Previews, shows the difference, asks and publishes                                                |
 | `workspace publish [folder]` (preview) | Makes the lock here the revision your team should run, after asking; digests only (`rules:write`) |
-| `workspace show [folder]` (preview) | The team's intended revision, next to the lock here and each host |
+| `workspace show [folder]` (preview)    | The team's intended revision, next to the lock here and each host                                 |
 
 ```sh
 nodrail login
@@ -408,8 +409,8 @@ Exit codes: `0` done, `1` failed, with the error's code and request ID, `2` the 
 
 ## Agent usage telemetry (preview)
 
-| Command                         | What it does                                                                                   |
-| ------------------------------- | ---------------------------------------------------------------------------------------------- |
+| Command                         | What it does                                                                                             |
+| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `otel-headers <project folder>` | Prints `{"Authorization":"Bearer <credential>"}` for Claude Code's `otelHeadersHelper`, and nothing else |
 
 `nodrail apply` sets this up for Claude Code: its own metrics and events go to the Nodrail the project is connected to (or reports to), so runs show what they really cost. Claude Code runs `otel-headers` at start and every 29 minutes; it prints the connected machine's credential (`ndr_`), or the personal reporting token (`ndp_`) of local reporting, and writes nothing. Given a folder inside a project, it uses the nearest project above it. With neither a connection nor local reporting it exits `1` with a one-line reason, and Claude Code sends no usage until it works again. No prompt, response or tool content is ever sent. See [Agent usage telemetry](telemetry.md).
@@ -435,3 +436,11 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 - The hook checks the stop before the rules, so not even an allow rule passes it. The agent is told `Nodrail: run <key> was stopped (person): <reason>. A person can resume it in the console or with nodrail resume.`
 - A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
 - In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing. The one exception: when a loop guard stopped the run and the control plane refused the stop (a control plane without the route yet, a token without the scope), the console never saw it and the ledger alone holds it, so `nodrail resume` lifts it there.
+
+## PR outcomes (preview)
+
+| Command          | What it does                                                                                                                |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `outcome submit` | From a GitHub Actions job on the default branch: what happened to each merged PR, as counts, sent with the job's OIDC token |
+
+Git computes, in the job, whether each PR merged unmodified, whether it was reverted, the lines it added and removed, and how many of its added lines changed again within `--churn-days` (7) of the merge. The control plane puts them next to the measured cost of the run that worked on the PR's branch: cost per merged PR and per surviving PR, by agent, person, repo and model. A person runs this in CI, never an agent. See [PR outcomes](outcomes.md) and the example workflow [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml).

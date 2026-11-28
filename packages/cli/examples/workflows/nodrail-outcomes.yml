@@ -1,0 +1,57 @@
+# What happened to merged pull requests, for Nodrail to set next to what
+# the agent work cost: copy to .github/workflows/nodrail-outcomes.yml in the
+# repository, set the two variables below, and add this workflow as an
+# evidence verifier that accepts outcomes (see the CLI's docs/outcomes.md).
+#
+# It runs on each push to the default branch and once a day, so churn is
+# counted when each PR's window passes. Git computes every count in the
+# job; only counts, states and the PR's number, branches and merge commit
+# are sent, with the job's OIDC token. No Nodrail secret is needed.
+name: Nodrail PR outcomes
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: read
+  id-token: write
+
+concurrency:
+  group: nodrail-outcomes
+  cancel-in-progress: false
+
+jobs:
+  outcomes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # The whole history: merges, reverts and blame need it.
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Send PR outcomes
+        run: >-
+          npx --yes @nodrail/cli@latest outcome submit
+          --workspace "$NODRAIL_WORKSPACE"
+          -e "$NODRAIL_ENVIRONMENT"
+          --churn-days 7
+          --since 30d
+          --branch "$DEFAULT_BRANCH"
+        env:
+          # Passed as a variable, never written into the script.
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          # Repository variables: the workspace's id and the environment's slug.
+          NODRAIL_WORKSPACE: ${{ vars.NODRAIL_WORKSPACE }}
+          NODRAIL_ENVIRONMENT: ${{ vars.NODRAIL_ENVIRONMENT }}
+          # Self-hosted: your Nodrail's address.
+          # NODRAIL_URL: https://nodrail.example.com
+          # Read-only: which PR each merge came from.
+          GITHUB_TOKEN: ${{ github.token }}

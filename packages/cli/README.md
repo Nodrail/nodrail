@@ -56,7 +56,10 @@ manual manifest setup, automatic machine enrollment and CI configuration.
 
 A connected project also sends Claude Code's own usage telemetry (cost and
 tokens, never prompts or tool content), so each run shows what it really
-cost. See [Agent usage telemetry](docs/telemetry.md).
+cost. See [Agent usage telemetry](docs/telemetry.md). A GitHub Actions job can
+then send what happened to each merged PR (merged unmodified, reverted, lines
+changed again soon after; counts only), for the cost of each PR that survives.
+See [PR outcomes](docs/outcomes.md).
 
 ## A project's policy (offline, no account)
 
