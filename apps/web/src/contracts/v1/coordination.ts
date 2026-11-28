@@ -1,0 +1,120 @@
+import { z } from "zod";
+
+// Coordinating parallel agents: which runs are active, what each touched
+// (path digests only), which overlap, and the order to merge them in.
+
+/** A session stays active this long after its last heartbeat. */
+export const ACTIVE_LEASE_SECONDS = 600;
+
+/** The default and the bounds of an environment's idle threshold. */
+export const IDLE_AFTER_DEFAULT_SECONDS = 1200;
+export const IDLE_AFTER_MIN_SECONDS = 60;
+export const IDLE_AFTER_MAX_SECONDS = 86400;
+
+/** The hook events a heartbeat may name (the access check's `event`). */
+export const heartbeatEvents = [
+  "SessionStart",
+  "PreToolUse",
+  "SubagentStart",
+  "SessionEnd",
+] as const;
+export type HeartbeatEvent = (typeof heartbeatEvents)[number];
+
+/** A run key as the hook sends it: at most 200 characters, as runs take. */
+export const runKeyText = z.string().min(1).max(200);
+export const sessionRef = z.string().regex(/^[0-9a-f]{32}$/);
+export const pathDigest = z.string().regex(/^[0-9a-f]{64}$/);
+const ruleKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/);
+
+/** `POST /api/v1/runtime/touches`: the paths a call changes, as digests. */
+export const touchesBody = z
+  .object({
+    run: runKeyText,
+    session: sessionRef,
+    paths: z.array(pathDigest).max(50),
+    locks: z.array(ruleKey).max(20),
+  })
+  .strict();
+export type TouchesBody = z.infer<typeof touchesBody>;
+
+export type PathLockStateDto = {
+  id: string;
+  state: "granted" | "held";
+  /** The holding run's key; null when this run holds it, or it isn't known. */
+  holder_run: string | null;
+};
+export type TouchesReplyDto = { locks: PathLockStateDto[] };
+
+/** `PATCH /api/v1/environments/{slug}`. */
+export const environmentSettingsBody = z
+  .object({
+    idleAfterSeconds: z
+      .number()
+      .int()
+      .min(IDLE_AFTER_MIN_SECONDS)
+      .max(IDLE_AFTER_MAX_SECONDS),
+  })
+  .strict();
+
+export type EnvironmentSettingsDto = {
+  environment: string;
+  idleAfterSeconds: number;
+};
+
+/** `GET /api/v1/runs/active`. */
+export const activeRunsQuery = z
+  .object({
+    environment: z.string().min(1).max(63).optional(),
+    project: z.uuid().optional(),
+  })
+  .strict();
+
+export type RunActivityDto = {
+  /** Live sessions working in the run. */
+  sessions: number;
+  lastCallAt: string | null;
+  /** No tool call for longer than the environment's idle threshold. */
+  idle: boolean;
+  leaseExpiresAt: string;
+};
+
+export type ActiveRunDto = {
+  /** The run's key when a connected run has one, else its digest. */
+  run: string;
+  runId: string | null;
+  project: string | null;
+  person: string | null;
+  activity: RunActivityDto;
+  /** Other active runs that touched a path this one touched. */
+  overlaps: number;
+};
+
+export type RunConflictDto = {
+  runs: [string, string];
+  /** How many paths both runs touched. */
+  paths: number;
+};
+
+export type ActiveRunsDto = {
+  runs: ActiveRunDto[];
+  conflicts: RunConflictDto[];
+  /** Fewest overlaps first, then the oldest start: the order to merge in. */
+  mergeOrder: string[];
+};
+
+/**
+ * The merge order of active runs: the one that conflicts with the fewest
+ * others first, then the oldest, so each merge disturbs the fewest others.
+ */
+export function mergeOrder(
+  runs: readonly { run: string; overlaps: number; startedAt: string }[],
+) {
+  return [...runs]
+    .sort(
+      (a, b) =>
+        a.overlaps - b.overlaps ||
+        Date.parse(a.startedAt) - Date.parse(b.startedAt) ||
+        (a.run < b.run ? -1 : a.run > b.run ? 1 : 0),
+    )
+    .map(({ run }) => run);
+}

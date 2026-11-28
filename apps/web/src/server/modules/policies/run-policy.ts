@@ -79,12 +79,24 @@ export function planRunPolicy(
     budgets,
     ...(hasContracts(document) ? contractsOf(document, idFor) : {}),
     ...(isAccountable(document) ? accountableOf(document, idFor) : {}),
+    ...(document.version === 5 ? coordinationOf(document) : {}),
   };
   return {
     runPolicy,
     issues,
     ...diffEntries(entriesOf(runPolicy), current),
   };
+}
+
+/**
+ * What only a version 5 document has, kept whole: run limits and path
+ * locks, by the ids the file gives them. The hook names them by those ids
+ * (a run limit it is refused by, a path lock it asks for), so they stay.
+ */
+function coordinationOf(
+  document: Extract<PolicyDocument, { version: 5 }>,
+): Pick<RunPolicy, "run_limits" | "path_locks"> {
+  return { run_limits: document.run_limits, path_locks: document.path_locks };
 }
 
 /**
@@ -158,6 +170,8 @@ function entriesOf(policy: RunPolicy | null) {
     ...policy.budgets,
     ...(policy.limits ?? []),
     ...(policy.guards ?? []),
+    ...(policy.run_limits ?? []),
+    ...(policy.path_locks ?? []),
     ...contractEntries(
       policy.evidence,
       "evidence",

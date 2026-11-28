@@ -1,4 +1,5 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import {
   accessRun,
   accessSession,
@@ -6,7 +7,9 @@ import {
   policyDigest,
   runtimeAgent,
 } from "@/contracts/v1/runtime";
+import { heartbeatEvents } from "@/contracts/v1/coordination";
 import { AppError, parseInput } from "@/server/db/context";
+import { admitRun, heartbeat } from "@/server/modules/coordination";
 import { admissionId } from "@/server/modules/runtime/admission";
 import { runtimeCaller } from "@/server/modules/runtime/caller";
 import { readRuntimeBinding } from "@/server/modules/runtime/identity";
@@ -34,6 +37,10 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
     accessSession.optional(),
     query.get("session") ?? undefined,
   );
+  const event = parseInput(
+    z.enum(heartbeatEvents).optional(),
+    query.get("event") ?? undefined,
+  );
   const digest = parseInput(
     policyDigest.nullable(),
     query.get("policy_digest"),
@@ -51,6 +58,16 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
   const { workspace, environment } = await readRuntimeBinding(context);
   if (run && session) await noteSession(context, { run, session });
   const stopped = run === undefined ? undefined : await runStop(context, run);
+  const beat = run && session ? { run, session, event, call } : null;
+  if (beat) await heartbeat(context, beat);
+  // A paused agent is refused anyway, so it takes no run slot.
+  const runLimit =
+    beat && !caller.refusal
+      ? await admitRun(context, beat, {
+          digest,
+          workspaceRevision: query.get("workspace_revision"),
+        })
+      : null;
   return NextResponse.json(
     {
       agent: caller.agent,
@@ -63,6 +80,7 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
       environment,
       project_id: context.enrollmentProjectId ?? null,
       ...(stopped === undefined ? {} : { run_stopped: stopped }),
+      ...(beat ? { run_limit: runLimit } : {}),
     },
     {
       headers: { "cache-control": "private, no-store", vary: "Authorization" },

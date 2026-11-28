@@ -6,6 +6,7 @@ import { operation, type Auth, type Operation } from "./operation";
 import { runtimeOperations } from "./runtime";
 import { telemetryOperations } from "./m1-telemetry";
 import { m4StopsOperations } from "./m4-stops";
+import { coordinationOperations } from "./m5-coordination";
 
 const jsonSchema = (schema: z.ZodType, io: "input" | "output" = "input") => {
   const { $schema: _dialect, ...body } = z.toJSONSchema(schema, {
@@ -195,6 +196,7 @@ export function openApiDocument() {
     ...runtimeOperations,
     ...telemetryOperations,
     ...m4StopsOperations,
+    ...coordinationOperations,
     operation("get", "/openapi.json", "Read this OpenAPI document", {
       auth: "public",
     }),

@@ -23,6 +23,7 @@ import {
   submitActionInput,
 } from "@/contracts/v1/runtime";
 import { hostObservationInput } from "@/contracts/v1/runtime-inventory";
+import { heartbeatEvents } from "@/contracts/v1/coordination";
 import type { RuntimeScope } from "@/server/db/context";
 import { operation, type Operation } from "./operation";
 
@@ -141,6 +142,10 @@ export const runtimeOperations = [
         session: accessSession
           .optional()
           .describe("The host session's hash: sha256(session id)[0:32]"),
+        event: z
+          .enum(heartbeatEvents)
+          .optional()
+          .describe("The hook event this check is a heartbeat for"),
       }),
       result: z.object({
         paused: z.boolean(),
@@ -161,6 +166,18 @@ export const runtimeOperations = [
           .nullable()
           .optional()
           .describe("With `run`: the run's stop, or null while it runs"),
+        run_limit: z
+          .object({
+            id: z.string(),
+            max: z.number().int(),
+            active: z.number().int(),
+            across: z.enum(["project", "environment"]),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            "With run and session: the run limit that is full, or null",
+          ),
       }),
     },
   ),

@@ -2,6 +2,7 @@ import "server-only";
 import {
   explainGuard,
   guardsOf,
+  MAIN_AGENT,
   isAccountable,
   simulate,
   type GuardCall,
@@ -75,7 +76,15 @@ export type RunPolicy = {
    * requirements read. A version stores them exactly when it was version 4.
    */
   Pick<Extract<PolicyDocument, { version: 4 }>, "limits" | "evidence">
->;
+> &
+  Partial<
+    /**
+     * From a document version 5 (engine level 6), kept whole by their own
+     * ids: run limits and path locks. A version stores them exactly when it
+     * was version 5, and then it has the version 4 fields too.
+     */
+    Pick<Extract<PolicyDocument, { version: 5 }>, "run_limits" | "path_locks">
+  >;
 
 /** A stored rule as the engine reads it. Agents and installations are ids. */
 export const toPolicyRule = (rule: PolicyRule) => ({
@@ -114,9 +123,11 @@ function runDocument(
   live: RunPolicy,
 ): PolicyDocument {
   const { receipts, gates, budgets, briefs, inputs, where } = live;
-  const { limits, evidence, guards } = live;
+  const { limits, evidence, guards, run_limits, path_locks } = live;
+  const coordinated =
+    guards !== undefined || run_limits !== undefined || path_locks !== undefined;
   const accountable =
-    limits !== undefined || evidence !== undefined || guards !== undefined;
+    coordinated || limits !== undefined || evidence !== undefined;
   if (!receipts && !accountable) return { version: 2, ...base, gates, budgets };
   const pinned = receipts ?? {};
   const contracts = {
@@ -145,9 +156,14 @@ function runDocument(
     limits: limits ?? [],
     evidence: evidence ?? {},
   };
-  return guards
-    ? { version: 5, ...accounted, guards }
-    : { version: 4, ...accounted };
+  if (!coordinated) return { version: 4, ...accounted };
+  return {
+    version: 5,
+    ...accounted,
+    guards: guards ?? [],
+    run_limits: run_limits ?? [],
+    path_locks: path_locks ?? [],
+  };
 }
 
 /** A version as one engine document: version 1 without gates or budgets. */

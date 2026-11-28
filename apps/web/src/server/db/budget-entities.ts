@@ -183,6 +183,11 @@ export class BudgetReservation {
   )
   permit!: Relation<DecisionPermit> | null;
   @OptionalTime() startedAt!: Date | null;
+  /**
+   * A `max_active_runs` slot's lease: it counts while reserved and not yet
+   * expired; heartbeats move it forward. Null for every other reservation.
+   */
+  @OptionalTime() expiresAt!: Date | null;
   @Fk(() => BudgetLease, inWorkspace("lease_id"), { nullable: true })
   lease!: Relation<BudgetLease> | null;
   @Fk(() => BudgetWindow, inWorkspace("window_id"))
