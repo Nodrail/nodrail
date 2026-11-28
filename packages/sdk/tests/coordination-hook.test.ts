@@ -1,18 +1,16 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import {
-  mkdirSync,
-  mkdtempSync,
-  realpathSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { hookCommand } from "../src/hook-command.ts";
 import { compilePolicies } from "../src/yaml.ts";
 import { homeAt } from "./run-cli.ts";
+import {
+  HOOK_DESTINATION,
+  writeHookConnection,
+} from "./support/hook-connection.ts";
 
 // Run limits and path locks at the hook: what a connected hook asks the
 // control plane (digests and ids only) and how it answers the host; and
@@ -20,11 +18,7 @@ import { homeAt } from "./run-cli.ts";
 
 const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 
-const cleanup: (() => void)[] = [];
-afterEach(() => {
-  vi.unstubAllGlobals();
-  for (const remove of cleanup.splice(0).reverse()) remove();
-});
+afterEach(() => vi.unstubAllGlobals());
 
 const policyFor = (root: string, extra = "") => `- required_engine_version: 6
 - rule: The frozen migration stays as it is
@@ -52,51 +46,52 @@ const RUN_LIMIT = `- run_limit: Two runs at a time
 
 type Reply = (url: URL, body: unknown) => Response | undefined;
 
+/** The access check's answer, with these fields changed. */
+const accessAnswer = (fields: object = {}) =>
+  Response.json({
+    agent: "host-test",
+    paused: false,
+    workspace: "example",
+    environment: "dev",
+    project_id: null,
+    run_limit: null,
+    ...fields,
+  });
+
+/** Answers the requests to one endpoint, and leaves the rest as they were. */
+const answering =
+  (endpoint: string, answer: (url: URL) => Response | undefined): Reply =>
+  (url) =>
+    url.pathname.endsWith(endpoint) ? answer(url) : undefined;
+
+/** The touches answer when another run holds the migrations lock. */
+const heldBy = (holder_run: string | null) =>
+  answering("/touches", () =>
+    Response.json({
+      locks: [{ id: "migrations", state: "held", holder_run }],
+    }),
+  );
+
+/** A full run limit, as the access check answers it. */
+const fullLimit = (across: string, fields: object = {}) =>
+  accessAnswer({
+    ...fields,
+    run_limit: { id: "two-runs", max: 2, active: 2, across },
+  });
+
 function setup(
   options: { mode?: "on" | "watch"; extra?: string; reply?: Reply } = {},
 ) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "nodrail-coord-")));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
-  cleanup.push(homeAt(root));
+  const restoreHome = homeAt(root);
+  onTestFinished(() => {
+    restoreHome();
+    rmSync(root, { recursive: true, force: true });
+  });
   spawnSync("git", ["init", "-q"], { cwd: root });
   const policy = policyFor(root, options.extra);
   const policyDigest = sha(policy);
-  const folder = join(root, ".nodrail");
-  mkdirSync(folder);
-  const file = join(folder, "connect.json");
-  const destination = {
-    url: "http://127.0.0.1:9",
-    credential: { fromEnv: "HOST_TOKEN" },
-  };
-  if (options.mode) {
-    const connect = {
-      ...destination,
-      decide: "cloud",
-      enforce: options.mode,
-      workspace: "example",
-      environment: "dev",
-    };
-    const manifest = JSON.stringify({ connect });
-    const revision = "a".repeat(64);
-    writeFileSync(join(root, "nodrail.yaml"), manifest);
-    writeFileSync(
-      join(root, "nodrail.lock.yaml"),
-      JSON.stringify({
-        manifest: { sha256: sha(manifest) },
-        effective: { sha256: policyDigest },
-        workspace: { sha256: revision },
-      }),
-    );
-    writeFileSync(
-      file,
-      JSON.stringify({
-        ...connect,
-        lock: "../nodrail.lock.yaml",
-        workspace_revision: revision,
-        policy_digest: policyDigest,
-      }),
-    );
-  } else writeFileSync(file, JSON.stringify(destination));
+  const file = writeHookConnection(root, policy, options.mode);
   const rules = join(root, "rules.yaml");
   writeFileSync(rules, policy);
   const compiled = compilePolicies([{ name: "rules.yaml", text: policy }]);
@@ -112,15 +107,7 @@ function setup(
     if (custom) return custom;
     if (url.pathname.endsWith("/runtime/policy"))
       return Response.json({ source: { text: policy, digest: policyDigest } });
-    if (url.pathname.endsWith("/runtime/access"))
-      return Response.json({
-        agent: "host-test",
-        paused: false,
-        workspace: "example",
-        environment: "dev",
-        project_id: null,
-        run_limit: null,
-      });
+    if (url.pathname.endsWith("/runtime/access")) return accessAnswer();
     if (url.pathname.endsWith("/runtime/touches"))
       return Response.json({
         locks: (body as { locks: string[] }).locks.map((id) => ({
@@ -136,7 +123,7 @@ function setup(
     NODRAIL_LEDGER: join(root, "runs"),
     NODRAIL_RUN: "acme/app/feat-a",
     HOST_TOKEN: "test-token",
-    NODRAIL_URL: destination.url,
+    NODRAIL_URL: HOOK_DESTINATION.url,
   };
   const run = async (input: Record<string, unknown>) => {
     let stdout = "";
@@ -209,18 +196,7 @@ describe("a connected hook", () => {
   test("a lock another run holds denies the change and names the holder", async () => {
     const { edit } = setup({
       mode: "on",
-      reply: (url) =>
-        url.pathname.endsWith("/touches")
-          ? Response.json({
-              locks: [
-                {
-                  id: "migrations",
-                  state: "held",
-                  holder_run: "acme/app/feat-b",
-                },
-              ],
-            })
-          : undefined,
+      reply: heldBy("acme/app/feat-b"),
     });
     const answer = await edit("db/migrations/1.sql");
     expect(reason(answer.stdout)).toBe(
@@ -231,12 +207,7 @@ describe("a connected hook", () => {
   test("the rules' own deny comes first, before a held lock", async () => {
     const { edit } = setup({
       mode: "on",
-      reply: (url) =>
-        url.pathname.endsWith("/touches")
-          ? Response.json({
-              locks: [{ id: "migrations", state: "held", holder_run: null }],
-            })
-          : undefined,
+      reply: heldBy(null),
     });
     const answer = await edit("db/migrations/frozen.sql");
     expect(reason(answer.stdout)).toContain("rule frozen denies");
@@ -246,10 +217,7 @@ describe("a connected hook", () => {
   test("with locks to ask for, no answer denies; without, overlaps are only reported", async () => {
     const { edit, sent } = setup({
       mode: "on",
-      reply: (url) =>
-        url.pathname.endsWith("/touches")
-          ? new Response("down", { status: 503 })
-          : undefined,
+      reply: answering("/touches", () => new Response("down", { status: 503 })),
     });
     expect(reason((await edit("db/migrations/1.sql")).stdout)).toBe(
       "Nodrail: the control plane could not confirm this run's path locks, so this change is blocked. Restore connectivity, then retry.",
@@ -275,23 +243,13 @@ describe("a connected hook", () => {
     const { edit } = setup({
       mode: "on",
       extra: RUN_LIMIT,
-      reply: (url) =>
-        url.pathname.endsWith("/access")
-          ? Response.json({
-              agent: "host-test",
-              paused: true,
-              reason: "Access for host-test is paused.",
-              workspace: "example",
-              environment: "dev",
-              project_id: null,
-              run_limit: {
-                id: "two-runs",
-                max: 2,
-                active: 2,
-                across: "project",
-              },
-            })
-          : undefined,
+      // A full limit is said ahead of a pause.
+      reply: answering("/access", () =>
+        fullLimit("project", {
+          paused: true,
+          reason: "Access for host-test is paused.",
+        }),
+      ),
     });
     expect(reason((await edit("src/app.ts")).stdout)).toBe(
       "Nodrail: run limit two-runs: 2 of 2 runs are active in project. Wait for one to finish or end an idle session, then retry.",
@@ -299,22 +257,14 @@ describe("a connected hook", () => {
   });
 
   test("SessionStart and SessionEnd are heartbeats; a full limit is told at the start", async () => {
-    const full = Response.json({
-      agent: "host-test",
-      paused: false,
-      workspace: "example",
-      environment: "dev",
-      project_id: null,
-      run_limit: { id: "two-runs", max: 2, active: 2, across: "environment" },
-    });
     const { run, sent } = setup({
       mode: "on",
       extra: RUN_LIMIT,
-      reply: (url) =>
-        url.pathname.endsWith("/access") &&
+      reply: answering("/access", (url) =>
         url.searchParams.get("event") === "SessionStart"
-          ? full
+          ? fullLimit("environment")
           : undefined,
+      ),
     });
     const start = await run({
       hook_event_name: "SessionStart",
@@ -340,12 +290,7 @@ describe("a connected hook", () => {
   test("in watch mode a held lock is reported, never enforced", async () => {
     const { edit } = setup({
       mode: "watch",
-      reply: (url) =>
-        url.pathname.endsWith("/touches")
-          ? Response.json({
-              locks: [{ id: "migrations", state: "held", holder_run: null }],
-            })
-          : undefined,
+      reply: heldBy(null),
     });
     expect((await edit("db/migrations/1.sql")).stdout).toBe("");
   });

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { describe, expect, test, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -180,5 +182,68 @@ describe("connected access checks", () => {
     await checks(JSON.stringify({ session_id: "s2", cwd: folder }));
     expect(seen[0]!.get("run")).toBe("session:s2");
     expect(seen[0]!.get("session")).toBe(sessionRef("s2"));
+  });
+});
+
+describe("the access check's run and session", () => {
+  const queried = async (stdin: string, env: Record<string, string> = {}) => {
+    let query = new URLSearchParams();
+    await accessChecks(
+      {
+        url: cloud.url,
+        token: "t",
+        workspaceRevision: cloud.workspace_revision,
+        fetch: async (url) => {
+          query = new URL(url as string).searchParams;
+          return Response.json({
+            agent: "a",
+            paused: false,
+            workspace: "test",
+            environment: "dev",
+            project_id: null,
+          });
+        },
+      },
+      cloud,
+      "entry",
+      { host: "claude-code", env },
+    )(stdin);
+    return query;
+  };
+
+  test("are sent with the event as digests of the session, never the id", async () => {
+    const query = await queried(
+      JSON.stringify({
+        session_id: "secret-session",
+        cwd: tmpdir(),
+        hook_event_name: "SubagentStart",
+      }),
+      { NODRAIL_RUN: "feat/x" },
+    );
+    expect(query.get("run")).toBe("feat/x");
+    expect(query.get("session")).toBe(
+      createHash("sha256").update("secret-session").digest("hex").slice(0, 32),
+    );
+    expect(query.get("event")).toBe("SubagentStart");
+    expect([...query.values()].join(" ")).not.toContain("secret-session");
+  });
+
+  test("are left out without a session, a folder or a run, and an unknown event isn't named", async () => {
+    expect((await queried(JSON.stringify({ cwd: tmpdir() }))).has("run")).toBe(
+      false,
+    );
+    expect(
+      (await queried(JSON.stringify({ session_id: "s" }))).has("session"),
+    ).toBe(false);
+    const other = await queried(
+      JSON.stringify({
+        session_id: "s",
+        cwd: tmpdir(),
+        hook_event_name: "Notification",
+      }),
+      { NODRAIL_RUN: "r" },
+    );
+    expect(other.get("run")).toBe("r");
+    expect(other.has("event")).toBe(false);
   });
 });

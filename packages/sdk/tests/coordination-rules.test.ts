@@ -1,5 +1,4 @@
 import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +9,6 @@ import {
   pathLockReason,
   runLimitReason,
 } from "../src/coordination-rules.ts";
-import { accessChecks } from "../src/hook-access.ts";
 import { coordinationFor, touchedPaths } from "../src/hook-touches.ts";
 import {
   isAccountable,
@@ -22,13 +20,11 @@ import {
 } from "../src/policies.ts";
 import { renderPolicies } from "../src/render.ts";
 import { compilePolicies } from "../src/yaml.ts";
+import { compileProblems } from "./support/compiled.ts";
 
 const compile = (text: string) =>
   compilePolicies([{ name: "rules.yaml", text }]);
-const issues = (text: string) => {
-  const result = compile(text);
-  return result.ok ? [] : result.issues.map((issue) => issue.message);
-};
+const issues = compileProblems;
 
 const RULE = `- rule: Edit
   tool: files
@@ -368,80 +364,5 @@ describe("the paths a call changes", () => {
       },
     );
     expect(answer.refusal).toContain("could not confirm");
-  });
-});
-
-describe("the access check's run and session", () => {
-  const settings = {
-    decide: "cloud",
-    enforce: "on",
-    url: "https://nodrail.example",
-    lock: "../nodrail.lock.yaml",
-    workspace: "test",
-    environment: "dev",
-    project_id: "63ae0d29-ab7d-4487-83d0-1780ba28441a",
-    policy_digest: "a".repeat(64),
-    workspace_revision: "b".repeat(64),
-  } as const;
-
-  const queried = async (stdin: string, env: Record<string, string> = {}) => {
-    let query = new URLSearchParams();
-    await accessChecks(
-      {
-        url: settings.url,
-        token: "t",
-        workspaceRevision: settings.workspace_revision,
-        fetch: async (url) => {
-          query = new URL(url as string).searchParams;
-          return Response.json({
-            agent: "a",
-            paused: false,
-            workspace: "test",
-            environment: "dev",
-            project_id: null,
-          });
-        },
-      },
-      settings,
-      "entry",
-      { host: "claude-code", env },
-    )(stdin);
-    return query;
-  };
-
-  test("are sent with the event as digests of the session, never the id", async () => {
-    const query = await queried(
-      JSON.stringify({
-        session_id: "secret-session",
-        cwd: tmpdir(),
-        hook_event_name: "SubagentStart",
-      }),
-      { NODRAIL_RUN: "feat/x" },
-    );
-    expect(query.get("run")).toBe("feat/x");
-    expect(query.get("session")).toBe(
-      createHash("sha256").update("secret-session").digest("hex").slice(0, 32),
-    );
-    expect(query.get("event")).toBe("SubagentStart");
-    expect([...query.values()].join(" ")).not.toContain("secret-session");
-  });
-
-  test("are left out without a session, a folder or a run, and an unknown event isn't named", async () => {
-    expect((await queried(JSON.stringify({ cwd: tmpdir() }))).has("run")).toBe(
-      false,
-    );
-    expect(
-      (await queried(JSON.stringify({ session_id: "s" }))).has("session"),
-    ).toBe(false);
-    const other = await queried(
-      JSON.stringify({
-        session_id: "s",
-        cwd: tmpdir(),
-        hook_event_name: "Notification",
-      }),
-      { NODRAIL_RUN: "r" },
-    );
-    expect(other.get("run")).toBe("r");
-    expect(other.has("event")).toBe(false);
   });
 });
