@@ -169,9 +169,9 @@ function contracted(gate: Record<string, unknown>) {
  */
 export function coordinatedOf(
   document: Document,
-  added: { guards: unknown[] },
+  added: { guards: unknown[]; run_limits: unknown[]; path_locks: unknown[] },
 ): Document {
-  if (!added.guards.length) return document;
+  if (!Object.values(added).some((items) => items.length)) return document;
   const gates = (document.gates as Record<string, unknown>[] | undefined) ?? [];
   return {
     rules: document.rules,
@@ -183,6 +183,6 @@ export function coordinatedOf(
     ...(document.inputs ? { inputs: document.inputs } : {}),
     evidence: document.evidence ?? {},
     version: 5,
-    guards: added.guards,
+    ...added,
   };
 }

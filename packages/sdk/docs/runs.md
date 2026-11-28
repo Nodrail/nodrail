@@ -403,7 +403,7 @@ Two numbers are involved, and neither is the package version:
 
 - The **engine level** is what a rules file asks for with `required_engine_version`. Level 2 added `contains` with a list; level 3 adds gates and budgets, and describes starting a subagent as an `agent` resource. A file that asks for more than the engine has is refused. Declare `required_engine_version: 3` in files with gates or budgets, so an older engine says why it refuses them.
 - The compiled **document version**. A file with gates or budgets compiles to `version: 2`; a file without them still compiles to `version: 1`, unchanged. Engines before level 3 reject version 2 documents, so an older engine refuses gates instead of ignoring them.
-- Level 6 adds [loop guards](rules.md#loop-guards). A file that uses them compiles to `version: 5`: everything version 4 says, plus `guards`. Older engines refuse it.
+- Level 6 adds [loop guards](rules.md#loop-guards), [run limits and path locks](rules.md#run-limits-and-path-locks). A file that uses any of them compiles to `version: 5`: everything version 4 says, plus `guards`, `run_limits` and `path_locks`; a file without them compiles exactly as before. Engines before level 6 refuse version 5 documents.
 
 ## Limits
 

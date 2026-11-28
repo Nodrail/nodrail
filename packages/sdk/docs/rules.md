@@ -196,4 +196,28 @@ Loop guards need engine level 6. A file that uses them compiles to document vers
 
 500 compiled rules, 20 conditions per rule, 1 MB per file. YAML aliases are limited, and duplicate keys are errors. Gates and budgets have [their own limits (preview)](runs.md#limits).
 
-Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Level 6 adds [loop guards](#loop-guards), up to 50 per policy. See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
+Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Level 6 adds [loop guards](#loop-guards), up to 50 per policy, and [run limits and path locks](#run-limits-and-path-locks). See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
+
+## Run limits and path locks
+
+Several agents can work in one repository at once, each in its own run (a branch, or a session on the default branch). Two entries, at engine level 6, coordinate them through the control plane:
+
+```yaml
+- required_engine_version: 6
+
+- run_limit: Two runs at a time
+  id: two-runs
+  max_active_runs: 2
+  across: project # project | environment
+
+- path_lock: Migrations one run at a time
+  id: migrations
+  exclusive_paths: ["apps/web/src/server/db/migrations/**"]
+```
+
+- **`run_limit`** allows at most `max_active_runs` (1 to 1000) runs to be active at once in the enrolled project (`across: project`, the default) or in the whole environment. A run takes a slot at its session's start or its first call, and keeps it while any of its sessions is active: each call and the session's start renew a 10-minute lease. The slot is given back when the run's last session ends, or when the lease runs out. A call of a run that finds the limit full is denied with `Nodrail: run limit <id>: <active> of <max> runs are active in <project|environment>. Wait for one to finish or end an idle session, then retry.` Nothing waits: the agent changes course, and retrying works once a run ends.
+- **`path_lock`** lets only one active run change the files its `exclusive_paths` globs match. The globs are repository-relative, with `*`, `?`, `[...]`, braces and `**` for any depth, matched by the hook on the machine. The first run whose Edit, Write, MultiEdit, NotebookEdit or `apply_patch` touches a matching path takes the lock, and holds it while it is active; another run's change to those files is denied with `Nodrail: path lock <id> is held by run <key>. Work on other files until that run ends, then retry.` A path lock is checked after the rules: a call the rules deny is denied for the rules' reason.
+
+Only lock ids, run keys, and sha256 digests of session ids and of repository-relative paths go to the control plane, never a path or a file's content. The control plane also counts which active runs changed the same files, by digest, and the console's Activity → Live view shows the active runs, which ones conflict, and a suggested merge order: fewest overlaps first, then the oldest. A session with no tool call for longer than its environment's idle threshold (20 minutes unless changed with `PATCH /api/v1/environments/{slug}`) is shown as idle.
+
+Both entries count runs on every machine, so only a project connected to a control plane (`connect.decide: cloud`) enforces them. Without one, the hook denies every call a run limit covers and every change a path lock covers with `run limits and path locks are enforced only on a control-plane-managed connection`, and `nodrail plan` refuses to activate them. Ids share one namespace with rules, gates, budgets and loop guards. A file with either entry compiles to a version 5 document, which engines before level 6 refuse.

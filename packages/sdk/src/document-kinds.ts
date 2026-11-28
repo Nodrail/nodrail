@@ -1,6 +1,7 @@
 // Which kind of policy document is which, for code that reads any version.
 import type { EvidenceNeed, NumericBudget } from "./accountable-document.ts";
 import type { LoopGuard } from "./loop-guard.ts";
+import type { PathLock, RunLimit } from "./coordination-rules.ts";
 import type { PolicyDocument, PolicyGate } from "./policies.ts";
 
 /** A document that carries declared contracts: version 3 and later. */
@@ -22,12 +23,12 @@ export const limitsOf = (document: PolicyDocument): NumericBudget[] =>
 /** The loop guards of a document; only version 5 has any. */
 export const guardsOf = (document: PolicyDocument): LoopGuard[] =>
   document.version === 5 ? document.guards : [];
-/**
- * The run limits and path locks of a document (roadmap §4). Version 5 has
- * none until M5 adds them, with their types, to this skeleton.
- */
-export const runLimitsOf = (_document: PolicyDocument): never[] => [];
-export const pathLocksOf = (_document: PolicyDocument): never[] => [];
+/** The run limits of a document; only version 5 has any. */
+export const runLimitsOf = (document: PolicyDocument): RunLimit[] =>
+  document.version === 5 ? document.run_limits : [];
+/** The path locks of a document; only version 5 has any. */
+export const pathLocksOf = (document: PolicyDocument): PathLock[] =>
+  document.version === 5 ? document.path_locks : [];
 /** A gate's evidence requirements; only version 4 has any. */
 export const evidenceOf = (gate: PolicyGate): EvidenceNeed[] =>
   "evidence" in gate && gate.evidence ? gate.evidence : [];

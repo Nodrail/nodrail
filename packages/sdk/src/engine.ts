@@ -51,6 +51,20 @@ export {
   type RuleInput,
   type SimulationRequest,
 } from "./policies.ts";
+// Engine level 6: run limits and path locks (document version 5).
+export {
+  COORDINATION_ENGINE_LEVEL,
+  COORDINATION_NEEDS_CONNECTION,
+  globMatches,
+  locksFor,
+  pathLock,
+  pathLockReason,
+  runLimit,
+  runLimitReason,
+  type PathLock,
+  type RunLimit,
+  type RunLimitScope,
+} from "./policies.ts";
 export {
   explainGuard,
   guardFinding,

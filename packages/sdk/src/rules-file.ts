@@ -19,6 +19,12 @@ import {
   type Where,
 } from "./positions.ts";
 import {
+  pathLockItem,
+  runLimitItem,
+  type PathLockEntry,
+  type RunLimitEntry,
+} from "./compile-coordination.ts";
+import {
   budgetItem,
   contractsItem,
   gateItem,
@@ -120,6 +126,8 @@ function kindOf(item: unknown) {
     "budget",
     "contracts",
     "guard",
+    "run_limit",
+    "path_lock",
   ])
     if (key in item) return key;
   return null;
@@ -133,6 +141,9 @@ export type State = {
   budgets: Map<string, Located<BudgetFields & { budget: string }>>;
   /** Loop guards, engine version 6. */
   guards: Map<string, Located<GuardFields & { guard: string }>>;
+  /** Engine version 6: run limits and path locks, by name. */
+  runLimits?: Map<string, RunLimitEntry>;
+  pathLocks?: Map<string, PathLockEntry>;
   /** The one `contracts` entry, engine version 4. */
   contracts?: Located<{ contracts: ContractsEntry }>;
   /** The engine version each file asks for, by file name. */
@@ -229,6 +240,8 @@ const schemas = {
   budget: budgetItem,
   contracts: contractsItem,
   guard: guardItem,
+  run_limit: runLimitItem,
+  path_lock: pathLockItem,
 };
 
 /** The file as YAML entries, or null with every problem reported. */
@@ -254,7 +267,7 @@ function parseEntries(source: PolicySource, collector: Collector) {
   if (!isSeq(doc.contents)) {
     collector.error(
       start,
-      "A rules file is a list of list, macro, rule, gate, budget and guard entries.",
+      "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries.",
     );
     return null;
   }
@@ -287,7 +300,7 @@ function checkEntry(
   if (!schema || !isMap(doc.getIn([index], true))) {
     collector.error(
       here,
-      "Expected a list, macro, rule, gate, budget, guard, contracts or required_engine_version entry.",
+      "Expected a list, macro, rule, gate, budget, guard, run_limit, path_lock, contracts or required_engine_version entry.",
     );
     return null;
   }
@@ -376,6 +389,18 @@ function addEntry(
     return mergeNamed(
       { store: state.guards, kind, collector },
       value.guard as string,
+      located,
+    );
+  if (kind === "run_limit")
+    return mergeNamed(
+      { store: (state.runLimits ??= new Map()), kind, collector },
+      value.run_limit as string,
+      located,
+    );
+  if (kind === "path_lock")
+    return mergeNamed(
+      { store: (state.pathLocks ??= new Map()), kind, collector },
+      value.path_lock as string,
       located,
     );
   mergeNamed(
