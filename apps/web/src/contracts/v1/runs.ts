@@ -109,6 +109,7 @@ export type RunActionDto = {
   operationKey: string;
   resource: string;
   evaluation: "ready" | "denied";
+  /** Denied before the rules, its agent paused or its run stopped: what Activity says of it. */
   pauseDenial?: string;
   hold: RunHoldDto | null;
   /** Its event in Activity, once anything about it is recorded there. */

@@ -1,10 +1,14 @@
 import "server-only";
-import type { ActionDescriptor } from "@nodrail/sdk/protocol";
-import type { Descriptor, SimulationResult } from "@nodrail/sdk";
+import { descriptorDigest, type ActionDescriptor } from "@nodrail/sdk/protocol";
+import {
+  MAIN_AGENT,
+  type Descriptor,
+  type SimulationResult,
+} from "@nodrail/sdk";
 import { AppError, type RuntimeContext } from "@/server/db/context";
 import {
   decideInRun,
-  versionDocument,
+  versionPolicy,
   type Place,
 } from "@/server/modules/runs/history";
 
@@ -19,7 +23,7 @@ export async function activePolicy(context: RuntimeContext) {
   if (!active) throw new AppError("BUSY");
   return {
     policyVersionId: active.policy_version_id,
-    document: await versionDocument(context, active.policy_version_id),
+    ...(await versionPolicy(context, active.policy_version_id)),
   };
 }
 
@@ -44,21 +48,50 @@ export type ActivePolicy = Awaited<ReturnType<typeof activePolicy>>;
  */
 export const readsRuns = ({ document }: ActivePolicy) => document.version !== 1;
 
+/** Who makes a call, as the run records it: an enrolled caller, or a step. */
+export type CallerOfCall = { agent: string; enrolled: boolean };
+
+/**
+ * The call as its run's history records it, which loop guards compare: its
+ * descriptor's digest (tool, operation, resource and parameters), under the
+ * agent its action is recorded by (an enrolled caller's own name, else the
+ * step's agent, `main` outside steps).
+ */
+function guardCall(
+  context: RuntimeContext,
+  descriptor: ActionDescriptor,
+  place: Place | null,
+  caller: CallerOfCall | undefined,
+) {
+  if (!place || !caller) return null;
+  return {
+    input: descriptorDigest(context.installationId, descriptor),
+    agent: caller.enrolled ? caller.agent : (place.step?.agent ?? MAIN_AGENT),
+  };
+}
+
 /**
  * The active version decides, with the run's history when it has one, and
  * Cloud's count of each numeric budget covering the call. `lock` (the
  * permit): those budgets' windows are locked first, after the action and
  * its run, so the count stays true until the permit's transaction ends.
+ * With `caller`, loop guards compare the call with the run's history too.
  */
 export async function judge(
   context: RuntimeContext,
-  { policyVersionId, document }: ActivePolicy,
+  { policyVersionId, document, guardKeys }: ActivePolicy,
   descriptor: ActionDescriptor,
   {
     place,
     beforeActionId,
     lock = false,
-  }: { place: Place | null; beforeActionId?: string; lock?: boolean },
+    caller,
+  }: {
+    place: Place | null;
+    beforeActionId?: string;
+    lock?: boolean;
+    caller?: CallerOfCall;
+  },
 ) {
   const verdict = await decideInRun(context, {
     document,
@@ -66,6 +99,8 @@ export async function judge(
     place,
     beforeActionId,
     lockBudgets: lock,
+    call: guardCall(context, descriptor, place, caller),
+    guardKeys,
   });
   return { policyVersionId, verdict };
 }

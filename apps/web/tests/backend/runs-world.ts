@@ -1,4 +1,5 @@
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
+import type { ActionStatus } from "@nodrail/sdk/protocol";
 import { expect } from "vitest";
 import {
   withRuntime,
@@ -10,7 +11,7 @@ import {
   applyPolicyFile,
   previewPolicyFile,
 } from "@/server/modules/policies/rule-files";
-import { submitAction } from "@/server/modules/runtime";
+import { requestPermit, submitAction } from "@/server/modules/runtime";
 import { recordStep } from "@/server/modules/runs/steps";
 import {
   createAgent,
@@ -80,6 +81,15 @@ export const call = <T>(
   scope: RuntimeScope,
   run: (context: RuntimeContext) => Promise<T>,
 ) => withRuntime(token, scope, run);
+
+/** Asks for a submitted call's permit, with a fresh nonce. */
+export const permit = (token: string, action: ActionStatus) =>
+  call(token, "permits:request", (context) =>
+    requestPermit(context, action.action_id, {
+      action_digest: action.action_digest,
+      nonce: randomBytes(16).toString("hex"),
+    }),
+  );
 
 export type Run = { key: string; step?: { id: string; agent: string } };
 

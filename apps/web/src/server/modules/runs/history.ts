@@ -1,15 +1,16 @@
 import "server-only";
 import {
-  MAIN_AGENT,
+  explainGuard,
+  guardsOf,
   isAccountable,
   simulate,
+  type GuardCall,
   type Descriptor,
   type LoopGuard,
   type PolicyBudget,
   type PolicyDocument,
   type PolicyGate,
   type RunContext,
-  type RunEvent,
   type SimulationResult,
 } from "@nodrail/sdk";
 import type {
@@ -19,7 +20,6 @@ import type {
   ReceiptContract,
 } from "@nodrail/sdk/contracts";
 import type { EntityManager } from "typeorm";
-import { z } from "zod";
 import { standingDto } from "@/contracts/v1/budgets";
 import {
   admit,
@@ -28,17 +28,19 @@ import {
 } from "@/server/modules/budgets/reserve";
 import type { RequirementStatusDto, RunHoldDto } from "@/contracts/v1/runs";
 import type { Condition, ResourceScope } from "@/contracts/v1/policies";
-import { AppError, parseRows } from "@/server/db/context";
 import { PolicyRule, PolicyVersion } from "@/server/db/entities";
 import { cloudDocument, contractValues, decideHandback } from "./contracts";
 import { gateRequirements } from "./requirements";
+import { runEvents } from "./run-events";
 
 type Scope = { manager: EntityManager; workspaceId: string };
 
-/** A receipt read against its declared contract, as a run event carries it. */
-export type ReceiptRecord = NonNullable<
-  Extract<RunEvent, { type: "step.finished" }>["receipt"]
->;
+export {
+  MAX_EVENTS,
+  cloudCallKey,
+  runEvents,
+  type ReceiptRecord,
+} from "./run-events";
 
 /**
  * What a version stores besides its rules. Agents and installations by id.
@@ -61,6 +63,11 @@ export type RunPolicy = {
    * id. A version stores them exactly when it was version 5.
    */
   guards?: LoopGuard[];
+  /**
+   * Each loop guard's id as its file declared it (`no-repeats`), by logical
+   * id: what a guard's denial and stop are named by, as the hook names them.
+   */
+  guardKeys?: Record<string, string>;
 } & Partial<
   /**
    * From a document version 4 (engine level 5), kept whole: numeric budgets
@@ -145,9 +152,17 @@ function runDocument(
 
 /** A version as one engine document: version 1 without gates or budgets. */
 export async function versionDocument(
-  { manager, workspaceId }: Scope,
+  scope: Scope,
   policyVersionId: string,
 ): Promise<PolicyDocument> {
+  return (await versionPolicy(scope, policyVersionId)).document;
+}
+
+/** A version's document, and its loop guards' declared ids by logical id. */
+export async function versionPolicy(
+  { manager, workspaceId }: Scope,
+  policyVersionId: string,
+): Promise<{ document: PolicyDocument; guardKeys: Record<string, string> }> {
   const rules = await manager.findBy(PolicyRule, {
     workspaceId,
     policyVersionId,
@@ -158,7 +173,10 @@ export async function versionDocument(
   });
   const base = { rules: rules.map(toPolicyRule) };
   const live = liveRunPolicy(runPolicy);
-  return live ? runDocument(base, live) : { version: 1, ...base };
+  return {
+    document: live ? runDocument(base, live) : { version: 1, ...base },
+    guardKeys: live?.guardKeys ?? {},
+  };
 }
 
 /**
@@ -178,126 +196,6 @@ export async function liveRunPolicyIn(
     [workspaceId, environmentId],
   );
   return liveRunPolicy(row?.run_policy);
-}
-
-/** Past this, a run is too long to decide on; the integration starts another. */
-export const MAX_EVENTS = 20_000;
-
-const eventRow = z.object({
-  kind: z.enum(["started", "action", "finished"]),
-  at: z.date(),
-  step_key: z.string().nullable(),
-  agent: z.string().nullable(),
-  verdict: z.string().nullable(),
-  receipt: z
-    .object({
-      findings: z.array(z.string()).optional(),
-      usage: z
-        .object({ tokens: z.number().optional(), usd: z.number().optional() })
-        .optional(),
-      /** Read against a declared receipt contract, as the engine records it. */
-      contract: z.custom<ReceiptRecord>().optional(),
-    })
-    .nullable(),
-  tool_key: z.string().nullable(),
-  operation_key: z.string().nullable(),
-  initial_evaluation: z.string().nullable(),
-  change: z.boolean().nullable(),
-});
-
-const outcomeOf: Record<
-  string,
-  Extract<RunEvent, { type: "action" }>["outcome"]
-> = {
-  ready: "allow",
-  denied: "deny",
-};
-
-function toEvent(row: z.infer<typeof eventRow>): RunEvent {
-  const at = row.at.toISOString();
-  const agent = row.agent ?? MAIN_AGENT;
-  if (row.kind === "action")
-    return {
-      type: "action",
-      step: row.step_key,
-      agent,
-      at,
-      tool: row.tool_key ?? "",
-      operation: row.operation_key ?? "",
-      outcome: outcomeOf[row.initial_evaluation ?? ""] ?? "none",
-      change: row.change === true,
-    };
-  const step = row.step_key ?? "";
-  if (row.kind === "started") return { type: "step.started", step, agent, at };
-  return {
-    type: "step.finished",
-    step,
-    agent,
-    at,
-    verdict: row.verdict,
-    findings: row.receipt?.findings ?? [],
-    usage: row.receipt?.usage ?? {},
-    ...(row.receipt?.contract ? { receipt: row.receipt.contract } : {}),
-  };
-}
-
-/**
- * Everything recorded in a run, in the order it was recorded: by its place in
- * the run, never by a clock. Deciding an action that is already recorded
- * counts only the actions before it, and every step up to now.
- */
-export async function runEvents(
-  { manager, workspaceId }: Scope,
-  runId: string,
-  beforeActionId: string | null = null,
-): Promise<RunEvent[]> {
-  const rows = parseRows(
-    eventRow,
-    await manager.query(
-      `SELECT kind, at, step_key, agent, verdict, receipt, tool_key,
-              operation_key, initial_evaluation, change
-       FROM (
-         SELECT 'started' AS kind, s.started_seq AS seq, s.started_at AS at,
-                s.step_key, s.agent, NULL AS verdict, NULL::jsonb AS receipt,
-                NULL AS tool_key, NULL AS operation_key,
-                NULL AS initial_evaluation, NULL::boolean AS change
-         FROM nodrail.run_steps s
-         WHERE s.workspace_id = $1 AND s.run_id = $2 AND s.started_seq IS NOT NULL
-         UNION ALL
-         SELECT 'finished', s.finished_seq, s.finished_at, s.step_key, s.agent,
-                s.verdict, s.receipt, NULL, NULL, NULL, NULL
-         FROM nodrail.run_steps s
-         WHERE s.workspace_id = $1 AND s.run_id = $2 AND s.finished_seq IS NOT NULL
-         UNION ALL
-         -- A change counts once it went ahead: once it was given its permit,
-         -- or, decided on its host, once the host allowed it.
-         SELECT 'action', ar.run_seq, ar.created_at, ar.step_key,
-                CASE WHEN to_jsonb(i)->>'enrollment_project_id' IS NULL THEN s.agent ELSE a.external_key END, NULL,
-                NULL, ar.tool_key, ar.operation_key, ar.initial_evaluation,
-                ar.run_change AND (
-                  (ar.decided_by = 'host' AND ar.initial_evaluation = 'ready')
-                  OR EXISTS (
-                    SELECT 1 FROM nodrail.decision_permits p
-                    WHERE p.workspace_id = ar.workspace_id
-                      AND p.action_request_id = ar.id))
-         FROM nodrail.action_requests ar
-         JOIN nodrail.installations i ON i.workspace_id = ar.workspace_id AND i.id = ar.installation_id
-         JOIN nodrail.agents a ON a.workspace_id = ar.workspace_id AND a.id = ar.agent_id
-         LEFT JOIN nodrail.run_steps s
-           ON s.workspace_id = ar.workspace_id AND s.run_id = ar.run_id
-          AND s.step_key = ar.step_key
-         WHERE ar.workspace_id = $1 AND ar.run_id = $2 AND ar.access_epoch <> 0
-           AND ($3::uuid IS NULL OR ar.run_seq < (
-             SELECT run_seq FROM nodrail.action_requests
-             WHERE workspace_id = $1 AND id = $3))
-       ) events
-       ORDER BY seq
-       LIMIT ${MAX_EVENTS}`,
-      [workspaceId, runId, beforeActionId],
-    ),
-  );
-  if (rows.length >= MAX_EVENTS) throw new AppError("RUN_TOO_LONG");
-  return rows.map(toEvent);
 }
 
 /** Where an action sits: its run's key and the step taking it. */
@@ -353,13 +251,7 @@ export async function placeOf(
  */
 export async function decideInRun(
   scope: Scope & { environmentId?: string },
-  input: {
-    document: PolicyDocument;
-    descriptor: Descriptor;
-    place: Place | null;
-    beforeActionId?: string;
-    lockBudgets?: boolean;
-  },
+  input: DecideInput & { lockBudgets?: boolean },
 ): Promise<RunVerdict> {
   const verdict = await decideRules(scope, input);
   const { environmentId } = scope;
@@ -377,24 +269,48 @@ export async function decideInRun(
   return { ...withLimits(verdict, admission.standings), admission };
 }
 
+type DecideInput = {
+  document: PolicyDocument;
+  descriptor: Descriptor;
+  place: Place | null;
+  beforeActionId?: string;
+  /**
+   * The call as the run records it, for loop guards (version 5): its
+   * descriptor's digest and the agent it is recorded under.
+   */
+  call?: Pick<GuardCall, "input" | "agent"> | null;
+  /** Each loop guard's declared id, by logical id, to name it by. */
+  guardKeys?: Record<string, string>;
+};
+
+/**
+ * A loop guard's denial, in the words the hook would use: named by the id
+ * its file declared, not its logical id.
+ */
+function namedGuard(result: SimulationResult, keys: Record<string, string>) {
+  if (result.reason !== "guard") return result;
+  const guard = result.guards?.find(({ id }) => id === result.matchedRuleId);
+  if (!guard) return result;
+  const named = { ...guard, id: keys[guard.id] ?? guard.id };
+  return { ...result, explanation: explainGuard(named) };
+}
+
 async function decideRules(
   scope: Scope,
-  input: {
-    document: PolicyDocument;
-    descriptor: Descriptor;
-    place: Place | null;
-    beforeActionId?: string;
-  },
+  input: DecideInput,
 ): Promise<RunVerdict> {
   const { descriptor, place } = input;
   const document = cloudDocument(input.document);
+  const results = guardsOf(document).some(({ kind }) => kind === "failures");
   // Rules alone never read history, so a version 1 document skips it.
   const run: RunContext | null =
     place && document.version !== 1
       ? {
           run: place.key,
           step: place.step,
-          events: await runEvents(scope, place.runId, input.beforeActionId),
+          events: await runEvents(scope, place.runId, input.beforeActionId, {
+            results,
+          }),
         }
       : null;
   // Numeric budgets are counted by Cloud's own ledger (budgets/reserve.ts),
@@ -403,13 +319,17 @@ async function decideRules(
     ? { ...document, limits: [] }
     : document;
   const result = decideHandback(
-    simulate({
-      document: decided,
-      descriptor,
-      now: new Date(),
-      run,
-      values: contractValues(document, descriptor),
-    }),
+    namedGuard(
+      simulate({
+        document: decided,
+        descriptor,
+        now: new Date(),
+        run,
+        values: contractValues(document, descriptor),
+        call: input.call ?? null,
+      }),
+      input.guardKeys ?? {},
+    ),
     { document, descriptor, run },
   );
   return { ...result, requirements: gateRequirements(document, result, run) };

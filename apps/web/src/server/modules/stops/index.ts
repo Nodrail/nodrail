@@ -22,6 +22,7 @@ import { findEnvironment } from "@/server/modules/workspaces";
 import { stopColumns, stopRow, toStop } from "./columns";
 
 export { stopColumns, stopRow, toStop } from "./columns";
+export { recordStopDenial } from "./denials";
 
 // A kill switch for one run (M4). While a run is stopped, the access check
 // tells the run's hook so, and the hook denies every call in it before the
@@ -160,13 +161,28 @@ export async function guardStopRun(context: RuntimeContext, body: unknown) {
     [workspaceId, environmentId, installationId, run],
   );
   if (!row) throw new AppError("BUSY");
+  const changed = await stopByGuard(context, row.id, { guard, reason });
+  return { stopped: true, changed };
+}
+
+/**
+ * A loop guard stops a run, on its host or here: `stopped_by_guard` names
+ * it, and the reason is what it found, never a call's input. A run already
+ * stopped stays as it was. Whether this stopped it.
+ */
+export async function stopByGuard(
+  context: RuntimeContext,
+  runId: string,
+  { guard, reason }: { guard: string; reason: string },
+) {
+  const { manager, workspaceId, environmentId } = context;
   const [changed]: [unknown[], number] = await manager.query(
     `UPDATE nodrail.runs
      SET stopped_at = clock_timestamp(), stopped_by = NULL, stop_reason = $3,
          stopped_by_guard = $4
      WHERE workspace_id = $1 AND id = $2 AND stopped_at IS NULL
      RETURNING id`,
-    [workspaceId, row.id, reason, guard],
+    [workspaceId, runId, reason, guard],
   );
   if (changed.length)
     await recordRuntimeDecision(context, {
@@ -174,7 +190,7 @@ export async function guardStopRun(context: RuntimeContext, body: unknown) {
       decisionCode: "run_stopped",
       agentId: context.agentId,
       environmentId,
-      payload: { run: row.id, reason, guard },
+      payload: { run: runId, reason, guard },
     });
-  return { stopped: true, changed: changed.length > 0 };
+  return changed.length > 0;
 }

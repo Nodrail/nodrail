@@ -29,6 +29,9 @@ export const activityCatalog = {
   would_deny: decision("allowed", "Would deny"),
   denied_by_rule: decision("denied", "Denied by rule"),
   denied_agent_paused: decision("denied", "Denied · agent paused"),
+  denied_run_stopped: decision("denied", "Denied · run stopped"),
+  // A loop guard: the same call repeated, or failing, in a row.
+  denied_by_guard: decision("denied", "Denied · loop guard"),
   // No rule covers the call: denied, so a person can add a rule if it should run.
   denied_no_rule: decision("denied", "Denied · no rule covers it"),
   rule_create: change("Rule created"),

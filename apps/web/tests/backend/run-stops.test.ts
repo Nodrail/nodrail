@@ -34,7 +34,7 @@ import {
   send,
   span,
 } from "./reporting-world";
-import { ENV, work } from "./runs-world";
+import { dispatch, ENV, permit, publish, work } from "./runs-world";
 import {
   addMember,
   admin,
@@ -250,6 +250,83 @@ describe("a person stopping a connected run", () => {
     );
     expect(await askAccess(otherToken, key)).toMatchObject({
       run_stopped: null,
+    });
+  });
+});
+
+describe("a stopped run's calls that Cloud decides", () => {
+  const asOwner = <T>(
+    w: TestWorkspace,
+    work_: (context: Parameters<typeof stopRun>[0]) => Promise<T>,
+  ) => withWorkspace(w.owner, w.id, work_);
+
+  test("a submit in a stopped run is denied before the rules, and allowed again once resumed", async () => {
+    const { w, token, key, run } = await stoppable();
+    await publish(w);
+    // Submitted before the stop: READY, then refused at its permit.
+    const earlier = await dispatch(token, "helper", { key });
+    expect(earlier.code).toBe("READY");
+    await asOwner(w, (context) =>
+      stopRun(context, ENV, run.id, { reason: "wrong branch" }),
+    );
+
+    const denied = await dispatch(token, "helper", { key });
+    expect(denied).toMatchObject({ code: "DENIED", reason: "run_stopped" });
+    expect(await permit(token, earlier)).toMatchObject({
+      code: "DENIED",
+      reason: "run_stopped",
+    });
+    // Recorded as a pause denial is: its own decision, saying who stopped
+    // the run and never why, in the run but outside its history.
+    const recorded = await audits(w.id, "denied_run_stopped");
+    expect(recorded).toHaveLength(2);
+    expect(recorded.map((row) => row.payload_safe)).toEqual([
+      { detail: "Denied: run stopped by a person" },
+      { detail: "Denied: run stopped by a person" },
+    ]);
+    expect(JSON.stringify(recorded)).not.toContain("wrong branch");
+    const [placed] = (await admin.query(
+      `SELECT run_id, access_epoch FROM nodrail.action_requests
+       WHERE workspace_id = $1 AND id = $2`,
+      [w.id, denied.action_id],
+    )) as { run_id: string; access_epoch: number }[];
+    expect(placed).toEqual({ run_id: run.id, access_epoch: 0 });
+    // The run's timeline says why the call was denied, as Activity does.
+    const timeline = await asOwner(w, (context) =>
+      getRun(context, ENV, run.id),
+    );
+    expect(
+      timeline.timeline.flatMap((entry) =>
+        entry.kind === "action" && entry.action.id === denied.action_id
+          ? [entry.action.pauseDenial]
+          : [],
+      ),
+    ).toEqual(["Denied: run stopped by a person"]);
+    // A call outside the run isn't the run's to stop.
+    expect((await dispatch(token, "helper")).code).toBe("READY");
+
+    await asOwner(w, (context) => resumeRun(context, ENV, run.id, {}));
+    expect((await dispatch(token, "helper", { key })).code).toBe("READY");
+    // The action denied at its permit while stopped is permitted now.
+    expect(await permit(token, earlier)).toMatchObject({ code: "ALLOW" });
+  });
+
+  test("a guard's stop holds for Cloud's decisions too", async () => {
+    const { w, token, key } = await connected();
+    await publish(w);
+    await postJson(guardStop as never, "runtime/runs/stop", token, {
+      run: key,
+      guard: "no-repeats",
+      reason:
+        "guard no-repeats: shell ran with the same input 5 times in a row (limit 5)",
+    });
+    expect(await dispatch(token, "helper", { key })).toMatchObject({
+      code: "DENIED",
+      reason: "run_stopped",
+    });
+    const [denial] = await audits(w.id, "denied_run_stopped");
+    expect(denial?.payload_safe).toEqual({
+      detail: "Denied: run stopped by guard no-repeats",
     });
   });
 });

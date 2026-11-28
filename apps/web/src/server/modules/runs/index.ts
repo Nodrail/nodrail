@@ -91,7 +91,8 @@ async function loadActions(context: WorkspaceContext, runId: string) {
               ar.decided_by = 'host' AS decided_on_host,
               -- Its event in Activity: the latest decision recorded about it.
               event.id AS event_id,
-              CASE WHEN event.decision_code = 'denied_agent_paused'
+              -- Denied before the rules: its agent paused, or its run stopped.
+              CASE WHEN event.decision_code IN ('denied_agent_paused', 'denied_run_stopped')
                 THEN event.payload_safe->>'detail' END AS pause_denial
        FROM nodrail.action_requests ar
        JOIN nodrail.installations i ON i.workspace_id = ar.workspace_id AND i.id = ar.installation_id

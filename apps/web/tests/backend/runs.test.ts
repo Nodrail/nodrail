@@ -1,13 +1,11 @@
-import { randomBytes } from "node:crypto";
 import { describe, expect, test } from "vitest";
 import type { ActionStatus } from "@nodrail/sdk/protocol";
 import { readWorkspace, withWorkspace } from "@/server/db/context";
 import { AuditEvent, PolicyVersion } from "@/server/db/entities";
 import { listActivity } from "@/server/modules/activity";
 import { createRule } from "@/server/modules/policies";
-import { requestPermit } from "@/server/modules/runtime";
 import { getRun, listRuns } from "@/server/modules/runs";
-import { call, dispatch, ENV, rig, step, work } from "./runs-world";
+import { dispatch, ENV, permit, rig, step, work } from "./runs-world";
 import { admin, ruleBody, useDatabase, type TestWorkspace } from "./world";
 
 useDatabase();
@@ -21,14 +19,6 @@ async function reviewedDispatch(token: string, key: string) {
   expect(ready.code).toBe("READY");
   return ready;
 }
-
-const permit = (token: string, action: ActionStatus) =>
-  call(token, "permits:request", (context) =>
-    requestPermit(context, action.action_id, {
-      action_digest: action.action_digest,
-      nonce: randomBytes(16).toString("hex"),
-    }),
-  );
 
 const rejects = (promise: Promise<unknown>, code: string) =>
   expect(promise).rejects.toMatchObject({ code });

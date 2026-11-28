@@ -96,13 +96,18 @@ export function planRunPolicy(
 function accountableOf(
   document: AccountableDocument,
   idFor: (id: string) => string,
-): Pick<RunPolicy, "limits" | "evidence" | "guards"> {
+): Pick<RunPolicy, "limits" | "evidence" | "guards" | "guardKeys"> {
   const guards = guardsOf(document);
   return {
     limits: document.limits.map((limit) => ({ ...limit, id: idFor(limit.id) })),
     evidence: document.evidence,
     ...(document.version === 5
-      ? { guards: guards.map((guard) => ({ ...guard, id: idFor(guard.id) })) }
+      ? {
+          guards: guards.map((guard) => ({ ...guard, id: idFor(guard.id) })),
+          guardKeys: Object.fromEntries(
+            guards.map((guard) => [idFor(guard.id), guard.id]),
+          ),
+        }
       : {}),
   };
 }

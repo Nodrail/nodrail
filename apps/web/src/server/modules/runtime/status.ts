@@ -30,6 +30,8 @@ const statusRow = z.object({
   run_hold: z.custom<RunHoldDto>().nullable(),
   no_rule: z.boolean(),
   pause_denied: z.boolean(),
+  stop_denied: z.boolean(),
+  guard_denied: z.boolean(),
   decided_by: z.enum(["server", "host"]),
   policy_skew: z.boolean().nullable(),
 });
@@ -51,6 +53,12 @@ const statusSelect = `
          EXISTS (SELECT 1 FROM nodrail.audit_events e
                  WHERE e.workspace_id = ar.workspace_id AND e.action_request_id = ar.id
                    AND e.decision_code = 'denied_agent_paused') AS pause_denied,
+         EXISTS (SELECT 1 FROM nodrail.audit_events e
+                 WHERE e.workspace_id = ar.workspace_id AND e.action_request_id = ar.id
+                   AND e.decision_code = 'denied_run_stopped') AS stop_denied,
+         EXISTS (SELECT 1 FROM nodrail.audit_events e
+                 WHERE e.workspace_id = ar.workspace_id AND e.action_request_id = ar.id
+                   AND e.decision_code = 'denied_by_guard') AS guard_denied,
          (SELECT p.id FROM nodrail.decision_permits p
           WHERE p.workspace_id = ar.workspace_id
             AND p.action_request_id = ar.id) AS permit_id
@@ -70,10 +78,12 @@ export function toCode(row: StatusRow): Pick<ActionStatus, "code" | "reason"> {
   });
   if (row.permit_id) return blocked("PERMIT_ISSUED");
   if (row.pause_denied) return blocked("DENIED", "agent_paused");
+  if (row.stop_denied) return blocked("DENIED", "run_stopped");
   if (row.initial_evaluation === "denied")
     return blocked(
       "DENIED",
-      row.run_hold?.kind ?? (row.no_rule ? "no_rule" : "rule"),
+      row.run_hold?.kind ??
+        (row.no_rule ? "no_rule" : row.guard_denied ? "guard" : "rule"),
     );
   if (row.expired) return blocked("EXPIRED");
   if (row.access_epoch !== row.current_epoch)
