@@ -3,6 +3,7 @@ import { describe, expect, test } from "vitest";
 import type {
   OutcomeBreakdown,
   OutcomeInsightsDto,
+  OutcomeTotalsDto,
   PrOutcomeDto,
 } from "@/contracts/v1/outcomes";
 import { RunItem } from "@/features/reporting/components/local-run-item";
@@ -82,14 +83,46 @@ describe("run outcome", () => {
   });
 });
 
+const NO_TOTALS: OutcomeTotalsDto = {
+  runs: 0,
+  mergeRate: null,
+  merged: 0,
+  mergedUnmodified: 0,
+  reverted: 0,
+  surviving: 0,
+  churnRate: null,
+  costPerMergedUsd: null,
+  costPerSurvivingUsd: null,
+};
+
+/** The four breakdowns, each with the same totals (as the server answers). */
 const insights = (
   rows: OutcomeInsightsDto["rows"],
-): Record<OutcomeBreakdown, OutcomeInsightsDto> => ({
-  agent: { by: "agent", rows },
-  person: { by: "person", rows: [] },
-  project: { by: "project", rows },
-  model: { by: "model", rows },
-});
+  totals: OutcomeTotalsDto = rows[0] ?? NO_TOTALS,
+  truncated = false,
+): Record<OutcomeBreakdown, OutcomeInsightsDto> => {
+  const each = { totals, truncated };
+  return {
+    agent: { by: "agent", rows, ...each },
+    person: { by: "person", rows: [], ...each },
+    project: { by: "project", rows, ...each },
+    model: { by: "model", rows, ...each },
+  };
+};
+
+const ROW: OutcomeInsightsDto["rows"][number] = {
+  key: "a",
+  label: "bot",
+  runs: 4,
+  mergeRate: 0.5,
+  merged: 2,
+  mergedUnmodified: 1,
+  reverted: 1,
+  surviving: 1,
+  churnRate: 0.15,
+  costPerMergedUsd: "0.5",
+  costPerSurvivingUsd: "1",
+};
 
 describe("outcome insight", () => {
   test("figures for the window, recent merges and each breakdown", () => {
@@ -109,19 +142,7 @@ describe("outcome insight", () => {
             }),
           ],
         }}
-        insights={insights([
-          {
-            key: "a",
-            label: "bot",
-            merged: 2,
-            mergedUnmodified: 1,
-            reverted: 1,
-            surviving: 1,
-            churnRate: 0.15,
-            costPerMergedUsd: "0.5",
-            costPerSurvivingUsd: "1",
-          },
-        ])}
+        insights={insights([ROW])}
       />,
     );
     const section = screen.getByRole("region", {
@@ -144,12 +165,38 @@ describe("outcome insight", () => {
     ).toBeVisible();
     // 24 of 160 added lines in the figure, and each row's own rate.
     expect(within(section).getAllByText("15 %")).toHaveLength(4);
+    // Two of four runs merged a PR: in the figure and in each table.
+    expect(within(section).getAllByText("50 %")).toHaveLength(4);
+    expect(
+      within(section).getByText("Of 4 runs with measured usage"),
+    ).toBeVisible();
+    expect(within(section).queryByText(/newest of them/)).toBeNull();
     // No row by person: the table says so instead.
     expect(
       within(section).queryByRole("table", { name: "PR outcomes by person" }),
     ).toBeNull();
     expect(
       within(section).getByText("No merged PRs to break down this way."),
+    ).toBeVisible();
+  });
+
+  test("the figures are the server's totals, not a sum of the listed PRs; a cut-short read says so", () => {
+    render(
+      <OutcomeInsight
+        range="90d"
+        // The list holds the newest PRs only.
+        outcomes={{ range: "90d", outcomes: [outcome()] }}
+        insights={insights(
+          [ROW],
+          { ...ROW, runs: 9000, mergeRate: 0.6, merged: 5400 },
+          true,
+        )}
+      />,
+    );
+    expect(screen.getByText("5400")).toBeVisible();
+    expect(screen.getByText("60 %")).toBeVisible();
+    expect(
+      screen.getByText(/these figures and the tables below cover the newest/),
     ).toBeVisible();
   });
 
@@ -177,7 +224,7 @@ describe("outcome insight", () => {
           range: "7d",
           outcomes: [outcome({ churnedLines: null, survived: false })],
         }}
-        insights={insights([])}
+        insights={insights([], { ...NO_TOTALS, merged: 1, runs: 1 })}
       />,
     );
     expect(

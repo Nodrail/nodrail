@@ -190,6 +190,14 @@ export type PrOutcomeListDto = {
 export type OutcomeInsightRowDto = {
   key: string;
   label: string;
+  /**
+   * Runs this key's measured usage worked on in the window, by their run
+   * key's hash, leaving out the base branch of every repository that sends
+   * outcomes (work on the default branch merges no PR).
+   */
+  runs: number;
+  /** Of those runs, the share whose branch had a PR merged in the window; null with none. */
+  mergeRate: number | null;
   /** Merged PRs this key's measured usage worked on. */
   merged: number;
   mergedUnmodified: number;
@@ -207,7 +215,17 @@ export type OutcomeInsightRowDto = {
   costPerSurvivingUsd: string | null;
 };
 
+/** The window's figures over every PR and run, whatever the breakdown. */
+export type OutcomeTotalsDto = Omit<OutcomeInsightRowDto, "key" | "label">;
+
 export type OutcomeInsightsDto = {
   by: OutcomeBreakdown;
+  /** The same PRs and runs as the rows, added up once each. */
+  totals: OutcomeTotalsDto;
+  /**
+   * More PRs merged in the window than one read counts: the totals and rows
+   * cover the newest of them only.
+   */
+  truncated: boolean;
   rows: OutcomeInsightRowDto[];
 };

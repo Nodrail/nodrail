@@ -8,8 +8,8 @@ import { addUsd, divideUsd } from "./usd";
 /**
  * What a set of merged PRs adds up to: how many were merged unmodified,
  * reverted or survived, the churn rate, and cost per merged and surviving
- * PR. The same sums on the server (per breakdown row) and on a page (for
- * the whole list), so the two never disagree.
+ * PR. The server sums each breakdown row and the totals with it, over the
+ * same PRs, so the two never disagree.
  */
 
 /**
@@ -28,7 +28,10 @@ export const survived = (o: {
 /** Its fate is known: reverted, or its churn window passed. */
 const settled = (o: PrOutcomeDto) => o.reverted || o.churnedLines !== null;
 
-export type OutcomeStats = Omit<OutcomeInsightRowDto, "key" | "label">;
+export type OutcomeStats = Omit<
+  OutcomeInsightRowDto,
+  "key" | "label" | "runs" | "mergeRate"
+>;
 
 export function outcomeStats(prs: PrOutcomeDto[]): OutcomeStats {
   let cost: string | null = null;

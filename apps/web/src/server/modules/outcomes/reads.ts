@@ -13,7 +13,7 @@ import {
   type WorkspaceContext,
 } from "@/server/db/context";
 import { outcomeStats, survived } from "@/lib/outcomes";
-import { addUsd } from "@/lib/usd";
+import { addUsd, sumUsd } from "@/lib/usd";
 import { effectiveUsage } from "@/server/modules/usage/effective";
 import {
   BREAKDOWN,
@@ -21,6 +21,7 @@ import {
   visible,
 } from "@/server/modules/usage/reads";
 import { runRefOf } from "@/server/modules/usage/sessions";
+import { outcomeRunKey } from "./ingest";
 import { findEnvironment } from "@/server/modules/workspaces";
 
 /**
@@ -40,7 +41,7 @@ const RANGE_INTERVAL: Record<OutcomeRange, string> = {
 
 /** The most PRs a list answers, newest first. */
 const MAX_LISTED = 500;
-/** The most PRs one insight reads. */
+/** The most PRs one insight counts; past it, it says it was cut short. */
 const MAX_COUNTED = 5000;
 
 /** The key of PRs no measured usage worked on; no model, id or blank is it. */
@@ -186,13 +187,84 @@ export async function listOutcomes(
   return { range, outcomes: rows.map((row) => toDto(row, cost(row.id))) };
 }
 
+const runsRow = z.object({
+  key: z.string(),
+  runs: z.number(),
+  merged: z.number(),
+});
+
+/**
+ * Per `key` (an expression on `p`, the usage row): the runs its measured
+ * usage worked on in the window, by their key's hash, and how many of them
+ * had a PR merged from their branch in the window. A repository's base
+ * branch, as its outcomes name it, is no run that merges a PR: its runs are
+ * left out.
+ */
+async function runsWorked(
+  context: WorkspaceContext,
+  environmentId: string,
+  range: OutcomeRange,
+  key: string,
+) {
+  const bases = parseRows(
+    z.object({ repository: z.string(), base_branch: z.string() }),
+    await context.manager.query(
+      `SELECT DISTINCT o.repository, o.base_branch FROM nodrail.pr_outcomes o
+       WHERE o.workspace_id = $1 AND o.environment_id = $2`,
+      [context.workspaceId, environmentId],
+    ),
+  ).map((row) => runRefOf(outcomeRunKey(row.repository, row.base_branch)));
+  const scope = visible(context, 5);
+  const rows = parseRows(
+    runsRow,
+    await context.manager.query(
+      `WITH effective AS (${effectiveUsage(
+        `p.workspace_id = $1 AND p.environment_id = $2
+         AND p.window_end >= clock_timestamp() - $3::interval
+         AND p.run_ref IS NOT NULL AND NOT (p.run_ref = ANY($4::text[]))
+         AND ${scope.where}`,
+      )}),
+       merged AS (
+         SELECT DISTINCT o.run_ref FROM nodrail.pr_outcomes o
+         WHERE o.workspace_id = $1 AND o.environment_id = $2
+           AND o.merged_at >= clock_timestamp() - $3::interval)
+       SELECT ${key} AS key, count(DISTINCT p.run_ref)::int AS runs,
+              count(DISTINCT m.run_ref)::int AS merged
+       FROM effective p
+       LEFT JOIN merged m ON m.run_ref = p.run_ref
+       GROUP BY 1`,
+      [
+        context.workspaceId,
+        environmentId,
+        RANGE_INTERVAL[range],
+        bases,
+        ...scope.params,
+      ],
+    ),
+  );
+  return new Map(
+    rows.map((row) => [
+      row.key,
+      {
+        runs: row.runs,
+        mergeRate: row.runs === 0 ? null : row.merged / row.runs,
+      },
+    ]),
+  );
+}
+
+const NO_RUNS = { runs: 0, mergeRate: null };
+
 /**
  * `GET /insights/outcomes`: per agent, person, project ("repo" in the
- * console) or model, the PRs merged in the window that its measured usage
- * worked on, how many were merged unmodified, reverted or survived, the
- * churn rate, and cost per merged and per surviving PR. A PR worked on by
- * two models counts once under each, with each one's cost; a PR no
- * measured usage worked on counts under "No measured usage".
+ * console) or model, the runs its measured usage worked on in the window
+ * and the share of them that merged a PR, the PRs merged in the window
+ * that its measured usage worked on, how many were merged unmodified,
+ * reverted or survived, the churn rate, and cost per merged and per
+ * surviving PR; and the same figures for the window as a whole. A PR
+ * worked on by two models counts once under each, with each one's cost,
+ * and once in the totals; a PR no measured usage worked on counts under
+ * "No measured usage".
  */
 export async function outcomeInsights(
   context: WorkspaceContext,
@@ -202,13 +274,28 @@ export async function outcomeInsights(
 ): Promise<OutcomeInsightsDto> {
   requireCapability(context, "workspace:read");
   const environment = await findEnvironment(context, environmentSlug);
-  const rows = await mergedIn(context, environment.id, range, MAX_COUNTED);
+  const read = await mergedIn(context, environment.id, range, MAX_COUNTED + 1);
+  const truncated = read.length > MAX_COUNTED;
+  const rows = read.slice(0, MAX_COUNTED);
   const costs = await costsOf(context, environment.id, rows, BREAKDOWN[by].key);
-  const prs = new Map<string, PrOutcomeDto[]>();
+  const runs = await runsWorked(
+    context,
+    environment.id,
+    range,
+    BREAKDOWN[by].key,
+  );
+  const allRuns = await runsWorked(context, environment.id, range, "''");
+  const prs = new Map<string, PrOutcomeDto[]>(
+    [...runs.keys()].map((key) => [key, []]),
+  );
+  const all: PrOutcomeDto[] = [];
   for (const row of rows) {
     const byKey = costs.get(row.id) ?? new Map([[UNMEASURED_KEY, null]]);
     for (const [key, cost] of byKey)
       prs.set(key, [...(prs.get(key) ?? []), toDto(row, cost)]);
+    all.push(
+      toDto(row, costs.has(row.id) ? sumUsd([...byKey.values()]) : null),
+    );
   }
   const label = await breakdownLabels(
     context,
@@ -218,15 +305,22 @@ export async function outcomeInsights(
   const answer = [...prs].map(([key, each]) => ({
     key,
     label: key === UNMEASURED_KEY ? UNMEASURED_LABEL : label(key),
+    ...(runs.get(key) ?? NO_RUNS),
     ...outcomeStats(each),
   }));
   answer.sort(
     (a, b) =>
       Number(a.key === UNMEASURED_KEY) - Number(b.key === UNMEASURED_KEY) ||
       b.merged - a.merged ||
+      b.runs - a.runs ||
       (a.label < b.label ? -1 : 1),
   );
-  return { by, rows: answer };
+  return {
+    by,
+    totals: { ...(allRuns.get("") ?? NO_RUNS), ...outcomeStats(all) },
+    truncated,
+    rows: answer,
+  };
 }
 
 /**

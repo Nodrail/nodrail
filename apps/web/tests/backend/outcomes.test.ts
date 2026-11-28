@@ -486,6 +486,7 @@ async function usage(
 
 const OPUS = "claude-opus-4-5";
 const SONNET = "claude-sonnet-4-5";
+const HAIKU = "claude-haiku-4-5";
 
 describe("cost per merged and surviving PR", () => {
   let world: World;
@@ -580,6 +581,22 @@ describe("cost per merged and surviving PR", () => {
       model: OPUS,
       by: "owner",
     });
+    // A run whose branch merged no PR: it lowers the merge rate.
+    await usage(world, {
+      branch: "feat-d",
+      at: 5 * DAY,
+      cost: "0.75",
+      model: OPUS,
+      by: "owner",
+    });
+    // Work on the base branch merges no PR: it isn't counted as a run.
+    await usage(world, {
+      branch: "main",
+      at: 5 * DAY,
+      cost: "0.10",
+      model: HAIKU,
+      by: "owner",
+    });
   });
 
   const asOwner = <T>(read: (context: any) => Promise<T>) =>
@@ -623,10 +640,27 @@ describe("cost per merged and surviving PR", () => {
     );
     expect(insights).toEqual({
       by: "model",
+      // Every PR and run once, whichever way they're broken down.
+      totals: {
+        // feat-a, -b and -c merged; feat-d didn't, and main is no run's.
+        runs: 4,
+        mergeRate: 0.75,
+        merged: 5,
+        mergedUnmodified: 4,
+        reverted: 1,
+        surviving: 2,
+        churnRate: 70 / 245,
+        // $3.75 over five; $3.50 of the settled ones over two survivors.
+        costPerMergedUsd: "0.75",
+        costPerSurvivingUsd: "1.75",
+      },
+      truncated: false,
       rows: [
         {
           key: OPUS,
           label: OPUS,
+          runs: 3,
+          mergeRate: 2 / 3,
           merged: 3,
           mergedUnmodified: 3,
           reverted: 0,
@@ -639,6 +673,8 @@ describe("cost per merged and surviving PR", () => {
         {
           key: SONNET,
           label: SONNET,
+          runs: 1,
+          mergeRate: 1,
           merged: 1,
           mergedUnmodified: 0,
           reverted: 1,
@@ -650,6 +686,8 @@ describe("cost per merged and surviving PR", () => {
         {
           key: "(unmeasured)",
           label: "No measured usage",
+          runs: 0,
+          mergeRate: null,
           merged: 1,
           mergedUnmodified: 1,
           reverted: 0,
@@ -666,11 +704,16 @@ describe("cost per merged and surviving PR", () => {
     const person = await asOwner((context) =>
       outcomeInsights(context, "development", "30d", "person"),
     );
-    expect(person.rows.map((r) => [r.label, r.merged])).toEqual([
-      ["Owner", 3],
-      ["viewer", 1],
-      ["No measured usage", 1],
+    expect(person.rows.map((r) => [r.label, r.merged, r.runs])).toEqual([
+      ["Owner", 3, 3],
+      ["viewer", 1, 1],
+      ["No measured usage", 1, 0],
     ]);
+    // The totals don't depend on the breakdown.
+    const model = await asOwner((context) =>
+      outcomeInsights(context, "development", "30d", "model"),
+    );
+    expect(person.totals).toEqual(model.totals);
     const agent = await asOwner((context) =>
       outcomeInsights(context, "development", "30d", "agent"),
     );
@@ -696,6 +739,12 @@ describe("cost per merged and surviving PR", () => {
       [SONNET, 1],
       ["(unmeasured)", 4],
     ]);
+    expect(insights.totals).toMatchObject({
+      runs: 1,
+      mergeRate: 1,
+      merged: 5,
+      costPerMergedUsd: "0.1",
+    });
     const list = await withWorkspace(world.viewer, world.w.id, (context) =>
       listOutcomes(context, "development", "30d"),
     );
@@ -789,6 +838,36 @@ describe("cost per merged and surviving PR", () => {
       context.manager.query("SELECT id FROM nodrail.pr_outcomes"),
     );
     expect(own).toHaveLength(6);
+  });
+});
+
+describe("a window with more PRs than one read counts", () => {
+  test("says the figures are cut short, and counts the newest", async () => {
+    const { w } = await trusted();
+    await submit(w, [pr(1)]);
+    // 5,000 more, written directly: the newest are #2 onwards.
+    await admin.query(
+      `INSERT INTO nodrail.pr_outcomes
+         (workspace_id, environment_id, verifier_id, repository_id, repository,
+          pr_number, head_branch, base_branch, merge_sha, merged_at,
+          merged_unmodified, reverted, lines_added, lines_removed,
+          churn_window_days, churned_lines, run_key, run_ref, observed_at)
+       SELECT o.workspace_id, o.environment_id, o.verifier_id, o.repository_id,
+              o.repository, o.pr_number + g, o.head_branch, o.base_branch,
+              o.merge_sha, o.merged_at + make_interval(secs => g),
+              o.merged_unmodified, o.reverted, o.lines_added, o.lines_removed,
+              o.churn_window_days, o.churned_lines, o.run_key, o.run_ref,
+              o.observed_at
+       FROM nodrail.pr_outcomes o, generate_series(1, 5000) g
+       WHERE o.workspace_id = $1`,
+      [w.id],
+    );
+    const insights = await withWorkspace(w.owner, w.id, (context) =>
+      outcomeInsights(context, "development", "30d", "model"),
+    );
+    expect(insights.truncated).toBe(true);
+    expect(insights.totals.merged).toBe(5000);
+    expect(insights.rows.map((r) => r.merged)).toEqual([5000]);
   });
 });
 

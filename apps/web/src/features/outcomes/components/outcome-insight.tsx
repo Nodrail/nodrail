@@ -3,6 +3,7 @@ import {
   type OutcomeBreakdown,
   type OutcomeInsightsDto,
   type OutcomeRange,
+  type OutcomeTotalsDto,
   type PrOutcomeListDto,
 } from "@/contracts/v1/outcomes";
 import { MEASURED_USAGE_LABEL } from "@/contracts/v1/usage";
@@ -13,7 +14,6 @@ import {
   SubHeading,
 } from "@/features/reports/components/insight-parts";
 import { usdLabel } from "@/features/usage/presentation";
-import { outcomeStats } from "@/lib/outcomes";
 import { timeAgo } from "@/lib/time";
 import {
   countOfLabel,
@@ -40,14 +40,24 @@ const RECENT = 10;
 
 const NONE = "No merged PRs arrived from CI in this window.";
 
-/** The window's merged PRs added up, as one row of figures. */
-function OutcomeFigures({ outcomes }: { outcomes: PrOutcomeListDto }) {
-  const all = outcomeStats(outcomes.outcomes);
+const TRUNCATED =
+  "More PRs merged in this window than one read counts: these figures and the tables below cover the newest of them.";
+
+/** The window's runs and merged PRs added up, as one row of figures. */
+function OutcomeFigures({ all }: { all: OutcomeTotalsDto }) {
   const empty = all.merged === 0;
   const shown = (value: string) => (empty ? null : value);
   return (
     <Figures
       figures={[
+        {
+          label: "Merge rate",
+          value: all.runs === 0 ? null : percentLabel(all.mergeRate),
+          hint:
+            all.runs === 0
+              ? "No measured run in this window."
+              : `Of ${all.runs} ${all.runs === 1 ? "run" : "runs"} with measured usage`,
+        },
         { label: "Merged PRs", value: shown(String(all.merged)) },
         {
           label: "Merged unmodified",
@@ -114,6 +124,8 @@ function BreakdownTable({
       label={`PR outcomes ${headings[by].toLowerCase()}`}
       headings={[
         headings[by].slice(3),
+        "Runs",
+        "Merge rate",
         "Merged",
         "Unmodified",
         "Reverted",
@@ -130,6 +142,8 @@ function BreakdownTable({
       {insight.rows.map((row) => (
         <tr key={row.key} data-slot="outcome-insight-row">
           <td>{row.label}</td>
+          <td>{row.runs}</td>
+          <td>{percentLabel(row.mergeRate)}</td>
           <td>{row.merged}</td>
           <td>{countOfLabel(row.mergedUnmodified, row.merged)}</td>
           <td>{countOfLabel(row.reverted, row.merged)}</td>
@@ -143,7 +157,8 @@ function BreakdownTable({
 }
 
 /**
- * Cost per merged PR that survives: what agent work merged in the window,
+ * Cost per merged PR that survives: how many runs merged a PR, what agent
+ * work merged in the window,
  * how much of it landed as written, was reverted or changed again soon
  * after, and what each surviving PR cost, by agent, person, repo and model.
  */
@@ -157,12 +172,17 @@ export function OutcomeInsight({
   range: OutcomeRange;
 }) {
   const none = outcomes.outcomes.length === 0 ? NONE : null;
+  // Every breakdown counts the same PRs and runs: their totals are one.
+  const { totals, truncated } = insights.agent;
   return (
     <InsightSection
       question="Which agent work survives?"
-      description={`Merged pull requests over ${rangeWords[range]}, as CI counted them with git, and their cost (${MEASURED_USAGE_LABEL}). A PR survives when it isn't reverted and at most half its added lines change again within its churn window.`}
+      description={`Merged pull requests over ${rangeWords[range]}, as CI counted them with git, and their cost (${MEASURED_USAGE_LABEL}). The merge rate is the share of runs with measured usage, off a default branch, whose branch merged a PR. A PR survives when it isn't reverted and at most half its added lines change again within its churn window.`}
     >
-      <OutcomeFigures outcomes={outcomes} />
+      {truncated ? (
+        <p className="mb-3 text-xs text-muted-foreground">{TRUNCATED}</p>
+      ) : null}
+      <OutcomeFigures all={totals} />
       <SubHeading>Recent merges</SubHeading>
       <RecentMerges outcomes={outcomes} />
       {OUTCOME_BREAKDOWNS.map((by) => (

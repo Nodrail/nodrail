@@ -37,20 +37,37 @@ const outcomeList = z.object({
   outcomes: z.array(prOutcome),
 });
 
+/** A breakdown row's figures, and the window's totals. */
+const outcomeFigures = {
+  runs: z
+    .number()
+    .int()
+    .describe(
+      "Runs measured usage worked on in the window, leaving out each repository's base branch",
+    ),
+  merge_rate: z
+    .number()
+    .nullable()
+    .describe("Share of those runs whose branch had a PR merged in the window"),
+  merged: z.number().int(),
+  merged_unmodified: z.number().int(),
+  reverted: z.number().int(),
+  surviving: z.number().int(),
+  churn_rate: z.number().nullable(),
+  cost_per_merged_usd: usd,
+  cost_per_surviving_usd: usd,
+};
+
 const outcomeInsights = z.object({
   by: z.enum(OUTCOME_BREAKDOWNS),
+  totals: z.object(outcomeFigures),
+  truncated: z
+    .boolean()
+    .describe(
+      "More PRs merged in the window than one read counts; the figures cover the newest",
+    ),
   rows: z.array(
-    z.object({
-      key: z.string(),
-      label: z.string(),
-      merged: z.number().int(),
-      merged_unmodified: z.number().int(),
-      reverted: z.number().int(),
-      surviving: z.number().int(),
-      churn_rate: z.number().nullable(),
-      cost_per_merged_usd: usd,
-      cost_per_surviving_usd: usd,
-    }),
+    z.object({ key: z.string(), label: z.string(), ...outcomeFigures }),
   ),
 });
 
