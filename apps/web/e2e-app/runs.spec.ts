@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Locator, type Page } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import {
   connected,
   expectDenied,
@@ -11,7 +11,9 @@ import {
 import {
   endLiveSessions,
   expectAccessible,
+  fact,
   liveSession,
+  openRun,
   previewFile,
   publish,
   touched,
@@ -78,13 +80,6 @@ const cells = (page: Page, table: string, row: string) =>
     .getByRole("row")
     .filter({ hasText: row })
     .getByRole("cell");
-
-/** The value of one fact in a fact list, by its label. */
-const fact = (list: Locator, label: string) =>
-  list
-    .locator("[data-slot=fact-list] > div")
-    .filter({ has: list.page().locator("dt", { hasText: label }) })
-    .locator("dd");
 
 const section = (page: Page, question: string) =>
   page.getByRole("region", { name: question });
@@ -304,14 +299,7 @@ test.describe("runs in Cloud", () => {
     }
     await guardStop(env, key, "no-repeats", "The same call repeated");
 
-    await page.goto(`${base}/activity?view=runs`);
-    await page
-      .locator("[data-slot=run-row]")
-      .filter({ hasText: key })
-      .getByRole("link", { name: key })
-      .click();
-    await page.waitForURL(/activity\/runs\/[0-9a-f-]{36}$/);
-    const glance = page.getByRole("region", { name: "The run at a glance" });
+    const glance = await openRun(page, base, key);
     await expect(fact(glance, "State")).toContainText(
       "by loop guard no-repeats",
     );

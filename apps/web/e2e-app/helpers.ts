@@ -564,3 +564,22 @@ export async function expectCopied(page: Page, secret: string) {
     secret,
   );
 }
+
+/** The value of one fact in a fact list, by its label. */
+export const fact = (list: Locator, label: string) =>
+  list
+    .locator("[data-slot=fact-list] > div")
+    .filter({ has: list.page().locator("dt", { hasText: label }) })
+    .locator("dd");
+
+/** Opens run `key`'s page from Activity → Runs: its at-a-glance facts. */
+export async function openRun(page: Page, base: string, key: string) {
+  await page.goto(`${base}/activity?view=runs`);
+  await page
+    .locator("[data-slot=run-row]")
+    .filter({ hasText: key })
+    .getByRole("link", { name: key })
+    .click();
+  await page.waitForURL(/activity\/runs\/[0-9a-f-]{36}$/);
+  return page.getByRole("region", { name: "The run at a glance" });
+}
