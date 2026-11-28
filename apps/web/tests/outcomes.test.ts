@@ -84,6 +84,25 @@ describe("outcome stats", () => {
     });
   });
 
+  test("costs are shared over measured PRs only; counts take every PR", () => {
+    // A PR no measured usage worked on (written by hand, or by usage the
+    // reader can't see) adds no cost, so it doesn't dilute the cost per PR.
+    expect(
+      outcomeStats([
+        pr({ costUsd: "3", churnedLines: 2 }),
+        pr({ costUsd: "1", reverted: true, churnedLines: null }),
+        pr({ costUsd: null, churnedLines: 0 }),
+        pr({ costUsd: null, churnedLines: 0 }),
+      ]),
+    ).toMatchObject({
+      merged: 4,
+      reverted: 1,
+      surviving: 3,
+      costPerMergedUsd: "2",
+      costPerSurvivingUsd: "4",
+    });
+  });
+
   test("nothing measured, nothing survived or nothing at all: null, never zero", () => {
     expect(outcomeStats([])).toEqual({
       merged: 0,
@@ -99,9 +118,10 @@ describe("outcome stats", () => {
       costPerMergedUsd: null,
       costPerSurvivingUsd: null,
     });
+    // The only survivor has no measured cost: nothing to share the cost over.
     expect(
       outcomeStats([pr({ reverted: true }), pr({ costUsd: null })]),
-    ).toMatchObject({ surviving: 1, costPerSurvivingUsd: "1" });
+    ).toMatchObject({ surviving: 1, costPerSurvivingUsd: null });
     expect(
       outcomeStats([pr({ linesAdded: 0, churnedLines: 0 })]).churnRate,
     ).toBe(0);

@@ -25,8 +25,10 @@ A PR **survives** when it wasn't reverted and its churn window passed with at mo
 
 A PR's cost is the measured usage ([agent usage telemetry](telemetry.md)) of the run that worked on its branch, up to the merge. The run is the one [`runKey()`](../../sdk/docs/runs.md) gives that branch in a clone of the repository, `github.com/<owner>/<name>/<head branch>`: connected runs are joined by that key, local runs and usage by its hash. A branch name used again for a later PR counts only the work after the earlier PR merged. Runs started with `NODRAIL_RUN`, or from a clone whose `origin` names the repository differently (another host, owner or letter case), don't join.
 
-- **Cost per merged PR**: the measured cost of the PRs merged in the window, over how many merged.
-- **Cost per surviving PR**: the measured cost of the PRs whose fate is known (their window passed, or they were reverted), over how many of them survived.
+- **Cost per merged PR**: the measured cost of the PRs merged in the window, over how many of them had a measured cost.
+- **Cost per surviving PR**: the measured cost of the PRs whose fate is known (their window passed, or they were reverted), over how many of the PRs with a measured cost survived.
+
+A PR no measured usage worked on (written by hand, or, for a member who sees only their own usage, by someone else's) counts as merged, reverted or surviving, but it's left out of both costs per PR: it has no cost to share, so counting it would understate them.
 
 A person who doesn't see the whole workspace sees every PR but only their own usage in its cost.
 

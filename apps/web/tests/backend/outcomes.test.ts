@@ -650,9 +650,10 @@ describe("cost per merged and surviving PR", () => {
         reverted: 1,
         surviving: 2,
         churnRate: 70 / 245,
-        // $3.75 over five; $3.50 of the settled ones over two survivors.
-        costPerMergedUsd: "0.75",
-        costPerSurvivingUsd: "1.75",
+        // $3.75 over the four with a measured cost (#5 had none); $3.50
+        // of the settled ones over #1, the one measured survivor.
+        costPerMergedUsd: "0.9375",
+        costPerSurvivingUsd: "3.5",
       },
       truncated: false,
       rows: [
@@ -743,7 +744,10 @@ describe("cost per merged and surviving PR", () => {
       runs: 1,
       mergeRate: 1,
       merged: 5,
-      costPerMergedUsd: "0.1",
+      // Their $0.50 over #2, the one PR whose cost they see; it was
+      // reverted, so nothing they measured survived.
+      costPerMergedUsd: "0.5",
+      costPerSurvivingUsd: null,
     });
     const list = await withWorkspace(world.viewer, world.w.id, (context) =>
       listOutcomes(context, "development", "30d"),

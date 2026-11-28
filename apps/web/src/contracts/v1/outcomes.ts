@@ -206,11 +206,15 @@ export type OutcomeInsightRowDto = {
   surviving: number;
   /** Churned lines over added lines, of PRs whose window passed; null if none. */
   churnRate: number | null;
-  /** Measured cost over merged PRs; null when nothing measured a cost. */
+  /**
+   * Measured cost over the merged PRs with a measured cost; null when
+   * nothing measured a cost. PRs without one are counted above, not here.
+   */
   costPerMergedUsd: string | null;
   /**
    * Measured cost of the PRs whose fate is known (window passed, or
-   * reverted) over those of them that survived; null when none survived.
+   * reverted) over the PRs with a measured cost that survived; null when
+   * none of those survived.
    */
   costPerSurvivingUsd: string | null;
 };

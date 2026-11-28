@@ -10,6 +10,11 @@ import { addUsd, divideUsd } from "./usd";
  * reverted or survived, the churn rate, and cost per merged and surviving
  * PR. The server sums each breakdown row and the totals with it, over the
  * same PRs, so the two never disagree.
+ *
+ * The counts take every PR; the costs take only the PRs with a measured
+ * cost, over how many of those merged or survived. A PR no measured usage
+ * worked on (written by hand, or by usage the reader can't see) has no
+ * cost to share, so counting it would understate every cost per PR.
  */
 
 /**
@@ -36,12 +41,18 @@ export type OutcomeStats = Omit<
 export function outcomeStats(prs: PrOutcomeDto[]): OutcomeStats {
   let cost: string | null = null;
   let settledCost: string | null = null;
+  let measured = 0;
+  let measuredSurviving = 0;
   let churned = 0;
   let added = 0;
   let windowsPassed = 0;
   for (const pr of prs) {
-    cost = addUsd(cost, pr.costUsd);
-    if (settled(pr)) settledCost = addUsd(settledCost, pr.costUsd ?? "0");
+    if (pr.costUsd !== null) {
+      cost = addUsd(cost, pr.costUsd);
+      measured += 1;
+      if (settled(pr)) settledCost = addUsd(settledCost, pr.costUsd);
+      if (pr.survived) measuredSurviving += 1;
+    }
     if (pr.churnedLines !== null) {
       windowsPassed += 1;
       churned += pr.churnedLines;
@@ -55,8 +66,7 @@ export function outcomeStats(prs: PrOutcomeDto[]): OutcomeStats {
     reverted: prs.filter((pr) => pr.reverted).length,
     surviving,
     churnRate: windowsPassed === 0 ? null : added === 0 ? 0 : churned / added,
-    costPerMergedUsd: divideUsd(cost, prs.length),
-    costPerSurvivingUsd:
-      cost === null ? null : divideUsd(settledCost, surviving),
+    costPerMergedUsd: divideUsd(cost, measured),
+    costPerSurvivingUsd: divideUsd(settledCost, measuredSurviving),
   };
 }
