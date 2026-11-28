@@ -37,13 +37,19 @@ export const touchesBody = z
   .strict();
 export type TouchesBody = z.infer<typeof touchesBody>;
 
-export type PathLockStateDto = {
-  id: string;
-  state: "granted" | "held";
-  /** The holding run's key; null when this run holds it, or it isn't known. */
-  holder_run: string | null;
-};
-export type TouchesReplyDto = { locks: PathLockStateDto[] };
+/** One path lock asked for: this run's now, or another active run's. */
+export const pathLockState = z.object({
+  id: ruleKey,
+  state: z.enum(["granted", "held"]),
+  holder_run: runKeyText
+    .nullable()
+    .describe(
+      "The holding run's key; null when this run holds it, or it isn't known",
+    ),
+});
+export type PathLockStateDto = z.infer<typeof pathLockState>;
+export const touchesReply = z.object({ locks: z.array(pathLockState) });
+export type TouchesReplyDto = z.infer<typeof touchesReply>;
 
 /** `PATCH /api/v1/environments/{slug}`. */
 export const environmentSettingsBody = z

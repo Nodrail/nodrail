@@ -3,6 +3,7 @@ import {
   activeRunsQuery,
   environmentSettingsBody,
   touchesBody,
+  touchesReply,
 } from "@/contracts/v1/coordination";
 import { noInput } from "@/contracts/v1/management";
 import { operation } from "./operation";
@@ -59,15 +60,7 @@ export const coordinationOperations = [
     {
       auth: { runtime: "decisions:write" },
       body: touchesBody,
-      result: z.object({
-        locks: z.array(
-          z.object({
-            id: z.string(),
-            state: z.enum(["granted", "held"]),
-            holder_run: z.string().nullable(),
-          }),
-        ),
-      }),
+      result: touchesReply,
     },
   ),
   operation(

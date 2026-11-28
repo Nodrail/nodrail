@@ -47,33 +47,8 @@ export class Coordination9999970000000 implements MigrationInterface {
     await run(
       `ALTER TABLE "nodrail"."path_locks" ADD CONSTRAINT "FK_be3a4b0b12dbb7b957916146a2d" FOREIGN KEY ("environment_id", "workspace_id") REFERENCES "nodrail"."environments"("id","workspace_id") ON DELETE RESTRICT ON UPDATE NO ACTION`,
     );
-    for (const table of TABLES) {
-      await run(`ALTER TABLE nodrail.${table} ENABLE ROW LEVEL SECURITY`);
-      await run(`ALTER TABLE nodrail.${table} FORCE ROW LEVEL SECURITY`);
-      await run(`
-        CREATE POLICY tenant ON nodrail.${table}
-          USING (workspace_id = nodrail.current_workspace_id())
-          WITH CHECK (workspace_id = nodrail.current_workspace_id())
-      `);
-      // People who see only some agents see only their sessions' runs.
-      await run(`
-        CREATE POLICY member_scope ON nodrail.${table}
-          AS RESTRICTIVE FOR SELECT TO nodrail_member_read
-          USING (${MEMBER_SCOPE[table]})
-      `);
-      await run(
-        `GRANT SELECT, INSERT, UPDATE (${UPDATABLE[table]}), DELETE ON nodrail.${table} TO nodrail_app`,
-      );
-      await run(`GRANT SELECT ON nodrail.${table} TO nodrail_member_read`);
-      // The sweep ends expired sessions, flags idle ones and removes old rows.
-      await run(`
-        CREATE POLICY maintenance ON nodrail.${table}
-          FOR ALL TO nodrail_maintenance USING (true) WITH CHECK (true)
-      `);
-      await run(
-        `GRANT SELECT (${SWEPT[table].read})${SWEPT[table].update ? `, UPDATE (${SWEPT[table].update})` : ""}, DELETE ON nodrail.${table} TO nodrail_maintenance`,
-      );
-    }
+    for (const table of TABLES)
+      for (const statement of rowSecurity(table)) await run(statement);
     // An environment's idle threshold is a workspace setting.
     await run(
       "GRANT UPDATE (idle_after_seconds) ON nodrail.environments TO nodrail_app",
@@ -174,3 +149,27 @@ const SWEPT: Record<Table, { read: string; update?: string }> = {
   run_touches: { read: "id, last_at" },
   path_locks: { read: "id, expires_at" },
 };
+
+/**
+ * A table's row security, like reported_events': its own workspace only,
+ * people who see some agents only their sessions' runs, the app's writes,
+ * and the sweep's own columns across workspaces.
+ */
+function rowSecurity(table: Table) {
+  const swept = SWEPT[table];
+  const on = `nodrail.${table}`;
+  return [
+    `ALTER TABLE ${on} ENABLE ROW LEVEL SECURITY`,
+    `ALTER TABLE ${on} FORCE ROW LEVEL SECURITY`,
+    `CREATE POLICY tenant ON ${on}
+       USING (workspace_id = nodrail.current_workspace_id())
+       WITH CHECK (workspace_id = nodrail.current_workspace_id())`,
+    `CREATE POLICY member_scope ON ${on} AS RESTRICTIVE FOR SELECT
+       TO nodrail_member_read USING (${MEMBER_SCOPE[table]})`,
+    `GRANT SELECT, INSERT, UPDATE (${UPDATABLE[table]}), DELETE ON ${on} TO nodrail_app`,
+    `GRANT SELECT ON ${on} TO nodrail_member_read`,
+    `CREATE POLICY maintenance ON ${on}
+       FOR ALL TO nodrail_maintenance USING (true) WITH CHECK (true)`,
+    `GRANT SELECT (${swept.read})${swept.update ? `, UPDATE (${swept.update})` : ""}, DELETE ON ${on} TO nodrail_maintenance`,
+  ];
+}

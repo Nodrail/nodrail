@@ -59,22 +59,14 @@ const activityOf = (row: ActiveRow): RunActivityDto => ({
   leaseExpiresAt: row.lease_expires_at.toISOString(),
 });
 
-/**
- * The runs active in an environment now (optionally one project's), each
- * with its sessions and whether it is idle; which pairs touched the same
- * paths (counted by digest, so no path is ever known here); and the order
- * to merge them in: fewest overlaps first, then the oldest.
- */
-export async function listActiveRuns(
-  context: WorkspaceContext,
-  environmentSlug: string,
-  rawQuery: unknown = {},
-): Promise<ActiveRunsDto> {
-  requireCapability(context, "workspace:read");
-  const query = parseInput(activeRunsQuery, rawQuery);
-  const environment = await findEnvironment(context, environmentSlug);
-  const params = [context.workspaceId, environment.id, query.project ?? null];
-  const rows = parseRows(
+type Scope = { context: WorkspaceContext; environmentId: string };
+
+/** Each run with a live session, the most recently seen first. */
+async function activeRows(
+  { context, environmentId }: Scope,
+  project: string | null,
+) {
+  return parseRows(
     activeRow,
     await context.manager.query(
       `SELECT s.run_ref,
@@ -105,27 +97,51 @@ export async function listActiveRuns(
        GROUP BY s.run_ref
        ORDER BY max(s.last_seen_at) DESC
        LIMIT ${MAX_RUNS}`,
-      params,
+      [context.workspaceId, environmentId, project],
     ),
   );
-  const refs = rows.map((row) => row.run_ref);
-  const pairs = refs.length
-    ? parseRows(
-        conflictRow,
-        await context.manager.query(
-          `SELECT a.run_ref AS a, b.run_ref AS b, count(*)::int AS paths
-           FROM nodrail.run_touches a
-           JOIN nodrail.run_touches b
-             ON b.workspace_id = a.workspace_id AND b.environment_id = a.environment_id
-            AND b.path_digest = a.path_digest AND b.run_ref > a.run_ref
-           WHERE a.workspace_id = $1 AND a.environment_id = $2
-             AND a.run_ref = ANY($3::text[]) AND b.run_ref = ANY($3::text[])
-           GROUP BY a.run_ref, b.run_ref
-           ORDER BY count(*) DESC, a.run_ref, b.run_ref`,
-          [context.workspaceId, environment.id, refs],
-        ),
-      )
-    : [];
+}
+
+/** Each pair of these runs that touched a path both did, by digest. */
+async function overlapping({ context, environmentId }: Scope, refs: string[]) {
+  if (!refs.length) return [];
+  return parseRows(
+    conflictRow,
+    await context.manager.query(
+      `SELECT a.run_ref AS a, b.run_ref AS b, count(*)::int AS paths
+       FROM nodrail.run_touches a
+       JOIN nodrail.run_touches b
+         ON b.workspace_id = a.workspace_id AND b.environment_id = a.environment_id
+        AND b.path_digest = a.path_digest AND b.run_ref > a.run_ref
+       WHERE a.workspace_id = $1 AND a.environment_id = $2
+         AND a.run_ref = ANY($3::text[]) AND b.run_ref = ANY($3::text[])
+       GROUP BY a.run_ref, b.run_ref
+       ORDER BY count(*) DESC, a.run_ref, b.run_ref`,
+      [context.workspaceId, environmentId, refs],
+    ),
+  );
+}
+
+/**
+ * The runs active in an environment now (optionally one project's), each
+ * with its sessions and whether it is idle; which pairs touched the same
+ * paths (counted by digest, so no path is ever known here); and the order
+ * to merge them in: fewest overlaps first, then the oldest.
+ */
+export async function listActiveRuns(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  rawQuery: unknown = {},
+): Promise<ActiveRunsDto> {
+  requireCapability(context, "workspace:read");
+  const query = parseInput(activeRunsQuery, rawQuery);
+  const environment = await findEnvironment(context, environmentSlug);
+  const scope = { context, environmentId: environment.id };
+  const rows = await activeRows(scope, query.project ?? null);
+  const pairs = await overlapping(
+    scope,
+    rows.map((row) => row.run_ref),
+  );
   const name = new Map(
     rows.map((row) => [row.run_ref, row.run_key ?? row.run_ref]),
   );
@@ -146,17 +162,12 @@ export async function listActiveRuns(
     runs: [name.get(a)!, name.get(b)!],
     paths,
   }));
-  return {
-    runs,
-    conflicts,
-    mergeOrder: mergeOrder(
-      rows.map((row) => ({
-        run: name.get(row.run_ref)!,
-        overlaps: overlaps.get(row.run_ref) ?? 0,
-        startedAt: row.started_at.toISOString(),
-      })),
-    ),
-  };
+  const order = rows.map((row) => ({
+    run: name.get(row.run_ref)!,
+    overlaps: overlaps.get(row.run_ref) ?? 0,
+    startedAt: row.started_at.toISOString(),
+  }));
+  return { runs, conflicts, mergeOrder: mergeOrder(order) };
 }
 
 /**

@@ -10,7 +10,6 @@ import {
   PATCH as environmentPatch,
 } from "@/app/api/v1/environments/[slug]/route";
 import { readWorkspace, withWorkspace } from "@/server/db/context";
-import { Coordination9999970000000 } from "@/server/db/migrations/9999970000000-Coordination";
 import { pauseAgent } from "@/server/modules/agents";
 import { createApiToken } from "@/server/modules/api-tokens";
 import {
@@ -24,8 +23,10 @@ import {
   sweepCoordination,
 } from "@/server/maintenance/coordination";
 import { asMaintenance } from "@/server/db/context";
+import { runMigrations } from "../../scripts/local-stack.mjs";
 import {
   backendTestDatabase,
+  revertMigrationsThrough,
   withScratchDatabase,
 } from "../support/local-stack";
 import { postJson } from "./reporting-world";
@@ -694,13 +695,7 @@ test("the coordination migration goes up and down", async () => {
   await withScratchDatabase(
     `${backendTestDatabase().database}_coordination`,
     async (urls) => {
-      const owner = new DataSource({
-        type: "postgres",
-        url: urls.owner,
-        migrations: [Coordination9999970000000],
-        migrationsTableName: "nodrail_migrations",
-        migrationsTransactionMode: "each",
-      });
+      const owner = new DataSource({ type: "postgres", url: urls.owner });
       await owner.initialize();
       try {
         const tables = () =>
@@ -720,10 +715,10 @@ test("the coordination migration goes up and down", async () => {
           );
         expect(await tables()).toHaveLength(3);
         expect(await columns()).toHaveLength(2);
-        await owner.undoLastMigration();
+        revertMigrationsThrough(urls.owner, "Coordination");
         expect(await tables()).toEqual([]);
         expect(await columns()).toEqual([]);
-        await owner.runMigrations();
+        runMigrations(urls.owner);
         expect(await tables()).toHaveLength(3);
         const [rls] = await owner.query(
           `SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced
@@ -735,4 +730,4 @@ test("the coordination migration goes up and down", async () => {
       }
     },
   );
-});
+}, 120_000);

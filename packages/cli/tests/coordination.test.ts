@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
+import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
 import { locked, RESOURCES } from "./support/setup-project.ts";
 
@@ -32,16 +33,19 @@ describe("run limits and path locks", () => {
     const p = await locked({ ...RESOURCES, "policies/base.yaml": COORDINATED });
     // The lock asks for engine level 6, so an older nodrail refuses it.
     expect(p.read("nodrail.lock.yaml")).toContain("\nengine: 6\n");
-    const { code, out } = await p.run("plan");
-    expect(code).toBe(1);
-    expect(out).toContain(
-      "Run limit two-runs: run limits and path locks are enforced only on a control-plane-managed connection; the hook would deny every call.",
-    );
-    expect(out).toContain(
-      "Path lock migrations: run limits and path locks are enforced only on a control-plane-managed connection; the hook would deny every change to its paths.",
-    );
-    expect((await p.run("apply", "--yes")).code).toBe(1);
-    expect(existsSync(join(p.cwd, ".claude/settings.json"))).toBe(false);
+    const needs = `${COORDINATION_NEEDS_CONNECTION}; the hook would deny`;
+    const plan = await p.run("plan");
+    const apply = await p.run("apply", "--yes");
+    expect({
+      plan: plan.code,
+      apply: apply.code,
+      settings: existsSync(join(p.cwd, ".claude/settings.json")),
+    }).toEqual({ plan: 1, apply: 1, settings: false });
+    for (const problem of [
+      `Run limit two-runs: ${needs} every call.`,
+      `Path lock migrations: ${needs} every change to its paths.`,
+    ])
+      expect(plan.out).toContain(problem);
   });
 
   test("a local project gets no session heartbeat hooks", async () => {

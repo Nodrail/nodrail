@@ -198,10 +198,7 @@ export class NotificationPreferences {
 @Unique(["workspaceId", "id"])
 @Check("environments_slug", `"slug" ~ ${slugPattern}`)
 @Check("environments_name", `length("name") BETWEEN 1 AND 80`)
-@Check(
-  "environments_idle_after",
-  `"idle_after_seconds" BETWEEN 60 AND 86400`,
-)
+@Check("environments_idle_after", `"idle_after_seconds" BETWEEN 60 AND 86400`)
 export class Environment {
   @Id() id!: string;
   @Uuid() workspaceId!: string;

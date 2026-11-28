@@ -2,6 +2,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import type { RuntimeContext } from "@/server/db/context";
 
+export { connectedRun } from "@/server/modules/runs/connected";
+
 /** A run key's digest, as every table here stores it: 32 hex characters. */
 export const runRefOf = (key: string) =>
   createHash("sha256").update(key, "utf8").digest("hex").slice(0, 32);
@@ -16,17 +18,6 @@ const HOST = /^[a-z][a-z0-9-]{0,39}$/;
 export function hostOf(call: string | undefined) {
   const host = call?.split(":", 1)[0];
   return host && HOST.test(host) ? host : "claude-code";
-}
-
-/** The connected run with this key on this installation, if there is one. */
-export async function connectedRun(context: RuntimeContext, key: string) {
-  const [row]: { id: string }[] = await context.manager.query(
-    `SELECT id FROM nodrail.runs
-     WHERE workspace_id = $1 AND environment_id = $2 AND installation_id = $3
-       AND key = $4`,
-    [context.workspaceId, context.environmentId, context.installationId, key],
-  );
-  return row?.id ?? null;
 }
 
 /** Where a run limit or path lock counts: the enrolled project, or the environment. */
