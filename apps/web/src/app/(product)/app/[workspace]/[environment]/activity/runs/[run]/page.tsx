@@ -5,6 +5,7 @@ import { PageTour } from "@/features/guidance/components/page-tour";
 import { Count } from "@/features/runs/components/run-list";
 import { RunTimeline } from "@/features/runs/components/run-timeline";
 import { RunUsagePanel } from "@/features/usage/components/run-usage-panel";
+import { RunStopControl } from "@/features/stops/components/run-stop-control";
 import { PageHeader } from "@/features/shell/components/page-header";
 import { readForPage } from "@/features/shell/load-view";
 import { formatUtc, timeAgo } from "@/lib/time";
@@ -22,9 +23,10 @@ export default async function RunPage({
   params,
 }: PageProps<"/app/[workspace]/[environment]/activity/runs/[run]">) {
   const { workspace, environment, run: runId } = await params;
-  const run = await readForPage(workspace, (context) =>
-    getRun(context, environment, runId),
-  );
+  const { run, canManage } = await readForPage(workspace, async (context) => ({
+    run: await getRun(context, environment, runId),
+    canManage: context.capabilities.has("agents:manage"),
+  }));
   const base = appPath(workspace, environment);
   return (
     <>
@@ -70,6 +72,12 @@ export default async function RunPage({
           </Card>
         </div>
         <RunUsagePanel usage={run.usage} />
+        <RunStopControl
+          workspace={workspace}
+          environment={environment}
+          run={run}
+          canManage={canManage}
+        />
       </div>
       <PageTour tour="run" ready />
     </>

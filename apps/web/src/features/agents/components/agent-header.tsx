@@ -74,7 +74,8 @@ export function AgentHeader({
       {paused && agent.access.pausedAt ? (
         <Note>
           Paused by {agent.access.pausedBy ?? "a former member"}{" "}
-          {timeAgo(agent.access.pausedAt)}.
+          {timeAgo(agent.access.pausedAt)}
+          {agent.access.pauseReason ? `: ${agent.access.pauseReason}` : "."}
         </Note>
       ) : null}
       <PageTabs

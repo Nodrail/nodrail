@@ -13,6 +13,7 @@ import {
 } from "@/components/app/data-table";
 import { RowActions } from "@/components/app/row-actions";
 import { UsageCell } from "@/features/usage/components/usage-cell";
+import { stoppedBy } from "@/features/stops/stop-words";
 
 /** How a run stands, in words and tone; shared with Overview. */
 export const runStatuses: Record<RunStatus, { tone: Tone; label: string }> = {
@@ -71,10 +72,15 @@ function HeldCell({ run }: { run: RunSummaryDto }) {
 
 /** How the run stands, and the gate or budget holding it, if one is. */
 function StatusCell({ run }: { run: RunSummaryDto }) {
-  const status = runStatuses[run.status];
+  const status = run.stop
+    ? { tone: "danger" as const, label: "Stopped" }
+    : runStatuses[run.status];
   return (
     <td>
       <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+      {run.stop ? (
+        <small data-slot="run-stopped">by {stoppedBy(run.stop)}</small>
+      ) : null}
       {run.holding ? (
         <small data-slot="run-holding">
           {holdLabel(run.holding.kind, run.holding.name)}
