@@ -100,19 +100,21 @@ function metricScope(value: string | undefined): AgentScope | null {
   return value === "main" || value === "subagent" ? value : "auxiliary";
 }
 
+/** The main thread's event sources: interactive, and headless or Agent SDK. */
+const MAIN_EVENT_SOURCES = new Set(["repl_main_thread", "main", "sdk"]);
+
 /**
  * Events name the finer source: a subagent raised it when it has an
- * `agent_id`; the main thread's is `repl_main_thread` (or none); anything
- * else, such as `compact`, is auxiliary.
+ * `agent_id`, or (in versions before `agent_id`) when its source is
+ * `agent:<kind>`; the main thread's is `repl_main_thread` interactively,
+ * `sdk` headless (`claude -p`, the Agent SDK, CI), or none; anything else,
+ * such as `compact`, is auxiliary.
  */
 function eventScope(attributes: Record<string, string>): AgentScope {
   if (attributes.agent_id) return "subagent";
   const source = attributes.query_source;
-  return source === undefined ||
-    source === "repl_main_thread" ||
-    source === "main"
-    ? "main"
-    : "auxiliary";
+  if (source === undefined || MAIN_EVENT_SOURCES.has(source)) return "main";
+  return source.startsWith("agent:") ? "subagent" : "auxiliary";
 }
 
 /** A count: a whole, non-negative number. */

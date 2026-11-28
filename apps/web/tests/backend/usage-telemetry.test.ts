@@ -325,6 +325,40 @@ describe("events", () => {
     },
   );
 
+  test("a headless main thread (query_source sdk) is main; agent:* without agent_id is a subagent", async () => {
+    const { w, token } = await workspaceWithToken();
+    // As `claude -p`, the Agent SDK and CI send them, and a subagent from a
+    // version that did not yet send agent_id.
+    const body = editAttributes(fixture("claude-code-logs.json"), (list) =>
+      list
+        .filter((pair) => pair.key !== "agent_id")
+        .map((pair) =>
+          pair.key !== "query_source"
+            ? pair
+            : pair.value.stringValue === "repl_main_thread"
+              ? { key: pair.key, value: { stringValue: "sdk" } }
+              : pair.value.stringValue === "Explore"
+                ? {
+                    key: pair.key,
+                    value: { stringValue: "agent:builtin:general-purpose" },
+                  }
+                : pair,
+        ),
+    );
+    expect((await sendLogs(token, body, "json")).status).toBe(200);
+    expect(
+      Object.fromEntries(
+        (await rows(w.id))
+          .filter((row) => !row.token_type)
+          .map((row) => [row.model, row.agent_scope]),
+      ),
+    ).toEqual({
+      "claude-opus-4-5": "main",
+      "claude-sonnet-4-5": "subagent",
+      "claude-haiku-4-5": "auxiliary",
+    });
+  });
+
   test("Codex's completed responses: uncached input, cached input, output; no cost", async () => {
     const { w, token } = await workspaceWithToken();
     const answer = await sendLogs(token, fixture("codex-logs.json"), "json");
