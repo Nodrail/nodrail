@@ -8,30 +8,44 @@ import {
   type EvidenceNeed,
   type NumericBudget,
   type PolicyBudget,
+  type TelemetryBudget,
 } from "./policies.ts";
 
-/** A budget of either kind. */
-export type AnyBudget = PolicyBudget | NumericBudget;
+/** A budget of any kind: agent-reported, numeric or telemetry. */
+export type AnyBudget = PolicyBudget | NumericBudget | TelemetryBudget;
+type Measured = NumericBudget | TelemetryBudget;
 
-const isNumeric = (budget: AnyBudget): budget is NumericBudget =>
+const isNumeric = (budget: AnyBudget): budget is Measured =>
   "measure" in budget;
 
-function counted(budget: NumericBudget) {
+const modelText = (model: string | null) => (model ? ` on ${model}` : "");
+
+function counted(budget: Measured) {
   const { measure } = budget;
   if (measure.kind === "count")
     return `${measure.tool}.${measure.operation} calls`;
   if (measure.kind === "sum")
     return `${budget.unit} of ${measure.tool}.${measure.operation} ${measure.path}`;
+  if (measure.kind === "spend")
+    return `US cents of measured spend${modelText(measure.model)}`;
+  if (measure.kind === "telemetry_tokens")
+    return `measured ${measure.types.join(", ")} tokens${modelText(measure.model)}`;
   return "measured tokens";
 }
 
 /** The window as people read it: per run, per day in Europe/Madrid. */
-const windowText = (budget: NumericBudget) =>
+const windowText = (budget: Measured) =>
   budget.per === "day" ? `per day in ${budget.timezone}` : `per ${budget.per}`;
+
+const reachText = {
+  run: "",
+  environment: " across the environment",
+  person: " per person",
+};
 
 export const describeBudget = (budget: AnyBudget) =>
   isNumeric(budget)
-    ? `${budget.limit} ${counted(budget)} ${windowText(budget)}${budget.across === "environment" ? " across the environment" : ""} (${BUDGET_LABELS[budget.label]})`
+    ? `${budget.limit} ${counted(budget)} ${windowText(budget)}${reachText[budget.across]} (${BUDGET_LABELS[budget.label]})`
     : `${budget.limit} ${budget.metric} per ${budget.per}`;
 
 /** Where a budget's limit counts, from narrowest to widest. */
@@ -71,11 +85,26 @@ function limitAspect(before: AnyBudget, after: AnyBudget): Aspect[] {
 function reachAspects(before: AnyBudget, after: AnyBudget): Aspect[] {
   if (!isNumeric(before) || !isNumeric(after)) return [];
   const aspects: Aspect[] = [];
-  if (before.across !== after.across)
+  if (before.across !== after.across) {
+    // The environment holds every run and person; a run and a person aren't nested.
+    const nested =
+      before.across === "environment" || after.across === "environment";
     aspects.push({
-      impact: after.across === "environment" ? "tightened" : "loosened",
+      impact: !nested
+        ? "changed"
+        : after.across === "environment"
+          ? "tightened"
+          : "loosened",
       warning: after.across !== "environment",
       text: `across ${before.across} → ${after.across}`,
+    });
+  }
+  const levers = (budget: Measured) =>
+    "models" in budget ? JSON.stringify(budget.models) : "[]";
+  if (levers(before) !== levers(after))
+    aspects.push({
+      impact: "changed",
+      text: `model levers ${levers(before)} → ${levers(after)}`,
     });
   if (before.timezone !== after.timezone && PER[after.per] === PER.day)
     aspects.push({
@@ -93,6 +122,7 @@ function sourceAspect(before: AnyBudget, after: AnyBudget): Aspect[] {
   const strength = {
     "enforced-allowance": 2,
     "measured-usage": 1,
+    "measured-spend": 1,
     "agent-reported-usage": 0,
   } as const;
   return [

@@ -16,7 +16,7 @@ import {
   evidenceAspects,
   type AnyBudget,
 } from "./permission-budgets.ts";
-import { evidenceOf, limitsOf } from "./policies.ts";
+import { evidenceOf, limitsOf, telemetryBudgetsOf } from "./policies.ts";
 import {
   canonical,
   describeCondition,
@@ -63,9 +63,11 @@ function itemsOf(document: PolicyDocument | null): Item[] {
   return [
     ...rules,
     ...document.gates.map((value) => ({ entry: "gate", value }) as const),
-    ...[...document.budgets, ...limitsOf(document)].map(
-      (value) => ({ entry: "budget", value }) as const,
-    ),
+    ...[
+      ...document.budgets,
+      ...limitsOf(document),
+      ...telemetryBudgetsOf(document),
+    ].map((value) => ({ entry: "budget", value }) as const),
   ];
 }
 

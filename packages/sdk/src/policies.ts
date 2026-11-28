@@ -14,6 +14,7 @@ import {
 
 export * from "./policy-schema.ts";
 export * from "./coordination-rules.ts";
+export * from "./telemetry-budget.ts";
 export {
   COORDINATED_DOCUMENT_VERSION,
   documentV5,

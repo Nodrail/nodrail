@@ -12,6 +12,11 @@ import {
 } from "./hook-host-event.ts";
 import { budgetExecution } from "./hook-budget-execution.ts";
 import {
+  startNotice,
+  telemetryRefusal,
+  type StandingTarget,
+} from "./hook-budgets.ts";
+import {
   runLimitGate,
   sendTouches,
   touchPlan,
@@ -33,7 +38,7 @@ import {
 } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
-import { runLimitsOf } from "./policies.ts";
+import { runLimitsOf, telemetryBudgetsOf } from "./policies.ts";
 import { protectedPaths } from "./rules-guard.ts";
 import { judgeInRun, runHook, runPlacement, stepOf } from "./run-hook.ts";
 import { connectedStops, ledgerStop, stopRefusal } from "./run-stop.ts";
@@ -78,7 +83,7 @@ export async function evaluateHook(
 ) {
   const {
     env,
-    event: { step, copilot },
+    event: { copilot },
     guards,
     connected,
   } = input;
@@ -98,17 +103,23 @@ export async function evaluateHook(
     evidence,
     copilot ? "copilot" : base.host,
   );
+  const standing = standingTarget(input.settings, evidence, watch);
   const session = sessionEvent(input.event);
-  if (session) return answer(io, await sessionHeartbeat(session, access));
-  if (step) {
-    const recorded = await recordHookStep(step, base, {
-      env,
-      runs,
-      access,
-      connected: !!evidence,
-    });
-    return answer(io, recorded);
-  }
+  if (session)
+    return answer(
+      io,
+      await sessionHeartbeat(session, access, () =>
+        sessionStanding(session.stdin, run, { standing, env }),
+      ),
+    );
+  const started = await beforeCalls(run, input.event, base, {
+    env,
+    runs,
+    access,
+    connected: !!evidence,
+    standing,
+  });
+  if (started) return answer(io, started);
   const execution = budgetExecution(watch ? null : sink, {
     env,
     policyDigest: run.policyDigest ?? null,
@@ -129,6 +140,7 @@ export async function evaluateHook(
     execution,
     runs,
     target: touchTarget(input.settings, evidence),
+    standing,
   });
   const finish = (result: HookResult, patch: boolean) =>
     reportPatch(execution.finish(result, patch), notices, base.observe);
@@ -178,13 +190,16 @@ function sessionEvent({ stdin, copilot }: HostEvent) {
  * Tells the control plane the session is there (or has ended). A session
  * can't be refused, so a full run limit is said to the agent at the start
  * instead: its first call is denied with the same reason until a run ends.
+ * Otherwise a start is told a telemetry budget already used up.
  */
 async function sessionHeartbeat(
   session: { stdin: string; start: boolean },
   access: ReturnType<typeof accessChecks>,
+  standing: () => Promise<HookResult | null>,
 ): Promise<HookResult> {
   const { accessRefusal } = await access(session.stdin);
-  if (!session.start || !accessRefusal) return allowQuietly;
+  if (!session.start) return allowQuietly;
+  if (!accessRefusal) return (await standing()) ?? allowQuietly;
   return {
     stdout: JSON.stringify({
       hookSpecificOutput: {
@@ -197,6 +212,26 @@ async function sessionHeartbeat(
   };
 }
 
+/**
+ * What a session start or a step is answered with, before any call: null
+ * when the event is a call. A Copilot event is never told a standing: its
+ * hooks answer in Copilot's own words.
+ */
+async function beforeCalls(
+  run: HookRun,
+  { stdin, step, copilot }: HostEvent,
+  base: LocalHookOptions,
+  context: Parameters<typeof recordHookStep>[2],
+) {
+  const standing = copilot ? undefined : context.standing;
+  const started = await sessionStanding(stdin, run, {
+    standing,
+    env: context.env,
+  });
+  if (started || !step) return started;
+  return recordHookStep(step, base, { ...context, standing });
+}
+
 async function recordHookStep(
   step: string,
   base: LocalHookOptions,
@@ -205,13 +240,63 @@ async function recordHookStep(
     runs: boolean;
     access: ReturnType<typeof accessChecks>;
     connected: boolean;
+    /** Telemetry budgets: undefined for a host whose steps aren't Claude Code's. */
+    standing?: StandingTarget | null;
   },
 ) {
   if (!context.runs) return allowQuietly;
   const caller = await context.access(step);
   if (caller.accessRefusal || (context.connected && !caller.caller))
     return allowQuietly;
-  return runHook(step, { ...base, ...caller }, context.env);
+  const recorded = runHook(step, { ...base, ...caller }, context.env);
+  if (context.standing === undefined) return recorded;
+  // A subagent can't be refused as it starts: it is told, and its calls are denied.
+  const notice = startNotice(
+    step,
+    await telemetryRefusal(step, base, {
+      target: context.standing,
+      env: context.env,
+    }),
+  );
+  return notice ? { ...recorded, stdout: notice } : recorded;
+}
+
+/**
+ * Where telemetry budgets are asked about: a project connected to decide in
+ * the control plane. Watched, nothing is denied, so nothing is asked.
+ */
+const standingTarget = (
+  settings: HookConnection | null,
+  evidence: HookPolicy["evidence"] | undefined,
+  watch: boolean,
+): StandingTarget | null | undefined =>
+  watch
+    ? undefined
+    : settings?.decide === "cloud" && evidence
+      ? evidence
+      : null;
+
+/**
+ * SessionStart, with telemetry budgets: never refused, but a budget already
+ * used up is said to the agent. Null for any other event, or without them.
+ */
+async function sessionStanding(
+  stdin: string,
+  run: HookRun,
+  context: { standing: StandingTarget | null | undefined; env: Environment },
+): Promise<HookResult | null> {
+  if (!telemetryBudgetsOf(run.document).length) return null;
+  if (parseEvent(stdin)?.hook_event_name !== "SessionStart") return null;
+  // Watched, nothing is asked; a session start is never refused anyway.
+  if (context.standing === undefined) return allowQuietly;
+  const notice = startNotice(
+    stdin,
+    await telemetryRefusal(stdin, run, {
+      target: context.standing,
+      env: context.env,
+    }),
+  );
+  return notice ? { ...allowQuietly, stdout: notice } : allowQuietly;
 }
 
 function reportPatch(
@@ -228,6 +313,35 @@ function reportPatch(
   return result;
 }
 
+/**
+ * The call's refusal before the rules, in order: a stopped run, a full run
+ * limit or a paused agent (the access check); a run limit with no control
+ * plane to count runs; then a used-up telemetry budget. None of them is
+ * one a rule can lift.
+ */
+async function callerOf(
+  event: string,
+  checked: Awaited<ReturnType<ReturnType<typeof accessChecks>>>,
+  context: {
+    coordinated: { document: HookRun["document"]; connected: boolean };
+    run: HookRun;
+    standing: StandingTarget | null | undefined;
+    env: Environment;
+  },
+) {
+  if (checked.accessRefusal) return checked;
+  const gate = runLimitGate(event, context.coordinated);
+  const refusal =
+    gate ??
+    (context.standing === undefined
+      ? null
+      : await telemetryRefusal(event, context.run, {
+          target: context.standing,
+          env: context.env,
+        }));
+  return refusal ? { ...checked, accessRefusal: refusal } : checked;
+}
+
 function prepareCalls(input: {
   run: HookRun;
   base: LocalHookOptions;
@@ -238,17 +352,19 @@ function prepareCalls(input: {
   execution: ReturnType<typeof budgetExecution>;
   runs: boolean;
   target: TouchTarget;
+  /** Where telemetry budgets are asked about; undefined when watched. */
+  standing: StandingTarget | null | undefined;
 }): PrepareTool {
   const { run, base, env, connected, watch, access, execution, runs } = input;
   const coordinated = { document: run.document, connected: !!input.target };
   return async (event) => {
     const checked = await access(event);
-    // A run limit with no control plane to count runs: a refusal the rules
-    // can't lift, like a full one.
-    const gate = checked.accessRefusal
-      ? undefined
-      : runLimitGate(event, coordinated);
-    const caller = gate ? { ...checked, accessRefusal: gate } : checked;
+    const caller = await callerOf(event, checked, {
+      coordinated,
+      run,
+      standing: input.standing,
+      env,
+    });
     const integrity = watch ? toolIntegrity(event, base) : null;
     const evidence =
       integrity || caller.accessRefusal

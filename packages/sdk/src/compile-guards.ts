@@ -165,13 +165,17 @@ function contracted(gate: Record<string, unknown>) {
 /**
  * The document version 5 needs when a file uses its syntax: everything the
  * version 1 to 4 document said, as version 4 says it, plus the new arrays.
- * Without any of them the document is returned as it was, byte for byte.
+ * Without any of them, and not already version 5, the document is returned
+ * as it was, byte for byte.
  */
 export function coordinatedOf(
   document: Document,
   added: { guards: unknown[]; run_limits: unknown[]; path_locks: unknown[] },
 ): Document {
-  if (!Object.values(added).some((items) => items.length)) return document;
+  // Telemetry budgets already make the document version 5; it gains the
+  // other arrays, empty or not.
+  if (document.version !== 5 && !Object.values(added).some((i) => i.length))
+    return document;
   const gates = (document.gates as Record<string, unknown>[] | undefined) ?? [];
   return {
     rules: document.rules,

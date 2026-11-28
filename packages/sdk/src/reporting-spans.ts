@@ -129,6 +129,7 @@ export function runEventSpan(input: {
     ...eventAttributes(event),
   };
   if (input.session) attributes["nodrail.session"] = sessionRef(input.session);
+  Object.assign(attributes, budgetAttributes(event));
   const at = nanos(event.at);
   return {
     traceId: randomBytes(16).toString("hex"),
@@ -138,4 +139,39 @@ export function runEventSpan(input: {
     end: at,
     attributes,
   };
+}
+
+/**
+ * A budget event's attributes: the budget, the amount and its unit, how the
+ * reservation settled and what path was measured. The call's budget key is
+ * hashed (`nodrail.call`), never the raw tool_use_id, and a person's note
+ * stays on the machine.
+ */
+function budgetAttributes(event: RunEvent): Record<string, string> {
+  if (
+    event.type !== "budget.reserved" &&
+    event.type !== "budget.settled" &&
+    event.type !== "budget.measured"
+  )
+    return {};
+  const attributes: Record<string, string> = {
+    "nodrail.call": runRef(event.key),
+  };
+  if (event.type === "budget.reserved") {
+    attributes["nodrail.budget"] = event.budget;
+    attributes["nodrail.amount"] = String(event.amount);
+    attributes["nodrail.unit"] = event.unit;
+  }
+  if (event.type === "budget.settled")
+    attributes["nodrail.state"] = event.state;
+  if (event.type === "budget.measured") {
+    attributes["nodrail.measured.path"] = event.path;
+    if (event.amount !== null)
+      attributes["nodrail.amount"] = String(event.amount);
+  }
+  if (event.type !== "budget.settled") {
+    attributes["nodrail.tool"] = event.tool;
+    attributes["nodrail.operation"] = event.operation;
+  }
+  return attributes;
 }

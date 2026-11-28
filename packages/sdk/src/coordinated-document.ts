@@ -6,6 +6,8 @@ import { documentV4Shape } from "./policy-schema.ts";
 import { loopGuard } from "./loop-guard.ts";
 // M5
 import { pathLock, runLimit } from "./coordination-rules.ts";
+// M2
+import { anyLimit } from "./telemetry-budget.ts";
 
 export const COORDINATED_DOCUMENT_VERSION = 5 as const;
 export const documentV5 = z
@@ -17,5 +19,7 @@ export const documentV5 = z
     // M5
     run_limits: z.array(runLimit).max(20),
     path_locks: z.array(pathLock).max(20),
+    // M2
+    limits: z.array(anyLimit).max(50),
   })
   .strict();

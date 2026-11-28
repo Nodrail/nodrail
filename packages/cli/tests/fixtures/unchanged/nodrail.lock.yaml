@@ -2,7 +2,7 @@
 # nodrail.yaml. `nodrail policy export --frozen` checks every file below
 # against it and refuses to export anything that differs.
 lock: 2
-engine: 5
+engine: 6
 manifest:
   path: nodrail.yaml
   sha256: "db3ee8870211bc61b9e5199834e5495733356bb788b852b86965af6d1ce7d5d6"
