@@ -15,6 +15,7 @@ import {
   type WorkspaceContext,
 } from "@/server/db/context";
 import { findEnvironment } from "@/server/modules/workspaces";
+import { IDLE_SQL } from "./idle";
 import { RUN_REF_SQL, shownRun } from "./refs";
 
 /** Most active runs one read returns, the most recently seen first. */
@@ -24,12 +25,12 @@ const MAX_RUNS = 200;
 const LIVE = `s.ended_at IS NULL AND s.lease_expires_at > clock_timestamp()`;
 
 /**
- * Idle: every live session is flagged so. Whether a session is idle (no
- * tool call past the environment's threshold, and no tokens spent) is
- * decided where it is flagged, by a heartbeat or the sweep (idle.ts), and
- * only read here.
+ * Idle: every live session has gone without a tool call past its
+ * environment's threshold, spending nothing. Decided here, from the clock
+ * (idle.ts), so a session that went quiet reads idle without waiting for
+ * a heartbeat it will never send, or for the sweep.
  */
-const IDLE = `bool_and(s.idle_flagged_at IS NOT NULL)`;
+const IDLE = `bool_and(${IDLE_SQL("s")})`;
 
 const activeRow = z.object({
   run_ref: z.string(),

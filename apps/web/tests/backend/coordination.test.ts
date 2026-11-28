@@ -26,6 +26,11 @@ import {
   sweepCoordination,
 } from "@/server/maintenance/coordination";
 import { asMaintenance } from "@/server/db/context";
+import {
+  ACTIVE_LEASE_SECONDS,
+  IDLE_AFTER_DEFAULT_SECONDS,
+  IDLE_AFTER_MAX_SECONDS,
+} from "@/contracts/v1/coordination";
 import { runMigrations } from "../../scripts/local-stack.mjs";
 import {
   backendTestDatabase,
@@ -119,10 +124,10 @@ const touches = (token: string, body: object) =>
 const elapse = (w: TestWorkspace, minutes: number) =>
   admin.query(
     `UPDATE nodrail.active_sessions SET
-       started_at = started_at - make_interval(mins => $2),
-       last_seen_at = last_seen_at - make_interval(mins => $2),
-       last_call_at = last_call_at - make_interval(mins => $2),
-       lease_expires_at = lease_expires_at - make_interval(mins => $2)
+       started_at = started_at - make_interval(secs => $2::float8 * 60),
+       last_seen_at = last_seen_at - make_interval(secs => $2::float8 * 60),
+       last_call_at = last_call_at - make_interval(secs => $2::float8 * 60),
+       lease_expires_at = lease_expires_at - make_interval(secs => $2::float8 * 60)
      WHERE workspace_id = $1`,
     [w.id, minutes],
   );
@@ -164,6 +169,16 @@ const active = (w: TestWorkspace, query: object = {}) =>
   withWorkspace(w.owner, w.id, (context) =>
     listActiveRuns(context, ENV, query),
   );
+
+/** Whether the workspace's one session has its idle flag recorded. */
+const idleFlagged = async (w: TestWorkspace) =>
+  (
+    await admin.query(
+      `SELECT idle_flagged_at IS NOT NULL AS flagged
+       FROM nodrail.active_sessions WHERE workspace_id = $1`,
+      [w.id],
+    )
+  )[0].flagged;
 
 describe("the active-session registry", () => {
   test("heartbeats keep a session active, a tool call is its last call, SessionEnd ends it", async () => {
@@ -263,61 +278,116 @@ describe("the active-session registry", () => {
     expect(ended.active).toBeNull();
   });
 
-  test("a session that only talks is flagged idle by its own heartbeats, at the default threshold", async () => {
+  test("a session gone quiet after its turn reads idle before its lease runs out, with no sweep", async () => {
+    const { w, token } = await coordinated(5);
+    await dispatch(token, "qa", { key: "feat/quiet" });
+    const one = { run: "feat/quiet", session: session() };
+    const listed = async () => (await active(w)).runs[0]?.activity;
+    const summarized = async (runId: string) =>
+      (
+        await withWorkspace(w.owner, w.id, (context) =>
+          getRunSummary(context, ENV, runId),
+        )
+      ).active;
+    // What Claude Code sends when its person walks away: the turn's last
+    // tool call, its stop, one notice a minute later, then nothing at all.
+    await access(token, { ...one, event: "PreToolUse" });
+    await access(token, { ...one, event: "Stop" });
+    await elapse(w, 1);
+    await access(token, { ...one, event: "Notification" });
+    const runId = (await active(w)).runs[0]!.runId!;
+    await elapse(w, 3);
+    expect(await listed()).toMatchObject({ idle: false });
+    expect(await summarized(runId)).toMatchObject({ idle: false });
+    // Past the default threshold (5 minutes), and still inside the lease.
+    await elapse(w, 2);
+    expect(await listed()).toMatchObject({ sessions: 1, idle: true });
+    expect(await summarized(runId)).toMatchObject({ sessions: 1, idle: true });
+    // Nothing had to write it down for reads to see it.
+    expect(await idleFlagged(w)).toBe(false);
+    // The sweep records what reads already show.
+    await asMaintenance((manager) => flagIdleSessions(manager));
+    expect(await idleFlagged(w)).toBe(true);
+    // Its lease runs out ten minutes after the notice: no longer active.
+    await elapse(w, 5);
+    expect((await active(w)).runs).toEqual([]);
+    expect(await summarized(runId)).toBeNull();
+    // Back with a tool call: active, not idle, the flag cleared.
+    await access(token, { ...one, event: "PreToolUse" });
+    expect(await listed()).toMatchObject({ sessions: 1, idle: false });
+    expect(await idleFlagged(w)).toBe(false);
+  });
+
+  test("every threshold allowed shows a quiet session idle before its lease runs out", async () => {
+    expect(IDLE_AFTER_DEFAULT_SECONDS).toBeLessThan(ACTIVE_LEASE_SECONDS);
+    expect(IDLE_AFTER_MAX_SECONDS).toBeLessThan(ACTIVE_LEASE_SECONDS);
+    const { w, token, one } = await idleRun();
+    const threshold = (idleAfterSeconds: number) =>
+      withWorkspace(w.owner, w.id, (context) =>
+        updateEnvironmentSettings(context, ENV, { idleAfterSeconds }),
+      );
+    const idle = async () => (await active(w)).runs[0]?.activity.idle;
+    await threshold(IDLE_AFTER_MAX_SECONDS);
+    // The last beat is the tool call itself: the lease runs from it.
+    await access(token, { ...one, event: "PreToolUse" });
+    await elapse(w, IDLE_AFTER_MAX_SECONDS / 60 - 0.5);
+    expect(await idle()).toBe(false);
+    // Half a minute past the highest threshold, half a minute of lease left.
+    await elapse(w, 1);
+    expect(await idle()).toBe(true);
+    // A threshold is read when the session is: a higher one shows it
+    // working again at once, a lower one idle at once.
+    await elapse(w, -2);
+    expect(await idle()).toBe(false);
+    await threshold(IDLE_AFTER_MAX_SECONDS / 2);
+    expect(await idle()).toBe(true);
+  });
+
+  test("a session that keeps talking without a tool call reads idle, and its own beats record it", async () => {
     const { w, token, one } = await idleRun();
     const idle = async () => (await active(w)).runs[0]?.activity.idle;
     await access(token, { ...one, event: "SessionStart" });
-    // A prompt, an answer's stop, a notice every five minutes, no tool call:
-    // the session stays active, and past 20 minutes it is idle.
-    const beats = ["UserPromptSubmit", "Stop", "Notification", "Stop", "Stop"];
+    // A prompt, a stop, a notice every two minutes, no tool call: the
+    // session stays active, and past 5 minutes it is idle.
+    const beats = ["UserPromptSubmit", "Stop", "Notification", "Stop"];
     const seen: (boolean | undefined)[] = [];
     for (const event of beats) {
-      await elapse(w, 5);
+      await elapse(w, 2);
       await access(token, { ...one, event });
       seen.push(await idle());
     }
-    expect(seen).toEqual([false, false, false, true, true]);
-    const [flagged] = await admin.query(
+    expect(seen).toEqual([false, false, true, true]);
+    const [row] = await admin.query(
       `SELECT idle_flagged_at IS NOT NULL AS flagged,
               lease_expires_at > clock_timestamp() AS live
        FROM nodrail.active_sessions WHERE workspace_id = $1`,
       [w.id],
     );
-    expect(flagged).toEqual({ flagged: true, live: true });
-    // A tool call clears the flag.
+    expect(row).toEqual({ flagged: true, live: true });
     await access(token, { ...one, event: "PreToolUse" });
     expect(await idle()).toBe(false);
   });
 
-  test("a session still spending tokens is never shown idle; the sweep flags it once it stops", async () => {
+  test("the spend hook keeps a session that still spends from being flagged", async () => {
     const { w, token, one } = await idleRun();
     await withWorkspace(w.owner, w.id, (context) =>
       updateEnvironmentSettings(context, ENV, { idleAfterSeconds: 60 }),
     );
     await access(token, { ...one, event: "PreToolUse" });
     await elapse(w, 2);
-    // Past the threshold, but nobody has asked whether it still spends.
-    expect((await active(w)).runs[0]!.activity.idle).toBe(false);
-    const spending = vi.fn(() => 10);
-    expect(
-      await asMaintenance((manager) => flagIdleSessions(manager, spending)),
-    ).toBe(0);
-    expect(spending).toHaveBeenCalledWith(
-      one.session,
-      expect.any(Date),
-      w.id,
-      expect.anything(),
+    // The hook is SQL over the session's ref and the time since which it
+    // has been quiet, so reads can ask it inside their own statements.
+    const spending = vi.fn(
+      (ref: string, since: string) =>
+        `${ref} = '${one.session}' AND ${since} < clock_timestamp()`,
     );
-    expect((await active(w)).runs[0]!.activity.idle).toBe(false);
+    // The sweep covers every workspace: only this session is looked at.
+    await asMaintenance((manager) => flagIdleSessions(manager, spending));
+    expect(spending).toHaveBeenCalledWith("s.session_ref", expect.any(String));
+    expect(await idleFlagged(w)).toBe(false);
     await asMaintenance((manager) => flagIdleSessions(manager));
+    expect(await idleFlagged(w)).toBe(true);
     expect((await active(w)).runs[0]!.activity.idle).toBe(true);
-    // A higher threshold doesn't unflag it: only a tool call does.
-    await withWorkspace(w.owner, w.id, (context) =>
-      updateEnvironmentSettings(context, ENV, { idleAfterSeconds: 3600 }),
-    );
-    expect((await active(w)).runs[0]!.activity.idle).toBe(true);
-    await access(token, { ...one, event: "PreToolUse" });
-    expect((await active(w)).runs[0]!.activity.idle).toBe(false);
   });
 });
 
@@ -810,13 +880,17 @@ describe("settings, reads and the sweep", () => {
       await withWorkspace(w.owner, w.id, (context) =>
         environmentSettings(context, ENV),
       ),
-    ).toEqual({ environment: ENV, idleAfterSeconds: 1200 });
+    ).toEqual({
+      environment: ENV,
+      idleAfterSeconds: IDLE_AFTER_DEFAULT_SECONDS,
+    });
     await expect(
       withWorkspace(member, w.id, (context) =>
-        updateEnvironmentSettings(context, ENV, { idleAfterSeconds: 600 }),
+        updateEnvironmentSettings(context, ENV, { idleAfterSeconds: 120 }),
       ),
     ).rejects.toMatchObject({ code: "FORBIDDEN" });
-    for (const idleAfterSeconds of [59, 86401, 1.5])
+    // At or past the lease, a quiet session would never read idle.
+    for (const idleAfterSeconds of [59, 541, ACTIVE_LEASE_SECONDS, 1.5])
       await expect(
         withWorkspace(w.owner, w.id, (context) =>
           updateEnvironmentSettings(context, ENV, { idleAfterSeconds }),
@@ -840,7 +914,7 @@ describe("settings, reads and the sweep", () => {
             authorization: `Bearer ${secret}`,
             "content-type": "application/json",
           },
-          body: JSON.stringify({ idleAfterSeconds: 900 }),
+          body: JSON.stringify({ idleAfterSeconds: 420 }),
         }),
         { params: Promise.resolve({ slug: ENV }) },
       );
@@ -849,7 +923,7 @@ describe("settings, reads and the sweep", () => {
     expect(changed.status).toBe(200);
     expect(await changed.json()).toEqual({
       environment: ENV,
-      idle_after_seconds: 900,
+      idle_after_seconds: 420,
     });
     const read = await environmentRoute(
       new NextRequest(`${origin}/api/v1/environments/${ENV}`, {
@@ -859,7 +933,7 @@ describe("settings, reads and the sweep", () => {
     );
     expect(await read.json()).toEqual({
       environment: ENV,
-      idle_after_seconds: 900,
+      idle_after_seconds: 420,
     });
   });
 
@@ -1068,6 +1142,50 @@ test("the coordination migration goes up and down", async () => {
           );
         expect(await tables()).toHaveLength(3);
         expect(await columns()).toHaveLength(3);
+        // The idle threshold stays below the lease; the old default and
+        // any threshold past the bound come down with it.
+        const threshold = async () =>
+          (
+            await owner.query(
+              `SELECT column_default FROM information_schema.columns
+               WHERE table_schema = 'nodrail' AND table_name = 'environments'
+                 AND column_name = 'idle_after_seconds'`,
+            )
+          )[0].column_default;
+        expect(await threshold()).toBe("300");
+        revertMigrationsThrough(urls.owner, "IdleBelowLease");
+        expect(await threshold()).toBe("1200");
+        const seed = new DataSource({ type: "postgres", url: urls.admin });
+        await seed.initialize();
+        try {
+          const runner = seed.createQueryRunner();
+          await runner.query("SET session_replication_role = replica");
+          const workspace = randomUUID();
+          for (const seconds of [1200, 900, 400])
+            await runner.query(
+              `INSERT INTO nodrail.environments (id, workspace_id, slug, name, idle_after_seconds)
+               VALUES ($1, $2, $3, $3, $4)`,
+              [randomUUID(), workspace, `env-${seconds}`, seconds],
+            );
+          const kept = async () =>
+            (
+              await runner.query(
+                `SELECT idle_after_seconds AS s FROM nodrail.environments
+                 WHERE workspace_id = $1 ORDER BY slug`,
+                [workspace],
+              )
+            ).map((row: { s: number }) => row.s);
+          runMigrations(urls.owner);
+          // In slug order: env-1200, env-400, env-900.
+          expect(await kept()).toEqual([300, 400, 540]);
+          revertMigrationsThrough(urls.owner, "IdleBelowLease");
+          expect(await kept()).toEqual([1200, 400, 540]);
+          await runner.release();
+        } finally {
+          await seed.destroy();
+        }
+        runMigrations(urls.owner);
+        expect(await threshold()).toBe("300");
         revertMigrationsThrough(urls.owner, "CoordinationRepositories");
         expect(await tables()).toHaveLength(3);
         expect(await columns()).toHaveLength(2);

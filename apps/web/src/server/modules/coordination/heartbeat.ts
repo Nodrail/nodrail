@@ -19,9 +19,9 @@ export type Beat = {
 
 /**
  * One sign of life from a session: it is active for another lease from
- * now. A PreToolUse is a tool call, which also clears an idle flag; any
- * other beat (a start, a prompt, a notice, a stop) flags the session idle
- * once it has gone without a tool call past the environment's threshold;
+ * now. A PreToolUse is a tool call, which also clears the idle flag; any
+ * other beat (a start, a prompt, a notice, a stop) records the flag when
+ * the session is idle by then (reads decide idle from the clock, idle.ts);
  * a SessionEnd ends it, and when no other session works in the run, its
  * run slots and path locks are given back at once rather than at lease
  * expiry.
@@ -71,7 +71,7 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
   );
   if (ended) return releaseIfDone(context, runRef);
   await extendLocks(context, runRef);
-  // Alive with no tool call: idle once that has lasted past the threshold.
+  // Alive with no tool call: record the flag once that is idle.
   if (!called)
     await flagIdle(manager, {
       where:

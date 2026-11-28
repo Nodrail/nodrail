@@ -25,9 +25,12 @@ async function changed(
 }
 
 /**
- * Flags each live session with no tool call (or, before its first, since it
- * started) for longer than its environment's `idle_after_seconds`, unless it
- * is still spending tokens. A later tool call clears the flag (heartbeat).
+ * Records the idle flag on each live session with no tool call (or, before
+ * its first, since it started) for longer than its environment's
+ * `idle_after_seconds`, unless it is still spending tokens. A later tool
+ * call clears the flag (heartbeat). Reads don't wait for this: they decide
+ * idle from the clock (idle.ts), so how often the sweep runs only limits
+ * when the flag is written down.
  */
 export function flagIdleSessions(
   manager: EntityManager,
