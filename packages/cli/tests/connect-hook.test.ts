@@ -301,8 +301,11 @@ describe("connected mode, end to end", () => {
             command.includes("nodrail policy hook"),
           ),
       );
-    // Without them a session start asks nothing.
-    expect(policyOn(before, "SessionStart")).toEqual([]);
+    // Connected, a session start is already the session's heartbeat: the
+    // policy hook runs on it once, with telemetry budgets or without.
+    expect(policyOn(before, "SessionStart")).toEqual([
+      { type: "command", command: before.hooks.PreToolUse[0].hooks[0].command },
+    ]);
 
     const { p } = await applied({ rules: telemetryRules });
     const settings = JSON.parse(p.read(".claude/settings.json"));

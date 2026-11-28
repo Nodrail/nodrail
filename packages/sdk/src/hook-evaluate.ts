@@ -6,7 +6,6 @@ import type { HookPolicy } from "./hook-policy.ts";
 import {
   answer,
   decideForHost,
-  isSessionHeartbeat,
   type HostEvent,
   type PrepareTool,
 } from "./hook-host-event.ts";
@@ -38,10 +37,16 @@ import {
 } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
-import { runLimitsOf, telemetryBudgetsOf } from "./policies.ts";
+import { runLimitsOf } from "./policies.ts";
 import { protectedPaths } from "./rules-guard.ts";
 import { judgeInRun, runHook, runPlacement, stepOf } from "./run-hook.ts";
-import { connectedStops, ledgerStop, stopRefusal } from "./run-stop.ts";
+import { connectedStops, unledgeredStop } from "./run-stop.ts";
+import {
+  sessionEvent,
+  sessionHeartbeat,
+  sessionStanding,
+  standingTarget,
+} from "./hook-session.ts";
 
 const identityOf = (values: HookRun["values"]) => ({
   agent: values.agent,
@@ -104,14 +109,6 @@ export async function evaluateHook(
     copilot ? "copilot" : base.host,
   );
   const standing = standingTarget(input.settings, evidence, watch);
-  const session = sessionEvent(input.event);
-  if (session)
-    return answer(
-      io,
-      await sessionHeartbeat(session, access, () =>
-        sessionStanding(session.stdin, run, { standing, env }),
-      ),
-    );
   const started = await beforeCalls(run, input.event, base, {
     env,
     runs,
@@ -175,61 +172,26 @@ const touchTarget = (
 ): TouchTarget => (settings?.decide === "cloud" ? evidence : null);
 
 /**
- * SessionStart, a prompt, a notice, a stop or SessionEnd: a heartbeat for
- * the session, never a decision.
- */
-function sessionEvent({ stdin, copilot }: HostEvent) {
-  if (copilot || !isSessionHeartbeat(stdin)) return null;
-  return {
-    stdin,
-    start: parseEvent(stdin)?.hook_event_name === "SessionStart",
-  };
-}
-
-/**
- * Tells the control plane the session is there (or has ended). A session
- * can't be refused, so a full run limit is said to the agent at the start
- * instead: its first call is denied with the same reason until a run ends.
- * Otherwise a start is told a telemetry budget already used up.
- */
-async function sessionHeartbeat(
-  session: { stdin: string; start: boolean },
-  access: ReturnType<typeof accessChecks>,
-  standing: () => Promise<HookResult | null>,
-): Promise<HookResult> {
-  const { accessRefusal } = await access(session.stdin);
-  if (!session.start) return allowQuietly;
-  if (!accessRefusal) return (await standing()) ?? allowQuietly;
-  return {
-    stdout: JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "SessionStart",
-        additionalContext: accessRefusal,
-      },
-    }),
-    stderr: "",
-    exitCode: 0,
-  };
-}
-
-/**
- * What a session start or a step is answered with, before any call: null
+ * What a session's heartbeat, a session start or a step is answered
+ * with, before any call: null
  * when the event is a call. A Copilot event is never told a standing: its
  * hooks answer in Copilot's own words.
  */
 async function beforeCalls(
   run: HookRun,
-  { stdin, step, copilot }: HostEvent,
+  event: HostEvent,
   base: LocalHookOptions,
   context: Parameters<typeof recordHookStep>[2],
 ) {
-  const standing = copilot ? undefined : context.standing;
-  const started = await sessionStanding(stdin, run, {
-    standing,
-    env: context.env,
-  });
-  if (started || !step) return started;
-  return recordHookStep(step, base, { ...context, standing });
+  const standing = event.copilot ? undefined : context.standing;
+  const told = () =>
+    sessionStanding(event.stdin, run, { standing, env: context.env });
+  // A session's own heartbeat (connected): never a decision.
+  const session = sessionEvent(event);
+  if (session) return sessionHeartbeat(session, context.access, told);
+  const started = await told();
+  if (started || !event.step) return started;
+  return recordHookStep(event.step, base, { ...context, standing });
 }
 
 async function recordHookStep(
@@ -259,44 +221,6 @@ async function recordHookStep(
     }),
   );
   return notice ? { ...recorded, stdout: notice } : recorded;
-}
-
-/**
- * Where telemetry budgets are asked about: a project connected to decide in
- * the control plane. Watched, nothing is denied, so nothing is asked.
- */
-const standingTarget = (
-  settings: HookConnection | null,
-  evidence: HookPolicy["evidence"] | undefined,
-  watch: boolean,
-): StandingTarget | null | undefined =>
-  watch
-    ? undefined
-    : settings?.decide === "cloud" && evidence
-      ? evidence
-      : null;
-
-/**
- * SessionStart, with telemetry budgets: never refused, but a budget already
- * used up is said to the agent. Null for any other event, or without them.
- */
-async function sessionStanding(
-  stdin: string,
-  run: HookRun,
-  context: { standing: StandingTarget | null | undefined; env: Environment },
-): Promise<HookResult | null> {
-  if (!telemetryBudgetsOf(run.document).length) return null;
-  if (parseEvent(stdin)?.hook_event_name !== "SessionStart") return null;
-  // Watched, nothing is asked; a session start is never refused anyway.
-  if (context.standing === undefined) return allowQuietly;
-  const notice = startNotice(
-    stdin,
-    await telemetryRefusal(stdin, run, {
-      target: context.standing,
-      env: context.env,
-    }),
-  );
-  return notice ? { ...allowQuietly, stdout: notice } : allowQuietly;
 }
 
 function reportPatch(
@@ -414,36 +338,6 @@ function prepareCalls(input: {
         : result;
     };
   };
-}
-
-/**
- * A local stop, for rules that keep no run ledger: where the run's ledger
- * (or the control plane) decides, or the call is refused already, none.
- */
-const unledgeredStop = (
-  stdin: string,
-  env: Environment,
-  { ledgered, refused }: { ledgered: boolean; refused: boolean },
-) => (ledgered || refused ? null : localStop(stdin, env));
-
-/** The refusal for a call in a run stopped in the local ledger, or null. */
-function localStop(stdin: string, env: Environment) {
-  const event = parseEvent(stdin);
-  if (!event) return null;
-  try {
-    const found = ledgerStop(event, env);
-    return found
-      ? {
-          accessRefusal: stopRefusal(found.run, found.stop),
-          pausedRun: found.run,
-        }
-      : null;
-  } catch (error) {
-    // The ledger couldn't be read: the stop it may hold can't be ignored.
-    return {
-      accessRefusal: `Nodrail: ${(error as Error).message} So this action is blocked.`,
-    };
-  }
 }
 
 /** A change the rules first denied, and allow by the time they decide. */
