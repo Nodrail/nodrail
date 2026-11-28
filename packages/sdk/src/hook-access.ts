@@ -1,7 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nonEmptyText } from "./actions.ts";
-import { runLimitReason, runLimitScopes } from "./coordination-rules.ts";
+import {
+  runLimitReason,
+  runLimitScopes,
+  SESSION_HEARTBEAT_EVENTS,
+} from "./coordination-rules.ts";
 import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
@@ -41,20 +45,30 @@ const accessReply = z.object({
     .nullable()
     .optional(),
 });
-/** Which host asks, and the environment its run key is read from. */
-export type AccessHost = { host?: string; env?: Environment };
+/**
+ * Which host asks, the environment its run key is read from, and whether
+ * the policy has run limits, which need every call's run.
+ */
+export type AccessHost = {
+  host?: string;
+  env?: Environment;
+  runLimited?: boolean;
+};
 type AccessReply = z.infer<typeof accessReply>;
 
 const unavailable =
   "Nodrail: fresh agent access status is unavailable, so this connected call is blocked. Restore connectivity to the control plane.";
 
 /** The hook events the control plane keeps a session's heartbeat by. */
-const HEARTBEATS = new Set([
-  "SessionStart",
+const HEARTBEATS = new Set<unknown>([
+  ...SESSION_HEARTBEAT_EVENTS,
   "PreToolUse",
   "SubagentStart",
-  "SessionEnd",
 ]);
+
+/** A run limit counts runs: a call whose run can't be named isn't let through. */
+const unplaced =
+  "Nodrail: this policy limits active runs, but this call's run can't be told (it has no session id or working folder, or git didn't answer), so it is blocked.";
 
 /** Where a call is: its run, its session's hash and the heartbeat event. */
 type Place = { run?: string; session?: string; event?: string };
@@ -63,7 +77,11 @@ export function accessChecks(
   config: RemoteConfig | null | undefined,
   settings: HookConnection | null,
   entry?: string,
-  { host = "claude-code", env = process.env }: AccessHost = {},
+  {
+    host = "claude-code",
+    env = process.env,
+    runLimited = false,
+  }: AccessHost = {},
 ) {
   return async (
     stdin: string,
@@ -89,6 +107,8 @@ export function accessChecks(
         accessRefusal: `Nodrail: the run for this call couldn't be named (${(error as Error).message}), so whether it is stopped is unknown and this call is blocked.`,
       };
     }
+    // A run is counted by its session: without one it can't take a slot.
+    if (runLimited && !place.session) return { accessRefusal: unplaced };
     return checkAccess(config, settings, { call, agent, place });
   };
 }

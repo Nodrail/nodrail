@@ -4,6 +4,7 @@ import {
   type HeartbeatEvent,
 } from "@/contracts/v1/coordination";
 import type { RuntimeContext } from "@/server/db/context";
+import { flagIdle } from "./idle";
 import { RUN_LEASE, connectedRun, hostOf, leaseEnd, runRefOf } from "./refs";
 
 export type Beat = {
@@ -18,9 +19,12 @@ export type Beat = {
 
 /**
  * One sign of life from a session: it is active for another lease from
- * now. A PreToolUse is a tool call, which also clears an idle flag; a
- * SessionEnd ends it, and when no other session works in the run, its run
- * slots and path locks are given back at once rather than at lease expiry.
+ * now. A PreToolUse is a tool call, which also clears an idle flag; any
+ * other beat (a start, a prompt, a notice, a stop) flags the session idle
+ * once it has gone without a tool call past the environment's threshold;
+ * a SessionEnd ends it, and when no other session works in the run, its
+ * run slots and path locks are given back at once rather than at lease
+ * expiry.
  */
 export async function heartbeat(context: RuntimeContext, beat: Beat) {
   const { manager, workspaceId, environmentId, installationId } = context;
@@ -65,8 +69,16 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
       ended,
     ],
   );
-  if (ended) await releaseIfDone(context, runRef);
-  else await extendLocks(context, runRef);
+  if (ended) return releaseIfDone(context, runRef);
+  await extendLocks(context, runRef);
+  // Alive with no tool call: idle once that has lasted past the threshold.
+  if (!called)
+    await flagIdle(manager, {
+      where:
+        "s.workspace_id = $1 AND s.installation_id = $2 AND s.session_ref = $3",
+      params: [workspaceId, installationId, beat.session],
+      limit: 1,
+    });
 }
 
 /** A run's path locks stay held while it is active. */

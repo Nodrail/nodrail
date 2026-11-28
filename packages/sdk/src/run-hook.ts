@@ -155,7 +155,8 @@ const wentAhead = (outcome: string, unmatched: LocalHookOptions["unmatched"]) =>
 
 type Decided = { result: HookResult; wentAhead: boolean };
 
-function judgeInRun(
+/** A call judged with a run's history, recording nothing. */
+export function judgeInRun(
   stdin: string,
   options: LocalHookOptions,
   run: NonNullable<LocalHookOptions["run"]>,

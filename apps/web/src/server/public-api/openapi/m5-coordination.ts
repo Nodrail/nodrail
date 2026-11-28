@@ -14,7 +14,11 @@ import { operation } from "./operation";
 const runActivity = z.object({
   sessions: z.number().int(),
   last_call_at: z.iso.datetime().nullable(),
-  idle: z.boolean(),
+  idle: z
+    .boolean()
+    .describe(
+      "Every live session kept beating with no tool call past the environment's idle threshold",
+    ),
   lease_expires_at: z.iso.datetime(),
 });
 
@@ -24,7 +28,7 @@ const activeRuns = z.object({
       run: z
         .string()
         .describe(
-          "The run's key, or its digest before a connected run has one",
+          "The run's key when a connected run has one that names a branch or a set run, else its digest (a key made of a session id is never shown)",
         ),
       run_id: z.uuid().nullable(),
       project: z.string().nullable(),
@@ -39,7 +43,9 @@ const activeRuns = z.object({
       paths: z
         .number()
         .int()
-        .describe("Paths both runs touched, counted by digest"),
+        .describe(
+          "Paths both runs touched in the same repository, counted by digest",
+        ),
     }),
   ),
   merge_order: z

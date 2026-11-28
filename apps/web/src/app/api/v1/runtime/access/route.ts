@@ -58,18 +58,16 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
   const { workspace, environment } = await readRuntimeBinding(context);
   if (run && session) await noteSession(context, { run, session });
   const stopped = run === undefined ? undefined : await runStop(context, run);
-  const coordinated =
-    run && session
-      ? await coordinateRun(
-          context,
-          { run, session, event, call },
-          {
-            digest,
-            workspaceRevision: query.get("workspace_revision"),
-            refused: caller.refusal !== null,
-          },
-        )
-      : {};
+  // A stopped run, like a paused agent, is denied anyway: it takes no slot.
+  const coordinated = await coordinateRun(
+    context,
+    run && session ? { run, session, event, call } : null,
+    {
+      digest,
+      workspaceRevision: query.get("workspace_revision"),
+      refused: caller.refusal !== null || !!stopped,
+    },
+  );
   return NextResponse.json(
     {
       agent: caller.agent,

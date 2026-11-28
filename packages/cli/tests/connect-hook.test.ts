@@ -376,11 +376,18 @@ describe("connected mode, end to end", () => {
       "PostToolUseFailure",
     ])
       expect(settings.hooks[event]?.[0]?.hooks[0]?.command).toBe(pre.command);
-    // Connected, the session's start and end are heartbeats for the
-    // control plane's active runs, next to the observation at start.
-    expect(settings.hooks.SessionEnd).toEqual([
-      { hooks: [{ type: "command", command: pre.command }] },
-    ]);
+    // Connected, the session's start, prompts, notices, stops and end are
+    // heartbeats for the control plane's active runs, next to the
+    // observation at start.
+    for (const event of [
+      "UserPromptSubmit",
+      "Notification",
+      "Stop",
+      "SessionEnd",
+    ])
+      expect(settings.hooks[event], event).toEqual([
+        { hooks: [{ type: "command", command: pre.command }] },
+      ]);
     expect(
       settings.hooks.SessionStart.map(
         (group: { hooks: { command: string }[] }) => group.hooks[0]!.command,

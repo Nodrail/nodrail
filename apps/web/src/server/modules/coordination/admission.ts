@@ -146,9 +146,50 @@ async function standing(
 }
 
 /**
+ * Takes back the run's own slot in this window, given back earlier (after
+ * a gap or a SessionEnd, then a resume): a run keeps its one lease and its
+ * one slot per limit however often it comes and goes. Whether it had one.
+ */
+async function rearm(
+  context: RuntimeContext,
+  input: { windowId: string; runRef: string; limit: RunLimit },
+) {
+  const lease = RUN_LEASE(input.runRef);
+  const [slot]: { id: string }[] = await context.manager.query(
+    `SELECT r.id FROM nodrail.budget_reservations r
+     JOIN nodrail.budget_leases l
+       ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
+     WHERE r.workspace_id = $1 AND r.window_id = $2 AND r.budget_key = $3
+       AND r.expires_at IS NOT NULL AND r.state = 'released'
+       AND r.settled_by = 'runtime'
+       AND l.installation_id = $4 AND (l.call_key = $5 OR l.call_key LIKE $6)
+     ORDER BY l.call_key LIMIT 1`,
+    [
+      context.workspaceId,
+      input.windowId,
+      input.limit.id,
+      context.installationId,
+      lease.exact,
+      lease.later,
+    ],
+  );
+  if (!slot) return false;
+  await context.manager.query(
+    `UPDATE nodrail.budget_reservations
+     SET state = 'reserved', settled_by = NULL, settled_at = NULL,
+         expires_at = ${leaseEnd(ACTIVE_LEASE_SECONDS)},
+         unknown_after = GREATEST(unknown_after, ${leaseEnd(ACTIVE_LEASE_SECONDS)})
+     WHERE workspace_id = $1 AND id = $2`,
+    [context.workspaceId, slot.id],
+  );
+  return true;
+}
+
+/**
  * This installation's lease for the run with no slot in this limit yet:
- * `run:<ref>` the first time, `run:<ref>:<n>` once earlier slots were
- * given back (a lease holds one reservation per budget).
+ * `run:<ref>` the first time, `run:<ref>:<n>` only when its slot for this
+ * limit is held in another window (the policy moved the limit between
+ * project and environment): a lease holds one reservation per budget.
  */
 async function leaseFor(
   context: RuntimeContext,
@@ -246,10 +287,19 @@ export async function admitRun(
     open.push({ limit, windowId });
   }
   for (const { limit, windowId } of open)
-    await reserveSlot(context, {
-      windowId,
-      limit,
-      leaseId: await leaseFor(context, runRef, limit, digest),
-    });
+    if (!(await rearm(context, { windowId, runRef, limit })))
+      await reserveSlot(context, {
+        windowId,
+        limit,
+        leaseId: await leaseFor(context, runRef, limit, digest),
+      });
   return null;
+}
+
+/** Whether the host's policy (pinned, or live) has run limits. */
+export async function limitsRuns(
+  context: RuntimeContext,
+  pinned: { digest: string | null; workspaceRevision?: string | null },
+) {
+  return (await runLimitsFor(context, pinned)).limits.length > 0;
 }

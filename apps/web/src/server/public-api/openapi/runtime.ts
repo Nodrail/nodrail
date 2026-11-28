@@ -137,7 +137,7 @@ export const runtimeOperations = [
         run: accessRun
           .optional()
           .describe(
-            "The call's run key, as the hook's ledger names it; the answer then says whether the run is stopped, and with session the session's usage joins the run",
+            "The call's run key, as the hook's ledger names it; the answer then says whether the run is stopped, and with session the session's usage joins the run. Required with session when the policy has run limits",
           ),
         session: accessSession
           .optional()

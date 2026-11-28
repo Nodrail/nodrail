@@ -15,7 +15,7 @@ import {
   type WorkspaceContext,
 } from "@/server/db/context";
 import { findEnvironment } from "@/server/modules/workspaces";
-import { RUN_REF_SQL } from "./refs";
+import { RUN_REF_SQL, shownRun } from "./refs";
 
 /** Most active runs one read returns, the most recently seen first. */
 const MAX_RUNS = 200;
@@ -24,12 +24,12 @@ const MAX_RUNS = 200;
 const LIVE = `s.ended_at IS NULL AND s.lease_expires_at > clock_timestamp()`;
 
 /**
- * Idle: no tool call (or, before the first, since the start) for longer
- * than the environment's threshold, or flagged so by the sweep.
+ * Idle: every live session is flagged so. Whether a session is idle (no
+ * tool call past the environment's threshold, and no tokens spent) is
+ * decided where it is flagged, by a heartbeat or the sweep (idle.ts), and
+ * only read here.
  */
-const IDLE = `bool_and(s.idle_flagged_at IS NOT NULL
-  OR clock_timestamp() - COALESCE(s.last_call_at, s.started_at)
-     > make_interval(secs => e.idle_after_seconds))`;
+const IDLE = `bool_and(s.idle_flagged_at IS NOT NULL)`;
 
 const activeRow = z.object({
   run_ref: z.string(),
@@ -85,8 +85,6 @@ async function activeRows(
               max(s.lease_expires_at) AS lease_expires_at,
               ${IDLE} AS idle
        FROM nodrail.active_sessions s
-       JOIN nodrail.environments e
-         ON e.workspace_id = s.workspace_id AND e.id = s.environment_id
        LEFT JOIN nodrail.runs r ON r.workspace_id = s.workspace_id AND r.id = s.run_id
        LEFT JOIN nodrail.intended_revisions ir
          ON ir.workspace_id = s.workspace_id AND ir.environment_id = s.environment_id
@@ -102,7 +100,14 @@ async function activeRows(
   );
 }
 
-/** Each pair of these runs that touched a path both did, by digest. */
+/**
+ * Each pair of these runs that touched a path both did, by digest, in the
+ * same repository: the same enrolled project, or the same repository digest
+ * (which the hook sends with every touch, so an installation enrolled for
+ * the whole environment is told apart by it). A README.md in another
+ * repository is another file. Touches kept before the repository was would
+ * only match each other's, in the same project or none.
+ */
 async function overlapping({ context, environmentId }: Scope, refs: string[]) {
   if (!refs.length) return [];
   return parseRows(
@@ -113,6 +118,9 @@ async function overlapping({ context, environmentId }: Scope, refs: string[]) {
        JOIN nodrail.run_touches b
          ON b.workspace_id = a.workspace_id AND b.environment_id = a.environment_id
         AND b.path_digest = a.path_digest AND b.run_ref > a.run_ref
+        AND (b.project_id = a.project_id OR b.repository = a.repository
+          OR (a.repository IS NULL AND b.repository IS NULL
+              AND b.project_id IS NOT DISTINCT FROM a.project_id))
        WHERE a.workspace_id = $1 AND a.environment_id = $2
          AND a.run_ref = ANY($3::text[]) AND b.run_ref = ANY($3::text[])
        GROUP BY a.run_ref, b.run_ref
@@ -143,7 +151,7 @@ export async function listActiveRuns(
     rows.map((row) => row.run_ref),
   );
   const name = new Map(
-    rows.map((row) => [row.run_ref, row.run_key ?? row.run_ref]),
+    rows.map((row) => [row.run_ref, shownRun(row.run_key, row.run_ref)]),
   );
   const overlaps = new Map<string, number>();
   for (const { a, b } of pairs) {
@@ -182,8 +190,6 @@ export const RUN_ACTIVITY_SQL = (run: string) => `(
     'idle', ${IDLE},
     'leaseExpiresAt', max(s.lease_expires_at)) END
   FROM nodrail.active_sessions s
-  JOIN nodrail.environments e
-    ON e.workspace_id = s.workspace_id AND e.id = s.environment_id
   WHERE s.workspace_id = ${run}.workspace_id AND s.environment_id = ${run}.environment_id
     AND s.run_ref = ${RUN_REF_SQL(`${run}.key`)}
     AND ${LIVE})`;

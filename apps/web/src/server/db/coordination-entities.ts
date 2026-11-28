@@ -4,6 +4,7 @@ import {
   Fk,
   Id,
   Int,
+  OptionalText,
   OptionalTime,
   OptionalUuid,
   Text,
@@ -92,6 +93,10 @@ export class ActiveSession {
 @Check("run_touches_run_ref", ref32("run_ref"))
 @Check("run_touches_path_digest", `"path_digest" ~ '^[0-9a-f]{64}$'`)
 @Check("run_touches_count", `"touches" >= 1 AND "last_at" >= "first_at"`)
+@Check(
+  "run_touches_repository",
+  `"repository" IS NULL OR "repository" ~ '^[0-9a-f]{64}$'`,
+)
 export class RunTouch {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -101,6 +106,12 @@ export class RunTouch {
   @OptionalUuid() runId!: string | null;
   /** sha256 of the repository-relative POSIX path, 64 hex characters. */
   @Text() pathDigest!: string;
+  /**
+   * sha256 of the repository's identity (its origin's host/owner/name, or
+   * its git folder when it has no remote): paths only overlap within one.
+   * Null only for touches recorded before it was kept.
+   */
+  @OptionalText() repository!: string | null;
   @Clock() firstAt!: Date;
   @Clock() lastAt!: Date;
   @Int({ default: 1 }) touches!: number;
@@ -109,7 +120,7 @@ export class RunTouch {
 }
 
 /**
- * Who holds an `exclusive_paths` lock in a project (or the environment).
+ * Who holds an `exclusive_paths` lock in a project (or a repository).
  * A lock whose time is up is free, and the next run takes it over.
  */
 @Entity({ schema, name: "path_locks" })
@@ -121,7 +132,7 @@ export class RunTouch {
 ])
 @Check(
   "path_locks_scope",
-  `"scope_key" = 'environment' OR "scope_key" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`,
+  `"scope_key" = 'environment' OR "scope_key" ~ '^repo:[0-9a-f]{64}$' OR "scope_key" ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'`,
 )
 @Check("path_locks_lock_key", `"lock_key" ~ '^[a-z0-9][a-z0-9_-]{0,62}$'`)
 @Check("path_locks_run_ref", ref32("run_ref"))
@@ -131,7 +142,12 @@ export class PathLock {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
   @Uuid() environmentId!: string;
-  /** The enrolled project's id, or `environment`. */
+  /**
+   * The enrolled project's id; else `repo:<sha256>`, the repository's
+   * digest, for an installation enrolled for the whole environment, so a
+   * lock in one repository never holds another's paths. (`environment` was
+   * the scope before repositories were told apart.)
+   */
   @Text() scopeKey!: string;
   /** The path lock's id in the policy. */
   @Text() lockKey!: string;

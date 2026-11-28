@@ -6,15 +6,24 @@ import type { HookPolicy } from "./hook-policy.ts";
 import {
   answer,
   decideForHost,
+  isSessionHeartbeat,
   type HostEvent,
   type PrepareTool,
 } from "./hook-host-event.ts";
 import { budgetExecution } from "./hook-budget-execution.ts";
-import { coordinationFor, type Coordination } from "./hook-touches.ts";
+import {
+  runLimitGate,
+  sendTouches,
+  touchPlan,
+  type Coordination,
+  type TouchPlan,
+  type TouchTarget,
+} from "./hook-touches.ts";
 import { hookEvidence } from "./hook-evidence.ts";
 import { reporterOf, sessionOf, sinkOf } from "./hook-reporting.ts";
 import { policyDigestWarning } from "./hook-policy-digest.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
+import { readRun } from "./ledger.ts";
 import {
   decideToolCall,
   judgeToolCall,
@@ -24,8 +33,9 @@ import {
 } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
+import { runLimitsOf } from "./policies.ts";
 import { protectedPaths } from "./rules-guard.ts";
-import { runHook } from "./run-hook.ts";
+import { judgeInRun, runHook, runPlacement, stepOf } from "./run-hook.ts";
 import { connectedStops, ledgerStop, stopRefusal } from "./run-stop.ts";
 
 const identityOf = (values: HookRun["values"]) => ({
@@ -82,10 +92,12 @@ export async function evaluateHook(
     keyHost: copilot ? "copilot" : undefined,
   };
   const runs = run.document.version !== 1 || digest !== undefined || watch;
-  const access = accessChecks(evidence, input.settings, run.values.agent, {
-    host: copilot ? "copilot" : base.host,
-    env,
-  });
+  const access = hookAccess(
+    run,
+    input,
+    evidence,
+    copilot ? "copilot" : base.host,
+  );
   const session = sessionEvent(input.event);
   if (session) return answer(io, await sessionHeartbeat(session, access));
   if (step) {
@@ -116,12 +128,7 @@ export async function evaluateHook(
     access,
     execution,
     runs,
-    coordinate: (stdin) =>
-      coordinationFor(stdin, {
-        document: run.document,
-        target: input.settings?.decide === "cloud" ? evidence : null,
-        env,
-      }),
+    target: touchTarget(input.settings, evidence),
   });
   const finish = (result: HookResult, patch: boolean) =>
     reportPatch(execution.finish(result, patch), notices, base.observe);
@@ -135,26 +142,49 @@ export async function evaluateHook(
   return answer(io, decided);
 }
 
-/** SessionStart or SessionEnd: a heartbeat for the session, never a decision. */
+/** The access check of each call, which also beats for its session. */
+function hookAccess(
+  run: HookRun,
+  input: { env: Environment; settings: HookConnection | null },
+  evidence: HookPolicy["evidence"] | undefined,
+  host: string,
+) {
+  return accessChecks(evidence, input.settings, run.values.agent, {
+    host,
+    env: input.env,
+    runLimited: runLimitsOf(run.document).length > 0,
+  });
+}
+
+/** Where a change's touches go: a project connected to decide in the control plane. */
+const touchTarget = (
+  settings: HookConnection | null,
+  evidence: HookPolicy["evidence"] | undefined,
+): TouchTarget => (settings?.decide === "cloud" ? evidence : null);
+
+/**
+ * SessionStart, a prompt, a notice, a stop or SessionEnd: a heartbeat for
+ * the session, never a decision.
+ */
 function sessionEvent({ stdin, copilot }: HostEvent) {
-  if (copilot) return null;
-  const name = parseEvent(stdin)?.hook_event_name;
-  return name === "SessionStart" || name === "SessionEnd"
-    ? { stdin, name: name as "SessionStart" | "SessionEnd" }
-    : null;
+  if (copilot || !isSessionHeartbeat(stdin)) return null;
+  return {
+    stdin,
+    start: parseEvent(stdin)?.hook_event_name === "SessionStart",
+  };
 }
 
 /**
- * Tells the control plane a session started or ended. A session can't be
- * refused, so a full run limit is said to the agent at the start instead:
- * its first call is denied with the same reason until a run ends.
+ * Tells the control plane the session is there (or has ended). A session
+ * can't be refused, so a full run limit is said to the agent at the start
+ * instead: its first call is denied with the same reason until a run ends.
  */
 async function sessionHeartbeat(
-  session: { stdin: string; name: "SessionStart" | "SessionEnd" },
+  session: { stdin: string; start: boolean },
   access: ReturnType<typeof accessChecks>,
 ): Promise<HookResult> {
   const { accessRefusal } = await access(session.stdin);
-  if (session.name !== "SessionStart" || !accessRefusal) return allowQuietly;
+  if (!session.start || !accessRefusal) return allowQuietly;
   return {
     stdout: JSON.stringify({
       hookSpecificOutput: {
@@ -207,19 +237,18 @@ function prepareCalls(input: {
   access: ReturnType<typeof accessChecks>;
   execution: ReturnType<typeof budgetExecution>;
   runs: boolean;
-  coordinate: (stdin: string) => Promise<Coordination>;
+  target: TouchTarget;
 }): PrepareTool {
   const { run, base, env, connected, watch, access, execution, runs } = input;
+  const coordinated = { document: run.document, connected: !!input.target };
   return async (event) => {
     const checked = await access(event);
-    // Run limits and path locks: a refusal the rules can't lift, or a lock
-    // another run holds, which denies only what the rules would allow.
-    const coordination = checked.accessRefusal
-      ? {}
-      : await input.coordinate(event);
-    const caller = coordination.refusal
-      ? { ...checked, accessRefusal: coordination.refusal }
-      : checked;
+    // A run limit with no control plane to count runs: a refusal the rules
+    // can't lift, like a full one.
+    const gate = checked.accessRefusal
+      ? undefined
+      : runLimitGate(event, coordinated);
+    const caller = gate ? { ...checked, accessRefusal: gate } : checked;
     const integrity = watch ? toolIntegrity(event, base) : null;
     const evidence =
       integrity || caller.accessRefusal
@@ -244,13 +273,26 @@ function prepareCalls(input: {
     const prepared = caller.accessRefusal
       ? options
       : await execution.prepare(event, options);
+    // Path locks come after the rules: only a change they allow tells the
+    // control plane what it touches, or takes a lock. Watched, the rules
+    // deny nothing, so every change that goes ahead is told.
+    const plan = caller.accessRefusal ? null : touchPlan(event, coordinated);
+    const allows = () =>
+      watch ? !integrity : wouldAllow(event, prepared, { runs, env });
+    const asked = plan !== null && allows();
+    const coordination: Coordination = asked
+      ? await sendTouches(plan, { target: input.target, env })
+      : {};
     return () => {
       const decide = (options: LocalHookOptions) =>
         runs ? runHook(event, options, env) : decideToolCall(event, options);
-      const result =
-        coordination.held && !rulesDeny(event, prepared)
-          ? decide({ ...prepared, accessRefusal: coordination.held })
-          : decide(prepared);
+      const locked =
+        coordination.refusal ??
+        coordination.held ??
+        (plan && !asked && locksAsked(plan) && allows() ? raced : undefined);
+      const result = decide(
+        locked ? { ...prepared, accessRefusal: locked } : prepared,
+      );
       return watch && !caller.accessRefusal
         ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
         : result;
@@ -278,20 +320,46 @@ function localStop(stdin: string, env: Environment) {
   }
 }
 
+/** A change the rules first denied, and allow by the time they decide. */
+const raced =
+  "Nodrail: this change was allowed only after its path locks were checked, so they weren't asked for. Retry.";
+
+const locksAsked = (plan: TouchPlan) =>
+  "refusal" in plan || plan.locks.length > 0;
+
 /**
- * Whether the rules alone deny the call, whatever the run holds: then the
- * rule's reason is the one given, ahead of a path lock. Read without
- * recording anything; gates and budgets, which read the run, don't count.
+ * Whether the call would be allowed now: by the rules, the gates and the
+ * budgets, with the run's history as it stands, recording nothing. The
+ * decision itself is taken later, in the run's lock; if this can't tell,
+ * the call is taken to be allowed, so its locks are still asked for.
  */
-function rulesDeny(event: string, options: LocalHookOptions) {
-  const judged = judgeToolCall(event, { ...options, observe: null });
-  if (judged.refusal !== undefined) return true;
-  const decision = judged.decision;
-  return (
-    decision?.outcome === "deny" &&
-    (decision.reason === "explicit_rule" ||
-      decision.reason === "no_matching_rule")
-  );
+function wouldAllow(
+  event: string,
+  options: LocalHookOptions,
+  context: { runs: boolean; env: Environment },
+) {
+  const quiet = { ...options, observe: null };
+  try {
+    const parsed = parseEvent(event) ?? {};
+    const place = context.runs
+      ? runPlacement(parsed, context.env, { pin: false })
+      : null;
+    const judged = place?.run
+      ? judgeInRun(
+          event,
+          quiet,
+          {
+            run: place.run,
+            step: stepOf(parsed, options),
+            events: readRun(place.directory, place.run),
+          },
+          place.cwd,
+        )
+      : judgeToolCall(event, quiet);
+    return told(judged) === "allow";
+  } catch {
+    return true;
+  }
 }
 
 function deniedPatch(item: Observed, result: HookResult): Observed {

@@ -239,7 +239,7 @@ describe("the access check's run and session", () => {
       JSON.stringify({
         session_id: "s",
         cwd: tmpdir(),
-        hook_event_name: "Notification",
+        hook_event_name: "PermissionRequest",
       }),
       { NODRAIL_RUN: "r" },
     );

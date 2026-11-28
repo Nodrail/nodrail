@@ -1,4 +1,4 @@
-import { guardsOf, limitsOf } from "@nodrail/sdk";
+import { guardsOf, limitsOf, SESSION_HEARTBEAT_EVENTS } from "@nodrail/sdk";
 import { launcherTail, launchShell } from "./launcher.ts";
 import { claudeMarketplace, claudePluginSettings } from "./plugins.ts";
 import { stringify } from "yaml";
@@ -55,10 +55,11 @@ export type DesiredSettings = {
   /** The agent's own usage telemetry: `env` entries and the headers helper. */
   telemetry: AgentUsage | null;
   /**
-   * The same policy hook on SessionStart and SessionEnd, for a project
-   * connected to a control plane: the session's heartbeats, which keep it
-   * among the active runs and give back its run slot and path locks when
-   * it ends. Never a decision: neither event is ever refused.
+   * The same policy hook on SessionStart, UserPromptSubmit, Notification,
+   * Stop and SessionEnd, for a project connected to a control plane: the
+   * session's heartbeats, which keep it among the active runs (idle when
+   * none is a tool call for long) and give back its run slot and path locks
+   * when it ends. Never a decision: none of these events is ever refused.
    */
   session: HookGroup | null;
 };
@@ -77,8 +78,12 @@ export const STEP_EVENTS = ["SubagentStart", "SubagentStop"] as const;
 /** Outcome events: the hook settles budgets on them (never judges a call). */
 export const SETTLE_EVENTS = ["PostToolUse", "PostToolUseFailure"] as const;
 
-/** Session events: heartbeats for the control plane (connected projects only). */
-export const SESSION_EVENTS = ["SessionStart", "SessionEnd"] as const;
+/**
+ * Session events: heartbeats for the control plane (connected projects
+ * only). Those that aren't tool calls (a prompt, a notice, a stop) keep a
+ * session that only talks active, so it can be seen idle.
+ */
+export const SESSION_EVENTS = SESSION_HEARTBEAT_EVENTS;
 
 /**
  * Whether the effective policy records runs: every document past version 1.

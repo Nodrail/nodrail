@@ -1,5 +1,6 @@
 import { allowQuietly, deny, type HookResult } from "./actions.ts";
 import type { ConnectionCalls } from "./connections.ts";
+import { SESSION_HEARTBEAT_EVENTS } from "./coordination-rules.ts";
 import {
   claudeAnswerFor,
   copilotAnswer,
@@ -27,16 +28,29 @@ async function copilotHook(
   return copilotAnswer(prepared.map((judge) => judge()));
 }
 
-/** PostToolUse and PostToolUseFailure: a call's outcome, never judged. */
-export function isOutcome(stdin: string) {
+function eventName(stdin: string) {
   try {
-    const name = (JSON.parse(stdin) as { hook_event_name?: unknown })
-      .hook_event_name;
-    return name === "PostToolUse" || name === "PostToolUseFailure";
+    return (JSON.parse(stdin) as { hook_event_name?: unknown }).hook_event_name;
   } catch {
-    return false;
+    return undefined;
   }
 }
+
+/** PostToolUse and PostToolUseFailure: a call's outcome, never judged. */
+export function isOutcome(stdin: string) {
+  const name = eventName(stdin);
+  return name === "PostToolUse" || name === "PostToolUseFailure";
+}
+
+const heartbeats = new Set<unknown>(SESSION_HEARTBEAT_EVENTS);
+
+/**
+ * A session's heartbeat (SessionStart, a prompt, a notice, a stop, its
+ * end): never judged, and never refused, so a failure can't block the
+ * session, a prompt or a stop either.
+ */
+export const isSessionHeartbeat = (stdin: string) =>
+  heartbeats.has(eventName(stdin));
 
 /** Copilot also runs Claude Code's hooks: the call is Copilot's then. */
 function copilotMode(host: string | undefined, env: Record<string, unknown>) {
@@ -64,7 +78,11 @@ export function hostEvent(
     copilot,
     step:
       copilotStepEvent(stdin) ??
-      (copilot ? copilotSettleEvent(stdin) : isOutcome(stdin) ? stdin : null),
+      (copilot
+        ? copilotSettleEvent(stdin)
+        : isOutcome(stdin) || isSessionHeartbeat(stdin)
+          ? stdin
+          : null),
   };
 }
 

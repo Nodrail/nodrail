@@ -11,11 +11,18 @@ export const IDLE_AFTER_DEFAULT_SECONDS = 1200;
 export const IDLE_AFTER_MIN_SECONDS = 60;
 export const IDLE_AFTER_MAX_SECONDS = 86400;
 
-/** The hook events a heartbeat may name (the access check's `event`). */
+/**
+ * The hook events a heartbeat may name (the access check's `event`). Only
+ * a PreToolUse is a tool call; the others keep a session active, and one
+ * that only has those for long is idle.
+ */
 export const heartbeatEvents = [
   "SessionStart",
+  "UserPromptSubmit",
   "PreToolUse",
   "SubagentStart",
+  "Notification",
+  "Stop",
   "SessionEnd",
 ] as const;
 export type HeartbeatEvent = (typeof heartbeatEvents)[number];
@@ -33,6 +40,8 @@ export const touchesBody = z
     session: sessionRef,
     paths: z.array(pathDigest).max(50),
     locks: z.array(ruleKey).max(20),
+    /** The repository the paths are in, as a digest: overlaps and locks count within one. */
+    repository: pathDigest,
   })
   .strict();
 export type TouchesBody = z.infer<typeof touchesBody>;
@@ -44,7 +53,7 @@ export const pathLockState = z.object({
   holder_run: runKeyText
     .nullable()
     .describe(
-      "The holding run's key; null when this run holds it, or it isn't known",
+      "The holding run: its key when that names a branch or a set run, else its digest (a key made of a session id is never sent); null when this run holds it, or it isn't known",
     ),
 });
 export type PathLockStateDto = z.infer<typeof pathLockState>;
@@ -79,13 +88,20 @@ export type RunActivityDto = {
   /** Live sessions working in the run. */
   sessions: number;
   lastCallAt: string | null;
-  /** No tool call for longer than the environment's idle threshold. */
+  /**
+   * Every live session is flagged idle: it kept beating (prompts, notices,
+   * stops) with no tool call for longer than the environment's threshold,
+   * and spent nothing meanwhile.
+   */
   idle: boolean;
   leaseExpiresAt: string;
 };
 
 export type ActiveRunDto = {
-  /** The run's key when a connected run has one, else its digest. */
+  /**
+   * The run's key when a connected run has one that names a branch or a set
+   * run, else its digest: a key made of a session id is never shown.
+   */
   run: string;
   runId: string | null;
   project: string | null;

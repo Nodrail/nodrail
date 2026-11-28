@@ -98,6 +98,21 @@ export const locksFor = (
     lock.globs.some((glob) => paths.some((path) => globMatches(glob, path))),
   );
 
+/**
+ * The Claude Code events that are only a session's heartbeat, for a
+ * connected project: each keeps the session active (and its run's slot and
+ * locks held), and none is a tool call, so a session that only talks, or
+ * waits, is seen idle. Never a decision: the hook answers them quietly.
+ */
+export const SESSION_HEARTBEAT_EVENTS = [
+  "SessionStart",
+  "UserPromptSubmit",
+  "Notification",
+  "Stop",
+  "SessionEnd",
+] as const;
+export type SessionHeartbeatEvent = (typeof SESSION_HEARTBEAT_EVENTS)[number];
+
 /** Why a run limit or path lock can't be enforced without a control plane. */
 export const COORDINATION_NEEDS_CONNECTION =
   "run limits and path locks are enforced only on a control-plane-managed connection";

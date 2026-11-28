@@ -117,7 +117,8 @@ function ourHooks(
   };
   // The observation and the session heartbeat both start a session.
   all = withOurs(all, "SessionStart", want.observe, want.session);
-  all = withOurs(all, "SessionEnd", want.session);
+  for (const event of SESSION_EVENTS)
+    if (event !== "SessionStart") all = withOurs(all, event, want.session);
   for (const event of STEP_EVENTS) all = withOurs(all, event, want.steps);
   for (const event of SETTLE_EVENTS) all = withOurs(all, event, want.settle);
   return all;

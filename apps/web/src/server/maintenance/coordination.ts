@@ -1,6 +1,7 @@
 import "server-only";
 import type { EntityManager } from "typeorm";
 import { asMaintenance } from "@/server/db/context";
+import { flagIdle, type SpendSince } from "@/server/modules/coordination/idle";
 
 // The coordination sweep, run from the same scheduled entry as retention.
 // Reads never wait for it: a lease that ran out stops counting at once,
@@ -12,18 +13,7 @@ const BATCH = 1000;
 /** Ended sessions, old touches and expired locks are kept this long. */
 const KEEP_DAYS = 30;
 
-/**
- * Tokens a session spent since a time, for not flagging a session that is
- * still working without tool calls. Agent telemetry (M1) measures them;
- * until it is wired, nothing counts as spending.
- */
-export type SpendSince = (
-  sessionRef: string,
-  since: Date,
-  workspaceId: string,
-) => number | Promise<number>;
-
-const noSpend: SpendSince = () => 0;
+export type { SpendSince };
 
 async function changed(
   manager: EntityManager,
@@ -39,43 +29,14 @@ async function changed(
  * started) for longer than its environment's `idle_after_seconds`, unless it
  * is still spending tokens. A later tool call clears the flag (heartbeat).
  */
-export async function flagIdleSessions(
+export function flagIdleSessions(
   manager: EntityManager,
-  spendSince: SpendSince = noSpend,
+  spendSince?: SpendSince,
 ) {
-  const candidates: {
-    id: string;
-    workspace_id: string;
-    session_ref: string;
-    since: Date;
-  }[] = await manager.query(
-    `SELECT s.id, s.workspace_id, s.session_ref,
-            COALESCE(s.last_call_at, s.started_at) AS since
-     FROM nodrail.active_sessions s
-     JOIN nodrail.environments e
-       ON e.workspace_id = s.workspace_id AND e.id = s.environment_id
-     WHERE s.ended_at IS NULL AND s.idle_flagged_at IS NULL
-       AND s.lease_expires_at > clock_timestamp()
-       AND clock_timestamp() - COALESCE(s.last_call_at, s.started_at)
-           > make_interval(secs => e.idle_after_seconds)
-     LIMIT ${BATCH}
-     FOR UPDATE OF s SKIP LOCKED`,
-  );
-  const idle: string[] = [];
-  for (const row of candidates) {
-    const spent = await spendSince(
-      row.session_ref,
-      row.since,
-      row.workspace_id,
-    );
-    if (spent <= 0) idle.push(row.id);
-  }
-  if (!idle.length) return 0;
-  return changed(
+  return flagIdle(
     manager,
-    `UPDATE nodrail.active_sessions SET idle_flagged_at = clock_timestamp()
-     WHERE id = ANY($1::uuid[]) AND idle_flagged_at IS NULL`,
-    [idle],
+    { where: "TRUE", params: [], limit: BATCH },
+    spendSince,
   );
 }
 
@@ -110,6 +71,33 @@ function releaseExpiredSlots(manager: EntityManager) {
 const older = (column: string) =>
   `${column} < clock_timestamp() - make_interval(days => ${KEEP_DAYS})`;
 
+/**
+ * Run slots given back a month ago are removed, and then each `run:<ref>`
+ * lease left with no slot: a run keeps one lease while it lives, so these
+ * are runs long finished. Nothing else of the budget ledger is touched.
+ */
+async function removeOldSlots(manager: EntityManager) {
+  const slots = await changed(
+    manager,
+    `DELETE FROM nodrail.budget_reservations WHERE id IN (
+       SELECT id FROM nodrail.budget_reservations
+       WHERE expires_at IS NOT NULL AND state = 'released'
+         AND ${older("settled_at")}
+       LIMIT ${BATCH}
+       FOR UPDATE SKIP LOCKED)`,
+  );
+  const leases = await changed(
+    manager,
+    `DELETE FROM nodrail.budget_leases WHERE id IN (
+       SELECT l.id FROM nodrail.budget_leases l
+       WHERE l.call_key LIKE 'run:%' AND NOT EXISTS (
+         SELECT 1 FROM nodrail.budget_reservations r
+         WHERE r.workspace_id = l.workspace_id AND r.lease_id = l.id)
+       LIMIT ${BATCH})`,
+  );
+  return { slots, leases };
+}
+
 const remove = (manager: EntityManager, table: string, where: string) =>
   changed(
     manager,
@@ -134,8 +122,18 @@ export async function sweepCoordination(spendSince?: SpendSince) {
     );
     const touches = await remove(manager, "run_touches", older("last_at"));
     const locks = await remove(manager, "path_locks", older("expires_at"));
+    const { slots, leases } = await removeOldSlots(manager);
     return {
-      coordination: { ended, released, idle, sessions, touches, locks },
+      coordination: {
+        ended,
+        released,
+        idle,
+        sessions,
+        touches,
+        locks,
+        slots,
+        leases,
+      },
     };
   });
 }

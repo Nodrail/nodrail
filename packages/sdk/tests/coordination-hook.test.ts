@@ -175,7 +175,7 @@ const reason = (stdout: string) =>
 
 describe("a connected hook", () => {
   test("reports a change's path digests with its run and session, and takes the lock it matched", async () => {
-    const { edit, sent } = setup({ mode: "on" });
+    const { edit, sent, root } = setup({ mode: "on" });
     const answer = await edit("db/migrations/1.sql");
     expect(answer).toMatchObject({ code: 0, stdout: "" });
     const access = sent.find(({ path }) => path.endsWith("/runtime/access"))!;
@@ -188,6 +188,8 @@ describe("a connected hook", () => {
       session: sha("session-1").slice(0, 32),
       paths: [sha("db/migrations/1.sql")],
       locks: ["migrations"],
+      // A repository with no remote is named by its git folder's digest.
+      repository: sha(`local:${join(root, ".git")}`),
     });
     // Only digests and ids leave: no path and no content.
     expect(JSON.stringify(touches.body)).not.toMatch(/migrations\/|private/);
@@ -212,6 +214,33 @@ describe("a connected hook", () => {
     const answer = await edit("db/migrations/frozen.sql");
     expect(reason(answer.stdout)).toContain("rule frozen denies");
     expect(reason(answer.stdout)).not.toContain("path lock");
+  });
+
+  test("a change the rules deny tells nothing and takes no lock", async () => {
+    const { edit, sent } = setup({ mode: "on" });
+    const answer = await edit("db/migrations/frozen.sql");
+    expect(reason(answer.stdout)).toContain("rule frozen denies");
+    expect(sent.some(({ path }) => path.endsWith("/touches"))).toBe(false);
+  });
+
+  test("a change a budget denies takes no lock either", async () => {
+    const { edit, sent } = setup({
+      mode: "on",
+      extra: `- budget: One edit a run
+  id: one-edit
+  per: run
+  tool_calls: 1
+  otherwise: deny
+`,
+    });
+    expect((await edit("db/migrations/1.sql")).stdout).toBe("");
+    const denied = await edit("db/migrations/2.sql", "t2");
+    expect(reason(denied.stdout)).toContain("one-edit");
+    expect(
+      sent
+        .filter(({ path }) => path.endsWith("/touches"))
+        .map(({ body }) => (body as { paths: string[] }).paths),
+    ).toEqual([[sha("db/migrations/1.sql")]]);
   });
 
   test("with locks to ask for, no answer denies; without, overlaps are only reported", async () => {
@@ -285,6 +314,67 @@ describe("a connected hook", () => {
         .filter(({ path }) => path.endsWith("/access"))
         .map(({ query }) => query.get("event")),
     ).toEqual(["SessionStart", "SessionEnd"]);
+  });
+
+  test("a prompt, a notice and a stop are heartbeats, answered quietly; so is a subagent's start", async () => {
+    const { run, sent } = setup({ mode: "on", extra: RUN_LIMIT });
+    for (const hook_event_name of ["UserPromptSubmit", "Notification", "Stop"])
+      expect(await run({ hook_event_name, prompt: "secret words" })).toEqual({
+        code: 0,
+        stdout: "",
+        stderr: "",
+      });
+    await run({
+      hook_event_name: "SubagentStart",
+      agent_id: "a1",
+      agent_type: "reviewer",
+    });
+    const beats = sent.filter(({ path }) => path.endsWith("/access"));
+    expect(beats.map(({ query }) => query.get("event"))).toEqual([
+      "UserPromptSubmit",
+      "Notification",
+      "Stop",
+      "SubagentStart",
+    ]);
+    for (const { query } of beats) {
+      expect(query.get("run")).toBe("acme/app/feat-a");
+      expect(query.get("session")).toBe(sha("session-1").slice(0, 32));
+    }
+    // A heartbeat carries no prompt.
+    expect(JSON.stringify(beats.map(({ query }) => [...query]))).not.toContain(
+      "secret",
+    );
+  });
+
+  test("a heartbeat that fails never blocks a prompt or a stop", async () => {
+    const { run } = setup({
+      mode: "on",
+      // Neither the policy nor the access check answers.
+      reply: (url) =>
+        /\/runtime\/(access|policy)$/.test(url.pathname)
+          ? new Response("down", { status: 503 })
+          : undefined,
+    });
+    for (const hook_event_name of ["UserPromptSubmit", "Notification", "Stop"])
+      expect(await run({ hook_event_name })).toMatchObject({
+        code: 0,
+        stdout: "",
+      });
+  });
+
+  test("with a run limit, a call whose run can't be told is denied without asking", async () => {
+    const { run, sent } = setup({ mode: "on", extra: RUN_LIMIT });
+    const answer = await run({
+      session_id: "",
+      hook_event_name: "PreToolUse",
+      tool_use_id: "b1",
+      tool_name: "Bash",
+      tool_input: { command: "ls" },
+    });
+    expect(reason(answer.stdout)).toBe(
+      "Nodrail: this policy limits active runs, but this call's run can't be told (it has no session id or working folder, or git didn't answer), so it is blocked.",
+    );
+    expect(sent.some(({ path }) => path.endsWith("/access"))).toBe(false);
   });
 
   test("in watch mode a held lock is reported, never enforced", async () => {

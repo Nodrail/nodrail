@@ -61,9 +61,11 @@ export {
   pathLockReason,
   runLimit,
   runLimitReason,
+  SESSION_HEARTBEAT_EVENTS,
   type PathLock,
   type RunLimit,
   type RunLimitScope,
+  type SessionHeartbeatEvent,
 } from "./policies.ts";
 export {
   explainGuard,

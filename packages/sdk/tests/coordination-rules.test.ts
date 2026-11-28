@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,7 +10,12 @@ import {
   pathLockReason,
   runLimitReason,
 } from "../src/coordination-rules.ts";
-import { coordinationFor, touchedPaths } from "../src/hook-touches.ts";
+import {
+  repositoryDigest,
+  sendTouches,
+  touchedPaths,
+  touchPlan,
+} from "../src/hook-touches.ts";
 import {
   isAccountable,
   limitsOf,
@@ -33,6 +39,24 @@ const RULE = `- rule: Edit
   effect: allow
 `;
 const LEVEL = "- required_engine_version: 6\n";
+
+/** A path lock on every file. */
+const LOCKED = `${LEVEL}- path_lock: P\n  id: p\n  exclusive_paths: ["**"]\n`;
+
+/** What a connected hook would tell about a Write of a.ts under a policy. */
+function writePlan(policy: string, event: Record<string, unknown>) {
+  const document = compile(policy);
+  if (!document.ok) throw new Error("expected a document");
+  return touchPlan(
+    JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: "a.ts" },
+      ...event,
+    }),
+    { document: document.document, connected: true },
+  );
+}
 
 describe("run limits and path locks in rule files", () => {
   test("compile to document version 5, and nothing else changes for files without them", () => {
@@ -285,28 +309,53 @@ describe("the paths a call changes", () => {
     ).toEqual([]);
   });
 
-  test("only file changes in PreToolUse are coordinated", async () => {
+  test("only file changes in PreToolUse are coordinated", () => {
     const document = compile(
       `${LEVEL}- path_lock: P\n  exclusive_paths: ["**"]\n`,
     );
     if (!document.ok) throw new Error("expected a document");
     const stdin = (fields: object) => JSON.stringify(fields);
-    const input = {
-      document: document.document,
-      target: null,
-      env: {},
-    };
-    expect(
-      await coordinationFor(stdin({ hook_event_name: "PostToolUse" }), input),
-    ).toEqual({});
-    expect(await coordinationFor("{", input)).toEqual({});
+    const input = { document: document.document, connected: false };
+    expect(touchPlan(stdin({ hook_event_name: "PostToolUse" }), input)).toBe(
+      null,
+    );
+    expect(touchPlan("{", input)).toBe(null);
     const plain: PolicyDocument = { version: 1, rules: [] };
     expect(
-      await coordinationFor(
-        stdin({ hook_event_name: "PreToolUse", tool_name: "Edit" }),
-        { ...input, document: plain },
-      ),
-    ).toEqual({});
+      touchPlan(stdin({ hook_event_name: "PreToolUse", tool_name: "Edit" }), {
+        ...input,
+        document: plain,
+      }),
+    ).toBe(null);
+  });
+
+  test("a change names its repository by digest: every clone and worktree of a remote agree", () => {
+    const one = repository();
+    const two = repository();
+    // Without a remote, each repository is its own.
+    expect(repositoryDigest(one, one)).not.toBe(repositoryDigest(two, two));
+    for (const root of [one, two])
+      spawnSync(
+        "git",
+        ["remote", "add", "origin", "git@github.com:acme/app.git"],
+        { cwd: root },
+      );
+    expect(repositoryDigest(one, one)).toBe(repositoryDigest(two, two));
+    expect(repositoryDigest(one, one)).toBe(
+      createHash("sha256").update("remote:github.com/acme/app").digest("hex"),
+    );
+    const plan = writePlan(
+      `${LEVEL}- rule: R\n  tool: files\n  operation: file.write\n  resource: { kind: file, match: any }\n  effect: allow\n`,
+      { cwd: one },
+    );
+    expect(plan).toMatchObject({
+      repository: repositoryDigest(one, one),
+      paths: [createHash("sha256").update("a.ts").digest("hex")],
+      locks: [],
+    });
+    // The digest names no remote and no folder.
+    const { event: _, ...told } = plan as Record<string, unknown>;
+    expect(JSON.stringify(told)).not.toMatch(/acme|github|nodrail-touch/);
   });
 
   test("without a session or a run, a lock can't be asked for, so the change is denied", async () => {
@@ -316,53 +365,40 @@ describe("the paths a call changes", () => {
     );
     if (!document.ok) throw new Error("expected a document");
     const send = vi.fn();
-    const answer = await coordinationFor(
+    const plan = touchPlan(
       JSON.stringify({
         hook_event_name: "PreToolUse",
         tool_name: "Write",
         tool_input: { file_path: "a.ts" },
         cwd: root,
       }),
-      {
-        document: document.document,
-        target: {
-          url: "http://127.0.0.1:9",
-          token: "t",
-          workspaceRevision: "a".repeat(64),
-          fetch: send,
-        },
-        env: {},
-      },
+      { document: document.document, connected: true },
     );
+    const answer = await sendTouches(plan!, {
+      target: {
+        url: "http://127.0.0.1:9",
+        token: "t",
+        workspaceRevision: "a".repeat(64),
+        fetch: send,
+      },
+      env: {},
+    });
     expect(answer.refusal).toContain("could not confirm this run's path locks");
     expect(send).not.toHaveBeenCalled();
   });
 
   test("an answer that leaves out a lock asked for denies", async () => {
     const root = repository();
-    const document = compile(
-      `${LEVEL}- path_lock: P\n  id: p\n  exclusive_paths: ["**"]\n`,
-    );
-    if (!document.ok) throw new Error("expected a document");
-    const answer = await coordinationFor(
-      JSON.stringify({
-        hook_event_name: "PreToolUse",
-        tool_name: "Write",
-        tool_input: { file_path: "a.ts" },
-        cwd: root,
-        session_id: "s",
-      }),
-      {
-        document: document.document,
-        target: {
-          url: "http://127.0.0.1:9",
-          token: "t",
-          workspaceRevision: "a".repeat(64),
-          fetch: async () => Response.json({ locks: [] }),
-        },
-        env: { NODRAIL_RUN: "r" },
+    const plan = writePlan(LOCKED, { cwd: root, session_id: "s" });
+    const answer = await sendTouches(plan!, {
+      target: {
+        url: "http://127.0.0.1:9",
+        token: "t",
+        workspaceRevision: "a".repeat(64),
+        fetch: async () => Response.json({ locks: [] }),
       },
-    );
+      env: { NODRAIL_RUN: "r" },
+    });
     expect(answer.refusal).toContain("could not confirm");
   });
 });

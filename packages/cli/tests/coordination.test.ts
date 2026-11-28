@@ -56,7 +56,13 @@ describe("run limits and path locks", () => {
     const settings = JSON.parse(p.read(".claude/settings.json")) as {
       hooks: Record<string, unknown>;
     };
-    expect(settings.hooks.SessionEnd).toBeUndefined();
+    for (const event of [
+      "UserPromptSubmit",
+      "Notification",
+      "Stop",
+      "SessionEnd",
+    ])
+      expect(settings.hooks[event], event).toBeUndefined();
   });
 
   test("the session hook sits next to the observation at start, and both are ours to take out", () => {
@@ -81,10 +87,24 @@ describe("run limits and path locks", () => {
     const [settings] = claudeSteps(root, undefined, want);
     const hooks = (settings!.value as { hooks: Record<string, unknown> }).hooks;
     expect(hooks.SessionStart).toEqual([hook(observe), hook(policy)]);
-    expect(hooks.SessionEnd).toEqual([hook(policy)]);
+    // A prompt, a notice and a stop are heartbeats too: a session that only
+    // talks stays active, and is seen idle.
+    for (const event of [
+      "UserPromptSubmit",
+      "Notification",
+      "Stop",
+      "SessionEnd",
+    ])
+      expect(hooks[event], event).toEqual([hook(policy)]);
     const [again] = claudeSteps(root, undefined, { ...want, session: null });
     const kept = (again!.value as { hooks: Record<string, unknown> }).hooks;
     expect(kept.SessionStart).toEqual([hook(observe)]);
-    expect(kept.SessionEnd).toBeUndefined();
+    for (const event of [
+      "UserPromptSubmit",
+      "Notification",
+      "Stop",
+      "SessionEnd",
+    ])
+      expect(kept[event], event).toBeUndefined();
   });
 });

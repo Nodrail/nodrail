@@ -20,9 +20,26 @@ export function hostOf(call: string | undefined) {
   return host && HOST.test(host) ? host : "claude-code";
 }
 
-/** Where a run limit or path lock counts: the enrolled project, or the environment. */
+/** Where a run limit counts: the enrolled project, or the environment. */
 export const scopeKeyOf = (context: RuntimeContext) =>
   context.enrollmentProjectId ?? "environment";
+
+/**
+ * Where a path lock counts: the enrolled project, else the repository the
+ * change is in (by digest), so a lock in one repository of an environment
+ * never holds the same paths in another.
+ */
+export const lockScopeOf = (context: RuntimeContext, repository: string) =>
+  context.enrollmentProjectId ?? `repo:${repository}`;
+
+/**
+ * How a run is named to anyone else: its key when that names a branch or
+ * a run someone set (`NODRAIL_RUN`), else its digest. A key made of a
+ * session id (`session:<id>`, a run on the default branch) is never shown:
+ * raw session ids stay with the machine that has them.
+ */
+export const shownRun = (key: string | null, ref: string) =>
+  key && !key.startsWith("session:") ? key : ref;
 
 /** The lease keys that hold a run's slots: `run:<ref>`, then `run:<ref>:<n>`. */
 export const RUN_LEASE = (ref: string) => ({

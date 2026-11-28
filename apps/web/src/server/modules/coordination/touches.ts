@@ -7,11 +7,18 @@ import {
 } from "@/contracts/v1/coordination";
 import { parseInput, type RuntimeContext } from "@/server/db/context";
 import { touch } from "@/server/modules/runtime/touch";
-import { connectedRun, leaseEnd, runRefOf, scopeKeyOf } from "./refs";
+import {
+  connectedRun,
+  leaseEnd,
+  lockScopeOf,
+  runRefOf,
+  shownRun,
+} from "./refs";
 
 /**
  * What a file-changing call touches: each path's digest is counted for the
- * run, so two active runs heading for the same files show as a conflict,
+ * run, with its repository's, so two active runs heading for the same files
+ * of one repository show as a conflict,
  * and each `exclusive_paths` lock the hook matched is taken, or named as
  * held by another active run. A lock whose time is up is free, and taken
  * over in the same statement; the run holding it renews it.
@@ -29,11 +36,13 @@ export async function recordTouches(
   if (paths.length)
     await context.manager.query(
       `INSERT INTO nodrail.run_touches AS t
-         (workspace_id, environment_id, project_id, run_ref, run_id, path_digest)
-       SELECT $1, $2, $3, $4, $5, path FROM unnest($6::text[]) AS path
+         (workspace_id, environment_id, project_id, run_ref, run_id,
+          path_digest, repository)
+       SELECT $1, $2, $3, $4, $5, path, $7 FROM unnest($6::text[]) AS path
        ON CONFLICT (workspace_id, environment_id, run_ref, path_digest)
        DO UPDATE SET last_at = clock_timestamp(), touches = t.touches + 1,
-                     run_id = COALESCE(EXCLUDED.run_id, t.run_id)`,
+                     run_id = COALESCE(EXCLUDED.run_id, t.run_id),
+                     repository = EXCLUDED.repository`,
       [
         context.workspaceId,
         context.environmentId,
@@ -41,12 +50,19 @@ export async function recordTouches(
         runRef,
         runId,
         paths,
+        body.repository,
       ],
     );
   const locks: PathLockStateDto[] = [];
   for (const id of [...new Set(body.locks)].sort())
     locks.push(
-      await takeLock(context, { id, runRef, runId, session: body.session }),
+      await takeLock(context, {
+        id,
+        runRef,
+        runId,
+        session: body.session,
+        scope: lockScopeOf(context, body.repository),
+      }),
     );
   await touch(context);
   return { locks };
@@ -54,10 +70,16 @@ export async function recordTouches(
 
 async function takeLock(
   context: RuntimeContext,
-  lock: { id: string; runRef: string; runId: string | null; session: string },
+  lock: {
+    id: string;
+    runRef: string;
+    runId: string | null;
+    session: string;
+    scope: string;
+  },
 ): Promise<PathLockStateDto> {
   const { manager, workspaceId, environmentId } = context;
-  const scope = scopeKeyOf(context);
+  const { scope } = lock;
   const taken: unknown[] = await manager.query(
     `INSERT INTO nodrail.path_locks AS p
        (workspace_id, environment_id, scope_key, lock_key, run_ref, run_id,
@@ -84,13 +106,18 @@ async function takeLock(
     ],
   );
   if (taken.length) return { id: lock.id, state: "granted", holder_run: null };
-  const [holder]: { key: string | null }[] = await manager.query(
-    `SELECT r.key
+  const [holder]: { key: string | null; run_ref: string }[] =
+    await manager.query(
+      `SELECT r.key, p.run_ref
      FROM nodrail.path_locks p
      LEFT JOIN nodrail.runs r ON r.workspace_id = p.workspace_id AND r.id = p.run_id
      WHERE p.workspace_id = $1 AND p.environment_id = $2
        AND p.scope_key = $3 AND p.lock_key = $4`,
-    [workspaceId, environmentId, scope, lock.id],
-  );
-  return { id: lock.id, state: "held", holder_run: holder?.key ?? null };
+      [workspaceId, environmentId, scope, lock.id],
+    );
+  return {
+    id: lock.id,
+    state: "held",
+    holder_run: holder ? shownRun(holder.key, holder.run_ref) : null,
+  };
 }
