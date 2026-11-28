@@ -1,0 +1,176 @@
+import {
+  OUTCOME_BREAKDOWNS,
+  type OutcomeBreakdown,
+  type OutcomeInsightsDto,
+  type OutcomeRange,
+  type PrOutcomeListDto,
+} from "@/contracts/v1/outcomes";
+import { MEASURED_USAGE_LABEL } from "@/contracts/v1/usage";
+import {
+  Figures,
+  InsightSection,
+  InsightTable,
+  SubHeading,
+} from "@/features/reports/components/insight-parts";
+import { usdLabel } from "@/features/usage/presentation";
+import { outcomeStats } from "@/lib/outcomes";
+import { timeAgo } from "@/lib/time";
+import {
+  countOfLabel,
+  outcomeState,
+  percentLabel,
+  prLabel,
+} from "../presentation";
+
+const headings: Record<OutcomeBreakdown, string> = {
+  agent: "By agent",
+  person: "By person",
+  project: "By repo",
+  model: "By model",
+};
+
+const rangeWords: Record<OutcomeRange, string> = {
+  "7d": "the last 7 days",
+  "30d": "the last 30 days",
+  "90d": "the last 90 days",
+};
+
+/** The most recent merges listed under the figures. */
+const RECENT = 10;
+
+const NONE = "No merged PRs arrived from CI in this window.";
+
+/** The window's merged PRs added up, as one row of figures. */
+function OutcomeFigures({ outcomes }: { outcomes: PrOutcomeListDto }) {
+  const all = outcomeStats(outcomes.outcomes);
+  const empty = all.merged === 0;
+  const shown = (value: string) => (empty ? null : value);
+  return (
+    <Figures
+      figures={[
+        { label: "Merged PRs", value: shown(String(all.merged)) },
+        {
+          label: "Merged unmodified",
+          value: shown(countOfLabel(all.mergedUnmodified, all.merged)),
+        },
+        {
+          label: "Reverted",
+          value: shown(countOfLabel(all.reverted, all.merged)),
+        },
+        { label: "Churn", value: shown(percentLabel(all.churnRate)) },
+        {
+          label: "Cost per merged PR",
+          value: shown(usdLabel(all.costPerMergedUsd) ?? "—"),
+          hint: empty ? NONE : undefined,
+        },
+        {
+          label: "Cost per surviving PR",
+          value: shown(usdLabel(all.costPerSurvivingUsd) ?? "—"),
+          hint:
+            !empty && all.surviving === 0
+              ? "None has survived its churn window yet."
+              : undefined,
+        },
+      ]}
+    />
+  );
+}
+
+/** The latest merges, each with where it stands and what it cost. */
+function RecentMerges({ outcomes }: { outcomes: PrOutcomeListDto }) {
+  return (
+    <InsightTable
+      label="Recent merged pull requests"
+      headings={["Pull request", "Branch", "Merged", "Now", "Cost"]}
+      empty={outcomes.outcomes.length === 0 ? NONE : null}
+    >
+      {outcomes.outcomes.slice(0, RECENT).map((o) => (
+        <tr key={prLabel(o)} data-slot="outcome-row">
+          <td>{prLabel(o)}</td>
+          <td>
+            <code>{o.headBranch}</code>
+          </td>
+          <td>{timeAgo(o.mergedAt)}</td>
+          <td>{outcomeState(o)}</td>
+          <td>{usdLabel(o.costUsd) ?? "—"}</td>
+        </tr>
+      ))}
+    </InsightTable>
+  );
+}
+
+/** One breakdown's rows: rates and cost per merged and surviving PR. */
+function BreakdownTable({
+  by,
+  insight,
+  none,
+}: {
+  by: OutcomeBreakdown;
+  insight: OutcomeInsightsDto;
+  none: string | null;
+}) {
+  return (
+    <InsightTable
+      label={`PR outcomes ${headings[by].toLowerCase()}`}
+      headings={[
+        headings[by].slice(3),
+        "Merged",
+        "Unmodified",
+        "Reverted",
+        "Churn",
+        "Cost per merged",
+        "Cost per surviving",
+      ]}
+      empty={
+        insight.rows.length === 0
+          ? (none ?? "No merged PRs to break down this way.")
+          : null
+      }
+    >
+      {insight.rows.map((row) => (
+        <tr key={row.key} data-slot="outcome-insight-row">
+          <td>{row.label}</td>
+          <td>{row.merged}</td>
+          <td>{countOfLabel(row.mergedUnmodified, row.merged)}</td>
+          <td>{countOfLabel(row.reverted, row.merged)}</td>
+          <td>{percentLabel(row.churnRate)}</td>
+          <td>{usdLabel(row.costPerMergedUsd) ?? "—"}</td>
+          <td>{usdLabel(row.costPerSurvivingUsd) ?? "—"}</td>
+        </tr>
+      ))}
+    </InsightTable>
+  );
+}
+
+/**
+ * Cost per merged PR that survives: what agent work merged in the window,
+ * how much of it landed as written, was reverted or changed again soon
+ * after, and what each surviving PR cost, by agent, person, repo and model.
+ */
+export function OutcomeInsight({
+  insights,
+  outcomes,
+  range,
+}: {
+  insights: Record<OutcomeBreakdown, OutcomeInsightsDto>;
+  outcomes: PrOutcomeListDto;
+  range: OutcomeRange;
+}) {
+  const none = outcomes.outcomes.length === 0 ? NONE : null;
+  return (
+    <InsightSection
+      question="Which agent work survives?"
+      description={`Merged pull requests over ${rangeWords[range]}, as CI counted them with git, and their cost (${MEASURED_USAGE_LABEL}). A PR survives when it isn't reverted and at most half its added lines change again within its churn window.`}
+    >
+      <OutcomeFigures outcomes={outcomes} />
+      <SubHeading>Recent merges</SubHeading>
+      <RecentMerges outcomes={outcomes} />
+      {OUTCOME_BREAKDOWNS.map((by) => (
+        <div key={by}>
+          <SubHeading>{headings[by]}</SubHeading>
+          <BreakdownTable by={by} insight={insights[by]} none={none} />
+        </div>
+      ))}
+    </InsightSection>
+  );
+}

@@ -16,6 +16,9 @@ import { GatesInsight, TeamsInsight } from "./run-insights";
 import { SpendInsight } from "@/features/usage/components/spend-insight";
 import { SPEND_BREAKDOWNS, spendRangeFor } from "@/contracts/v1/usage";
 import { spendBreakdown } from "@/server/modules/usage/reads";
+import { OutcomeInsight } from "@/features/outcomes/components/outcome-insight";
+import { OUTCOME_BREAKDOWNS, outcomeRangeFor } from "@/contracts/v1/outcomes";
+import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
 import { appPath } from "@/lib/product-path";
 
 export type SectionProps = {
@@ -130,6 +133,31 @@ async function Spend(props: SectionProps) {
   return <SpendInsight spend={spend} range={range} />;
 }
 
+async function Outcomes(props: SectionProps) {
+  // The same window as the sections around it, so their totals line up.
+  const range = outcomeRangeFor(props.days);
+  const { insights, outcomes } = await readForPage(
+    props.workspace,
+    async (context) => {
+      const rows = [];
+      for (const by of OUTCOME_BREAKDOWNS)
+        rows.push([
+          by,
+          await outcomeInsights(context, props.environment, range, by),
+        ] as const);
+      return {
+        insights: Object.fromEntries(rows) as Parameters<
+          typeof OutcomeInsight
+        >[0]["insights"],
+        outcomes: await listOutcomes(context, props.environment, range),
+      };
+    },
+  );
+  return (
+    <OutcomeInsight insights={insights} outcomes={outcomes} range={range} />
+  );
+}
+
 async function Health(props: SectionProps) {
   const health = await readForPage(props.workspace, (context) =>
     getHealth(context, props.environment),
@@ -161,6 +189,9 @@ export function InsightSections({
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={2} columns={3} />}>
         <Spend {...props} />
+      </Suspense>
+      <Suspense fallback={<SectionSkeleton figures={6} columns={5} />}>
+        <Outcomes {...props} />
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={3} columns={2} />}>
         <Health {...props} />

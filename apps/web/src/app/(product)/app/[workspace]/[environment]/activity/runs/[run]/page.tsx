@@ -7,6 +7,7 @@ import { RunTimeline } from "@/features/runs/components/run-timeline";
 import { RunUsagePanel } from "@/features/usage/components/run-usage-panel";
 import { RunStopControl } from "@/features/stops/components/run-stop-control";
 import { RunActivityPanel } from "@/features/live/components/run-activity-panel";
+import { RunOutcomePanel } from "@/features/outcomes/components/run-outcome-panel";
 import { PageHeader } from "@/features/shell/components/page-header";
 import { readForPage } from "@/features/shell/load-view";
 import { formatUtc, timeAgo } from "@/lib/time";
@@ -80,6 +81,7 @@ export default async function RunPage({
           canManage={canManage}
         />
         <RunActivityPanel activity={run.active} />
+        <RunOutcomePanel outcome={run.outcome} />
       </div>
       <PageTour tour="run" ready />
     </>
