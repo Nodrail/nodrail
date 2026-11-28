@@ -11,6 +11,8 @@ import {
 } from "@nodrail/sdk/command-line";
 import {
   ledgerDirectory,
+  pendingGuardStop,
+  readRun,
   runFile,
   runKey,
   stopInLedger,
@@ -79,29 +81,50 @@ export function reportStop(
   }
 }
 
-/**
- * The local run a stop or resume is about: the one named, else the current
- * folder's branch, as the hook names it with no session. A connected folder's
- * runs are the control plane's, so nothing is written here.
- */
-export function localRun(command: Command, verb: "stop" | "resume") {
+/** The run a command names, or the folder's branch run; refuses a bad usage. */
+function namedRun(command: Command, verb: "stop" | "resume") {
   const { io, values, args } = command;
-  const connected = connectedAt(projectAt(io.cwd));
-  if (connected)
-    throw new CliError(
-      `This folder is connected to ${connected}, which holds its runs' stops. ${verb === "stop" ? "Stop" : "Resume"} the run in the console (Activity → Runs), or with PATCH /api/v1/runs/{id}/${verb}.`,
-    );
   if (args.length > 1 || (args[0] && values.run))
     throw new UsageError(
       verb === "stop" ? STOP_USAGE : "Usage: nodrail resume [<run>]",
     );
   const named = (args[0] ?? values.run)?.trim();
-  const run = named || runKey(io.cwd, null, io.env, { pin: false });
+  return {
+    named,
+    run: named || runKey(io.cwd, null, io.env, { pin: false }),
+  };
+}
+
+/** Whether the ledger alone holds the run's stop: a guard's, never handed over. */
+function pendingHere(directory: string, run: string | null) {
+  return (
+    !!run &&
+    existsSync(runFile(directory, run)) &&
+    !!pendingGuardStop(readRun(directory, run))
+  );
+}
+
+/**
+ * The local run a stop or resume is about: the one named, else the current
+ * folder's branch, as the hook names it with no session. A connected folder's
+ * runs are the control plane's, so nothing is written here, except to resume
+ * a loop guard's stop the control plane never took: the ledger alone holds
+ * that one, so only `nodrail resume` can lift it.
+ */
+export function localRun(command: Command, verb: "stop" | "resume") {
+  const { io } = command;
+  const connected = connectedAt(projectAt(io.cwd));
+  const refusal = new CliError(
+    `This folder is connected to ${connected}, which holds its runs' stops. ${verb === "stop" ? "Stop" : "Resume"} the run in the console (Activity → Runs), or with PATCH /api/v1/runs/{id}/${verb}.`,
+  );
+  if (connected && verb === "stop") throw refusal;
+  const { named, run } = namedRun(command, verb);
+  const directory = ledgerDirectory(io.cwd, io.env);
+  if (connected && !pendingHere(directory, run)) throw refusal;
   if (!run)
     throw new UsageError(
       `There is no run here to ${verb}: name it, as \`nodrail-policy runs\` lists it, or use --run.`,
     );
-  const directory = ledgerDirectory(io.cwd, io.env);
   // A run named by hand must be one the ledger has: a typo would otherwise
   // report success while the real run goes on. The folder's own run may be
   // stopped before its first call.

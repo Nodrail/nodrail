@@ -496,6 +496,28 @@ describe("a connected run", { timeout: GIT_TESTS }, () => {
     expect(told).toHaveLength(3);
   });
 
+  test("a guard's stop the control plane refuses for good is resumed here", async () => {
+    const at = connected(STOPPING);
+    const told: { path: string; body: unknown }[] = [];
+    const free = () => ({ run_stopped: null });
+    const hook = (command: string) =>
+      at.hook(event(at.repo, "PreToolUse", command), free, told);
+    // A control plane older than the CLI: it has no route for the stop.
+    at.answerStops(() => 404);
+    await hook("ls");
+    await hook("ls");
+    const tripped = await hook("ls");
+    expect(tripped.stderr).toContain(
+      `the control plane refused it (404), so its console can't resume it. The run stays stopped here until a person runs \`nodrail resume ${at.run}\` in this folder`,
+    );
+    expect((await hook("pwd && ls")).answer.permissionDecision).toBe("deny");
+    expect(told).toHaveLength(2);
+    // What \`nodrail resume\` does in a connected folder holding such a stop.
+    expect(resumeInLedger(at.ledger, at.run, new Date()).changed).toBe(true);
+    expect((await hook("pwd && ls")).answer.permissionDecision).toBe("allow");
+    expect(told).toHaveLength(2);
+  });
+
   test("telling the control plane can fail; the hook only warns", async () => {
     const stop = { run: "r", guard: "g", reason: "loops" };
     expect(
@@ -522,6 +544,23 @@ describe("a connected run", { timeout: GIT_TESTS }, () => {
         stop,
       ),
     ).toContain("couldn't be told (offline)");
+    const answered = (status: number) =>
+      tellStop(
+        {
+          url: "https://nodrail.example",
+          token: "t",
+          fetch: async () => new Response(null, { status }),
+        },
+        stop,
+      );
+    for (const status of [408, 429, 500])
+      expect(await answered(status)).toContain(
+        `answered ${status}; the run stays stopped here, and the next call tells it again.`,
+      );
+    for (const status of [400, 403, 404, 422])
+      expect(await answered(status)).toBe(
+        `Nodrail: guard g stopped run r here, but the control plane refused it (${status}), so its console can't resume it. The run stays stopped here until a person runs \`nodrail resume r\` in this folder; each call tells the control plane again meanwhile.\n`,
+      );
   });
 });
 

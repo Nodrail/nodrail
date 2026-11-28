@@ -133,10 +133,22 @@ export type PendingStop = GuardStop & { directory: string };
 const TELL_TIMEOUT_MS = 3_000;
 
 /**
+ * Whether a refusal may go away by itself: a timeout, a rate limit or a
+ * server error. Any other 4xx (a control plane without the route yet, a
+ * token without the scope, a body it rejects) stays until a person acts.
+ */
+function passing(status: number) {
+  return status >= 500 || status === 408 || status === 429;
+}
+
+/**
  * Tells the control plane that a loop guard stopped a connected run, so
  * every call in it is refused there until a person resumes it. Null once it
  * holds the stop; otherwise a warning, and the ledger keeps the stop
  * pending, so the run stays stopped here and the next call tells it again.
+ * When the control plane refuses it for good, its console never sees the
+ * stop, so the warning says the person resumes it here, with
+ * `nodrail resume`.
  */
 export async function tellStop(
   config: { url: string; token: string; fetch?: typeof fetch },
@@ -158,6 +170,8 @@ export async function tellStop(
       },
     );
     if (response.ok) return null;
+    if (!passing(response.status))
+      return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane refused it (${response.status}), so its console can't resume it. The run stays stopped here until a person runs \`nodrail resume ${stop.run}\` in this folder; each call tells the control plane again meanwhile.\n`;
     return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane answered ${response.status}; the run stays stopped here, and the next call tells it again.\n`;
   } catch (error) {
     return `Nodrail: guard ${stop.guard} stopped run ${stop.run} here, but the control plane couldn't be told (${(error as Error).message}); the run stays stopped here, and the next call tells it again.\n`;

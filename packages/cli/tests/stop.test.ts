@@ -131,6 +131,53 @@ describe("nodrail stop and resume", { timeout: GIT_TESTS }, () => {
     expect(resume.stderr()).toContain("/api/v1/runs/{id}/resume");
   });
 
+  test("in a connected folder, resume lifts a guard's stop the control plane never took", async () => {
+    const at = repository();
+    writeFileSync(
+      join(at.cwd, "nodrail.yaml"),
+      "connect:\n  decide: cloud\n  url: https://nodrail.example\n  workspace: acme\n  environment: development\n",
+    );
+    mkdirSync(at.ledger, { recursive: true });
+    record(at.ledger, at.run, {
+      type: "run.stopped",
+      at: "2026-11-28T10:00:00.000Z",
+      by: "guard",
+      guard: "no-repeats",
+      reason:
+        "guard no-repeats: shell ran with the same input 2 times in a row (limit 2)",
+    });
+    const io = fakeIo({ cwd: at.cwd });
+    expect(await io.run("resume")).toBe(0);
+    expect(io.stdout()).toBe(
+      `Resumed run ${at.run}: the rules decide its calls again.`,
+    );
+    expect(latestStop(readRun(at.ledger, at.run))).toBeNull();
+    expect(readRun(at.ledger, at.run).at(-1)).toMatchObject({
+      type: "run.resumed",
+      by: "person",
+    });
+    // Nothing is pending now: the control plane holds the run's stops again.
+    const again = fakeIo({ cwd: at.cwd });
+    expect(await again.run("resume")).toBe(1);
+    expect(again.stderr()).toContain("/api/v1/runs/{id}/resume");
+    // A stop handed over to the control plane is resumed there, not here.
+    record(at.ledger, at.run, {
+      type: "run.stopped",
+      at: "2026-11-28T10:05:00.000Z",
+      by: "guard",
+      guard: "no-repeats",
+      reason: "guard no-repeats: again",
+    });
+    record(at.ledger, at.run, {
+      type: "run.resumed",
+      at: "2026-11-28T10:05:01.000Z",
+      by: "control_plane",
+    });
+    const handed = fakeIo({ cwd: at.cwd });
+    expect(await handed.run("resume")).toBe(1);
+    expect(handed.stderr()).toContain("/api/v1/runs/{id}/resume");
+  });
+
   test("a local project's nodrail.yaml doesn't count as connected", async () => {
     const at = repository();
     writeFileSync(join(at.cwd, "nodrail.yaml"), "team: desk\n");

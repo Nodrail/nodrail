@@ -40,6 +40,7 @@ export {
 export {
   MAX_STOP_REASON,
   latestStop,
+  pendingGuardStop,
   resumeInLedger,
   stopInLedger,
   stopReason,
