@@ -3,7 +3,10 @@ import { REPORTING_WINDOW_MINUTES } from "@/contracts/v1/agents";
 import { asNotifier, asSystem } from "@/server/db/context";
 import { emailConfigured, sendEmail, type SendEmail } from "./mailer";
 import { enqueueNotification, placeNames } from "./outbox";
-import { deliverNextNotification } from "./notification-claims";
+import {
+  deliverNextNotification,
+  type DeliveryScope,
+} from "./notification-claims";
 
 const BATCH = 25;
 
@@ -13,9 +16,16 @@ export type DeliveryResult = {
   dropped: number;
 };
 
-/** At least once: a crash after sending can repeat an email, never lose state. */
+/**
+ * At least once: a crash after sending can repeat an email, never lose state.
+ * Every workspace's queue unless `workspaceId` narrows it to one.
+ */
 export async function deliverNotifications(
-  options: { send?: SendEmail; batch?: number; origin?: string } = {},
+  options: {
+    send?: SendEmail;
+    batch?: number;
+    origin?: string;
+  } & DeliveryScope = {},
 ): Promise<DeliveryResult> {
   const result: DeliveryResult = { delivered: 0, retried: 0, dropped: 0 };
   const send = options.send ?? sendEmail;
@@ -23,7 +33,9 @@ export async function deliverNotifications(
   const origin = options.origin ?? process.env.APP_ORIGIN ?? "";
 
   for (let attempt = 0; attempt < (options.batch ?? BATCH); attempt += 1) {
-    const outcome = await deliverNextNotification(send, origin);
+    const outcome = await deliverNextNotification(send, origin, {
+      workspaceId: options.workspaceId,
+    });
     if (outcome === null) break;
     if (outcome !== "superseded") result[outcome] += 1;
   }

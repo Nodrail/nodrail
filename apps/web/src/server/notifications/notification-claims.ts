@@ -26,16 +26,25 @@ type Claimed = Claim & {
 const ownsClaim =
   "id = $1 AND state = 'sending' AND lease_until = $2::timestamptz";
 
-function beginDelivery() {
+/**
+ * Which rows a delivery may take: every workspace's, or one workspace's
+ * (a delivery that must not touch anyone else's queue).
+ */
+export type DeliveryScope = { workspaceId?: string };
+
+function beginDelivery({ workspaceId }: DeliveryScope) {
+  const scoped = (at: number) =>
+    workspaceId === undefined ? "" : `AND workspace_id = $${at}::uuid`;
+  const scope = workspaceId === undefined ? [] : [workspaceId];
   return asNotifier(async (manager) => {
     await manager.query(
       `UPDATE nodrail.notification_outbox SET state = 'failed', lease_until = NULL
        WHERE id IN (
          SELECT id FROM nodrail.notification_outbox
          WHERE state = 'sending' AND lease_until <= clock_timestamp()
-           AND attempts >= $1
+           AND attempts >= $1 ${scoped(2)}
          FOR UPDATE SKIP LOCKED)`,
-      [MAX_ATTEMPTS],
+      [MAX_ATTEMPTS, ...scope],
     );
     const [item]: Claimed[] = await manager.query(
       `WITH claimed AS (
@@ -43,14 +52,15 @@ function beginDelivery() {
            lease_until = clock_timestamp() + make_interval(secs => $1)
          WHERE id = (
            SELECT id FROM nodrail.notification_outbox
-           WHERE (state = 'pending' AND available_at <= clock_timestamp())
-              OR (state = 'sending' AND lease_until <= clock_timestamp() AND attempts < $2)
+           WHERE ((state = 'pending' AND available_at <= clock_timestamp())
+              OR (state = 'sending' AND lease_until <= clock_timestamp() AND attempts < $2))
+             ${scoped(3)}
            ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
          )
          RETURNING id, kind, recipient_email, payload_safe, attempts, lease_until
        ) SELECT id, kind, recipient_email, payload_safe, attempts,
                 lease_until::text AS lease FROM claimed`,
-      [LEASE_SECONDS, MAX_ATTEMPTS],
+      [LEASE_SECONDS, MAX_ATTEMPTS, ...scope],
     );
     if (!item) return null;
     const { expiresAt } = item.payload_safe;
@@ -107,8 +117,12 @@ function retryOrFail(
  * A crash after SMTP accepts the message and before settlement can duplicate
  * delivery when the lease expires. Each lease starts at most one send.
  */
-export async function deliverNextNotification(send: SendEmail, origin: string) {
-  const item = await beginDelivery();
+export async function deliverNextNotification(
+  send: SendEmail,
+  origin: string,
+  scope: DeliveryScope = {},
+) {
+  const item = await beginDelivery(scope);
   if (!item || item === "dropped") return item;
   const ready = await asNotifier(async (manager) => {
     // Test remaining time after the row lock is acquired. Leave a margin for

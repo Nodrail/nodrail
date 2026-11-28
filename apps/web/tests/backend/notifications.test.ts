@@ -58,8 +58,9 @@ const recipients = async (w: TestWorkspace) =>
     .sort();
 
 /**
- * Delivery is global and other test files queue notifications too, so emails are
- * kept per recipient and the batch is large enough to reach this test's rows.
+ * Other test files queue and deliver notifications at the same time, so a
+ * test delivers only its own workspace's queue (never another file's rows),
+ * and emails are kept per recipient.
  */
 const collect = (recipient: Person) => {
   const sent: OutgoingEmail[] = [];
@@ -71,8 +72,8 @@ const collect = (recipient: Person) => {
 };
 
 const origin = "https://app.example";
-const deliver = (send: SendEmail) =>
-  deliverNotifications({ send, origin, batch: 1000 });
+const deliver = (send: SendEmail, w: TestWorkspace) =>
+  deliverNotifications({ send, origin, batch: 1000, workspaceId: w.id });
 
 const down: SendEmail = () => Promise.reject(new Error("smtp down"));
 
@@ -253,7 +254,9 @@ test("erasure after claim commit wins before SMTP begins", async () => {
     });
   const send = vi.fn<SendEmail>();
   try {
-    expect(await deliverNextNotification(send, origin)).toBe("superseded");
+    expect(
+      await deliverNextNotification(send, origin, { workspaceId: w.id }),
+    ).toBe("superseded");
     expect(send).not.toHaveBeenCalled();
   } finally {
     spy.mockRestore();
@@ -269,7 +272,7 @@ describe("what is written", () => {
     const stored = JSON.stringify(await state(w));
     expect(stored).not.toContain("TOP-SECRET");
     expect(stored).not.toContain("secret-project");
-    await deliver(send);
+    await deliver(send, w);
     expect(sent).toHaveLength(1);
     expect(JSON.stringify(sent[0])).not.toContain("TOP-SECRET");
     expect(JSON.stringify(sent[0])).not.toContain("secret-project");
@@ -281,36 +284,36 @@ describe("delivery failing", () => {
     const { w, agent } = await scenario(() => Promise.resolve([]));
     await raise(agent);
     for (let attempt = 1; attempt <= 5; attempt += 1) {
-      await deliver(down);
+      await deliver(down, w);
       const row = await state(w);
       expect(row.attempts).toBe(attempt);
       expect(row.state).toBe(attempt === 5 ? "failed" : "pending");
       expect(row.lastError).toBe("Error");
       if (attempt < 5) {
         expect(row.availableAt.getTime()).toBeGreaterThan(Date.now());
-        await deliver(down);
+        await deliver(down, w);
         expect((await state(w)).attempts).toBe(attempt);
         await outbox().update({ id: row.id }, { availableAt: new Date(0) });
       }
     }
-    await deliver(down);
+    await deliver(down, w);
     expect((await state(w)).attempts).toBe(5);
   });
 
   test("a provider error's text is not kept", async () => {
     const { w, agent } = await scenario(() => Promise.resolve([]));
     await raise(agent);
-    await deliver(() => Promise.reject(new Error("rejected a@b.test")));
+    await deliver(() => Promise.reject(new Error("rejected a@b.test")), w);
     expect((await state(w)).lastError).not.toContain("a@b.test");
   });
 
   test("succeeds on a later try", async () => {
     const { w, agent } = await scenario(() => Promise.resolve([]));
     await raise(agent);
-    await deliver(down);
+    await deliver(down, w);
     await outbox().update({ workspaceId: w.id }, { availableAt: new Date(0) });
     const { sent, send } = collect(w.owner);
-    await deliver(send);
+    await deliver(send, w);
     expect(sent).toHaveLength(1);
     expect(await state(w)).toMatchObject({
       state: "delivered",
@@ -324,7 +327,7 @@ describe("delivery failing", () => {
     await raise(agent);
     await leased(w, 1, -1000);
     const { sent, send } = collect(w.owner);
-    await deliver(send);
+    await deliver(send, w);
     expect(sent).toHaveLength(1);
     expect((await state(w)).state).toBe("delivered");
   });
@@ -334,7 +337,7 @@ describe("delivery failing", () => {
     await raise(agent);
     await leased(w, 1, 60_000);
     const { sent, send } = collect(w.owner);
-    await deliver(send);
+    await deliver(send, w);
     expect(sent).toHaveLength(0);
   });
 
@@ -343,7 +346,7 @@ describe("delivery failing", () => {
     await raise(agent);
     await leased(w, 5, -1000);
     const { sent, send } = collect(w.owner);
-    await deliver(send);
+    await deliver(send, w);
     expect(sent).toHaveLength(0);
     expect((await state(w)).state).toBe("failed");
   });
@@ -359,7 +362,7 @@ describe("delivery failing", () => {
       [row.id],
     );
     const { sent, send } = collect(w.owner);
-    await deliver(send);
+    await deliver(send, w);
     expect(sent).toHaveLength(0);
     expect(await state(w)).toMatchObject({ state: "dropped", attempts: 0 });
   });
@@ -378,7 +381,7 @@ describe("delivery failing", () => {
     };
     await Promise.all(
       Array.from({ length: 4 }, () =>
-        deliverNotifications({ send, batch: 3, origin }),
+        deliverNotifications({ send, batch: 3, origin, workspaceId: w.id }),
       ),
     );
     expect(new Set(ids).size).toBe(ids.length);
@@ -406,6 +409,7 @@ describe("delivery failing", () => {
     const delivery = deliverNotifications({
       batch: 2,
       origin,
+      workspaceId: w.id,
       send: async ({ messageId }) => {
         sent.push(messageId);
         if (messageId !== ids[0]) return;
@@ -450,11 +454,35 @@ describe("delivery failing", () => {
         throw new Error("unexpected second send");
       },
       origin,
+      workspaceId: w.id,
     });
     expect(await outbox().findOneByOrFail({ id: ids[0] })).toMatchObject({
       attempts: 1,
     });
   }, 12_000);
+
+  test("a delivery for one workspace leaves every other workspace's queue alone", async () => {
+    const mine = await scenario(() => Promise.resolve([]));
+    const theirs = await scenario(() => Promise.resolve([]));
+    await raise(mine.agent);
+    await raise(theirs.agent);
+    const sent: string[] = [];
+    await deliverNotifications({
+      send: ({ to }) => {
+        sent.push(to);
+        return Promise.resolve();
+      },
+      origin,
+      batch: 1000,
+      workspaceId: mine.w.id,
+    });
+    expect(sent).toEqual([mine.w.owner.email]);
+    expect(await state(mine.w)).toMatchObject({ state: "delivered" });
+    expect(await state(theirs.w)).toMatchObject({
+      state: "pending",
+      attempts: 0,
+    });
+  });
 
   test("unconfigured email leaves everything queued", async () => {
     const { w, agent } = await scenario(() => Promise.resolve([]));
@@ -589,7 +617,7 @@ describe("silent integrations", () => {
     await stale(agent, 45);
     await queueStaleIntegrationAlerts();
     const { sent, send } = collect(w.owner);
-    await deliver(send);
+    await deliver(send, w);
     expect(sent[0]?.subject).toBe("[Test] bot stopped reporting");
     expect(sent[0]?.text).toContain("/agents/bot");
   });
