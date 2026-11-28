@@ -259,10 +259,10 @@ function prepareCalls(input: {
             config: connected ? connected.evidence : undefined,
           });
     // Rules that keep no ledger still honour a local `nodrail stop`.
-    const stopped =
-      runs || caller.accessRefusal || base.controlPlaneStops
-        ? null
-        : localStop(event, env);
+    const stopped = unledgeredStop(event, env, {
+      ledgered: runs || !!base.controlPlaneStops,
+      refused: !!caller.accessRefusal,
+    });
     const options = {
       ...base,
       ...caller,
@@ -299,6 +299,16 @@ function prepareCalls(input: {
     };
   };
 }
+
+/**
+ * A local stop, for rules that keep no run ledger: where the run's ledger
+ * (or the control plane) decides, or the call is refused already, none.
+ */
+const unledgeredStop = (
+  stdin: string,
+  env: Environment,
+  { ledgered, refused }: { ledgered: boolean; refused: boolean },
+) => (ledgered || refused ? null : localStop(stdin, env));
 
 /** The refusal for a call in a run stopped in the local ledger, or null. */
 function localStop(stdin: string, env: Environment) {

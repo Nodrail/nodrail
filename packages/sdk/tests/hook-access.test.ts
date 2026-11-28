@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { tmpdir } from "node:os";
 import { describe, expect, test, vi } from "vitest";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -228,13 +227,15 @@ describe("the access check's run and session", () => {
     expect([...query.values()].join(" ")).not.toContain("secret-session");
   });
 
-  test("are left out without a session, a folder or a run, and an unknown event isn't named", async () => {
+  test("are left out without a session or a run, a folder defaults to the hook's, and an unknown event isn't named", async () => {
     expect((await queried(JSON.stringify({ cwd: tmpdir() }))).has("run")).toBe(
       false,
     );
-    expect(
-      (await queried(JSON.stringify({ session_id: "s" }))).has("session"),
-    ).toBe(false);
+    const here = await queried(JSON.stringify({ session_id: "s" }), {
+      NODRAIL_RUN: "here",
+    });
+    expect(here.get("run")).toBe("here");
+    expect(here.get("session")).toBe(sessionRef("s"));
     const other = await queried(
       JSON.stringify({
         session_id: "s",

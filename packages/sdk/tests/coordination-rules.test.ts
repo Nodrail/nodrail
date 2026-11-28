@@ -191,6 +191,7 @@ describe("run limits and path locks in rule files", () => {
       limits: [],
       receipts: {},
       evidence: {},
+      guards: [],
       run_limits: [{ id: "a", name: "A", max: 1, across: "project" }],
       path_locks: [{ id: "a", name: "B", globs: ["x/**"] }],
     };

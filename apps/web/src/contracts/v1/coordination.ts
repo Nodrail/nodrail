@@ -33,8 +33,13 @@ export const heartbeatEvents = [
 ] as const;
 export type HeartbeatEvent = (typeof heartbeatEvents)[number];
 
-/** A run key as the hook sends it: at most 200 characters, as runs take. */
+/**
+ * A run key as the hook sends it (the access check's `run` included): the
+ * raw key the hook's ledger names the call's run with,
+ * `runKey(cwd, session, env, { pin: false })`, at most 200 characters.
+ */
 export const runKeyText = z.string().min(1).max(200);
+/** A session as Nodrail names it: the session id's hash (`session_ref`). */
 export const sessionRef = z.string().regex(/^[0-9a-f]{32}$/);
 export const pathDigest = z.string().regex(/^[0-9a-f]{64}$/);
 const ruleKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/);

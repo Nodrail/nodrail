@@ -2,7 +2,6 @@ import "server-only";
 import {
   explainGuard,
   guardsOf,
-  MAIN_AGENT,
   isAccountable,
   simulate,
   type GuardCall,
@@ -123,11 +122,10 @@ function runDocument(
   live: RunPolicy,
 ): PolicyDocument {
   const { receipts, gates, budgets, briefs, inputs, where } = live;
-  const { limits, evidence, guards, run_limits, path_locks } = live;
-  const coordinated =
-    guards !== undefined || run_limits !== undefined || path_locks !== undefined;
+  const { limits, evidence } = live;
+  const coordinated = coordinatedOf(live);
   const accountable =
-    coordinated || limits !== undefined || evidence !== undefined;
+    coordinated !== null || limits !== undefined || evidence !== undefined;
   if (!receipts && !accountable) return { version: 2, ...base, gates, budgets };
   const pinned = receipts ?? {};
   const contracts = {
@@ -157,9 +155,16 @@ function runDocument(
     evidence: evidence ?? {},
   };
   if (!coordinated) return { version: 4, ...accounted };
+  return { version: 5, ...accounted, ...coordinated };
+}
+
+/**
+ * What a version 5 document adds, when the version stored any of it: loop
+ * guards, run limits and path locks. Null for an earlier version.
+ */
+function coordinatedOf({ guards, run_limits, path_locks }: RunPolicy) {
+  if (!guards && !run_limits && !path_locks) return null;
   return {
-    version: 5,
-    ...accounted,
     guards: guards ?? [],
     run_limits: run_limits ?? [],
     path_locks: path_locks ?? [],

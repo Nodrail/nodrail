@@ -11,8 +11,6 @@ import {
   hostDecisionsResult,
 } from "@/contracts/v1/runtime-decisions";
 import {
-  accessRun,
-  accessSession,
   heartbeatInput,
   idempotencyKey,
   permitInput,
@@ -23,7 +21,11 @@ import {
   submitActionInput,
 } from "@/contracts/v1/runtime";
 import { hostObservationInput } from "@/contracts/v1/runtime-inventory";
-import { heartbeatEvents } from "@/contracts/v1/coordination";
+import {
+  heartbeatEvents,
+  runKeyText,
+  sessionRef,
+} from "@/contracts/v1/coordination";
 import type { RuntimeScope } from "@/server/db/context";
 import { operation, type Operation } from "./operation";
 
@@ -134,12 +136,12 @@ export const runtimeOperations = [
         workspace_revision: policyDigest
           .optional()
           .describe("Required for enrolled hosts"),
-        run: accessRun
+        run: runKeyText
           .optional()
           .describe(
             "The call's run key, as the hook's ledger names it; the answer then says whether the run is stopped, and with session the session's usage joins the run. Required with session when the policy has run limits",
           ),
-        session: accessSession
+        session: sessionRef
           .optional()
           .describe("The host session's hash: sha256(session id)[0:32]"),
         event: z

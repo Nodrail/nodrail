@@ -373,41 +373,43 @@ function addEntry(
         pick(here, [["override", field]]),
         `"${field}" cannot be appended to; use replace.`,
       );
-  if (kind === "gate")
-    return mergeNamed(
-      { store: state.gates, kind, collector },
-      value.gate as string,
-      located,
-    );
-  if (kind === "budget")
-    return mergeNamed(
-      { store: state.budgets, kind, collector },
-      value.budget as string,
-      located,
-    );
-  if (kind === "guard")
-    return mergeNamed(
-      { store: state.guards, kind, collector },
-      value.guard as string,
-      located,
-    );
-  if (kind === "run_limit")
-    return mergeNamed(
-      { store: (state.runLimits ??= new Map()), kind, collector },
-      value.run_limit as string,
-      located,
-    );
-  if (kind === "path_lock")
-    return mergeNamed(
-      { store: (state.pathLocks ??= new Map()), kind, collector },
-      value.path_lock as string,
-      located,
-    );
+  const named = namedKind(kind);
   mergeNamed(
-    { store: state.rules, kind: "rule", collector },
-    value.rule as string,
+    { store: storeOf(named, state), kind: named, collector },
+    value[named] as string,
     located,
   );
+}
+
+/** The entries that can be overridden by name, after lists and macros. */
+type NamedKind =
+  "gate" | "budget" | "guard" | "run_limit" | "path_lock" | "rule";
+const namedKinds = new Set<string>([
+  "gate",
+  "budget",
+  "guard",
+  "run_limit",
+  "path_lock",
+]);
+const namedKind = (kind: string | null): NamedKind =>
+  kind && namedKinds.has(kind) ? (kind as NamedKind) : "rule";
+
+/** Where a named entry of this kind is kept. */
+function storeOf(kind: NamedKind, state: State): Map<string, Located<object>> {
+  switch (kind) {
+    case "gate":
+      return state.gates;
+    case "budget":
+      return state.budgets;
+    case "guard":
+      return state.guards;
+    case "run_limit":
+      return (state.runLimits ??= new Map());
+    case "path_lock":
+      return (state.pathLocks ??= new Map());
+    default:
+      return state.rules;
+  }
 }
 
 export function readFile(
