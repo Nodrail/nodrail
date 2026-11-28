@@ -1,6 +1,6 @@
 import { resumeInLedger } from "@nodrail/sdk/ledger";
 import type { Command } from "../context.ts";
-import { localRun } from "./stop.ts";
+import { localRun, reportStop } from "./stop.ts";
 
 /**
  * `nodrail resume [run]`: resumes a local run a person or a loop guard
@@ -8,7 +8,14 @@ import { localRun } from "./stop.ts";
  */
 export async function resume(command: Command) {
   const { directory, run } = localRun(command, "resume");
-  const change = resumeInLedger(directory, run, new Date());
+  const at = new Date();
+  const change = resumeInLedger(directory, run, at);
+  if (change.changed)
+    reportStop(command, run, {
+      type: "run.resumed",
+      at: at.toISOString(),
+      by: "person",
+    });
   command.print({ run, changed: change.changed, stopped: null }, () =>
     change.changed
       ? `Resumed run ${run}: the rules decide its calls again.`

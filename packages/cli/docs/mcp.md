@@ -105,7 +105,7 @@ Always available:
 | `whoami`               | The token's person, workspace, role, scopes and environments               |
 | `search_activity`      | Activity with its filters: `q`, `agent`, `outcome`, `kind`, `range`, `run` |
 | `get_activity_event`   | One event, with the action's parameters and reports                        |
-| `list_runs`, `get_run` | Runs, and one run's timeline                                               |
+| `list_runs`, `get_run` | Runs, and one run's timeline; `stop` says who stopped a run and why         |
 | `get_rules_yaml`       | The active rules file                                                      |
 | `get_insights`         | Decision and rule numbers                                                  |
 

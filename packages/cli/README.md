@@ -119,6 +119,16 @@ For `nodrail policy test rules.yaml --cases cases.yaml`, use both files from
 Hooks and plugins that already run `nodrail-policy` keep working; both
 answer Claude Code byte for byte alike.
 
+To stop a run on this machine, so every call in it is denied until you
+resume it (a person runs these, never an agent):
+
+```sh
+nodrail stop --reason "it keeps rerunning the same failing test"
+nodrail resume
+```
+
+See [Stopping a run](docs/cli.md#stopping-a-run).
+
 ## Your control plane
 
 The control plane is the open Nodrail server, self-hosted or Nodrail Cloud. It

@@ -2,10 +2,11 @@
 // ledger, every call in it is then denied by the hook until it is resumed,
 // and a connected folder's runs are left to the control plane.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { spoolFolder } from "@nodrail/sdk/command-line";
 import { latestStop, readRun } from "@nodrail/sdk/ledger";
 import { fakeIo } from "./support/fake-io.ts";
 
@@ -116,5 +117,49 @@ describe("nodrail stop and resume", { timeout: GIT_TESTS }, () => {
     expect(await io.run("stop", "--reason", "x")).toBe(0);
     writeFileSync(join(at.cwd, "nodrail.yaml"), "connect: [\n");
     expect(await fakeIo({ cwd: at.cwd }).run("resume")).toBe(0);
+  });
+
+  test("where the project reports, who stopped and resumed the run is queued, never why", async () => {
+    const at = repository();
+    writeFileSync(join(at.cwd, "nodrail.yaml"), "team: desk\n");
+    mkdirSync(join(at.cwd, ".nodrail"));
+    const file = join(at.cwd, ".nodrail", "telemetry.json");
+    writeFileSync(file, "{}");
+    // The sender is a script that does nothing: the spans stay queued.
+    const idle = join(at.cwd, "idle.cjs");
+    writeFileSync(idle, "");
+    const home = mkdtempSync(join(tmpdir(), "nodrail-home-"));
+    const stop = fakeIo({ cwd: at.cwd, home, self: [idle] });
+    expect(
+      await stop.run("stop", "--reason", "a secret reason, kept here"),
+    ).toBe(0);
+    expect(
+      await fakeIo({ cwd: at.cwd, home, self: [idle] }).run("resume"),
+    ).toBe(0);
+    const spans = readFileSync(
+      join(spoolFolder(home, file), "spool.jsonl"),
+      "utf8",
+    );
+    const attributes = spans
+      .split("\n")
+      .filter(Boolean)
+      .map(
+        (line) =>
+          (JSON.parse(line) as { attributes: Record<string, string> })
+            .attributes,
+      );
+    expect(attributes).toEqual([
+      expect.objectContaining({
+        "nodrail.run.event": "run.stopped",
+        "nodrail.stop.by": "person",
+        "nodrail.agent": "main",
+      }),
+      expect.objectContaining({
+        "nodrail.run.event": "run.resumed",
+        "nodrail.stop.by": "person",
+      }),
+    ]);
+    expect(spans).not.toContain("secret");
+    expect(spans).not.toContain(at.run);
   });
 });

@@ -2,33 +2,79 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parse } from "yaml";
 import {
+  enqueue,
+  runEventSpan,
+  spoolFolder,
+  startSender,
+  telemetryId,
+  wakeSender,
+} from "@nodrail/sdk/command-line";
+import {
   ledgerDirectory,
   runKey,
   stopInLedger,
   stopReason,
+  type RunResumed,
+  type RunStopped,
 } from "@nodrail/sdk/ledger";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
+import { TELEMETRY_FILE } from "../setup/connections.ts";
 
 const STOP_USAGE = "Usage: nodrail stop [<run>] --reason <text>";
 
-/** The control plane a folder is connected to, from the nearest nodrail.yaml up. */
-function connectedAt(folder: string) {
+/** The project folder holding the cwd: the nearest one up with a nodrail.yaml. */
+function projectAt(folder: string) {
   for (let at = folder; ; at = dirname(at)) {
-    const file = join(at, "nodrail.yaml");
-    if (existsSync(file)) {
-      try {
-        const connect = (
-          parse(readFileSync(file, "utf8")) as {
-            connect?: { decide?: string; url?: string };
-          } | null
-        )?.connect;
-        return connect?.decide === "cloud" ? (connect.url ?? "Nodrail") : null;
-      } catch {
-        return null;
-      }
-    }
+    if (existsSync(join(at, "nodrail.yaml"))) return at;
     if (dirname(at) === at) return null;
+  }
+}
+
+/** The control plane a project is connected to, as its nodrail.yaml says. */
+function connectedAt(root: string | null) {
+  if (!root) return null;
+  try {
+    const connect = (
+      parse(readFileSync(join(root, "nodrail.yaml"), "utf8")) as {
+        connect?: { decide?: string; url?: string };
+      } | null
+    )?.connect;
+    return connect?.decide === "cloud" ? (connect.url ?? "Nodrail") : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Tells local reporting a person stopped or resumed the run, as the hook
+ * reports a guard's stop: who, never why. Only where the project reports,
+ * and never in the way of the stop: a failure to queue it is ignored.
+ */
+export function reportStop(
+  command: Command,
+  run: string,
+  event: RunStopped | RunResumed,
+) {
+  const root = projectAt(command.io.cwd);
+  const file = root ? join(root, TELEMETRY_FILE) : null;
+  if (!file || !existsSync(file)) return;
+  const { io } = command;
+  try {
+    const folder = spoolFolder(io.home, file);
+    enqueue(
+      folder,
+      runEventSpan({
+        run,
+        event,
+        host: "nodrail",
+        machine: telemetryId(io.home),
+      }),
+    );
+    const self = [...(io.self ?? [process.argv[1] ?? ""]), "policy"];
+    wakeSender(folder, () => startSender(self, folder, file));
+  } catch {
+    // Reporting never changes a stop.
   }
 }
 
@@ -39,7 +85,7 @@ function connectedAt(folder: string) {
  */
 export function localRun(command: Command, verb: "stop" | "resume") {
   const { io, values, args } = command;
-  const connected = connectedAt(io.cwd);
+  const connected = connectedAt(projectAt(io.cwd));
   if (connected)
     throw new CliError(
       `This folder is connected to ${connected}, which holds its runs' stops. ${verb === "stop" ? "Stop" : "Resume"} the run in the console (Activity → Runs), or with PATCH /api/v1/runs/{id}/${verb}.`,
@@ -70,6 +116,7 @@ export async function stop(command: Command) {
     reason,
     at: new Date(),
   });
+  if (changed) reportStop(command, run, stopped!);
   const { at, by, guard } = stopped!;
   command.print(
     {
