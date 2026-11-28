@@ -79,6 +79,8 @@ Building a compatible evaluator? Start with the [conformance fixtures](tests/fix
 - **Rules you can review.** Plain YAML with lists, macros and layered files, in the style of [Falco](https://falco.org/docs/concepts/rules/). Validate them and test expected outcomes in CI.
 - **Explicit outcomes.** A rule allows or denies, and deny takes precedence over allow. Gates and budgets deny with a reason until they are met, so the agent fixes things and retries; nothing waits for a person. An unmatched action returns `none`. The local hook blocks it by default.
 - **Run history (preview).** Level-3 gates and budgets use recorded steps and actions. Read the [preview reference](docs/runs.md) for the required inputs.
+- **Loop guards and stopped runs.** At engine level 6, a [loop guard](docs/rules.md#loop-guards) denies the same call made again and again with the same input, or a call that keeps failing, and can [stop the run](docs/runs.md#stopping-a-run). A stopped run's calls are all denied, before the rules, until a person resumes it. Inputs are compared by their SHA-256 digest.
+- **Parallel agents and measured spend.** [Run limits and path locks](docs/rules.md#run-limits-and-path-locks) (`max_active_runs`, `exclusive_paths`) and [telemetry budgets](docs/rules.md#telemetry-budgets) (measured spend or tokens) compile here too. They count work across machines, so a hook enforces them only on a project connected to a control plane; without one it denies the calls they cover.
 - **Hard to talk around.** `g"i"t  push` is judged as `git push`, and `git status; rm -rf /` doesn't match a rule for `git status`.
 - **Secrets stay out.** Likely credentials are removed from how a call is described, so rules and reviewers don't see them.
 - **Small.** Three runtime dependencies. The evaluator has no Node APIs, so it can run in other JavaScript runtimes.
@@ -92,8 +94,8 @@ It decides; it doesn't enforce. A hook or your own code has to act on the answer
 | Guide                                                   |                                                        |
 | ------------------------------------------------------- | ------------------------------------------------------ |
 | [Write and test rules locally](docs/getting-started.md) | Write rules and connect Claude Code                    |
-| [Rules](docs/rules.md)                                  | Everything a rule file can contain                     |
-| [Runs, gates and budgets (preview)](docs/runs.md)       | Rules about what already happened in a run             |
+| [Rules](docs/rules.md)                                  | Everything a rule file can contain, guards and limits  |
+| [Runs, gates and budgets (preview)](docs/runs.md)       | Rules about what already happened in a run, and stops  |
 | [Commands and tools](docs/commands-and-tools.md)        | How each kind of call is described and matched         |
 | [CLI reference (nodrail-policy)](docs/cli.md)           | Every `nodrail-policy` command                         |
 | [CLI reference (nodrail)](https://nodrail.com/docs/cli) | `nodrail`: projects, plan and apply, the control plane |
@@ -102,7 +104,7 @@ It decides; it doesn't enforce. A hook or your own code has to act on the answer
 
 ### Nodrail
 
-This engine is the open-source core of [Nodrail](https://nodrail.com). `nodrail apply` installs it as a hook on each agent host (Claude Code, Codex, Copilot), where it decides every call locally. The Nodrail control plane, self-hosted or Nodrail Cloud, adds the published policy, runs, receipts, shared budgets and evidence for a team. You don't need a control plane to use the engine.
+This engine is the open-source core of [Nodrail](https://nodrail.com). `nodrail apply` installs it as a hook on each agent host (Claude Code, Codex, Copilot), where it decides every call locally. The Nodrail control plane, self-hosted or Nodrail Cloud, adds the published policy, runs, receipts, shared budgets and evidence for a team, and with them what each run cost as the agents' own telemetry measured it, run stops, active runs and path locks, telemetry budgets and PR outcomes. You don't need a control plane to use the engine.
 
 For a connected project, `nodrail apply` enrolls the machine and saves its
 runtime credential for the project and environment at the selected server.
@@ -448,16 +450,16 @@ its secrets after importing its tools is checked as soon as they are there.
 The agent reads a sentence saying why, and `NodrailBlockedError.code` (or
 `decision.code`) says the same for your code:
 
-| Code                             | What it means                                                                   | What to do                                                                                     |
-| -------------------------------- | ------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `DENIED`                         | A rule denies it, no rule allows it, or a gate or budget isn't met              | Meet what the reason says is missing and try again, or change the rule if it should be allowed |
-| `EXPIRED`, `INVALIDATED`         | The request timed out, or something changed                                     | Try again for a new decision                                                                   |
-| `NOT_CONFIGURED`                 | No credential found                                                             | Pair `NODRAIL_URL` with `NODRAIL_CREDENTIAL`                                                   |
-| `UNAUTHENTICATED`                | The credential was refused                                                      | Check it, and that `NODRAIL_URL` points at your Nodrail                                        |
-| `RATE_LIMITED`, `QUOTA_EXCEEDED` | Too many calls, or the month's allowance is used                                | Wait, or raise the plan                                                                        |
-| `UNAVAILABLE`                    | Nodrail couldn't be reached                                                     | Check the network; nothing ran                                                                 |
-| `INSECURE_URL`                   | `NODRAIL_URL` is plain `http` to another machine, so the credential wasn't sent | Use `https`. Plain `http` works only for `localhost`                                           |
-| `INVALID_ACTION`                 | The call couldn't be described, for example a circular input                    | Pass plain JSON arguments                                                                      |
+| Code                             | What it means                                                                                                        | What to do                                                                                                                                                                                 |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DENIED`                         | A rule denies it, no rule allows it, a gate or budget isn't met, a loop guard caught a repeat, or the run is stopped | Meet what the reason says is missing and try again, change the input or approach after a loop guard, wait for a person to resume a stopped run, or change the rule if it should be allowed |
+| `EXPIRED`, `INVALIDATED`         | The request timed out, or something changed                                                                          | Try again for a new decision                                                                                                                                                               |
+| `NOT_CONFIGURED`                 | No credential found                                                                                                  | Pair `NODRAIL_URL` with `NODRAIL_CREDENTIAL`                                                                                                                                               |
+| `UNAUTHENTICATED`                | The credential was refused                                                                                           | Check it, and that `NODRAIL_URL` points at your Nodrail                                                                                                                                    |
+| `RATE_LIMITED`, `QUOTA_EXCEEDED` | Too many calls, or the month's allowance is used                                                                     | Wait, or raise the plan                                                                                                                                                                    |
+| `UNAVAILABLE`                    | Nodrail couldn't be reached                                                                                          | Check the network; nothing ran                                                                                                                                                             |
+| `INSECURE_URL`                   | `NODRAIL_URL` is plain `http` to another machine, so the credential wasn't sent                                      | Use `https`. Plain `http` works only for `localhost`                                                                                                                                       |
+| `INVALID_ACTION`                 | The call couldn't be described, for example a circular input                                                         | Pass plain JSON arguments                                                                                                                                                                  |
 
 #### What guard can't cover
 
@@ -545,6 +547,18 @@ and `github` can never share a rule.
   it; with `nodrail.step()`, the receipt read from the step's result.
 - **`run()` and `check()`:** `params` exactly as you pass them, with no
   redaction.
+- **Connected hook (`nodrail apply`):** with each access check, the run key
+  and the first 32 hex characters of the session id's SHA-256, never the
+  session id itself. With path locks, the SHA-256 digests of the
+  repository-relative paths a file change touches and of the repository,
+  never a path. With telemetry budgets, the run key's hash and a subagent's
+  declared model. A loop guard compares inputs by their SHA-256 digest, and a
+  local stop's reason stays in the local ledger.
+- **Usage telemetry:** Claude Code's own metrics and events, which
+  `nodrail apply` turns on for a connected project, with prompt, response
+  and tool content switched off. The control plane keeps cost, token counts,
+  model and agent scope, and a hash of the session id, and discards the rest
+  on arrival. See [Agent usage telemetry](https://github.com/Nodrail/nodrail/blob/main/packages/cli/docs/telemetry.md).
 
 ### Limits
 

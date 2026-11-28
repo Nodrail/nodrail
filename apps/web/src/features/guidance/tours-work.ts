@@ -8,7 +8,7 @@ export const workTours = {
       {
         anchor: "activity-views",
         title: "Events one by one, or grouped by run.",
-        body: "Events lists every decision and change. Runs groups them by the job an agent was doing, such as a branch or an issue.",
+        body: "Events lists every decision and change. Runs groups them by the job an agent was doing, such as a branch or an issue. OTLP reports shows runs reported from machines, and Live the runs working now, idle sessions and runs changing the same files.",
       },
       {
         anchor: "activity-filters",

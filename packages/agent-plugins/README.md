@@ -116,6 +116,15 @@ budget holds back. The agent is told why, so it can meet what is missing (run
 the review step a gate waits for, say) and try again. Nothing waits for a
 person.
 
+Nodrail judges the plugins' calls with the run's history, so a loop guard in
+your rules denies the same call repeated with the same parameters, or one that
+keeps failing, and a guard with `then: stop_run` stops the run. A run a person
+stopped in the console denies every call in it until they resume it. Run
+limits, path locks and telemetry budgets, which count work across machines,
+are built for the project hook `nodrail apply` installs on a connected
+project; see
+[Rules](https://github.com/Nodrail/nodrail/blob/main/packages/sdk/docs/rules.md#run-limits-and-path-locks).
+
 ## Turning it off
 
 - **Claude Code:** `/plugin disable nodrail@nodrail`, or `/plugin uninstall nodrail@nodrail`.

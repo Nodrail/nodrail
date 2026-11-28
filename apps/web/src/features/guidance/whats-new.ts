@@ -13,6 +13,42 @@ export type WhatsNewEntry = {
 
 export const whatsNew: readonly WhatsNewEntry[] = [
   {
+    id: "one-console",
+    title: "Cost, loops and parallel agents in one place",
+    body: "Overview opens with spend today, cost per surviving PR, and the runs that are active, stuck or stopped. Each run has one page: its cost by model, budgets, loop guards, stop, live sessions, overlapping runs and pull request.",
+    link: { label: "Open Overview", path: "/overview" },
+  },
+  {
+    id: "pr-outcomes",
+    title: "Cost per merged PR that survives",
+    body: "A GitHub Actions job running nodrail outcome submit sends whether each merged PR was merged unmodified, reverted or soon rewritten, as counts only. Insights shows cost per merged and per surviving PR by agent, person, repo and model.",
+    link: { label: "Open Insights", path: "/insights" },
+  },
+  {
+    id: "telemetry-budgets",
+    title: "Budgets on measured spend",
+    body: "A budget can now limit what the agents' own telemetry measured, in dollars or tokens, per run or per day, for a run, the environment or a person. Once it is used up, further work is denied, and a lever can deny subagents on an expensive model first.",
+    link: { label: "Open Budgets", path: "/policies/budgets" },
+  },
+  {
+    id: "live-runs",
+    title: "Agents working in parallel",
+    body: "Activity → Live lists the runs working now, which sessions are idle, which runs changed the same files, and an order to merge them in. Run limits and path locks in your rules keep parallel agents apart.",
+    link: { label: "Open Live", path: "/activity?view=live" },
+  },
+  {
+    id: "loop-guards-stops",
+    title: "Loop guards and stopping a run",
+    body: "A loop guard denies the same call made again and again, or one that keeps failing, and can stop the run. Stop or resume a connected run from its row or its page; while it is stopped, each of its calls is denied with your reason.",
+    link: { label: "Open runs", path: "/activity?view=runs" },
+  },
+  {
+    id: "measured-usage",
+    title: "What each run really cost",
+    body: "Connected Claude Code projects send the agent's own usage telemetry, never prompts or tool content. Runs show their measured cost and tokens by model and agent, and Insights shows spend by model, person, repo and agent.",
+    link: { label: "Open Insights", path: "/insights" },
+  },
+  {
     id: "control-plane",
     title: "Set up hosts from nodrail.yaml",
     body: "Declare the policy in nodrail.yaml and copy the command from Connect a project to sign in and review the plan. Apply publishes the policy here and installs the hook.",

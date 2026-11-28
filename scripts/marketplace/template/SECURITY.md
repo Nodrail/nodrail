@@ -19,6 +19,7 @@ unless you'd rather we didn't.
 - A governed tool runs without an exact allow from Nodrail.
 - The hook lets a call through when Nodrail can't be reached, refuses the
   credential, or times out.
+- A call in a run a person stopped in Nodrail runs before they resume it.
 - The credential, or file contents, end up somewhere the README says they don't.
 
 The README's **What is checked** and **When something goes wrong** sections list

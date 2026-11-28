@@ -17,8 +17,8 @@ export const setupTours = {
       },
       {
         anchor: "policies-tab-budgets",
-        title: "Budgets cap a step or a run.",
-        body: "A budget limits tool calls, tokens or spend. Once it is used up, further actions are denied.",
+        title: "Budgets cap a step, a run or a day.",
+        body: "A budget limits tool calls, tokens or spend, as agents report it or as their own telemetry measured it. Once it is used up, further actions are denied.",
       },
       {
         anchor: "policies-tab-yaml",

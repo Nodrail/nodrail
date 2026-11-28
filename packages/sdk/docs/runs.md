@@ -114,7 +114,7 @@ How it counts:
 - `tool_calls` counts the actions recorded in the step or run, plus the one being decided. A limit of 60 allows the 60th call and holds the 61st.
 - `tokens` and `usd` add the usage that finished steps reported. They are known only when a step ends, so they can be limited per run, not per step. Such a budget is used up when the total reaches the limit.
 - Actions outside any step (agent `main`) count as one step that lasts the whole run.
-- What an agent reports, the engine trusts. A budget on `usd` limits the spend agents report, not your provider's bill.
+- What an agent reports, the engine trusts. A budget on `usd` limits the spend agents report, not your provider's bill. To limit what the provider measured, use a [telemetry budget](rules.md#telemetry-budgets) (engine level 6) on a connected project.
 - With no run, there is nothing to count against, so a budget that covers the action applies its `otherwise`, as a gate with no history holds. The decision says `Budget run-spend needs a run to count USD, and this action has none.` Without a run, an action is the main agent's, so a budget with `step_agent` doesn't cover it.
 - Like a gate, a budget never weakens the rules: when no rule matches, the action stays blocked.
 
@@ -403,7 +403,8 @@ Two numbers are involved, and neither is the package version:
 
 - The **engine level** is what a rules file asks for with `required_engine_version`. Level 2 added `contains` with a list; level 3 adds gates and budgets, and describes starting a subagent as an `agent` resource. A file that asks for more than the engine has is refused. Declare `required_engine_version: 3` in files with gates or budgets, so an older engine says why it refuses them.
 - The compiled **document version**. A file with gates or budgets compiles to `version: 2`; a file without them still compiles to `version: 1`, unchanged. Engines before level 3 reject version 2 documents, so an older engine refuses gates instead of ignoring them.
-- Level 6 adds [loop guards](rules.md#loop-guards), [run limits and path locks](rules.md#run-limits-and-path-locks). A file that uses any of them compiles to `version: 5`: everything version 4 says, plus `guards`, `run_limits` and `path_locks`; a file without them compiles exactly as before. Engines before level 6 refuse version 5 documents.
+- Levels 4 and 5 add declared contracts, numeric budgets and evidence, compiled to `version: 3` and `version: 4` ([contracts](contracts.md)).
+- Level 6 adds [loop guards](rules.md#loop-guards), [run limits and path locks](rules.md#run-limits-and-path-locks) and [telemetry budgets](rules.md#telemetry-budgets). A file that uses any of them compiles to `version: 5`: everything version 4 says, plus `guards`, `run_limits` and `path_locks`, and telemetry budgets among its `limits`; a file without them compiles exactly as before. Engines before level 6 refuse version 5 documents.
 
 ## Limits
 
