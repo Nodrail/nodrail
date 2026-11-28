@@ -5,9 +5,11 @@
 //   the merge's own tree, so nothing was changed while merging;
 // - reverted: a later commit on the branch says `This reverts commit <sha>`
 //   of the merge or one of the PR's commits, and wasn't itself reverted;
-// - lines added and removed: numstat from the branch before the merge;
+// - lines added and removed: numstat from the branch before the merge,
+//   a renamed or moved file counted by what changed in it;
 // - churned lines: the PR's added lines git blame no longer attributes to
-//   the PR's commits once `churn days` have passed; null until then.
+//   the PR's commits once `churn days` have passed, a file renamed or moved
+//   since blamed where it is then; null until then.
 //
 // Merge commits, squash merges and rebase merges are all read the same
 // way: `before` is the branch just before the PR's first commit landed.
@@ -20,6 +22,7 @@ import {
   linesFrom,
   mergedTree,
   numstat,
+  pathsSince,
   treeOf,
   type Commit,
   type Git,
@@ -107,6 +110,8 @@ function revertOf(git: Git, merge: string, rev: string, commits: Set<string>) {
 
 type Settings = {
   git: Git;
+  /** The repository the job runs for, `owner/name`, as GitHub names it. */
+  repository: string;
   /** What git reads the default branch as: `origin/main`, or `main`. */
   rev: string;
   /** The default branch's name, as GitHub names a PR's base. */
@@ -122,6 +127,10 @@ type Settings = {
 /** Why a merge can't be counted, or null when it can. */
 function unreadable({ pull, group }: Merge, settings: Settings) {
   if (!SHA1.test(pull.mergeSha ?? "")) return "its merge commit isn't SHA-1";
+  // A fork's branch isn't this repository's: no run here worked on it, and
+  // its name (often patch-1 or fix-typo) would join an unrelated run here.
+  if (pull.headRepo?.toLowerCase() !== settings.repository.toLowerCase())
+    return "its head branch is in another repository (a fork)";
   if (pull.headRef.length > MAX_BRANCH || pull.baseRef.length > MAX_BRANCH)
     return `a branch name is over ${MAX_BRANCH} characters`;
   if (!group[0]!.parents[0]) return "it has no commit before it";
@@ -149,13 +158,14 @@ function outcomeOf(merge: Merge, settings: Settings): Outcome {
   let churned: number | null = null;
   if (now >= windowEnd) {
     const at = branchAt(git, rev, windowEnd);
+    // A file renamed or moved since the merge is blamed where it is now.
+    const moved = at ? pathsSince(git, commit.sha, at) : new Map();
     let surviving = 0;
-    for (const file of files)
-      if (at && file.added > 0)
-        surviving += Math.min(
-          file.added,
-          linesFrom(git, at, file.path, prCommits),
-        );
+    for (const file of files) {
+      const path = moved.has(file.path) ? moved.get(file.path) : file.path;
+      if (at && path && file.added > 0)
+        surviving += Math.min(file.added, linesFrom(git, at, path, prCommits));
+    }
     churned = Math.max(0, added - surviving);
   }
   return {

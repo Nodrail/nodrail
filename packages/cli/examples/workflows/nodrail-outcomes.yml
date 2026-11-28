@@ -11,6 +11,7 @@ name: Nodrail PR outcomes
 
 on:
   push:
+    # Your default branch: change main if it's named otherwise.
     branches: [main]
   schedule:
     - cron: "17 4 * * *"
@@ -43,11 +44,17 @@ jobs:
           --workspace "$NODRAIL_WORKSPACE"
           -e "$NODRAIL_ENVIRONMENT"
           --churn-days 7
-          --since 30d
+          --since "$SINCE"
           --branch "$DEFAULT_BRANCH"
         env:
-          # Passed as a variable, never written into the script.
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || 'main' }}
+          # Passed as a variable, never written into the script. A push or a
+          # manual run names the default branch in its payload; a schedule
+          # has no repository in it, but runs on the default branch.
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch || github.ref_name }}
+          # A push sends what it merged, reading the last 10 days (at least
+          # --churn-days plus 2); the daily run reads 30, and counts churn
+          # once each PR's window passes.
+          SINCE: ${{ github.event_name == 'push' && '10d' || '30d' }}
           # Repository variables: the workspace's id and the environment's slug.
           NODRAIL_WORKSPACE: ${{ vars.NODRAIL_WORKSPACE }}
           NODRAIL_ENVIRONMENT: ${{ vars.NODRAIL_ENVIRONMENT }}

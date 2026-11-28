@@ -8,14 +8,16 @@ A GitHub Actions job computes the outcomes with git and sends them with the job'
 
 For each pull request merged into the default branch in the last `--since` days (30 by default):
 
-| Field                          | How git computes it                                                                                                                                                                 |
-| ------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `merged_unmodified`            | `git merge-tree --write-tree <branch before the merge> <PR head>` is the merge commit's own tree: nothing was changed while merging.                                                |
-| `reverted`                     | A later commit on the branch says `This reverts commit <sha>` of the merge or one of the PR's commits, and wasn't reverted itself. `reverted_at` is that commit's time.             |
-| `lines_added`, `lines_removed` | `git diff --numstat` from the branch before the merge to the merge. Binary files count no lines.                                                                                    |
-| `churned_lines`                | Of the lines the PR added, how many `git blame` no longer attributes to the PR's commits on the branch as it stood `--churn-days` (7 by default) after the merge. Empty until then. |
+| Field                          | How git computes it                                                                                                                                                                                                                            |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `merged_unmodified`            | `git merge-tree --write-tree <branch before the merge> <PR head>` is the merge commit's own tree: nothing was changed while merging.                                                                                                           |
+| `reverted`                     | A later commit on the branch says `This reverts commit <sha>` of the merge or one of the PR's commits, and wasn't reverted itself. `reverted_at` is that commit's time.                                                                        |
+| `lines_added`, `lines_removed` | `git diff --numstat -M` from the branch before the merge to the merge: a renamed or moved file counts only the lines changed in it. Binary files count no lines.                                                                               |
+| `churned_lines`                | Of the lines the PR added, how many `git blame` no longer attributes to the PR's commits on the branch as it stood `--churn-days` (7 by default) after the merge. A file renamed or moved since is followed to its new path. Empty until then. |
 
-GitHub's API, read with the job's read-only `GITHUB_TOKEN`, only says which PR a commit merged (`GET /repos/{repo}/commits/{sha}/pulls`): its number, branches, head commit, merge commit and merge time. Merge commits, squash merges and rebase merges are all counted. A squash merge's head is fetched from the PR's ref when the clone lacks it; a PR whose head can't be found is left out, and the job's log says so.
+GitHub's API, read with the job's read-only `GITHUB_TOKEN`, only says which PR a commit merged: its number, branches, head commit and repository, merge commit and merge time. The PRs closed into the default branch since `--since` are listed first, 100 a page (`GET /repos/{repo}/pulls?state=closed&base=<branch>&sort=updated`), so a run takes about one request per 100 PRs. Only a commit that merged no listed PR (an earlier commit of a rebase merge, or a direct push) is asked about on its own (`GET /repos/{repo}/commits/{sha}/pulls`). If the token's hourly request budget is spent anyway, the job says so and sends nothing; the next run sends them.
+
+Merge commits, squash merges and rebase merges are all counted. A squash merge's head is fetched from the PR's ref when the clone lacks it; a PR whose head can't be found is left out, and the job's log says so. A PR from a fork is left out too: no run in this repository worked on its branch, and its branch name (often `patch-1`) would join an unrelated run here.
 
 A PR **survives** when it wasn't reverted and its churn window passed with at most half its added lines changed again. Until the window passes it is merged but not yet surviving.
 
@@ -32,7 +34,7 @@ A person who doesn't see the whole workspace sees every PR but only their own us
 
 1. **Add a verifier** for the workflow, as for evidence (`POST /api/v1/verifiers`, admins only), with the repository's numeric id, the exact workflow ref (`owner/repo/.github/workflows/nodrail-outcomes.yml@refs/heads/main`), `allowed_refs: ["refs/heads/main"]` and the environment.
 2. **Let it send outcomes**: `PATCH /api/v1/verifiers/{id}` with `{"accepts_outcomes": true}`. A verifier sends none until an admin says so, and turning it off stops new ones and keeps those already stored.
-3. **Copy the workflow** [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml) to `.github/workflows/` and set the repository variables `NODRAIL_WORKSPACE` (the workspace's id) and `NODRAIL_ENVIRONMENT`. It runs on each push to the default branch and daily, so each PR's churn is counted once its window passes.
+3. **Copy the workflow** [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml) to `.github/workflows/` and set the repository variables `NODRAIL_WORKSPACE` (the workspace's id) and `NODRAIL_ENVIRONMENT`. If your default branch isn't `main`, name it in `on.push.branches` (the job reads the branch's name itself). It runs on each push to the default branch, reading the last 10 days, and daily, reading 30, so each PR's churn is counted once its window passes.
 
 The job needs `id-token: write`, `contents: read` and `pull-requests: read`, and a full clone (`actions/checkout` with `fetch-depth: 0`): a shallow one is refused. Git 2.38 or later is needed for `merge-tree --write-tree`; GitHub's runners have it.
 
@@ -42,25 +44,27 @@ The job needs `id-token: write`, `contents: read` and `pull-requests: read`, and
 nodrail outcome submit --workspace <id> -e <environment> [--churn-days 7] [--since 30d] [--branch <name>] [--url <url>] [--dry-run] [--json]
 ```
 
-| Option         | Meaning                                                                                  |
-| -------------- | ---------------------------------------------------------------------------------------- |
-| `--workspace`  | The workspace's id, or `NODRAIL_WORKSPACE`. The token's audience names it.               |
-| `-e`           | The environment's slug, or `NODRAIL_ENVIRONMENT`.                                        |
-| `--churn-days` | Days after a merge in which a changed added line counts as churn, 1 to 90. 7 by default. |
-| `--since`      | How far back merges are read, `<n>d` up to `365d`. 30 days by default.                   |
-| `--branch`     | The default branch. Otherwise `origin`'s HEAD, else the job's branch.                    |
-| `--url`        | Your Nodrail, for self-hosting (or `NODRAIL_URL`).                                       |
-| `--dry-run`    | Print what would be sent and send nothing.                                               |
-| `--json`       | Print the totals as JSON.                                                                |
+| Option         | Meaning                                                                                                    |
+| -------------- | ---------------------------------------------------------------------------------------------------------- |
+| `--workspace`  | The workspace's id, or `NODRAIL_WORKSPACE`. The token's audience names it.                                 |
+| `-e`           | The environment's slug, or `NODRAIL_ENVIRONMENT`.                                                          |
+| `--churn-days` | Days after a merge in which a changed added line counts as churn, 1 to 90. 7 by default.                   |
+| `--since`      | How far back merges are read, `<n>d` up to `365d`, and at least `--churn-days` plus 2. 30 days by default. |
+| `--branch`     | The default branch. Otherwise `origin`'s HEAD, else the job's branch.                                      |
+| `--url`        | Your Nodrail, for self-hosting (or `NODRAIL_URL`).                                                         |
+| `--dry-run`    | Print what would be sent and send nothing.                                                                 |
+| `--json`       | Print the totals as JSON.                                                                                  |
 
-It reads `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID`, `GITHUB_TOKEN` and `GITHUB_API_URL` from the job. Each submission carries at most 100 PRs, each with a token of its own (a token is used once). A PR already known is replaced only by a newer observation, so running the job again changes nothing that didn't change.
+`--since` must reach past each PR's churn window, with two days to spare for a late daily run: otherwise a PR leaves the read range before its window passes, its churn is never counted, and it never survives. A shorter `--since` is refused.
+
+It reads `GITHUB_REPOSITORY`, `GITHUB_REPOSITORY_ID`, `GITHUB_TOKEN` and `GITHUB_API_URL` from the job. Each submission carries at most 100 PRs and 64 KiB (long branch names make fewer fit), each with a token of its own (a token is used once). A PR already known is replaced only by a newer observation, so running the job again changes nothing that didn't change.
 
 Exit codes: `0` sent (or nothing merged), `1` the job couldn't compute them, `2` the command line was wrong, `3` the control plane refused them (the reason's code is printed: `outcomes-not-accepted`, `ref-not-allowed`, `repository-mismatch`, …), `4` it couldn't be reached after three tries.
 
 ## Reading them
 
 - `GET /api/v1/outcomes?environment=&range=7d|30d|90d`: merged PRs, newest first, each with its cost and whether it survived.
-- `GET /api/v1/insights/outcomes?environment=&range=&by=agent|person|project|model`: per row, merged, merged unmodified, reverted and surviving PRs, the churn rate, and cost per merged and per surviving PR. A PR no measured usage worked on is under **No measured usage**.
+- `GET /api/v1/insights/outcomes?environment=&range=&by=agent|person|project|model`: per row, the runs its measured usage worked on in the window and their merge rate (the share whose branch had a PR merged in the window; a repository's base branch is no run that merges, so it's left out), merged, merged unmodified, reverted and surviving PRs, the churn rate, and cost per merged and per surviving PR. A PR no measured usage worked on is under **No measured usage**. `totals` holds the same figures over every PR and run once, whatever the breakdown; `truncated` says the window held more merged PRs than one read counts (5,000), and the figures cover the newest.
 - Run summaries (`GET /api/v1/runs`, `GET /api/v1/runs/{id}`) and local runs (`GET /api/v1/reported/runs`) carry the latest `outcome` of their branch.
 
 Outcomes are kept a year after their merge, like runs.

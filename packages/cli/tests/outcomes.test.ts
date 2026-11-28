@@ -1,7 +1,8 @@
 // `nodrail outcome submit` against a scripted git history: PRs merged with
 // a merge commit, merged and then reverted, changed while merging and then
 // churned, squash merged (its head only on the remote's pull ref), rebase
-// merged, reverted and put back, and one whose churn window is still open.
+// merged, reverted and put back, one whose file is moved within its churn
+// window, one that renames a file, and one whose churn window is still open.
 // GitHub's API and Actions' OIDC endpoint are stood in for; git is real.
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -9,7 +10,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, test } from "vitest";
 import { SUBMIT_EXIT } from "../src/commands/ci-submit.ts";
-import { batches } from "../src/commands/outcome.ts";
+import { MAX_SUBMISSION_BYTES, submissions } from "../src/commands/outcome.ts";
 import { computeOutcomes, type Outcome } from "../src/outcomes/compute.ts";
 import { gitIn } from "../src/outcomes/git.ts";
 import { githubPulls, type Pull } from "../src/outcomes/pulls.ts";
@@ -20,6 +21,7 @@ const DAY = 86_400_000;
 /** Whole seconds, as git keeps commit times. */
 const NOW = Math.floor(Date.now() / 1000) * 1000;
 const WORKSPACE = "6d1c2f0a-1111-4111-8111-111111111111";
+const REPOSITORY = "acme/shop";
 const API = "https://api.github.test";
 /** Words only commit messages carry: none may be sent. */
 const MESSAGE_WORDS = "Quarterly-secret-plan";
@@ -111,6 +113,7 @@ function script(): History {
       mergeSha: merge,
       headRef: name,
       headSha: head,
+      headRepo: REPOSITORY,
       baseRef: "main",
     };
     for (const sha of [merge, ...also]) pulls.set(sha, [each]);
@@ -155,6 +158,28 @@ function script(): History {
     { "z.txt": churned.replace(/z ([89])\n/g, "zzz $1\n") },
     "later",
   );
+
+  // #8: adds a file, which is only moved (no line changed) within its
+  // churn window: none of its lines churned.
+  const head8 = branch(work, 8, "feat-moved", 14.8, {
+    "d.txt": lines("d", 30),
+  });
+  pull(8, "feat-moved", head8, mergeNoFf("feat-moved", 14.5, 8), 14.5);
+  gitAt(work, 13, "mv", "d.txt", "src-d.txt");
+  commit(work, 13, {}, "move d");
+
+  // #9: renames a file and adds two lines to it: only those two count.
+  gitAt(work, 12.6, "checkout", "-q", "-b", "feat-rename", "main");
+  gitAt(work, 12.6, "mv", "base.txt", "moved.txt");
+  const head9 = commit(
+    work,
+    12.6,
+    { "moved.txt": lines("base", 10) + "extra 1\nextra 2\n" },
+    `${MESSAGE_WORDS} for #9`,
+  );
+  gitAt(work, 12.6, "push", "-q", "origin", `${head9}:refs/pull/9/head`);
+  gitAt(work, 12.6, "checkout", "-q", "main");
+  pull(9, "feat-rename", head9, mergeNoFf("feat-rename", 12.4, 9), 12.4);
 
   // #4: squash merged; its head is only on the remote's pull ref.
   const head4 = branch(work, 4, "feat-squash", 12, { "w.txt": lines("w", 4) });
@@ -218,6 +243,8 @@ function script(): History {
       5: { merged_unmodified: true, lines_added: 5, churned_lines: 0 },
       6: { merged_unmodified: true, lines_added: 3, churned_lines: null },
       7: { reverted: false, reverted_at: null, lines_added: 2 },
+      8: { lines_added: 30, lines_removed: 0, churned_lines: 0 },
+      9: { lines_added: 2, lines_removed: 0, churned_lines: 0 },
     },
   };
 }
@@ -238,6 +265,7 @@ function compute(
   const git = gitIn(cwd);
   return computeOutcomes({
     git,
+    repository: REPOSITORY,
     rev: "origin/main",
     branch: "main",
     since: new Date(NOW - 30 * DAY),
@@ -263,7 +291,9 @@ describe("the counts, from git", () => {
   test("merged unmodified, reverted, lines and churn for each kind of merge", async () => {
     const { outcomes, skipped } = await compute();
     expect(skipped).toEqual([]);
-    expect(outcomes.map((o) => o.pr_number)).toEqual([1, 2, 3, 4, 5, 7, 6]);
+    expect(outcomes.map((o) => o.pr_number)).toEqual([
+      1, 2, 3, 8, 9, 4, 5, 7, 6,
+    ]);
     const got = byNumber(outcomes);
     for (const [pr, expected] of Object.entries(history.expected))
       expect(got[pr], `PR #${pr}`).toMatchObject(
@@ -321,7 +351,7 @@ describe("the counts, from git", () => {
         { pr: 4, reason },
         { pr: 5, reason },
       ]);
-      expect(outcomes).toHaveLength(5);
+      expect(outcomes).toHaveLength(7);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -341,88 +371,198 @@ describe("the counts, from git", () => {
     expect(outcomes.map((o) => o.pr_number)).not.toContain(1);
     expect(outcomes.map((o) => o.pr_number)).not.toContain(2);
   });
+
+  test("a PR from a fork is left out: its branch is no run's here", async () => {
+    const { outcomes, skipped } = await compute({
+      pullsFor: async (sha) =>
+        (history.pulls.get(sha) ?? []).map((p) =>
+          p.number === 1
+            ? { ...p, headRepo: "someone/shop" }
+            : p.number === 2
+              ? { ...p, headRepo: null }
+              : p.number === 3
+                ? { ...p, headRepo: "ACME/Shop" }
+                : p,
+        ),
+    });
+    const reason = "its head branch is in another repository (a fork)";
+    expect(skipped).toEqual([
+      { pr: 1, reason },
+      { pr: 2, reason },
+    ]);
+    // GitHub names a repository in any letter case.
+    expect(outcomes.map((o) => o.pr_number)).toContain(3);
+  });
 });
 
 describe("GitHub's API", () => {
-  const answering =
-    (response: Response | Error) => async (url: string | URL) => {
-      if (response instanceof Error) throw response;
-      expect(String(url)).toBe(
-        `${API}/repos/acme/shop/commits/abc/pulls?per_page=100`,
-      );
-      return response;
-    };
-  const read = (response: Response | Error) =>
-    githubPulls({
-      fetch: answering(response) as unknown as typeof fetch,
+  const SINCE = new Date("2026-10-01T00:00:00Z");
+  const LIST = `${API}/repos/acme/shop/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100`;
+  const raw = (number: number, updated: string, merge: string | null) => ({
+    number,
+    title: "never read",
+    merged_at: merge ? "2026-11-01T00:00:00Z" : null,
+    merge_commit_sha: merge,
+    updated_at: updated,
+    head: { ref: `feat-${number}`, sha: "h", repo: { full_name: "acme/shop" } },
+    base: { ref: "main" },
+  });
+
+  /** githubPulls over `answer`, with the URLs it asked for. */
+  function api(answer: (url: string) => Response | Error) {
+    const asked: string[] = [];
+    const pullsFor = githubPulls({
+      fetch: (async (url: string | URL) => {
+        asked.push(String(url));
+        const response = answer(String(url));
+        if (response instanceof Error) throw response;
+        return response;
+      }) as unknown as typeof fetch,
       apiUrl: `${API}/`,
       repository: "acme/shop",
       token: "t",
-    })("abc");
+      branch: "main",
+      since: SINCE,
+    });
+    return { pullsFor, asked };
+  }
+  const json = (body: unknown) => new Response(JSON.stringify(body));
 
-  test("reads only the PR's number, branches, commits and merge time", async () => {
-    expect(
-      await read(
-        new Response(
-          JSON.stringify([
-            {
-              number: 3,
-              title: "never read",
-              merged_at: "2026-11-01T00:00:00Z",
-              merge_commit_sha: "m",
-              head: { ref: "feat", sha: "h" },
-              base: { ref: "main" },
-            },
-            { number: 4 },
-          ]),
-        ),
+  test("lists the PRs closed into the branch once, a page at a time, until they're older than --since", async () => {
+    const page1 = Array.from({ length: 100 }, (_, at) =>
+      raw(
+        at + 1,
+        "2026-11-20T00:00:00Z",
+        (at + 1).toString(16).padStart(40, "0"),
       ),
-    ).toEqual([
+    );
+    // The page's last PR was updated before --since (less a day): no more.
+    const page2 = [
+      raw(101, "2026-10-15T00:00:00Z", "e".repeat(40)),
+      raw(102, "2026-10-15T00:00:00Z", null),
+      raw(103, "2026-09-01T00:00:00Z", "f".repeat(40)),
+      ...Array.from({ length: 97 }, () =>
+        raw(104, "2026-09-01T00:00:00Z", null),
+      ),
+    ];
+    const { pullsFor, asked } = api((url) =>
+      url === `${LIST}&page=1`
+        ? json(page1)
+        : url === `${LIST}&page=2`
+          ? json(page2)
+          : url.includes("/commits/")
+            ? json([raw(7, "2026-11-20T00:00:00Z", "a".repeat(40))])
+            : new Response("", { status: 500 }),
+    );
+    expect(await pullsFor("1".padStart(40, "0"))).toEqual([
       {
-        number: 3,
+        number: 1,
         mergedAt: "2026-11-01T00:00:00Z",
-        mergeSha: "m",
-        headRef: "feat",
+        mergeSha: "1".padStart(40, "0"),
+        headRef: "feat-1",
         headSha: "h",
+        headRepo: "acme/shop",
         baseRef: "main",
       },
+    ]);
+    expect((await pullsFor("e".repeat(40)))[0]!.number).toBe(101);
+    // Each merge commit found in the listing: two requests in all.
+    for (let at = 2; at <= 100; at += 1)
+      await pullsFor(at.toString(16).padStart(40, "0"));
+    expect(asked).toEqual([`${LIST}&page=1`, `${LIST}&page=2`]);
+    // A commit that merged no listed PR is asked about on its own.
+    expect((await pullsFor("b".repeat(40)))[0]!.number).toBe(7);
+    expect(asked.at(-1)).toBe(
+      `${API}/repos/acme/shop/commits/${"b".repeat(40)}/pulls?per_page=100`,
+    );
+    expect(asked).toHaveLength(3);
+  });
+
+  test("reads the head's repository, or null when the fork is gone", async () => {
+    const gone = { ...raw(5, "2026-11-20T00:00:00Z", "c".repeat(40)) };
+    gone.head = { ...gone.head, repo: null as never };
+    const { pullsFor } = api((url) =>
+      url.startsWith(LIST) ? json([gone, { number: 4 }]) : json([]),
+    );
+    expect(await pullsFor("c".repeat(40))).toMatchObject([
+      { number: 5, headRepo: null },
     ]);
   });
 
   test("an unknown commit has no PR; a refusal or a broken answer is an error", async () => {
-    expect(await read(new Response("", { status: 404 }))).toEqual([]);
-    expect(await read(new Response("", { status: 422 }))).toEqual([]);
-    await expect(read(new Response("", { status: 403 }))).rejects.toThrow(
+    const commit = (response: Response | Error) =>
+      api((url) => (url.startsWith(LIST) ? json([]) : response)).pullsFor(
+        "abc",
+      );
+    expect(await commit(new Response("", { status: 404 }))).toEqual([]);
+    expect(await commit(new Response("", { status: 422 }))).toEqual([]);
+    await expect(commit(new Response("", { status: 403 }))).rejects.toThrow(
       /HTTP 403.*pull-requests: read/,
     );
-    await expect(read(new Response("{}"))).rejects.toThrow(/a list/);
-    await expect(read(new Error("ENOTFOUND"))).rejects.toThrow(/ENOTFOUND/);
+    await expect(commit(new Response("{}"))).rejects.toThrow(/a list/);
+    await expect(commit(new Error("ENOTFOUND"))).rejects.toThrow(/ENOTFOUND/);
+    const listing = api(() => new Response("", { status: 401 }));
+    await expect(listing.pullsFor("abc")).rejects.toThrow(
+      /closed into main \(HTTP 401\)/,
+    );
+  });
+
+  test("a spent rate limit says so, not that the token lacks permissions", async () => {
+    const limited = (status: number, headers: Record<string, string>) =>
+      api(() => new Response("", { status, headers })).pullsFor("abc");
+    await expect(
+      limited(403, {
+        "x-ratelimit-remaining": "0",
+        "x-ratelimit-reset": "1795000000",
+      }),
+    ).rejects.toThrow(
+      /rate limit .* spent until 2026-11-18T.*\(HTTP 403\)\. Nothing was sent/,
+    );
+    await expect(limited(429, { "retry-after": "60" })).rejects.toThrow(
+      /rate limit .* spent for 60 s \(HTTP 429\)/,
+    );
+    await expect(limited(403, { "retry-after": "5" })).rejects.toThrow(
+      /rate limit/,
+    );
+    await expect(limited(429, {})).rejects.toThrow(/spent \(HTTP 429\)/);
   });
 });
 
 // ── The command, end to end ─────────────────────────────────────────────────
 
-/** GitHub's API as it answers which PRs a commit belongs to. */
+/** A PR as GitHub's API answers it. */
+const rawPull = (p: Pull) => ({
+  number: p.number,
+  merged_at: p.mergedAt,
+  merge_commit_sha: p.mergeSha,
+  updated_at: p.mergedAt,
+  head: { ref: p.headRef, sha: p.headSha, repo: { full_name: p.headRepo } },
+  base: { ref: p.baseRef },
+});
+
+/** GitHub's API: the PRs closed into main, and which PRs a commit belongs to. */
 function githubApi(url: string) {
   if (!url.startsWith(API)) return null;
+  if (url.includes("/pulls?state=closed")) {
+    const all = new Map(
+      [...history.pulls.values()].flat().map((p) => [p.number, p]),
+    );
+    return new Response(JSON.stringify([...all.values()].map(rawPull)));
+  }
   const sha = /commits\/([0-9a-f]+)\/pulls/.exec(url)![1]!;
-  const pulls = (history.pulls.get(sha) ?? []).map((p) => ({
-    number: p.number,
-    merged_at: p.mergedAt,
-    merge_commit_sha: p.mergeSha,
-    head: { ref: p.headRef, sha: p.headSha },
-    base: { ref: p.baseRef },
-  }));
-  return new Response(JSON.stringify(pulls));
+  return new Response(
+    JSON.stringify((history.pulls.get(sha) ?? []).map(rawPull)),
+  );
 }
 
 function job(
   answers: (Response | Error)[] = [],
   env: Record<string, string> = {},
+  api: (url: string) => Response | null = githubApi,
 ) {
   const { fetcher, seen } = actionsFetch(answers, {
     token: (n) => `jwt-${n}`,
-    other: githubApi,
+    other: api,
   });
   const io = fakeIo({
     cwd: history.ci,
@@ -457,8 +597,16 @@ const stored = (stored: number, ignored = 0) =>
 
 describe("nodrail outcome submit", () => {
   test("reads PRs with the job's token, then posts the counts with its OIDC token", async () => {
-    const { io, run, seen, posts } = job([stored(7)]);
+    const { io, run, seen, posts } = job([stored(9)]);
     expect(await run()).toBe(SUBMIT_EXIT.stored);
+    // The PRs are listed once; no merge commit is asked about on its own.
+    const asked = seen.filter((s) => s.url.startsWith(API)).map((s) => s.url);
+    expect(asked.filter((url) => url.includes("/pulls?state=closed"))).toEqual([
+      `${API}/repos/acme/shop/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`,
+    ]);
+    const merges = [...history.pulls.values()].flat().map((p) => p.mergeSha);
+    for (const sha of merges)
+      expect(asked.some((url) => url.includes(`/commits/${sha}/`))).toBe(false);
     const api = seen.find((s) => s.url.startsWith(API))!;
     expect((api.init!.headers as Record<string, string>).authorization).toBe(
       "Bearer ghs_read_only",
@@ -480,18 +628,20 @@ describe("nodrail outcome submit", () => {
       repository_id: "4242",
       repository: "acme/shop",
     });
-    expect(body.outcomes).toHaveLength(7);
+    expect(body.outcomes).toHaveLength(9);
     expect(JSON.stringify(body)).not.toContain(MESSAGE_WORDS);
     // The GitHub token goes to GitHub only.
     expect(JSON.stringify(posts())).not.toContain("ghs_read_only");
     expect(io.stdout()).toBe(
-      "Sent PR outcomes of acme/shop: 7 stored, 0 already known.",
+      "Sent PR outcomes of acme/shop: 9 stored, 0 already known.",
     );
   });
 
   test("--dry-run prints what would be sent and sends nothing", async () => {
     const { io, run, seen } = job();
-    expect(await run("--dry-run", "--since", "5d")).toBe(0);
+    expect(await run("--dry-run", "--since", "5d", "--churn-days", "3")).toBe(
+      0,
+    );
     const [body] = JSON.parse(io.stdout());
     expect(body.outcomes.map((o: Outcome) => o.pr_number)).toEqual([6]);
     expect(seen.every((s) => s.url.startsWith(API))).toBe(true);
@@ -501,8 +651,10 @@ describe("nodrail outcome submit", () => {
     const answered = job([stored(5, 2)]);
     expect(await answered.run("--json", "--churn-days", "3")).toBe(0);
     expect(JSON.parse(answered.io.stdout())).toEqual({ stored: 5, ignored: 2 });
-    const quiet = job([], { GITHUB_REF_NAME: "" });
-    expect(await quiet.run("--since", "1d", "--branch", "main")).toBe(0);
+    const quiet = job([], { GITHUB_REF_NAME: "" }, (url) =>
+      url.startsWith(API) ? new Response("[]") : null,
+    );
+    expect(await quiet.run("--branch", "main")).toBe(0);
     expect(quiet.io.stdout()).toMatch(
       /^No pull requests merged into main since/,
     );
@@ -537,12 +689,54 @@ describe("nodrail outcome submit", () => {
     );
   });
 
-  test("submissions hold at most 100 PRs each", () => {
-    const many = Array.from({ length: 201 }, () => history.expected[1]);
-    expect(batches(many as Outcome[]).map((each) => each.length)).toEqual([
-      100, 100, 1,
-    ]);
-    expect(batches([])).toEqual([]);
+  test("submissions hold at most 100 PRs each, and fit the control plane's body limit", () => {
+    const envelope = {
+      workspace: WORKSPACE,
+      environment: "production",
+      repository_id: "4242",
+      repository: REPOSITORY,
+    };
+    const one: Outcome = {
+      pr_number: 2_147_483_647,
+      head_branch: "feat",
+      base_branch: "main",
+      merge_sha: "a".repeat(40),
+      merged_at: iso(10),
+      merged_unmodified: true,
+      reverted: true,
+      reverted_at: iso(9),
+      lines_added: 2_147_483_647,
+      lines_removed: 2_147_483_647,
+      churn_window_days: 90,
+      churned_lines: 2_147_483_647,
+      observed_at: iso(1),
+    };
+    const many = (count: number, branch: string) =>
+      Array.from({ length: count }, (_, at) => ({
+        ...one,
+        pr_number: at + 1,
+        head_branch: branch,
+        base_branch: branch,
+      }));
+    const counts = (outcomes: Outcome[]) =>
+      submissions(envelope, outcomes).map((each) => each.outcomes.length);
+    expect(counts(many(201, "feat"))).toEqual([100, 100, 1]);
+    expect(submissions(envelope, [])).toEqual([]);
+    // 100 PRs whose branch names are as long as the control plane takes
+    // (200 characters), in ASCII and in three-byte characters.
+    for (const branch of ["b".repeat(200), "ü€".repeat(100)]) {
+      const outcomes = many(100, branch);
+      const bodies = submissions(envelope, outcomes);
+      expect(bodies.length).toBeGreaterThan(1);
+      for (const body of bodies) {
+        expect(body).toMatchObject(envelope);
+        expect(
+          Buffer.byteLength(JSON.stringify(body), "utf8"),
+        ).toBeLessThanOrEqual(MAX_SUBMISSION_BYTES);
+      }
+      // Every PR once, in order.
+      expect(bodies.flatMap((body) => body.outcomes)).toEqual(outcomes);
+    }
   });
 
   test("says what's missing outside a GitHub Actions job, and refuses bad flags", async () => {
@@ -560,6 +754,13 @@ describe("nodrail outcome submit", () => {
       ],
       [{}, ["--churn-days", "91"], /from 1 to 90/],
       [{}, ["--since", "30"], /--since is a number of days from 1 to 365/],
+      // A PR would leave the read range before its churn window passes.
+      [
+        {},
+        ["--churn-days", "45"],
+        /--since must reach at least 2 days past --churn-days \(--since 47d or more/,
+      ],
+      [{}, ["--churn-days", "9", "--since", "10d"], /--since 11d or more/],
       [{}, ["extra"], /Usage:/],
       [{}, ["--branch", "nope"], /There is no branch nope/],
       [

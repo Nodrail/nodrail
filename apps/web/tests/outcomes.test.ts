@@ -1,5 +1,25 @@
 import { describe, expect, test } from "vitest";
-import { prOutcomeInput, type PrOutcomeDto } from "@/contracts/v1/outcomes";
+import {
+  MAX_OUTCOME_BODY_BYTES,
+  MAX_OUTCOMES_PER_SUBMISSION,
+  prOutcomeInput,
+  type PrOutcomeDto,
+} from "@/contracts/v1/outcomes";
+
+/** The CLI's `nodrail outcome submit`, which builds the bodies sent here. */
+type OutcomeCommand = {
+  MAX_SUBMISSION_BYTES: number;
+  OUTCOMES_PER_SUBMISSION: number;
+  submissions: <E extends object>(
+    envelope: E,
+    outcomes: Record<string, unknown>[],
+  ) => (E & { outcomes: unknown[] })[];
+};
+const [loadOutcomeCommand] = Object.values(
+  import.meta.glob<OutcomeCommand>(
+    "../../../packages/cli/src/commands/outcome.ts",
+  ),
+);
 import { outcomeStats, survived } from "@/lib/outcomes";
 
 const pr = (overrides: Partial<PrOutcomeDto> = {}): PrOutcomeDto => {
@@ -128,5 +148,38 @@ describe("the submission body", () => {
     ])
       expect(prOutcomeInput.safeParse(body([bad])).success).toBe(false);
     expect(prOutcomeInput.safeParse(body([item, item])).success).toBe(false);
+  });
+
+  test("every body the CLI builds is one this server takes, however long its branch names", async () => {
+    const cli = await loadOutcomeCommand!();
+    expect(cli.MAX_SUBMISSION_BYTES).toBe(MAX_OUTCOME_BODY_BYTES);
+    expect(cli.OUTCOMES_PER_SUBMISSION).toBe(MAX_OUTCOMES_PER_SUBMISSION);
+    for (const branch of ["b".repeat(200), "ü€".repeat(100), "main"]) {
+      const outcomes = Array.from({ length: 250 }, (_, at) => ({
+        ...item,
+        pr_number: at + 1,
+        head_branch: branch,
+        base_branch: branch,
+        merged_at: "2026-11-01T00:00:00.000+00:00",
+        churn_window_days: 90,
+      }));
+      const bodies = cli.submissions(
+        {
+          workspace: "6d1c2f0a-1111-4111-8111-111111111111",
+          environment: "production",
+          repository_id: "1",
+          repository: "acme/shop",
+        },
+        outcomes,
+      );
+      expect(bodies.flatMap((each) => each.outcomes)).toHaveLength(250);
+      for (const each of bodies) {
+        const text = JSON.stringify(each);
+        expect(Buffer.byteLength(text, "utf8")).toBeLessThanOrEqual(
+          MAX_OUTCOME_BODY_BYTES,
+        );
+        expect(prOutcomeInput.safeParse(JSON.parse(text)).success).toBe(true);
+      }
+    }
   });
 });

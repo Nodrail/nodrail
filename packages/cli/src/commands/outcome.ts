@@ -33,6 +33,17 @@ export const OUTCOME_USAGE = `Usage:
 
 /** What one submission may carry; more go in several, each with its own token. */
 export const OUTCOMES_PER_SUBMISSION = 100;
+/**
+ * The most bytes one submission's body may be: the control plane refuses a
+ * larger one (MAX_OUTCOME_BODY_BYTES in apps/web's contracts/v1/outcomes.ts,
+ * which its tests hold this to).
+ */
+export const MAX_SUBMISSION_BYTES = 64 * 1024;
+/**
+ * Days `--since` must reach past `--churn-days`, so a daily run still reads
+ * a PR on the day its churn window passes, even when it runs late.
+ */
+export const SINCE_PAST_CHURN_DAYS = 2;
 const DAY_MS = 86_400_000;
 
 const options = {
@@ -58,16 +69,20 @@ function days(text: string, pattern: RegExp, max: number, flag: string) {
 export function parseOutcomeArgs(rest: string[]) {
   const { values, positionals } = parseFlags(rest, options);
   if (positionals.length) throw new UsageError(OUTCOME_USAGE);
-  return {
-    values,
-    churnDays: days(
-      values["churn-days"] ?? "7",
-      /^(\d{1,2})$/,
-      90,
-      "--churn-days",
-    ),
-    sinceDays: days(values.since ?? "30d", /^(\d{1,3})d$/, 365, "--since"),
-  };
+  const churnDays = days(
+    values["churn-days"] ?? "7",
+    /^(\d{1,2})$/,
+    90,
+    "--churn-days",
+  );
+  const sinceDays = days(values.since ?? "30d", /^(\d{1,3})d$/, 365, "--since");
+  // Otherwise a PR leaves the read range before its window passes, and its
+  // churn (and so whether it survived) is never counted.
+  if (sinceDays < churnDays + SINCE_PAST_CHURN_DAYS)
+    throw new UsageError(
+      `--since must reach at least ${SINCE_PAST_CHURN_DAYS} days past --churn-days (--since ${churnDays + SINCE_PAST_CHURN_DAYS}d or more for --churn-days ${churnDays}), or no PR is read once its churn window passes.`,
+    );
+  return { values, churnDays, sinceDays };
 }
 
 type Input = ReturnType<typeof parseOutcomeArgs>;
@@ -113,16 +128,37 @@ function branchOf(git: Git, io: Io, named: string | undefined) {
 
 type Answer = Refusal & { stored?: number; ignored?: number };
 
-/** The outcomes in submissions of at most 100. */
-export const batches = (outcomes: Outcome[]) =>
-  Array.from(
-    { length: Math.ceil(outcomes.length / OUTCOMES_PER_SUBMISSION) },
-    (_, at) =>
-      outcomes.slice(
-        at * OUTCOMES_PER_SUBMISSION,
-        (at + 1) * OUTCOMES_PER_SUBMISSION,
-      ),
-  );
+/**
+ * The outcomes as submission bodies, each with at most 100 of them and at
+ * most {@link MAX_SUBMISSION_BYTES} once serialized, in order.
+ */
+export function submissions<Envelope extends object>(
+  envelope: Envelope,
+  outcomes: Outcome[],
+) {
+  const bytes = (value: unknown) =>
+    Buffer.byteLength(JSON.stringify(value), "utf8");
+  const empty = bytes({ ...envelope, outcomes: [] });
+  const bodies: (Envelope & { outcomes: Outcome[] })[] = [];
+  let held: Outcome[] = [];
+  let size = empty;
+  for (const each of outcomes) {
+    const item = bytes(each);
+    // Each item after the first adds a comma too.
+    if (
+      held.length === OUTCOMES_PER_SUBMISSION ||
+      (held.length && size + 1 + item > MAX_SUBMISSION_BYTES)
+    ) {
+      bodies.push({ ...envelope, outcomes: held });
+      held = [];
+      size = empty;
+    }
+    size += item + (held.length ? 1 : 0);
+    held.push(each);
+  }
+  if (held.length) bodies.push({ ...envelope, outcomes: held });
+  return bodies;
+}
 
 /** Sends each batch with a token of its own: a token is used once. */
 async function send(
@@ -182,6 +218,7 @@ async function submit({ values, churnDays, sinceDays }: Input, io: Io) {
   const since = new Date(now.getTime() - sinceDays * DAY_MS);
   const { outcomes, skipped } = await computeOutcomes({
     git,
+    repository: repo.repository,
     rev,
     branch,
     since,
@@ -192,6 +229,8 @@ async function submit({ values, churnDays, sinceDays }: Input, io: Io) {
       apiUrl: repo.apiUrl,
       repository: repo.repository,
       token: repo.token,
+      branch,
+      since,
     }),
     fetchHead: (pr) =>
       git.tryRun([
@@ -204,13 +243,15 @@ async function submit({ values, churnDays, sinceDays }: Input, io: Io) {
   });
   for (const { pr, reason } of skipped)
     io.err(visible(`nodrail: left out PR #${pr}: ${reason}.`));
-  const bodies = batches(outcomes).map((each) => ({
-    workspace,
-    environment,
-    repository_id: repo.id,
-    repository: repo.repository,
-    outcomes: each,
-  }));
+  const bodies = submissions(
+    {
+      workspace,
+      environment,
+      repository_id: repo.id,
+      repository: repo.repository,
+    },
+    outcomes,
+  );
   if (values["dry-run"]) {
     io.out(JSON.stringify(bodies, null, 2));
     return 0;

@@ -98,25 +98,64 @@ export const commitsBetween = (git: Git, from: string, to: string) =>
 
 export type FileLines = { path: string; added: number; removed: number };
 
-/** Lines added and removed per file between two commits; binary files count none. */
+/**
+ * Lines added and removed per file between two commits, a renamed or moved
+ * file counted by what changed in it (not as all removed and all added),
+ * under its path at `to`. Binary files count none.
+ */
 export function numstat(git: Git, from: string, to: string): FileLines[] {
-  return git
-    .run(["diff", "--numstat", "--no-renames", "-z", from, to, "--"])
-    .split("\0")
-    .filter(Boolean)
-    .map((entry) => {
-      const [added = "-", removed = "-", ...path] = entry.split("\t");
-      return {
-        path: path.join("\t"),
-        added: added === "-" ? 0 : Number(added),
-        removed: removed === "-" ? 0 : Number(removed),
-      };
+  // With -z, a rename is `added\tremoved\t` and then its old and new path
+  // as fields of their own; any other file is `added\tremoved\tpath`.
+  const fields = git
+    .run(["diff", "--numstat", "-M", "-z", from, to, "--"])
+    .split("\0");
+  const files: FileLines[] = [];
+  for (let at = 0; at < fields.length; at += 1) {
+    const entry = fields[at]!;
+    if (!entry) continue;
+    const [added = "-", removed = "-", ...rest] = entry.split("\t");
+    let path = rest.join("\t");
+    if (!path) {
+      at += 2;
+      path = fields[at] ?? "";
+    }
+    files.push({
+      path,
+      added: added === "-" ? 0 : Number(added),
+      removed: removed === "-" ? 0 : Number(removed),
     });
+  }
+  return files;
+}
+
+/**
+ * Where each file at `from` is at `to`, for those renamed or moved since
+ * (the new path) or deleted (null); a file not listed is where it was.
+ */
+export function pathsSince(git: Git, from: string, to: string) {
+  const fields = git
+    .run(["diff", "--name-status", "-M", "-z", from, to, "--"])
+    .split("\0");
+  const moved = new Map<string, string | null>();
+  for (let at = 0; at < fields.length; at += 1) {
+    const status = fields[at]!;
+    if (!status) continue;
+    if (status.startsWith("R")) {
+      moved.set(fields[at + 1]!, fields[at + 2]!);
+      at += 2;
+    } else if (status.startsWith("C")) at += 2;
+    else {
+      if (status === "D") moved.set(fields[at + 1]!, null);
+      at += 1;
+    }
+  }
+  return moved;
 }
 
 /**
  * How many of the file's lines at `at` git blame attributes to one of
- * `commits`; 0 when the file isn't there any more.
+ * `commits`, following the file back through renames; 0 when the file
+ * isn't there any more.
  */
 export function linesFrom(
   git: Git,
