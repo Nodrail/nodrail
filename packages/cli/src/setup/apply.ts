@@ -53,7 +53,7 @@ function journalFor(root: string, plan: SetupPlan) {
  * The state once the plan is applied: this host's entry made anew, and each
  * other host's kept, with the new hash of any shared file written now.
  */
-/** Claude Code's usage telemetry settings nodrail set, when it set any. */
+/** Claude Code's usage telemetry settings that are nodrail's, when it set any. */
 const usageSettings = ({ claudeUsage }: SetupPlan) =>
   claudeUsage
     ? { env: claudeUsage.env, otelHeadersHelper: claudeUsage.helper }

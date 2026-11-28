@@ -31,6 +31,7 @@ import {
   type DesiredSettings,
 } from "./claude-code.ts";
 import { claudeSteps } from "./claude-settings.ts";
+import type { UsageOwned } from "./claude-usage-settings.ts";
 import { agentUsage, CODEX_USAGE_NOTE } from "./agent-usage.ts";
 import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
@@ -106,8 +107,11 @@ export type SetupPlan = {
   revision: Revision;
   /** Claude Code: the marketplaces and plugins its settings switch on. */
   claudePlugins: { marketplaces: string[]; enabled: string[] };
-  /** Claude Code: the usage telemetry `env` names and headers helper it sets. */
-  claudeUsage: { env: string[]; helper: string } | null;
+  /**
+   * Claude Code: the usage telemetry `env` names and headers helper that are
+   * nodrail's (it adds them, or set them before); not the person's own.
+   */
+  claudeUsage: UsageOwned | null;
   /** The setup's plugins, for the hook command and the checks. */
   plugins: ProjectSetup["plugins"];
   /** Numeric budgets and evidence requirements (engine level 5), as enforced here. */
@@ -180,21 +184,21 @@ export function planSetup(input: {
     policy.text ?? "",
     files,
   );
-  const { steps, merged } = reviewFiles(root, base, files, host.settings);
+  const reviewed = reviewFiles(root, base, files, host.settings);
   return {
     ...base,
-    steps,
+    steps: reviewed.steps,
     problems: [...host.problems, ...level5.problems],
     notes: [
       ...notesFor(input, setup, host.skipped),
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
       ...codexUsageNote(runtime, setup, root),
-      ...stateNotes({ ...base, runtime }, steps),
+      ...stateNotes({ ...base, runtime }, reviewed.steps),
       ...goneDataNotes(hostState(base.state, runtime)?.data, setup),
       ...policy.contractNotes,
     ],
     files,
-    merged,
+    merged: reviewed.merged,
     connections: setup.connections,
     telemetry: setup.telemetry,
     connect: setup.connect,
@@ -204,7 +208,7 @@ export function planSetup(input: {
     observeNames: setup.observe.names,
     contracts: policy.contracts,
     claudePlugins: pluginNames(host.settings),
-    claudeUsage: usageNames(host.settings),
+    claudeUsage: reviewed.usage,
     plugins: setup.plugins,
     accountable: level5,
   };
@@ -218,16 +222,18 @@ function reviewFiles(
 ) {
   const steps = planFileSteps(root, base, files);
   const merged: Record<string, Record<string, unknown>> = {};
+  let usage: UsageOwned | null = null;
   if (settings)
-    for (const { step, value } of claudeSteps(
+    for (const each of claudeSteps(
       root,
       hostState(base.state, base.runtime)?.settings,
       settings,
     )) {
-      steps.push(step);
-      if (value) merged[step.path] = value;
+      steps.push(each.step);
+      if (each.value) merged[each.step.path] = each.value;
+      if (each.usage) usage = each.usage;
     }
-  return { steps, merged };
+  return { steps, merged, usage };
 }
 
 function setupFiles(
@@ -311,15 +317,6 @@ function hostChecks(
     ...originChecks(setup),
   ];
 }
-
-/** Claude Code's usage telemetry `env` names and headers helper, if set. */
-const usageNames = (settings: DesiredSettings | null) =>
-  settings?.telemetry
-    ? {
-        env: Object.keys(settings.telemetry.env),
-        helper: settings.telemetry.helper,
-      }
-    : null;
 
 /** Codex's usage telemetry isn't set up: said where it would be on. */
 const codexUsageNote = (runtime: Runtime, setup: ProjectSetup, root: string) =>

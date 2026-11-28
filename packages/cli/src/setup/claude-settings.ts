@@ -9,7 +9,16 @@ import {
   STEP_EVENTS,
   type DesiredSettings,
 } from "./claude-code.ts";
-import { CONTENT_SWITCHES, usageWhy, type AgentUsage } from "./agent-usage.ts";
+import { usageWhy } from "./agent-usage.ts";
+import {
+  localEnv,
+  mergeUsage,
+  setHelper,
+  telemetryRefusal,
+  usageOwned,
+  type UsageOwned,
+} from "./claude-usage-settings.ts";
+import { mergeEntries } from "./settings-entries.ts";
 import type { HostState } from "./state.ts";
 
 /** A step in the plan, as plan.ts defines it. */
@@ -17,6 +26,8 @@ type Action = "create" | "update" | "keep" | "conflict";
 type MergedStep = {
   step: { path: string; action: Action; why: string };
   value: Record<string, unknown> | null;
+  /** Settings only: the usage telemetry entries that are nodrail's to undo. */
+  usage?: UsageOwned | null;
 };
 
 /**
@@ -47,7 +58,9 @@ function settingsStep(
   const why = settingsWhy(want);
   const read = readJson(root, path);
   const refusal =
-    typeof read === "string" ? read : settingsRefusal(read.current, ours, want);
+    typeof read === "string"
+      ? read
+      : settingsRefusal(read.current, ours, want, localEnv(root));
   if (refusal !== null || typeof read === "string")
     return conflict(path, `${why}; ${refusal}`);
   const { current } = read;
@@ -80,82 +93,16 @@ function settingsStep(
     want.plugins.enabled,
   );
   mergeUsage(value, ours, want.telemetry);
-  return step(path, why, read, value);
+  return {
+    ...step(path, why, read, value),
+    usage: usageOwned(current, ours, want.telemetry),
+  };
 }
 
 const settingsWhy = (want: DesiredSettings) =>
   `start as ${want.agent}; the policy hook${
     want.telemetry ? `; ${usageWhy(want.telemetry)}` : ""
   }`;
-
-/** The usage telemetry's `env` entries and headers helper, set or taken out. */
-function mergeUsage(
-  value: Record<string, unknown>,
-  ours: HostState["settings"] | undefined,
-  usage: AgentUsage | null,
-) {
-  mergeEntries(value, "env", ours?.env ?? [], usage?.env ?? {});
-  // Left empty by taking nodrail's entries out: it was only ours.
-  if ((ours?.env ?? []).length > 0 && Object.keys(value.env ?? {}).length === 0)
-    delete value.env;
-  setHelper(value, ours, usage?.helper ?? null);
-}
-
-/** The headers helper nodrail sets, or took out when it no longer needs it. */
-function setHelper(
-  value: Record<string, unknown>,
-  ours: HostState["settings"] | undefined,
-  helper: string | null,
-) {
-  if (helper) value.otelHeadersHelper = helper;
-  else if (
-    ours?.otelHeadersHelper &&
-    value.otelHeadersHelper === ours.otelHeadersHelper
-  )
-    delete value.otelHeadersHelper;
-}
-
-/**
- * Why the person's telemetry settings can't take nodrail's, or null: an
- * `env` entry or a headers helper they set to something else. Nodrail
- * never overwrites them; content logging above all stays theirs to turn on,
- * never something nodrail turns off behind their back.
- */
-function telemetryRefusal(
-  current: Record<string, unknown>,
-  ours: HostState["settings"] | undefined,
-  want: DesiredSettings,
-) {
-  const usage = want.telemetry;
-  if (!usage) return null;
-  const env =
-    current.env !== null &&
-    typeof current.env === "object" &&
-    !Array.isArray(current.env)
-      ? (current.env as Record<string, unknown>)
-      : {};
-  const mine = new Set(ours?.env ?? []);
-  const theirs = Object.entries(usage.env)
-    .filter(
-      ([name, wanted]) =>
-        Object.hasOwn(env, name) && !mine.has(name) && env[name] !== wanted,
-    )
-    .map(([name]) => name);
-  const content = theirs.filter((name) =>
-    (CONTENT_SWITCHES as readonly string[]).includes(name),
-  );
-  if (content.length > 0)
-    return `env sets ${content.join(", ")} to log prompt or tool content, not by nodrail`;
-  if (theirs.length > 0) return `env sets ${theirs.join(", ")}, not by nodrail`;
-  const helper = current.otelHeadersHelper;
-  if (
-    helper !== undefined &&
-    helper !== usage.helper &&
-    helper !== ours?.otelHeadersHelper
-  )
-    return `otelHeadersHelper is set to ${JSON.stringify(helper)}, not by nodrail`;
-  return null;
-}
 
 /** Settings' hooks with nodrail's set: the policy hook, observation, steps, settlement. */
 function ourHooks(
@@ -183,29 +130,6 @@ function withOurs(
   const groups = [...withoutOurs(had), ...(group ? [group] : [])];
   const { [event]: _, ...rest } = hooks;
   return groups.length > 0 ? { ...rest, [event]: groups } : rest;
-}
-
-/**
- * An object setting with nodrail's entries set: those it set before and no
- * longer needs out, everyone else's kept. Left out when it ends up empty and
- * wasn't there.
- */
-function mergeEntries(
-  value: Record<string, unknown>,
-  key: string,
-  before: readonly string[],
-  now: Record<string, unknown>,
-) {
-  const had = value[key];
-  const entries = {
-    ...(had !== null && typeof had === "object" && !Array.isArray(had)
-      ? (had as Record<string, unknown>)
-      : {}),
-  };
-  for (const name of before) delete entries[name];
-  Object.assign(entries, now);
-  if (Object.keys(entries).length > 0 || had !== undefined)
-    value[key] = entries;
 }
 
 /** `.mcp.json`'s servers with nodrail's connections, everyone else's kept. */
@@ -304,6 +228,7 @@ function settingsRefusal(
   current: Record<string, unknown>,
   ours: HostState["settings"] | undefined,
   want: DesiredSettings,
+  local: Record<string, unknown>,
 ) {
   if (
     current.agent !== undefined &&
@@ -313,7 +238,7 @@ function settingsRefusal(
     return `agent is set to ${JSON.stringify(current.agent)}, not by nodrail`;
   if (current.disableAllHooks === true)
     return "disableAllHooks is on, so no hook would run";
-  return telemetryRefusal(current, ours, want);
+  return telemetryRefusal(current, ours, want.telemetry, local);
 }
 
 const isOurs = (hook: unknown) =>

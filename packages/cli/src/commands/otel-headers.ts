@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import {
   hookCredential,
   readHookConnection,
@@ -9,6 +9,7 @@ import { telemetryFile } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
 import { TRACES_PATH } from "../setup/agent-usage.ts";
+import { MANIFEST_FILE } from "../project/lockfile.ts";
 import { CONNECT_FILE } from "../setup/connect.ts";
 import { TELEMETRY_FILE } from "../setup/connections.ts";
 
@@ -60,17 +61,36 @@ function reportingToken(command: Command, root: string) {
   return token;
 }
 
+/** What marks a project folder: its manifest, or what apply wrote for it. */
+const PROJECT_MARKS = [MANIFEST_FILE, CONNECT_FILE, TELEMETRY_FILE];
+
+/**
+ * The project the folder is in: the nearest folder, from it upward, that
+ * holds nodrail.yaml or what apply wrote for the project. Claude Code may
+ * run the helper from another folder of the project than its root, and
+ * without CLAUDE_PROJECT_DIR set, so the helper's `.` must still find the
+ * project. The folder itself when none does. (`~/.nodrail` alone, the
+ * CLI's own settings, doesn't make the home folder a project.)
+ */
+function projectRoot(folder: string) {
+  for (let at = folder; ; at = dirname(at)) {
+    if (PROJECT_MARKS.some((mark) => existsSync(join(at, mark)))) return at;
+    if (dirname(at) === at) return folder;
+  }
+}
+
 /**
  * `nodrail otel-headers <project folder>`: Claude Code's otelHeadersHelper.
  * Prints the Authorization header its OpenTelemetry exporter sends with the
  * agent's usage, as JSON, and nothing else: the machine credential of a
- * connected project, or the personal token of local reporting. It reads
- * only; the credential never goes in a file.
+ * connected project, or the personal token of local reporting, of the
+ * project the folder is in. It reads only; the credential never goes in a
+ * file.
  */
 export async function otelHeaders(command: Command) {
   if (command.args.length !== 1)
     throw new UsageError("Usage: nodrail otel-headers <project folder>");
-  const root = resolve(command.io.cwd, command.args[0]!);
+  const root = projectRoot(resolve(command.io.cwd, command.args[0]!));
   const credential =
     (await connectedCredential(command, root)) ?? reportingToken(command, root);
   if (!credential)

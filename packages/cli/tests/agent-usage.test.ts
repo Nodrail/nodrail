@@ -2,7 +2,7 @@
 // and events for a project that reports to a Nodrail, with a headers
 // helper instead of a secret in a file; plan says so, destroy takes out
 // exactly what apply set, and content logging is never turned on.
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { STATE_FILE } from "../src/setup/state.ts";
@@ -35,6 +35,19 @@ async function project(manifest = reporting(), runtime = "claude-code") {
 
 const settings = (p: { read(path: string): string }) =>
   JSON.parse(p.read(".claude/settings.json")) as Record<string, any>;
+
+/** Prompts logged in `file`: plan shows `reason`, and apply stops. */
+async function promptsRefused(
+  p: Awaited<ReturnType<typeof project>>,
+  file: string,
+  reason: string,
+) {
+  p.write(file, JSON.stringify({ env: { OTEL_LOG_USER_PROMPTS: "1" } }));
+  const plan = await p.run("plan");
+  expect(plan.code).toBe(1);
+  expect(plan.out).toContain(reason);
+  expect((await p.run("apply", "--yes")).code).toBe(1);
+}
 
 const WHY = `agent usage telemetry → ${ORIGIN} (metrics, logs; no prompts or tool content)`;
 
@@ -90,6 +103,28 @@ describe("agent usage telemetry", () => {
     });
   });
 
+  test("the helper finds the project from a folder inside it", async () => {
+    const p = await project();
+    await p.run("apply", "--yes");
+    // Claude Code may run the helper without CLAUDE_PROJECT_DIR, from a
+    // folder below the project's root: its "." must still find the project.
+    for (const folder of [".claude", "src/deep/inside"]) {
+      mkdirSync(join(p.cwd, folder), { recursive: true });
+      const printed = await p.runFrom(join(p.cwd, folder), "otel-headers", ".");
+      expect(printed.err).toBe("");
+      expect(printed.code).toBe(0);
+      expect(JSON.parse(printed.out)).toEqual({
+        Authorization: `Bearer ${TOKEN}`,
+      });
+    }
+    // A folder in no project still says why.
+    const outside = await p.runFrom(p.home, "otel-headers", ".");
+    expect(outside.code).toBe(1);
+    expect(outside.err).toContain(
+      "isn't connected and doesn't report to Nodrail",
+    );
+  });
+
   test("the helper says why when there is nothing to send with", async () => {
     const p = await project();
     const before = await p.run("otel-headers", p.cwd);
@@ -122,6 +157,63 @@ describe("agent usage telemetry", () => {
     expect(left.otelHeadersHelper).toBeUndefined();
   });
 
+  test("entries the person already had, even the same, stay theirs after destroy", async () => {
+    const p = await project();
+    p.write(
+      ".claude/settings.json",
+      JSON.stringify({
+        env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "0" },
+      }),
+    );
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const state = JSON.parse(p.read(STATE_FILE));
+    const recorded: string[] = state.hosts["claude-code"].settings.env;
+    expect(recorded).not.toContain("CLAUDE_CODE_ENABLE_TELEMETRY");
+    expect(recorded).not.toContain("OTEL_LOG_USER_PROMPTS");
+    expect(recorded).toContain("OTEL_EXPORTER_OTLP_ENDPOINT");
+    // A second apply keeps what is whose.
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    expect(
+      JSON.parse(p.read(STATE_FILE)).hosts["claude-code"].settings.env,
+    ).toEqual(recorded);
+    expect((await p.run("destroy", "--yes")).code).toBe(0);
+    expect(settings(p).env).toEqual({
+      CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+      OTEL_LOG_USER_PROMPTS: "0",
+    });
+  });
+
+  test("turning it off keeps the entries the person already had", async () => {
+    const p = await project();
+    p.write(
+      ".claude/settings.json",
+      JSON.stringify({ env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1" } }),
+    );
+    await p.run("apply", "--yes");
+    p.write("nodrail.yaml", reporting("  agent_usage: false\n"));
+    expect((await p.run("policy", "lock")).err).toBe("");
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    expect(settings(p).env).toEqual({ CLAUDE_CODE_ENABLE_TELEMETRY: "1" });
+  });
+
+  test("a helper the person already had, the same as nodrail's, stays after destroy", async () => {
+    const p = await project();
+    await p.run("apply", "--yes");
+    const helper = settings(p).otelHeadersHelper;
+    await p.run("destroy", "--yes");
+    p.write(
+      ".claude/settings.json",
+      JSON.stringify({ otelHeadersHelper: helper }),
+    );
+    await p.run("apply", "--yes");
+    expect(
+      JSON.parse(p.read(STATE_FILE)).hosts["claude-code"].settings
+        .otelHeadersHelper,
+    ).toBeNull();
+    await p.run("destroy", "--yes");
+    expect(settings(p).otelHeadersHelper).toBe(helper);
+  });
+
   test("a helper the person changed stays after destroy", async () => {
     const p = await project();
     await p.run("apply", "--yes");
@@ -140,17 +232,32 @@ describe("agent usage telemetry", () => {
 
   test("content logging the person turned on is a conflict, never overwritten", async () => {
     const p = await project();
-    p.write(
+    await promptsRefused(
+      p,
       ".claude/settings.json",
-      JSON.stringify({ env: { OTEL_LOG_USER_PROMPTS: "1" } }),
-    );
-    const plan = await p.run("plan");
-    expect(plan.code).toBe(1);
-    expect(plan.out).toContain(
       "env sets OTEL_LOG_USER_PROMPTS to log prompt or tool content, not by nodrail",
     );
-    expect((await p.run("apply", "--yes")).code).toBe(1);
     expect(settings(p).env).toEqual({ OTEL_LOG_USER_PROMPTS: "1" });
+  });
+
+  test("content logging on in the person's local settings is a conflict", async () => {
+    const p = await project();
+    // settings.local.json wins over the project's settings in Claude Code:
+    // with nodrail's exporter, the prompts would leave for Nodrail.
+    await promptsRefused(
+      p,
+      ".claude/settings.local.json",
+      ".claude/settings.local.json env sets OTEL_LOG_USER_PROMPTS to log prompt or tool content",
+    );
+    expect(existsSync(join(p.cwd, ".claude/settings.json"))).toBe(false);
+    // Off there, or only other entries: nothing in the way.
+    p.write(
+      ".claude/settings.local.json",
+      JSON.stringify({
+        env: { OTEL_LOG_USER_PROMPTS: "0", MY_FLAG: "1" },
+      }),
+    );
+    expect((await p.run("apply", "--yes")).code).toBe(0);
   });
 
   test("another exporter the person set is a conflict too", async () => {
