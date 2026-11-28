@@ -48,11 +48,27 @@ export function sinkOf(
   return sink;
 }
 
-/** Telemetry's observer and run reporter, and the sink's observer, or none. */
+/** The host event's session id, when it names one. */
+export function sessionOf(stdin: string): string | null {
+  try {
+    const id = (JSON.parse(stdin) as { session_id?: unknown } | null)
+      ?.session_id;
+    return typeof id === "string" && id !== "" ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Telemetry's observer and run reporter, and the sink's observer, or none.
+ * Run events carry the event's session (hashed), so the session's measured
+ * usage joins the run.
+ */
 export function reporterOf(
   run: HookRun,
   io: HookIo,
   sink: DecisionSink | null,
+  session: string | null = null,
 ) {
   const { telemetry } = run.values;
   const reporter = telemetry
@@ -64,7 +80,7 @@ export function reporterOf(
   const report: LocalHookOptions["report"] =
     reporter || sink
       ? (run, event, step) => {
-          reporter?.report(run, event);
+          reporter?.report(run, event, session);
           sink?.step(run, event, step);
         }
       : null;

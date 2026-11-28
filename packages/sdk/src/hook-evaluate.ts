@@ -11,7 +11,7 @@ import {
 } from "./hook-host-event.ts";
 import { budgetExecution } from "./hook-budget-execution.ts";
 import { hookEvidence } from "./hook-evidence.ts";
-import { reporterOf, sinkOf } from "./hook-reporting.ts";
+import { reporterOf, sessionOf, sinkOf } from "./hook-reporting.ts";
 import { policyDigestWarning } from "./hook-policy-digest.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
 import {
@@ -74,16 +74,14 @@ export async function evaluateHook(
   sink?.inventory?.();
   const base = {
     ...hookOptions(run, guards),
-    ...reporterOf(run, io, sink),
+    ...reporterOf(run, io, sink, sessionOf(input.event.stdin)),
     keyHost: copilot ? "copilot" : undefined,
   };
   const runs = run.document.version !== 1 || digest !== undefined || watch;
-  const access = accessChecks(
-    evidence,
-    input.settings,
-    run.values.agent,
-    copilot ? "copilot" : base.host,
-  );
+  const access = accessChecks(evidence, input.settings, run.values.agent, {
+    host: copilot ? "copilot" : base.host,
+    env,
+  });
   if (step) {
     const recorded = await recordHookStep(step, base, {
       env,

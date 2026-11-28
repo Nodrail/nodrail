@@ -15,7 +15,7 @@ import {
 } from "./hook-host-event.ts";
 import { evaluateHook, hookOptions } from "./hook-evaluate.ts";
 import { hookIsStep } from "./hook-guard.ts";
-import { hostName, reporterOf, sinkOf } from "./hook-reporting.ts";
+import { hostName, reporterOf, sessionOf, sinkOf } from "./hook-reporting.ts";
 import { toolIntegrity } from "./local-hook.ts";
 import type { PolicyDocument } from "./policies.ts";
 import type { Environment } from "./run-key.ts";
@@ -291,7 +291,7 @@ async function finishOutcome(
       : undefined;
   const sink = sinkOf(run, io, settings, token);
   sink?.outcome(event);
-  const { report } = reporterOf(run, io, sink);
+  const { report } = reporterOf(run, io, sink, sessionOf(event));
   return answer(
     io,
     runOutcome(

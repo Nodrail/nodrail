@@ -1,11 +1,14 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
+import { nonEmptyText } from "./actions.ts";
 import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
 import { parseEvent } from "./local-hook.ts";
+import { runKey, type Environment } from "./run-key.ts";
+import { sessionRef } from "./session-ref.ts";
 
 const accessReply = z.object({
   agent: z.string().min(1),
@@ -24,7 +27,10 @@ export function accessChecks(
   config: RemoteConfig | null | undefined,
   settings: HookConnection | null,
   entry?: string,
-  host = "claude-code",
+  {
+    host = "claude-code",
+    env = process.env,
+  }: { host?: string; env?: Environment } = {},
 ) {
   return async (
     stdin: string,
@@ -40,21 +46,51 @@ export function accessChecks(
     const agent =
       callerCandidate(event) ?? (event.agent_id ? undefined : entry);
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
-    return checkAccess(config, settings, call, agent);
+    return checkAccess(config, settings, {
+      call,
+      agent,
+      ...runOf(event, env),
+    });
   };
+}
+
+/**
+ * The run and the session the call belongs to, so the control plane can
+ * join the session's measured usage to the run: the run's raw key, as the
+ * ledger names it (never pinned from here), and the session's hash. None
+ * without a session, or when git can't say which run it is.
+ */
+function runOf(
+  event: { session_id?: unknown; cwd?: unknown },
+  env: Environment,
+) {
+  const session = nonEmptyText(event.session_id);
+  if (!session) return {};
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+  try {
+    const run = runKey(cwd, session, env, { pin: false });
+    return run ? { run, session: sessionRef(session) } : {};
+  } catch {
+    // Without the run, access is still checked; only the join waits.
+    return {};
+  }
 }
 
 async function checkAccess(
   config: RemoteConfig,
   settings: Extract<HookConnection, { decide: "cloud" }>,
-  call: string,
-  agent: string | undefined,
+  {
+    call,
+    agent,
+    ...joined
+  }: { call: string; agent?: string; run?: string; session?: string },
 ) {
   const query = new URLSearchParams({
     call,
     policy_digest: settings.policy_digest,
     workspace_revision: settings.workspace_revision,
     ...(agent ? { agent } : {}),
+    ...joined,
   });
   try {
     const response = await (config.fetch ?? fetch)(
