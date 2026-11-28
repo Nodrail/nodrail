@@ -53,6 +53,12 @@ function journalFor(root: string, plan: SetupPlan) {
  * The state once the plan is applied: this host's entry made anew, and each
  * other host's kept, with the new hash of any shared file written now.
  */
+/** Claude Code's usage telemetry settings nodrail set, when it set any. */
+const usageSettings = ({ claudeUsage }: SetupPlan) =>
+  claudeUsage
+    ? { env: claudeUsage.env, otelHeadersHelper: claudeUsage.helper }
+    : {};
+
 /** The revision applied, as the state records it: digests that exist. */
 /** Claude Code's plugin settings nodrail set, when it set any. */
 const pluginNames = ({ claudePlugins }: SetupPlan) =>
@@ -97,6 +103,7 @@ function nextState(plan: SetupPlan): SetupState {
             agent: plan.entry,
             mcpServers: plan.connections.map((each) => each.name),
             ...pluginNames(plan),
+            ...usageSettings(plan),
           }
         : {},
     ...dataOf(plan.connections),

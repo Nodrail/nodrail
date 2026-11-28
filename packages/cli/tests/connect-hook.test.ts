@@ -310,6 +310,29 @@ describe("connected mode, end to end", () => {
     expect(cloud.previews[0]?.intended).toEqual(cloud.published[0]?.intended);
   });
 
+  test("apply sends Claude Code's usage to the connected Nodrail, with the machine's credential", async () => {
+    const { p } = await applied();
+    const settings = JSON.parse(p.read(".claude/settings.json"));
+    expect(settings.env).toMatchObject({
+      CLAUDE_CODE_ENABLE_TELEMETRY: "1",
+      OTEL_EXPORTER_OTLP_ENDPOINT: `${URL_}/api/v1/otlp`,
+      OTEL_RESOURCE_ATTRIBUTES: `nodrail.project.id=${ID},nodrail.environment=development`,
+      OTEL_LOG_USER_PROMPTS: "0",
+    });
+    expect(p.read(".claude/settings.json")).not.toContain(CREDENTIAL);
+    const printed = await p.run("otel-headers", p.cwd);
+    expect(printed.code).toBe(0);
+    expect(JSON.parse(printed.out)).toEqual({
+      Authorization: `Bearer ${CREDENTIAL}`,
+    });
+    // Without the credential it names why, on one line, and prints nothing.
+    delete p.env.NODRAIL_CREDENTIAL;
+    const refused = await p.run("otel-headers", p.cwd);
+    expect(refused.code).toBe(1);
+    expect(refused.out).toBe("");
+    expect(refused.err.trim().split("\n")).toHaveLength(1);
+  });
+
   test("apply publishes the lock and installs the connected hook", async () => {
     const { p, cloud } = await connected();
     const legacy =

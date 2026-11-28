@@ -32,6 +32,7 @@ import { apply, plan } from "./commands/setup.ts";
 import { destroy } from "./commands/destroy.ts";
 import { status } from "./commands/status.ts";
 import { observe } from "./commands/observe.ts";
+import { otelHeaders } from "./commands/otel-headers.ts";
 import { plugin } from "./commands/plugin.ts";
 import { workspace } from "./commands/workspace.ts";
 import { commandFor, type Command, type Values } from "./context.ts";
@@ -224,6 +225,11 @@ const commands: Record<string, Entry> = {
       show: [0, 1],
     }),
   },
+  "otel-headers": {
+    run: otelHeaders,
+    options: [],
+    validate: arity(1, 1, "otel-headers <project folder>"),
+  },
 };
 
 export const HELP = `nodrail — your Nodrail workspace from the terminal
@@ -254,6 +260,7 @@ Project policy (offline, no account; run where nodrail.yaml is)
                          personal login stay. Use nodrail logout to end your login.
   status [folder]        Each host as apply set it up, next to what is there now (preview)
   observe <folder>       Record status in ~/.nodrail; the session-start hook runs it (preview)
+  otel-headers <folder>  The header Claude Code's usage telemetry sends; its otelHeadersHelper runs it (preview)
   plugin fetch [name]    Copy a plugin from git at its pinned commit; --check compares (preview)
   workspace publish      Make the lock here the revision your team should run (preview)
   workspace show         The team's intended revision next to the lock and each host (preview)

@@ -31,6 +31,7 @@ import {
   type DesiredSettings,
 } from "./claude-code.ts";
 import { claudeSteps } from "./claude-settings.ts";
+import { agentUsage, CODEX_USAGE_NOTE } from "./agent-usage.ts";
 import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
 import { byPath } from "./team-files.ts";
@@ -105,6 +106,8 @@ export type SetupPlan = {
   revision: Revision;
   /** Claude Code: the marketplaces and plugins its settings switch on. */
   claudePlugins: { marketplaces: string[]; enabled: string[] };
+  /** Claude Code: the usage telemetry `env` names and headers helper it sets. */
+  claudeUsage: { env: string[]; helper: string } | null;
   /** The setup's plugins, for the hook command and the checks. */
   plugins: ProjectSetup["plugins"];
   /** Numeric budgets and evidence requirements (engine level 5), as enforced here. */
@@ -185,6 +188,7 @@ export function planSetup(input: {
     notes: [
       ...notesFor(input, setup, host.skipped),
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
+      ...codexUsageNote(runtime, setup, root),
       ...stateNotes({ ...base, runtime }, steps),
       ...goneDataNotes(hostState(base.state, runtime)?.data, setup),
       ...policy.contractNotes,
@@ -200,6 +204,7 @@ export function planSetup(input: {
     observeNames: setup.observe.names,
     contracts: policy.contracts,
     claudePlugins: pluginNames(host.settings),
+    claudeUsage: usageNames(host.settings),
     plugins: setup.plugins,
     accountable: level5,
   };
@@ -306,6 +311,19 @@ function hostChecks(
     ...originChecks(setup),
   ];
 }
+
+/** Claude Code's usage telemetry `env` names and headers helper, if set. */
+const usageNames = (settings: DesiredSettings | null) =>
+  settings?.telemetry
+    ? {
+        env: Object.keys(settings.telemetry.env),
+        helper: settings.telemetry.helper,
+      }
+    : null;
+
+/** Codex's usage telemetry isn't set up: said where it would be on. */
+const codexUsageNote = (runtime: Runtime, setup: ProjectSetup, root: string) =>
+  runtime === "codex" && agentUsage(setup, root) ? [CODEX_USAGE_NOTE] : [];
 
 /** Claude Code's marketplaces and plugins its settings switch on. */
 const pluginNames = (settings: DesiredSettings | null) => ({
