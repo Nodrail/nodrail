@@ -111,7 +111,8 @@ const remove = (manager: EntityManager, table: string, where: string) =>
 /**
  * The scheduled sweep: ends expired sessions and releases their slots,
  * flags idle sessions, and removes ended sessions, touches and expired
- * locks a month old. `spendSince` is where measured spend joins (M1/M6).
+ * locks a month old. A session still spending tokens (measured by agent
+ * telemetry) is not idle; `spendSince` replaces that test.
  */
 export async function sweepCoordination(spendSince?: SpendSince) {
   return asMaintenance(async (manager) => {

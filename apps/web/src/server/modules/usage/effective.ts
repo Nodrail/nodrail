@@ -13,10 +13,12 @@ import "server-only";
  *     WITH effective AS (${effectiveUsage("p.workspace_id = $1 AND …")})
  *     SELECT … FROM effective
  *
- * `where` is a condition on `p`, the usage_points row.
+ * `where` is a condition on `p`, the usage_points row. `columns` are the
+ * ones the reader keeps, every one unless it says (a reader whose role may
+ * read only some, such as the maintenance sweep's, names them).
  */
-export const effectiveUsage = (where: string) => `
-  SELECT p.* FROM nodrail.usage_points p
+export const effectiveUsage = (where: string, columns = "p.*") => `
+  SELECT ${columns} FROM nodrail.usage_points p
   WHERE (${where})
     AND (p.signal = 'log' OR NOT EXISTS (
       SELECT 1 FROM nodrail.usage_points l
