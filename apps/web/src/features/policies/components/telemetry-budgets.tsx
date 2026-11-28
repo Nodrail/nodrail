@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { BUDGET_LABELS, amountText } from "@nodrail/sdk";
 import { Card } from "@/components/app/card";
 import { DataEmpty, DataTable } from "@/components/app/data-table";
@@ -19,7 +20,7 @@ const across = {
 export const windowLabel = ({ window }: TelemetryBudgetStandingDto) =>
   `Per ${window.per}, ${across[window.across]}`;
 
-const states: Record<
+export const standingStates: Record<
   TelemetryBudgetStandingDto["state"],
   { tone: Tone; text: string }
 > = {
@@ -35,7 +36,7 @@ const states: Record<
 export function stateLabel({ state, lever }: TelemetryBudgetStandingDto) {
   if (state === "lever" && lever)
     return `Past ${lever.atPercent} % · subagents on ${lever.model} denied`;
-  return states[state].text;
+  return standingStates[state].text;
 }
 
 /** Used of limit, in the budget's unit, with how much of it is gone. */
@@ -48,12 +49,16 @@ export function usedLabel(standing: TelemetryBudgetStandingDto) {
 /**
  * The Budgets tab's telemetry budgets: what the agents' own telemetry
  * measured against each budget's limit, by the window it counts (the
- * environment, a person, a run), and whether further work is denied.
+ * environment, a person, a run), and whether further work is denied. A run's
+ * page shows the same table for that run's windows, with its own words for
+ * an empty one.
  */
 export function TelemetryBudgets({
   standings,
+  empty,
 }: {
   standings: TelemetryBudgetStandingDto[];
+  empty?: ReactNode;
 }) {
   return (
     <section aria-label="Telemetry budgets" data-slot="telemetry-budgets">
@@ -91,7 +96,7 @@ export function TelemetryBudgets({
                   </td>
                   <td>{usedLabel(standing)}</td>
                   <td>
-                    <StatusBadge tone={states[standing.state].tone}>
+                    <StatusBadge tone={standingStates[standing.state].tone}>
                       {stateLabel(standing)}
                     </StatusBadge>
                   </td>
@@ -106,8 +111,12 @@ export function TelemetryBudgets({
           </DataTable>
         ) : (
           <DataEmpty>
-            Only admins and policy managers see where telemetry budgets stand:
-            their windows add up every agent&apos;s usage.
+            {empty ?? (
+              <>
+                Only admins and policy managers see where telemetry budgets
+                stand: their windows add up every agent&apos;s usage.
+              </>
+            )}
           </DataEmpty>
         )}
       </Card>

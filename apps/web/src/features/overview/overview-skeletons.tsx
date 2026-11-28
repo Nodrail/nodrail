@@ -27,11 +27,24 @@ function TileSkeleton({ bars = false }: { bars?: boolean }) {
   );
 }
 
-export function HealthSkeleton() {
+/** A row of tiles: Health's three, or the dashboard's six narrower ones. */
+export function HealthSkeleton({
+  label = "health",
+  tiles = 3,
+}: {
+  label?: string;
+  tiles?: number;
+}) {
   return (
-    <LoadingPage label="health">
-      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3">
-        {skeletonKeys(3).map((index) => (
+    <LoadingPage label={label}>
+      <div
+        className={
+          tiles > 3
+            ? "grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3"
+            : "grid grid-cols-[repeat(auto-fit,minmax(min(100%,15rem),1fr))] gap-3"
+        }
+      >
+        {skeletonKeys(tiles).map((index) => (
           <TileSkeleton key={index} />
         ))}
       </div>
