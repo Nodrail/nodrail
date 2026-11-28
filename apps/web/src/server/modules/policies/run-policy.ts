@@ -103,12 +103,17 @@ function coordinationOf(
  * What only a version 4 or later document has, kept whole too: its numeric
  * budgets by logical id like the others, and the evidence contracts its
  * gates' `evidence` requirements read (those stay on each gate). Version 5
- * adds its loop guards, by logical id.
+ * adds its loop guards, by logical id, and telemetry budgets to `limits`;
+ * the declared ids of guards and budgets are kept by logical id, as a
+ * guard's or a telemetry budget's denial names them.
  */
 function accountableOf(
   document: AccountableDocument,
   idFor: (id: string) => string,
-): Pick<RunPolicy, "limits" | "evidence" | "guards" | "guardKeys"> {
+): Pick<
+  RunPolicy,
+  "limits" | "evidence" | "guards" | "guardKeys" | "limitKeys"
+> {
   const guards = guardsOf(document);
   return {
     limits: document.limits.map((limit) => ({ ...limit, id: idFor(limit.id) })),
@@ -118,6 +123,9 @@ function accountableOf(
           guards: guards.map((guard) => ({ ...guard, id: idFor(guard.id) })),
           guardKeys: Object.fromEntries(
             guards.map((guard) => [idFor(guard.id), guard.id]),
+          ),
+          limitKeys: Object.fromEntries(
+            document.limits.map((limit) => [idFor(limit.id), limit.id]),
           ),
         }
       : {}),

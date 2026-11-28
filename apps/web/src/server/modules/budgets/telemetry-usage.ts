@@ -1,0 +1,158 @@
+import "server-only";
+import {
+  isTelemetryBudget,
+  type NumericBudget,
+  type TelemetryBudget,
+} from "@nodrail/sdk";
+import { dayWindow } from "@nodrail/sdk/ledger";
+import type { EntityManager } from "typeorm";
+import { z } from "zod";
+import { parseRows } from "@/server/db/context";
+import type { RunPolicy } from "@/server/modules/runs/history";
+import { effectiveUsage } from "@/server/modules/usage/effective";
+
+// What a telemetry budget has used: the measured usage it counts, summed
+// through effectiveUsage() so nothing is counted twice, in whole US cents
+// or tokens. Telemetry budgets keep no reservations; their windows only say
+// where they count. Shared by the hook's standing and the console.
+
+/** A version's numeric budgets: what its ledgers count. */
+export const numericLimits = (policy: RunPolicy | null): NumericBudget[] =>
+  (policy?.limits ?? []).filter(
+    (limit): limit is NumericBudget => !isTelemetryBudget(limit),
+  );
+
+/** A version's telemetry budgets, and the id each was declared with. */
+export function telemetryLimits(policy: RunPolicy | null) {
+  return (policy?.limits ?? []).filter(isTelemetryBudget).map((budget) => ({
+    budget,
+    declared: policy?.limitKeys?.[budget.id] ?? budget.id,
+  }));
+}
+
+/** A model glob as a LIKE pattern: `*` is any run; `%`, `_` and `\` are themselves. */
+export const likePattern = (glob: string) =>
+  glob.replace(/[\\%_]/g, "\\$&").replace(/\*/g, "%");
+
+/** Which measured usage a window counts, besides the budget's own measure. */
+export type UsageFilter = {
+  workspaceId: string;
+  environmentId: string;
+  /** A run's key hash: per run, or `across: run`. */
+  runRef?: string | null;
+  /** `across: run`: this installation's run only. */
+  installationId?: string | null;
+  /** `across: person`. */
+  userId?: string | null;
+  /** `per: day`: usage whose window ended inside it. */
+  day?: { start: Date; end: Date } | null;
+  /** The console: only these runs, by key hash. */
+  runRefs?: string[];
+};
+
+/**
+ * The counted window's grouping, for the console: none, by run key hash, by
+ * installation and run (`across: run`), by person, or by person and run.
+ */
+export type UsageGroup =
+  "none" | "run" | "installation-run" | "person" | "person-run";
+
+const GROUP_KEYS: Record<UsageGroup, string> = {
+  none: "NULL::text",
+  run: "p.run_ref",
+  "installation-run": "p.installation_id::text || '/' || p.run_ref",
+  person: "p.user_id::text",
+  "person-run": "p.user_id::text || '/' || p.run_ref",
+};
+
+const totalsRow = z.object({
+  key: z.string().nullable(),
+  used: z.string(),
+  through: z.date().nullable(),
+});
+
+/** Whole minor units as a number; past what JavaScript holds exactly, the most it does. */
+const whole = (text: string) => {
+  const value = Number(text);
+  return Number.isSafeInteger(value) ? value : Number.MAX_SAFE_INTEGER;
+};
+
+/**
+ * What a telemetry budget has used in the window `filter` describes, by
+ * `group`: spend in whole US cents (rounded down, so a budget is used up
+ * only once its limit is reached) or tokens of its types, on its model.
+ */
+export async function measuredUsage(
+  manager: EntityManager,
+  budget: TelemetryBudget,
+  filter: UsageFilter,
+  group: UsageGroup = "none",
+): Promise<{ key: string | null; used: number; through: Date | null }[]> {
+  const params: unknown[] = [filter.workspaceId, filter.environmentId];
+  const at = (value: unknown) => {
+    params.push(value);
+    return `$${params.length}`;
+  };
+  const where = ["p.workspace_id = $1", "p.environment_id = $2"];
+  if (filter.runRef) where.push(`p.run_ref = ${at(filter.runRef)}`);
+  if (filter.installationId)
+    where.push(`p.installation_id = ${at(filter.installationId)}::uuid`);
+  if (filter.userId) where.push(`p.user_id = ${at(filter.userId)}::uuid`);
+  if (filter.runRefs)
+    where.push(`p.run_ref = ANY(${at(filter.runRefs)}::text[])`);
+  if (filter.day)
+    where.push(
+      `p.window_end >= ${at(filter.day.start)} AND p.window_end < ${at(filter.day.end)}`,
+    );
+  const { measure } = budget;
+  if (measure.model)
+    where.push(`p.model LIKE ${at(likePattern(measure.model))}`);
+  if (measure.kind === "spend") where.push("p.cost_usd IS NOT NULL");
+  else where.push(`p.token_type = ANY(${at(measure.types)}::text[])`);
+  const sum =
+    measure.kind === "spend" ? "floor(sum(p.cost_usd) * 100)" : "sum(p.tokens)";
+  const key = GROUP_KEYS[group];
+  const rows = parseRows(
+    totalsRow,
+    await manager.query(
+      `WITH effective AS (${effectiveUsage(where.join(" AND "))})
+       SELECT ${key} AS key, COALESCE(${sum}, 0)::text AS used,
+              max(p.window_end) AS through
+       FROM effective p
+       ${group === "none" ? "" : `WHERE ${key} IS NOT NULL GROUP BY 1`}`,
+      params,
+    ),
+  );
+  return rows.map((row) => ({
+    key: row.key,
+    used: whole(row.used),
+    through: row.through,
+  }));
+}
+
+/** The calendar day a `per: day` budget counts in now, or null for a run. */
+export const dayOf = (budget: TelemetryBudget, now: Date) =>
+  budget.per === "day" && budget.timezone
+    ? dayWindow(now, budget.timezone)
+    : null;
+
+/**
+ * Where a budget stands at `used`: used up at its limit, past a lever's
+ * share for the declared `model`, or ok.
+ */
+export function stateOf(
+  budget: TelemetryBudget,
+  used: number,
+  model: string | null,
+  matches: (glob: string, model: string) => boolean,
+) {
+  if (used >= budget.limit) return { state: "exhausted" as const };
+  const lever = model
+    ? budget.models.find(
+        (each) =>
+          matches(each.model, model) &&
+          used * 100 >= budget.limit * each.atPercent,
+      )
+    : undefined;
+  return lever ? { state: "lever" as const, lever } : { state: "ok" as const };
+}

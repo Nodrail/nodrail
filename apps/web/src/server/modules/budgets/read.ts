@@ -21,6 +21,9 @@ import {
 import { storedRunPolicy } from "@/server/modules/runs/policy";
 import { findEnvironment } from "@/server/modules/workspaces";
 import type { Covering } from "./reserve";
+import { telemetryStatus } from "./telemetry-read";
+import { numericLimits, telemetryLimits } from "./telemetry-usage";
+import type { TelemetryBudgetStandingDto } from "@/contracts/v1/telemetry-budgets";
 
 // What numeric budgets stand at in Cloud: for a decision (the totals of a
 // window, read under its lock at the permit), and for people (live budgets,
@@ -374,9 +377,15 @@ export async function budgetStatus(
 ): Promise<BudgetStatusDto> {
   requireCapability(context, "workspace:read");
   const environment = await findEnvironment(context, environmentSlug);
-  const limits = (await storedRunPolicy(context, environment.id)).limits ?? [];
+  const policy = await storedRunPolicy(context, environment.id);
+  const limits = numericLimits(policy);
   if (!seesWholeWorkspace(context.role))
-    return { limits: limits.map(limitDto), windows: [], unknown: [] };
+    return {
+      limits: limits.map(limitDto),
+      windows: [],
+      unknown: [],
+      telemetry: [],
+    };
   const windows = parseRows(
     windowRow,
     await context.manager.query(
@@ -400,5 +409,26 @@ export async function budgetStatus(
     unknown: (
       await reservationsIn(context, environment.id, { state: "unknown" })
     ).reverse(),
+    telemetry: await telemetryStatus(context, environment.id, policy),
+  };
+}
+
+/**
+ * The Budgets tab's telemetry budgets: how many the live version has, and,
+ * for admins and policy managers, where each stands.
+ */
+export async function telemetryBudgetStatus(
+  context: WorkspaceContext,
+  environmentSlug: string,
+): Promise<{ budgets: number; standings: TelemetryBudgetStandingDto[] }> {
+  requireCapability(context, "workspace:read");
+  const environment = await findEnvironment(context, environmentSlug);
+  const policy = await storedRunPolicy(context, environment.id);
+  const budgets = telemetryLimits(policy).length;
+  if (!budgets || !seesWholeWorkspace(context.role))
+    return { budgets, standings: [] };
+  return {
+    budgets,
+    standings: await telemetryStatus(context, environment.id, policy),
   };
 }

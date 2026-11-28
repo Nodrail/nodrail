@@ -5,6 +5,7 @@ import {
   type NumericBudget,
 } from "@nodrail/sdk";
 import { z } from "zod";
+import type { TelemetryBudgetStandingDto } from "./telemetry-budgets";
 
 // Numeric budgets in Cloud (C03, Wave 3): the shared online authority.
 // A call that goes ahead reserves its amount when its permit is issued;
@@ -127,6 +128,12 @@ export type BudgetStatusDto = {
   windows: BudgetWindowDto[];
   /** Reservations shown as unknown, oldest first: what reconcile is for. */
   unknown: BudgetReservationDto[];
+  /**
+   * The live version's telemetry budgets (M2) and where each stands: one
+   * entry per window with measured usage (the environment's, each person's,
+   * each recent run's), or one with nothing used yet.
+   */
+  telemetry: TelemetryBudgetStandingDto[];
 };
 
 export const reservationsQuery = z

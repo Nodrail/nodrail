@@ -15,6 +15,7 @@ import { budgetRevision } from "@/server/modules/runtime/policy-revision";
 import { touch } from "@/server/modules/runtime/touch";
 import { decisionExists, lockHostCalls } from "./host-order";
 import { admitCoverings, windowFor, writeReservations } from "./reserve";
+import { numericLimits } from "./telemetry-usage";
 
 const LEASE_MS = 5 * 60_000;
 
@@ -151,7 +152,7 @@ export async function reserveSharedBudgets(
   const { wire, amounts } = budgetIds(context.environmentId, input);
   const coverings = requestCoverings(
     { ...input, amounts },
-    policy?.limits,
+    numericLimits(policy),
     now,
     caller.enrolled || input.agent
       ? caller.agent
