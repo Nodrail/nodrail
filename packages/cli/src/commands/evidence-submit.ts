@@ -9,48 +9,22 @@
 import { spawnSync } from "node:child_process";
 import { resolve } from "node:path";
 import { checkValue, PAYLOAD_BYTES } from "@nodrail/sdk/contracts";
-import { isUuid, visible } from "../api.ts";
+import { visible } from "../api.ts";
 import { resolveUrl } from "../config.ts";
 import { CliError, UsageError, type Io } from "../io.ts";
 import { readBounded } from "../read-bounded.ts";
+import {
+  actionsToken,
+  postWithRetries,
+  refusedText,
+  submitTarget,
+  SUBMIT_EXIT,
+  type Refusal,
+} from "./ci-submit.ts";
 import { contractOf, parseEvidenceArgs, short } from "./evidence-shared.ts";
 import { policyHere } from "./policy-here.ts";
 
-/** Exit codes of `submit`: stored, refused by Cloud, Cloud not reached. */
-export const SUBMIT_EXIT = { stored: 0, rejected: 3, unreachable: 4 } as const;
-
-/** Waits between attempts; each retry sends the same body. */
-const RETRY_DELAYS_MS = [1000, 3000];
-
-/** The OIDC token GitHub Actions issues this job for `audience`. */
-async function actionsToken(io: Io, audience: string, fetcher: typeof fetch) {
-  const url = io.env.ACTIONS_ID_TOKEN_REQUEST_URL;
-  const token = io.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
-  if (!url || !token)
-    throw new CliError(
-      "No GitHub Actions OIDC token here: run this in a GitHub Actions job with `permissions: id-token: write`.",
-    );
-  const target = new URL(url);
-  target.searchParams.set("audience", audience);
-  let response: Response;
-  try {
-    response = await fetcher(target, {
-      headers: { authorization: `Bearer ${token}`, accept: "application/json" },
-    });
-  } catch (error) {
-    throw new CliError(
-      `GitHub Actions didn't issue an OIDC token: ${(error as Error).message}`,
-    );
-  }
-  const body = (await response.json().catch(() => null)) as {
-    value?: unknown;
-  } | null;
-  if (!response.ok || typeof body?.value !== "string" || !body.value)
-    throw new CliError(
-      `GitHub Actions didn't issue an OIDC token (HTTP ${response.status}). Does the job have \`permissions: id-token: write\`?`,
-    );
-  return body.value;
-}
+export { SUBMIT_EXIT };
 
 /** The commit CI built: GITHUB_SHA, else HEAD. */
 function commitOf(io: Io) {
@@ -69,20 +43,10 @@ type Values = ReturnType<typeof parseEvidenceArgs>["values"];
 
 /** The workspace, environment and event key, from flags or the job's env. */
 function target(values: Values, io: Io) {
-  const workspace = values.workspace ?? io.env.NODRAIL_WORKSPACE;
-  const environment = values.environment ?? io.env.NODRAIL_ENVIRONMENT;
-  if (!workspace || !isUuid(workspace))
-    throw new UsageError(
-      "--workspace (or NODRAIL_WORKSPACE) must be the workspace's id, a UUID.",
-    );
-  if (!environment)
-    throw new UsageError(
-      "-e (or NODRAIL_ENVIRONMENT) names the environment the evidence is for.",
-    );
   const key = values.key ?? "default";
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(key))
     throw new UsageError("--key is 1 to 64 letters, digits, dot, dash or _.");
-  return { workspace, environment, key };
+  return { ...submitTarget(values, io), key };
 }
 
 /** The result file: one JSON object of at most 16 KiB. */
@@ -100,48 +64,13 @@ function readValue(io: Io, path: string) {
   return value as Record<string, unknown>;
 }
 
-type Answer = {
+type Answer = Refusal & {
   id?: string;
   subject?: string;
   validation?: string;
   issues?: { path: string | null; code: string }[];
   replayed?: boolean;
-  error?: { code?: string; request_id?: string };
 };
-
-/** One attempt: Cloud's answer, or why it couldn't be reached. */
-async function post(
-  fetcher: typeof fetch,
-  url: string,
-  jwt: string,
-  body: string,
-): Promise<Response | string> {
-  try {
-    const response = await fetcher(`${url}/api/v1/evidence`, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${jwt}`,
-        "content-type": "application/json",
-        accept: "application/json",
-      },
-      body,
-      redirect: "error",
-    });
-    // Worth another try: the server or GitHub's keys were busy.
-    if (response.status >= 500 || response.status === 429)
-      return `HTTP ${response.status}`;
-    return response;
-  } catch (error) {
-    return (error as Error).message;
-  }
-}
-
-/** Why Cloud refused, by its code; never a value. */
-function refusedText(name: string, status: number, answer: Answer | null) {
-  const code = answer?.error?.code ?? `HTTP_${status}`;
-  const request = answer?.error?.request_id;
-  return `nodrail: Cloud refused ${name}: ${code}${request ? ` (request ${request})` : ""}.`;
-}
 
 /** What Cloud stored: the subject, validation state and issues by path. */
 function storedText(name: string, answer: Answer | null) {
@@ -205,14 +134,18 @@ export async function submitEvidence(
     contract: contract.contract,
     value,
   });
-  let last = "";
-  for (const delay of [...RETRY_DELAYS_MS, null]) {
-    const response = await post(fetcher, url, jwt, body);
-    if (typeof response !== "string")
-      return answered(response, name, io, Boolean(values.json));
-    last = response;
-    if (delay !== null) await io.sleep(delay);
+  const response = await postWithRetries(io, {
+    url: `${url}/api/v1/evidence`,
+    jwt,
+    body,
+  });
+  if ("unreachable" in response) {
+    io.err(
+      visible(
+        `nodrail: couldn't reach ${url} to submit ${name}: ${response.unreachable}.`,
+      ),
+    );
+    return SUBMIT_EXIT.unreachable;
   }
-  io.err(visible(`nodrail: couldn't reach ${url} to submit ${name}: ${last}.`));
-  return SUBMIT_EXIT.unreachable;
+  return answered(response, name, io, Boolean(values.json));
 }
