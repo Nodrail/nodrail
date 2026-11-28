@@ -65,5 +65,7 @@ Each point is kept once: a re-sent delta export adds nothing, a cumulative serie
 
 - **Activity → Runs** and each run's page: cost, tokens by type, by model and by main agent, subagents and auxiliary requests, labelled **Measured · agent telemetry**. A connected run counts only the sessions of its own machine: two machines working on the same branch have two runs with the same key, each with its own cost.
 - **Runs → Reports** (local runs): the run's measured usage, and each step's figures as the agent reported them, labelled **agent-reported**.
+- **Overview → Agents at work**: spend today (since midnight UTC) and cost per surviving PR over 30 days, next to the active, stuck and stopped runs and the runs changing the same files.
+- **Activity → Live**: a session that still spends tokens without calling a tool is working, not idle.
 - **Insights → What does agent work cost?**: spend by model, person, repo (the enrolled project) and agent, over the same 7, 30 or 90 days as the rest of the page.
-- The API: `GET /api/v1/runs/{id}/usage`, `usage` on `GET /api/v1/runs` and `GET /api/v1/reported/runs`, and `GET /api/v1/insights/spend?range=24h|7d|30d|90d&by=model|person|project|agent`.
+- The API: `GET /api/v1/runs/{id}/usage`, `usage` on `GET /api/v1/runs` and `GET /api/v1/reported/runs`, `GET /api/v1/insights/spend?range=24h|7d|30d|90d&by=model|person|project|agent`, `spend_today` on `GET /api/v1/overview/dashboard`, and `usage` and `budgets` on `GET /api/v1/runs/{id}/overview`. `nodrail mcp` reads them with `get_spend`, `get_dashboard` and `get_run_overview` ([MCP](mcp.md)).

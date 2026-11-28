@@ -328,6 +328,38 @@ export class NodrailApi {
     return this.call<Run & { timeline: unknown[] }>("GET", `/runs/${enc(id)}`);
   }
 
+  /** A run's whole page but its timeline: usage, budgets, guards, stop, live, overlaps, PR. */
+  runOverview(id: string) {
+    return this.call<Run & Record<string, unknown>>(
+      "GET",
+      `/runs/${enc(id)}/overview`,
+    );
+  }
+
+  /** Spend today, cost per surviving PR, active, stuck and stopped runs, conflicts. */
+  dashboard() {
+    return this.call<Record<string, unknown>>("GET", "/overview/dashboard");
+  }
+
+  /** Measured spend by model, person, project or agent over a range. */
+  spend(query: Query = {}) {
+    return this.call<Record<string, unknown>>("GET", "/insights/spend", {
+      query,
+    });
+  }
+
+  /** The runs active now, their conflicts and a merge order. */
+  activeRuns(query: Query = {}) {
+    return this.call<Record<string, unknown>>("GET", "/runs/active", {
+      query,
+    });
+  }
+
+  /** Merged PRs in a range, with their run's measured cost. */
+  outcomes(query: Query = {}) {
+    return this.call<Record<string, unknown>>("GET", "/outcomes", { query });
+  }
+
   insights(days?: number) {
     return this.call<Record<string, unknown>>("GET", "/insights", {
       query: { days },

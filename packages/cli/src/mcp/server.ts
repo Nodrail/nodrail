@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { registerChangeTools } from "./change-tools.ts";
+import { registerRoadmapTools } from "./roadmap-tools.ts";
 import { VERSION } from "../version.ts";
 import { answer, type ServerOptions } from "./results.ts";
 
@@ -127,6 +128,7 @@ export function createServer(options: ServerOptions) {
   registerReadTools(server, options);
   registerHistoryTools(server, options);
   registerRuleTools(server, options);
+  registerRoadmapTools(server, options);
   registerChangeTools(server, options);
   return server;
 }
