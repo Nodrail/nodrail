@@ -317,7 +317,7 @@ Every new route is described in its milestone's own OpenAPI module, `apps/web/sr
 - **Reads:**
   - `GET /api/v1/runs/{id}/usage` returns `RunUsageDto`.
   - `GET /api/v1/reported/runs` and `GET /api/v1/runs` items gain `usage: RunUsageDto | null`.
-  - `GET /api/v1/insights/spend?environment=&range=24h|7d|30d&by=model|person|project|agent` returns `SpendBreakdownDto`. "Repo" in the console means the enrolled project.
+  - `GET /api/v1/insights/spend?environment=&range=24h|7d|30d|90d&by=model|person|project|agent` returns `SpendBreakdownDto`. (`90d` was added by M1 so Insights' 90-day window reads spend over the same days.) "Repo" in the console means the enrolled project.
 
 ### M4: stop, resume and pause reason
 
