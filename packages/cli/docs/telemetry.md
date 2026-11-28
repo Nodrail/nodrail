@@ -6,16 +6,16 @@ A run's real cost is what the model provider charged for it. The coding agents m
 
 For **Claude Code**, when the project is connected (`connect:` with `decide: cloud`) or reports to a Nodrail (`telemetry.traces.endpoint` ending in `/api/v1/otlp/v1/traces`, with a `bearer` token), `apply` adds these to `.claude/settings.json` and records them in `.nodrail/setup-state.json`:
 
-| `env` entry                                         | Value                                                          |
-| --------------------------------------------------- | -------------------------------------------------------------- |
-| `CLAUDE_CODE_ENABLE_TELEMETRY`                      | `1`                                                            |
-| `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`       | `otlp`                                                         |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`                       | `http/protobuf`                                                |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                       | `<origin>/api/v1/otlp`                                         |
-| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE` | `delta`                                                        |
-| `OTEL_METRICS_INCLUDE_SESSION_ID`                   | `true`                                                         |
-| `OTEL_RESOURCE_ATTRIBUTES`                          | `nodrail.project.id=<id>,nodrail.environment=<slug>`           |
-| `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_RAW_API_BODIES` | `0` |
+| `env` entry                                                                                                                          | Value                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------- |
+| `CLAUDE_CODE_ENABLE_TELEMETRY`                                                                                                       | `1`                                                  |
+| `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`                                                                                        | `otlp`                                               |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`                                                                                                        | `http/protobuf`                                      |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                                                        | `<origin>/api/v1/otlp`                               |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE`                                                                                  | `delta`                                              |
+| `OTEL_METRICS_INCLUDE_SESSION_ID`                                                                                                    | `true`                                               |
+| `OTEL_RESOURCE_ATTRIBUTES`                                                                                                           | `nodrail.project.id=<id>,nodrail.environment=<slug>` |
+| `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_RAW_API_BODIES` | `0`                                                  |
 
 and `otelHeadersHelper` set to `nodrail otel-headers "${CLAUDE_PROJECT_DIR:-.}"`. Claude Code runs that helper at start and every 29 minutes; it prints the `Authorization` header: the machine's credential for a connected project, read from this machine's credential store, or the reporting token from your environment for local reporting. **No secret is written to any file.** The run key isn't a resource attribute (it changes per session): Nodrail joins usage to runs by the session, as the hook reports which session works in which run.
 
@@ -38,12 +38,12 @@ telemetry:
 
 Only these are kept; everything else is dropped unread:
 
-| Signal | Name                                                     | Kept                                                                                                           |
-| ------ | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| metric | `claude_code.cost.usage`                                 | the cost; `model`, `query_source` (main, subagent, auxiliary), `agent.name`, a hash of `session.id`           |
-| metric | `claude_code.token.usage`                                | the same with the token `type` (input, output, cacheRead, cacheCreation)                                       |
-| log    | `claude_code.api_request`                                | `cost_usd`, the four token counts, `model`, main/subagent/auxiliary, `agent.name`, a hash of `session.id`       |
-| log    | `codex.sse_event` with `event.kind = response.completed` | uncached input, cached input and output tokens, `model`, a hash of `conversation.id`; Codex reports no cost      |
+| Signal | Name                                                     | Kept                                                                                                        |
+| ------ | -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| metric | `claude_code.cost.usage`                                 | the cost; `model`, `query_source` (main, subagent, auxiliary), `agent.name`, a hash of `session.id`         |
+| metric | `claude_code.token.usage`                                | the same with the token `type` (input, output, cacheRead, cacheCreation)                                    |
+| log    | `claude_code.api_request`                                | `cost_usd`, the four token counts, `model`, main/subagent/auxiliary, `agent.name`, a hash of `session.id`   |
+| log    | `codex.sse_event` with `event.kind = response.completed` | uncached input, cached input and output tokens, `model`, a hash of `conversation.id`; Codex reports no cost |
 
 Never read or stored: prompts, responses, tool input or output, error text, email addresses, account, user and organization ids, terminal, host and repository attributes. Raw session ids aren't stored either, only their hash. A point that matches but can't be read (no session, an unknown token type, a count that isn't a number) is counted in the answer's partial success (`rejectedDataPoints` or `rejectedLogRecords`); the rest of the export is kept.
 
