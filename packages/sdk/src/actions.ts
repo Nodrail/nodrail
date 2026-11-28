@@ -232,7 +232,7 @@ const PATCH_VERBS = ["Add", "Update", "Delete"] as const;
  * The file headers of a patch, read line by line. A regular expression here
  * could take minutes on a crafted line, and an agent writes the patch.
  */
-function patchHeaders(patch: string) {
+export function patchHeaders(patch: string) {
   const changes: { verb: (typeof PATCH_VERBS)[number]; path: string }[] = [];
   const moves: string[] = [];
   for (const line of patch.split(/\r\n|[\n\r\u2028\u2029]/)) {
