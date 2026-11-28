@@ -1,6 +1,10 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { CONTENT_SWITCHES, type AgentUsage } from "./agent-usage.ts";
+import {
+  CONTENT_SWITCHES,
+  IDENTITY_SWITCHES,
+  type AgentUsage,
+} from "./agent-usage.ts";
 import { mergeEntries } from "./settings-entries.ts";
 import type { HostState } from "./state.ts";
 
@@ -123,6 +127,12 @@ export function telemetryRefusal(
   );
   if (logged.length > 0)
     return `${LOCAL_SETTINGS_FILE} env sets ${logged.join(", ")} to log prompt or tool content; turn it off there first`;
+  // So would the account and install attributes turned back on there.
+  const identified = IDENTITY_SWITCHES.filter(
+    (name) => Object.hasOwn(local, name) && String(local[name]) !== "false",
+  );
+  if (identified.length > 0)
+    return `${LOCAL_SETTINGS_FILE} env sets ${identified.join(", ")} to send account or install attributes; set it to false there first`;
   const env = envOf(current);
   const mine = new Set(ours?.env ?? []);
   const theirs = Object.entries(usage.env)

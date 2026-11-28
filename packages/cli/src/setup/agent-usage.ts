@@ -31,6 +31,19 @@ export const CONTENT_SWITCHES = [
   "OTEL_LOG_RAW_API_BODIES",
 ] as const;
 
+/**
+ * Identifying attributes Claude Code can put on every metric and event;
+ * each is set to `false`. `OTEL_METRICS_INCLUDE_ACCOUNT_UUID` is on unless
+ * turned off. Claude Code still sends `user.email`, `organization.id` and
+ * `terminal.type` with no switch to stop them; Nodrail drops them on arrival.
+ */
+export const IDENTITY_SWITCHES = [
+  "OTEL_METRICS_INCLUDE_ACCOUNT_UUID",
+  "OTEL_METRICS_INCLUDE_VERSION",
+  "OTEL_METRICS_INCLUDE_ENTRYPOINT",
+  "OTEL_METRICS_INCLUDE_REPOSITORY",
+] as const;
+
 /** The step's words in the plan. */
 export const usageWhy = (usage: AgentUsage) =>
   `agent usage telemetry → ${usage.origin} (metrics, logs; no prompts or tool content)`;
@@ -82,6 +95,7 @@ export function agentUsage(
       OTEL_EXPORTER_OTLP_ENDPOINT: `${to.origin}/api/v1/otlp`,
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: "delta",
       OTEL_METRICS_INCLUDE_SESSION_ID: "true",
+      ...Object.fromEntries(IDENTITY_SWITCHES.map((name) => [name, "false"])),
       ...(resource ? { OTEL_RESOURCE_ATTRIBUTES: resource } : {}),
       ...Object.fromEntries(CONTENT_SWITCHES.map((name) => [name, "0"])),
     },

@@ -67,6 +67,10 @@ describe("agent usage telemetry", () => {
       OTEL_EXPORTER_OTLP_ENDPOINT: `${ORIGIN}/api/v1/otlp`,
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: "delta",
       OTEL_METRICS_INCLUDE_SESSION_ID: "true",
+      OTEL_METRICS_INCLUDE_ACCOUNT_UUID: "false",
+      OTEL_METRICS_INCLUDE_VERSION: "false",
+      OTEL_METRICS_INCLUDE_ENTRYPOINT: "false",
+      OTEL_METRICS_INCLUDE_REPOSITORY: "false",
       OTEL_RESOURCE_ATTRIBUTES: `nodrail.project.id=${ID},nodrail.environment=staging`,
       OTEL_LOG_USER_PROMPTS: "0",
       OTEL_LOG_TOOL_DETAILS: "0",
@@ -258,6 +262,37 @@ describe("agent usage telemetry", () => {
       }),
     );
     expect((await p.run("apply", "--yes")).code).toBe(0);
+  });
+
+  test("account attributes the person turned on are a conflict, here and in local settings", async () => {
+    const p = await project();
+    p.write(
+      ".claude/settings.json",
+      JSON.stringify({ env: { OTEL_METRICS_INCLUDE_ACCOUNT_UUID: "true" } }),
+    );
+    const plan = await p.run("plan");
+    expect(plan.code).toBe(1);
+    expect(plan.out).toContain(
+      "env sets OTEL_METRICS_INCLUDE_ACCOUNT_UUID, not by nodrail",
+    );
+    p.write(".claude/settings.json", "{}");
+    // settings.local.json wins: the account id would leave for Nodrail.
+    p.write(
+      ".claude/settings.local.json",
+      JSON.stringify({ env: { OTEL_METRICS_INCLUDE_REPOSITORY: "true" } }),
+    );
+    const local = await p.run("plan");
+    expect(local.code).toBe(1);
+    expect(local.out).toContain(
+      ".claude/settings.local.json env sets OTEL_METRICS_INCLUDE_REPOSITORY to send account or install attributes",
+    );
+    expect((await p.run("apply", "--yes")).code).toBe(1);
+    p.write(
+      ".claude/settings.local.json",
+      JSON.stringify({ env: { OTEL_METRICS_INCLUDE_REPOSITORY: "false" } }),
+    );
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    expect(settings(p).env.OTEL_METRICS_INCLUDE_ACCOUNT_UUID).toBe("false");
   });
 
   test("another exporter the person set is a conflict too", async () => {
