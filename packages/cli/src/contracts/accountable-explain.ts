@@ -125,8 +125,14 @@ export function evidenceBindingLines(binding: Binding) {
   ];
 }
 
+/** A telemetry budget's entry: `spend` or a `tokens` object (engine level 6). */
+const isTelemetry = (item: Item) =>
+  item.spend !== undefined ||
+  (typeof item.tokens === "object" && item.tokens !== null);
+
 /** The label a budget's source gives it: never configured. */
 function labelOf(item: Item) {
+  if (isTelemetry(item)) return BUDGET_LABELS["measured-spend"];
   if (item.count !== undefined) return BUDGET_LABELS["enforced-allowance"];
   if (typeof item.sum === "object" && item.sum !== null) {
     const path = text((item.sum as Item).path);
@@ -141,6 +147,13 @@ function labelOf(item: Item) {
 }
 
 function countsOf(item: Item) {
+  if (isTelemetry(item)) {
+    const measure = (item.spend ?? item.tokens) as Item;
+    const on = measure.model ? ` on ${text(measure.model)}` : "";
+    return item.spend !== undefined
+      ? `the spend the agents' own telemetry measured${on}, in US cents`
+      : `the ${Array.isArray(measure.types) ? measure.types.join(", ") : "input, output, cacheRead and cacheCreation"} tokens the agents' own telemetry measured${on}`;
+  }
   if (typeof item.count === "object" && item.count !== null) {
     const c = item.count as Item;
     return `calls of ${text(c.tool)} ${text(c.operation)} the hook lets go ahead, reserved before each call`;
@@ -158,6 +171,25 @@ function countsOf(item: Item) {
   return "what agents reported in receipts: advisory, it still blocks at the limit";
 }
 
+/** A budget's limit and unit as written: a telemetry budget's tokens are its measure. */
+function limitText(item: Item) {
+  if (isTelemetry(item))
+    return `${text(item.limit ?? "(none)")} ${text(item.unit ?? (item.spend !== undefined ? "usd_cents" : "tokens"))}`;
+  const limit =
+    item.limit ?? item.tool_calls ?? item.tokens ?? item.usd ?? "(none)";
+  const unit = item.unit ?? (item.count !== undefined ? "calls" : "");
+  return `${text(limit)}${unit ? ` ${text(unit)}` : ""}`;
+}
+
+/** Who enforces a budget, or why activation fails locally. */
+function enforcedText(item: Item, across: string) {
+  if (isTelemetry(item))
+    return "  Enforced by: the control plane, from the agents' own usage telemetry (about a minute behind); the hook denies further work once it is used up. ! Activation fails without a control-plane-managed connection.";
+  return across === "environment"
+    ? "  ! Activation fails locally: shared budgets are enforced only on a Cloud-managed connection, and the local hook would hold every call it covers."
+    : "  Enforced by: the local hook, under the run's lock; PostToolUse consumes, a failed call without a mediated record stays unknown and counts until `nodrail budgets reconcile`.";
+}
+
 /** A budget (by name or id) explained, or null when the target isn't one. */
 export function explainBudget(items: unknown[], target: string) {
   const item = (items as Item[]).find(
@@ -172,16 +204,11 @@ export function explainBudget(items: unknown[], target: string) {
   const window =
     per === "day" ? `per day in ${text(item.timezone)}` : `per ${per}`;
   const across = text(item.across ?? "run");
-  const limit =
-    item.limit ?? item.tool_calls ?? item.tokens ?? item.usd ?? "(none)";
-  const unit = item.unit ?? (item.count !== undefined ? "calls" : "");
   return [
     `Budget "${text(item.budget)}"${item.id ? ` (id ${text(item.id)})` : ""}: ${labelOf(item)}`,
     `  Counts: ${countsOf(item)}`,
-    `  Limit: ${text(limit)}${unit ? ` ${text(unit)}` : ""} ${window}, across ${across}; at the limit: ${text(item.otherwise ?? "deny")}.`,
-    across === "environment"
-      ? "  ! Activation fails locally: shared budgets are enforced only on a Cloud-managed connection, and the local hook would hold every call it covers."
-      : "  Enforced by: the local hook, under the run's lock; PostToolUse consumes, a failed call without a mediated record stays unknown and counts until `nodrail budgets reconcile`.",
+    `  Limit: ${limitText(item)} ${window}, across ${across}; at the limit: ${text(item.otherwise ?? "deny")}.`,
+    enforcedText(item, across),
     "  An operational limit, not your Nodrail bill.",
   ].join("\n");
 }

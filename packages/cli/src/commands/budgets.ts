@@ -6,6 +6,8 @@
 // admin's or policy manager's, there.
 import {
   BUDGET_LABELS,
+  limitsOf as numericLimitsOf,
+  telemetryBudgetsOf,
   type NumericBudget,
   type PolicyDocument,
 } from "@nodrail/sdk";
@@ -23,7 +25,7 @@ import {
 } from "@nodrail/sdk/ledger";
 import { visibleLines } from "../api.ts";
 import { CliError, UsageError, type Io } from "../io.ts";
-import { limitsIn, windowOf } from "../setup/accountable.ts";
+import { windowOf } from "../setup/accountable.ts";
 import { policyHere } from "./policy-here.ts";
 import {
   checkSubcommand,
@@ -121,12 +123,13 @@ const usedText = (state: LimitState) =>
   `${state.used}${state.unread ? ` (≥, ${state.unread} step${state.unread === 1 ? "" : "s"} unknown)` : ""} of ${state.limit} ${state.unit}${state.reserved ? `, ${state.reserved} reserved` : ""}${state.unknown ? `, ${state.unknown} unknown` : ""}${state.resets ? `; resets ${state.resets}` : ""}`;
 
 function limitsOf(document: PolicyDocument) {
-  const limits = limitsIn(document);
-  if (limits.length === 0)
+  const limits = numericLimitsOf(document);
+  const telemetry = telemetryBudgetsOf(document);
+  if (limits.length === 0 && telemetry.length === 0)
     throw new CliError(
       "The policy has no numeric budgets (engine level 5 `count`, `sum` or measured `tokens`).",
     );
-  return limits;
+  return { limits, telemetry };
 }
 
 function runsHere(io: Io, run: string | undefined): RunEvents[] {
@@ -151,7 +154,7 @@ function parseStatusArgs(rest: string[]) {
 }
 
 function status(values: ReturnType<typeof parseStatusArgs>, io: Io) {
-  const limits = limitsOf(
+  const { limits, telemetry } = limitsOf(
     policyHere({ cwd: io.cwd, home: io.home, policy: values.policy }),
   );
   const runs = runsHere(io, values.run);
@@ -174,8 +177,20 @@ function status(values: ReturnType<typeof parseStatusArgs>, io: Io) {
           ),
   }));
   const open = runs.flatMap(pending);
+  // Only the control plane counts telemetry budgets: none is counted here.
+  const measured = telemetry.map((budget) => ({
+    id: budget.id,
+    name: budget.name,
+    label: BUDGET_LABELS[budget.label],
+    across: budget.across,
+    window: windowOf(budget),
+    limit: budget.limit,
+    unit: budget.unit,
+  }));
   if (values.json) {
-    io.out(JSON.stringify({ budgets, pending: open }, null, 2));
+    io.out(
+      JSON.stringify({ budgets, telemetry: measured, pending: open }, null, 2),
+    );
     return 0;
   }
   const lines: string[] = [
@@ -195,6 +210,11 @@ function status(values: ReturnType<typeof parseStatusArgs>, io: Io) {
         `    ${each.run}${each.step ? ` step ${each.step}` : ""}: ${usedText(each.state)}`,
       );
   }
+  for (const budget of measured)
+    lines.push(
+      `  ${budget.id} · ${budget.label} · ${budget.window}, across ${budget.across}`,
+      `    ${budget.limit} ${budget.unit}, measured by the agents' telemetry: only the control plane counts it (Policies → Budgets in the console)`,
+    );
   if (open.length > 0)
     lines.push(
       "",

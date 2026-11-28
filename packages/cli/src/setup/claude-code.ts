@@ -105,6 +105,7 @@ export const usesLimits = (effective: string) => {
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
+  // Telemetry budgets settle nothing: the control plane counts them.
   return compiled.ok && limitsOf(compiled.document).length > 0;
 };
 
