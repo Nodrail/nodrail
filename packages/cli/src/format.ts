@@ -93,7 +93,7 @@ export function runsTable(items: Run[]) {
       run.id,
       run.key,
       run.agent_key ?? "",
-      run.status,
+      run.stop ? "stopped" : run.status,
       String(run.steps),
       String(run.actions),
       run.last_activity_at,

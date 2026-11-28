@@ -1,3 +1,4 @@
+import { isAccountable } from "@nodrail/sdk";
 import { evidencePins } from "@nodrail/sdk/command-line";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import type { CompiledContracts, ResolvedShape } from "../contracts/engine.ts";
@@ -54,7 +55,7 @@ export function revisionBindings(
       shape: resolved,
     });
   }
-  if (document.version === 4) {
+  if (isAccountable(document)) {
     for (const { name, contract, shape } of Object.values(document.evidence)) {
       if (!bindings.has(name))
         pin(name, {

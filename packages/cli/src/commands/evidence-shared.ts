@@ -1,5 +1,6 @@
 // What `nodrail evidence run`, `show` and `submit` share: their flags, and
 // the evidence's pinned contract in the policy.
+import { isAccountable } from "@nodrail/sdk";
 import type { EvidenceContract, PolicyDocument } from "@nodrail/sdk";
 import { CliError } from "../io.ts";
 import { parseFlags } from "./subcommands.ts";
@@ -22,9 +23,10 @@ export function contractOf(
   name: string,
   producer: "runtime-observed" | "externally-verified",
 ): EvidenceContract {
-  const contract = document.version === 4 ? document.evidence[name] : undefined;
+  const accountable = isAccountable(document);
+  const contract = accountable ? document.evidence[name] : undefined;
   if (!contract) {
-    const known = document.version === 4 ? Object.keys(document.evidence) : [];
+    const known = accountable ? Object.keys(document.evidence) : [];
     throw new CliError(
       `No gate reads evidence named ${name}.${known.length ? ` Known: ${known.join(", ")}.` : " Declare it under contracts.evidence and require it in a gate (engine level 5)."}`,
     );

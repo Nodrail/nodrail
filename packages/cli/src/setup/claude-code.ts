@@ -1,3 +1,4 @@
+import { isAccountable } from "@nodrail/sdk";
 import { launcherTail, launchShell } from "./launcher.ts";
 import { claudeMarketplace, claudePluginSettings } from "./plugins.ts";
 import { stringify } from "yaml";
@@ -91,7 +92,7 @@ export const usesLimits = (effective: string) => {
   ]);
   return (
     compiled.ok &&
-    compiled.document.version === 4 &&
+    isAccountable(compiled.document) &&
     compiled.document.limits.length > 0
   );
 };

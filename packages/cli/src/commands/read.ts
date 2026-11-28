@@ -1,4 +1,4 @@
-import type { Query } from "../api.ts";
+import type { Query, RunStop } from "../api.ts";
 import type { Command, Values } from "../context.ts";
 import { activityTable, runsTable, table } from "../format.ts";
 import { CliError, UsageError } from "../io.ts";
@@ -72,12 +72,19 @@ function entryText(entry: TimelineEntry) {
   return `${step.agent} step ${step.step_key}${entry.kind === "finished" ? verdict : ""}`;
 }
 
+/** Who stopped a run, when and why: its calls are denied until it is resumed. */
+function stopLine({ at, by, reason }: RunStop) {
+  const who = by.kind === "guard" ? `guard ${by.guard}` : by.name;
+  return `Stopped by ${who} at ${at}: ${reason}`;
+}
+
 export async function run(command: Command) {
   const id = requireArg(command, "the run's ID");
   const found = await (await command.api()).run(id);
   command.print(found, () =>
     [
-      `Run ${found.key} (${found.id}) · ${found.status}`,
+      `Run ${found.key} (${found.id}) · ${found.stop ? "stopped" : found.status}`,
+      ...(found.stop ? [stopLine(found.stop)] : []),
       `${found.steps} steps, ${found.actions} actions`,
       "",
       table(

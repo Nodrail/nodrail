@@ -85,7 +85,15 @@ export type Run = {
   waiting: number;
   held: number;
   last_activity_at: string;
+  /** Set while a person or a loop guard has the run stopped. */
+  stop?: RunStop | null;
   [field: string]: unknown;
+};
+
+export type RunStop = {
+  at: string;
+  by: { kind: "person"; name: string } | { kind: "guard"; guard: string };
+  reason: string;
 };
 
 export type Preview = {

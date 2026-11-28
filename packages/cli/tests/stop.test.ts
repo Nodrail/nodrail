@@ -1,0 +1,120 @@
+// `nodrail stop` and `nodrail resume`: a person stops a local run in its
+// ledger, every call in it is then denied by the hook until it is resumed,
+// and a connected folder's runs are left to the control plane.
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { latestStop, readRun } from "@nodrail/sdk/ledger";
+import { fakeIo } from "./support/fake-io.ts";
+
+const GIT_TESTS = 30_000;
+
+function repository(branch = "feature/stop") {
+  const cwd = mkdtempSync(join(tmpdir(), "nodrail-stop-"));
+  spawnSync("git", ["init", "-q", "-b", branch], { cwd });
+  return {
+    cwd,
+    ledger: join(cwd, ".git", "nodrail", "runs"),
+    run: `${basename(cwd)}/${branch}`,
+  };
+}
+
+describe("nodrail stop and resume", { timeout: GIT_TESTS }, () => {
+  test("stops the folder's run with a reason, once; resume lets it go on", async () => {
+    const at = repository();
+    const first = fakeIo({ cwd: at.cwd });
+    expect(
+      await first.run("stop", "--reason", "it loops on the same test"),
+    ).toBe(0);
+    expect(first.stdout()).toBe(
+      `Stopped run ${at.run}: it loops on the same test\nEvery call in it is denied until a person runs \`nodrail resume ${at.run}\`.`,
+    );
+    expect(latestStop(readRun(at.ledger, at.run))).toMatchObject({
+      by: "person",
+      reason: "it loops on the same test",
+    });
+    const again = fakeIo({ cwd: at.cwd });
+    expect(await again.run("stop", "--reason", "another", "--json")).toBe(0);
+    expect(JSON.parse(again.stdout())).toEqual({
+      run: at.run,
+      changed: false,
+      stopped: {
+        at: expect.any(String),
+        by: "person",
+        reason: "it loops on the same test",
+      },
+    });
+    const resumed = fakeIo({ cwd: at.cwd });
+    expect(await resumed.run("resume")).toBe(0);
+    expect(resumed.stdout()).toBe(
+      `Resumed run ${at.run}: the rules decide its calls again.`,
+    );
+    expect(latestStop(readRun(at.ledger, at.run))).toBeNull();
+    const idle = fakeIo({ cwd: at.cwd });
+    expect(await idle.run("resume", "--json")).toBe(0);
+    expect(JSON.parse(idle.stdout())).toEqual({
+      run: at.run,
+      changed: false,
+      stopped: null,
+    });
+  });
+
+  test("a run can be named, as an argument or with --run", async () => {
+    const at = repository("main");
+    const named = fakeIo({ cwd: at.cwd });
+    expect(await named.run("stop", "billing-fix", "--reason", "x")).toBe(0);
+    expect(latestStop(readRun(at.ledger, "billing-fix"))?.reason).toBe("x");
+    const flag = fakeIo({ cwd: at.cwd });
+    expect(await flag.run("resume", "--run", "billing-fix")).toBe(0);
+    expect(latestStop(readRun(at.ledger, "billing-fix"))).toBeNull();
+  });
+
+  test.each([
+    [["stop"], "Usage: nodrail stop [<run>] --reason <text>"],
+    [["stop", "--reason", "  "], "Usage: nodrail stop [<run>] --reason <text>"],
+    [
+      ["stop", "a", "b", "--reason", "x"],
+      "Usage: nodrail stop [<run>] --reason <text>",
+    ],
+    [["resume", "a", "--run", "b"], "Usage: nodrail resume [<run>]"],
+    [
+      ["resume"],
+      "There is no run here to resume: name it, as `nodrail-policy runs` lists it, or use --run.",
+    ],
+    [["resume", "--reason", "x"], "`nodrail resume` doesn't take --reason."],
+  ])("refuses %j", async (argv, message) => {
+    // On the default branch with no session there is no run to infer.
+    const at = repository("main");
+    const io = fakeIo({ cwd: at.cwd });
+    expect(await io.run(...argv)).toBe(2);
+    expect(io.stderr()).toContain(message);
+  });
+
+  test("a connected folder's runs are stopped in the console; nothing is written", async () => {
+    const at = repository();
+    writeFileSync(
+      join(at.cwd, "nodrail.yaml"),
+      "connect:\n  decide: cloud\n  url: https://nodrail.example\n  workspace: acme\n  environment: development\n",
+    );
+    const io = fakeIo({ cwd: join(at.cwd) });
+    expect(await io.run("stop", "--reason", "x")).toBe(1);
+    expect(io.stderr()).toContain(
+      "This folder is connected to https://nodrail.example, which holds its runs' stops. Stop the run in the console (Activity → Runs), or with PATCH /api/v1/runs/{id}/stop.",
+    );
+    expect(readRun(at.ledger, at.run)).toEqual([]);
+    const resume = fakeIo({ cwd: at.cwd });
+    expect(await resume.run("resume")).toBe(1);
+    expect(resume.stderr()).toContain("/api/v1/runs/{id}/resume");
+  });
+
+  test("a local project's nodrail.yaml doesn't count as connected", async () => {
+    const at = repository();
+    writeFileSync(join(at.cwd, "nodrail.yaml"), "team: desk\n");
+    const io = fakeIo({ cwd: at.cwd });
+    expect(await io.run("stop", "--reason", "x")).toBe(0);
+    writeFileSync(join(at.cwd, "nodrail.yaml"), "connect: [\n");
+    expect(await fakeIo({ cwd: at.cwd }).run("resume")).toBe(0);
+  });
+});

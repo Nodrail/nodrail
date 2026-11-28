@@ -12,6 +12,8 @@ import {
   type EvidenceNeed,
   type NumericBudget,
   type PolicyDocument,
+  isAccountable,
+  hasContracts,
 } from "@nodrail/sdk";
 import { ledgerDirectory, nodrailDirectory } from "@nodrail/sdk/hook-runs";
 import { compilePolicies } from "@nodrail/sdk/yaml";
@@ -42,13 +44,13 @@ export function effectiveDocument(effective: string): PolicyDocument | null {
   return last.document;
 }
 
-/** The numeric budgets of a version 4 document, else none. */
+/** The numeric budgets of a version 4 or later document, else none. */
 export const limitsIn = (document: PolicyDocument | null): NumericBudget[] =>
-  document?.version === 4 ? document.limits : [];
+  document && isAccountable(document) ? document.limits : [];
 
 /** Each evidence requirement with the gate it is on and its index there. */
 export function evidenceNeeds(document: PolicyDocument | null) {
-  if (document?.version !== 4) return [];
+  if (!document || !isAccountable(document)) return [];
   return declaredGates(document.gates).flatMap((gate) =>
     evidenceOf(gate).map((need, index) => ({
       gate: declaredGateId(gate),
@@ -105,10 +107,10 @@ function evidenceConfig(
   };
 }
 
-/** The briefs and inputs a version 3 or 4 document pins, or null without any. */
+/** The briefs and inputs a version 3 or later document pins, or null without any. */
 function contractsFile(effective: string): DesiredFile | null {
   const document = effectiveDocument(effective);
-  if (document?.version !== 3 && document?.version !== 4) return null;
+  if (!document || !hasContracts(document)) return null;
   const { briefs, inputs } = document;
   if (!briefs && !inputs) return null;
   const body = {

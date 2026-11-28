@@ -7,7 +7,7 @@ import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Scope } from "../src/api.ts";
 import { describe, expect, test } from "vitest";
 import { serverFor } from "../src/mcp/main.ts";
-import { CURRENT_YAML, TOKEN, fakeApi } from "./support/fake-api.ts";
+import { CURRENT_YAML, RUN_ID, TOKEN, fakeApi } from "./support/fake-api.ts";
 
 type Setup = {
   scopes?: Scope[];
@@ -15,12 +15,18 @@ type Setup = {
   flags?: string[];
   /** How the person answers a confirmation, if the client can ask. */
   elicit?: "accept" | "decline";
+  /** The run the API serves is stopped. */
+  stop?: Record<string, unknown>;
 };
 
 const emptyHome = () => mkdtempSync(join(tmpdir(), "nodrail-mcp-"));
 
 async function connect(setup: Setup = {}) {
-  const api = fakeApi({ scopes: setup.scopes, role: setup.role });
+  const api = fakeApi({
+    scopes: setup.scopes,
+    role: setup.role,
+    stop: setup.stop,
+  });
   const server = await serverFor(
     setup.flags ?? [],
     { NODRAIL_TOKEN: TOKEN },
@@ -134,6 +140,25 @@ describe("reading", () => {
       ["get_insights", { days: 7 }],
     ] as const)
       expect((await call(name, args)).isError).toBe(false);
+  });
+
+  test("a run's stop is a read: no tool stops, resumes or pauses anything", async () => {
+    const stop = {
+      at: "2026-11-28T10:00:00.000Z",
+      by: { kind: "person", name: "Ana Ruiz" },
+      reason: "wrong branch",
+    };
+    const { call, names } = await connect({
+      scopes: ["read", "rules:write"],
+      flags: ["--allow-publish"],
+      stop,
+    });
+    expect(
+      JSON.parse((await call("get_run", { id: RUN_ID })).text).stop,
+    ).toEqual(stop);
+    expect(
+      (await names()).filter((name) => /stop|resume|pause/.test(name)),
+    ).toEqual([]);
   });
 
   test("API errors become tool errors with the code", async () => {

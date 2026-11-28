@@ -33,6 +33,7 @@ export type Values = {
   cursor?: string;
   days?: string;
   "token-stdin"?: boolean;
+  reason?: string;
 };
 
 /** What one command gets: its arguments, the terminal and the API. */

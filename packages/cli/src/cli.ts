@@ -35,6 +35,8 @@ import { observe } from "./commands/observe.ts";
 import { otelHeaders } from "./commands/otel-headers.ts";
 import { plugin } from "./commands/plugin.ts";
 import { workspace } from "./commands/workspace.ts";
+import { stop } from "./commands/stop.ts";
+import { resume } from "./commands/resume.ts";
 import { commandFor, type Command, type Values } from "./context.ts";
 import { describeFailure, exitCodeOf, UsageError, type Io } from "./io.ts";
 
@@ -67,6 +69,7 @@ const options = {
   cursor: { type: "string" },
   days: { type: "string" },
   "token-stdin": { type: "boolean" },
+  reason: { type: "string" },
 } as const;
 
 const global = ["json", "environment", "workspace", "url", "help", "version"];
@@ -230,6 +233,16 @@ const commands: Record<string, Entry> = {
     options: [],
     validate: arity(1, 1, "otel-headers <project folder>"),
   },
+  stop: {
+    run: stop,
+    options: ["reason", "run"],
+    validate: arity(0, 1, "stop [<run>] --reason <text>"),
+  },
+  resume: {
+    run: resume,
+    options: ["run"],
+    validate: arity(0, 1, "resume [<run>]"),
+  },
 };
 
 export const HELP = `nodrail — your Nodrail workspace from the terminal
@@ -284,6 +297,10 @@ Evidence and budgets (engine level 5; a person runs these, never an agent)
   evidence show <name>           Evidence recorded here, and the gates reading it
   budgets status                 Numeric budgets as the local run ledger counts them
   budgets reconcile <key>        Settle an unknown reservation: --consumed|--released --note
+
+Runs on this machine (a person runs these, never an agent)
+  stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed
+  resume [run]                   Resume a stopped local run
 
 Options
   --json                 Machine-readable output on stdout
