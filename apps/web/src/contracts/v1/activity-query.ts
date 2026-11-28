@@ -1,10 +1,11 @@
 import { z } from "zod";
 
 /**
- * Activity's views: each Cloud event, the runs they belong to, or what
- * installations reported their local hooks did (evidence, not Cloud state).
+ * Activity's views: each Cloud event, the runs they belong to, what
+ * installations reported their local hooks did (evidence, not Cloud state),
+ * or the runs working now (live).
  */
-export const activityViews = ["events", "runs", "local"] as const;
+export const activityViews = ["events", "runs", "local", "live"] as const;
 /**
  * What kind of event: decisions, those with a client report, those whose
  * report says an action ran that Nodrail never allowed, or changes.
