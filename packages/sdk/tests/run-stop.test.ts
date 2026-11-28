@@ -3,10 +3,8 @@
 // really goes. A guard denies the repeat and names it; a stopped run denies
 // every call until a person resumes it; watch mode only reports.
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { stringify } from "yaml";
 import { describe, expect, test } from "vitest";
 import { runPolicyCommandLine } from "../src/command-line.ts";
 import { compilePolicies } from "../src/compile.ts";
@@ -25,7 +23,8 @@ import {
   tellStop,
 } from "../src/run-stop.ts";
 import { cli } from "./run-cli.ts";
-import { hookAnswer, scratchRepo } from "./support/hook-answers.ts";
+import { connectFolder } from "./support/connected-folder.ts";
+import { commitAll, hookAnswer, scratchRepo } from "./support/hook-answers.ts";
 
 const GIT_TESTS = 30_000;
 
@@ -277,10 +276,9 @@ describe("a person stopping a local run", { timeout: GIT_TESTS }, () => {
       stopInLedger(at.ledger, at.run, { reason: " \n", at: new Date() }),
     ).toThrow("A stop needs a reason.");
     stopInLedger(at.ledger, at.run, { reason: "x", at: new Date() });
-    const file = spawnSync("ls", [at.ledger], { encoding: "utf8" })
-      .stdout.trim()
-      .split("\n")
-      .find((name) => name.endsWith(".jsonl"))!;
+    const file = readdirSync(at.ledger).find((name) =>
+      name.endsWith(".jsonl"),
+    )!;
     writeFileSync(join(at.ledger, file), "not json\n{}\n");
     const answer = await bash(at, "ls");
     expect(answer.permissionDecision).toBe("deny");
@@ -295,57 +293,11 @@ describe("a person stopping a local run", { timeout: GIT_TESTS }, () => {
   });
 });
 
-const DIGEST = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
 /** A folder connected to a control plane that `serve` answers for. */
 function connected(rules: string) {
   const at = place(rules);
-  const commit = (...args: string[]) =>
-    spawnSync("git", args, { cwd: at.repo });
-  commit("add", "rules.yaml");
-  commit(
-    "-c",
-    "user.email=t@example.com",
-    "-c",
-    "user.name=T",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-q",
-    "-m",
-    "one",
-  );
-  const digest = DIGEST(rules);
-  const workspace = "a".repeat(64);
-  const destination = {
-    url: "https://nodrail.example",
-    decide: "cloud",
-    enforce: "on",
-    workspace: "acme",
-    environment: "development",
-    credential: { fromEnv: "HOST_TOKEN" },
-  };
-  const manifest = stringify({ connect: destination });
-  writeFileSync(join(at.repo, "nodrail.yaml"), manifest);
-  writeFileSync(
-    join(at.repo, "nodrail.lock.yaml"),
-    stringify({
-      manifest: { sha256: DIGEST(manifest) },
-      effective: { sha256: digest },
-      workspace: { sha256: workspace },
-    }),
-  );
-  const config = join(at.repo, ".git", "connect.json");
-  writeFileSync(
-    config,
-    JSON.stringify({
-      ...destination,
-      lock: "../nodrail.lock.yaml",
-      workspace_revision: workspace,
-      policy_digest: digest,
-    }),
-  );
+  commitAll(at.repo);
+  const { config, digest, destination } = connectFolder(at.repo, rules);
   const hook = async (
     stdin: string,
     access: (url: URL) => Record<string, unknown>,

@@ -2,12 +2,10 @@
 // externally verified evidence (asked only for covering gates, positive
 // answers cached), every budget explanation, the run listing, and what a
 // changed budget or evidence requirement does to permissions.
-import { spawnSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { stringify } from "yaml";
 import { describe, expect, test, vi } from "vitest";
 import {
   explainLimit,
@@ -27,7 +25,8 @@ import * as revision from "../src/revision";
 import { evidenceShortfall } from "../src/run-evidence";
 import { compilePolicies } from "../src/yaml";
 import { cli } from "./run-cli.ts";
-import { scratchRepo } from "./support/hook-answers.ts";
+import { connectFolder } from "./support/connected-folder.ts";
+import { commitAll, scratchRepo } from "./support/hook-answers.ts";
 
 // These tests build real git repositories; spawning git is slow on Windows
 // runners, far past the default 5 s, though nothing hangs.
@@ -67,20 +66,7 @@ const VERIFIED = `- required_engine_version: 5
 
 function committed(rules: string) {
   const repo = scratchRepo(rules, "nodrail-reads-", "work");
-  const git = (...args: string[]) => spawnSync("git", args, { cwd: repo.repo });
-  git("add", "rules.yaml");
-  git(
-    "-c",
-    "user.email=t@example.com",
-    "-c",
-    "user.name=T",
-    "-c",
-    "commit.gpgsign=false",
-    "commit",
-    "-q",
-    "-m",
-    "one",
-  );
+  commitAll(repo.repo);
   return repo;
 }
 
@@ -97,39 +83,11 @@ const pushEvent = (cwd?: string) =>
 describe("Cloud's answers in the hook", { timeout: GIT_TESTS }, () => {
   test("the connected engine reads runtime evidence with its host credential", async () => {
     const { repo } = committed(VERIFIED);
-    const config = join(repo, ".git", "connect.json");
     const subject = revision.workRevision(repo);
     expect(subject).toMatch(/^sha256:/);
-    const digest = createHash("sha256").update(VERIFIED).digest("hex");
-    const workspace = "a".repeat(64);
-    const destination = {
-      url: "https://nodrail.example",
-      decide: "cloud",
-      enforce: "on",
-      workspace: "acme",
-      environment: "development",
-      credential: { fromEnv: "HOST_TOKEN" },
-    };
-    const manifest = stringify({ connect: destination });
-    writeFileSync(join(repo, "nodrail.yaml"), manifest);
-    writeFileSync(
-      join(repo, "nodrail.lock.yaml"),
-      stringify({
-        manifest: {
-          sha256: createHash("sha256").update(manifest).digest("hex"),
-        },
-        effective: { sha256: digest },
-        workspace: { sha256: workspace },
-      }),
-    );
-    writeFileSync(
-      config,
-      JSON.stringify({
-        ...destination,
-        lock: "../nodrail.lock.yaml",
-        workspace_revision: workspace,
-        policy_digest: digest,
-      }),
+    const { config, digest, workspace, destination } = connectFolder(
+      repo,
+      VERIFIED,
     );
     const out: string[] = [];
     const paths: string[] = [];

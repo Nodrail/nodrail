@@ -16,6 +16,7 @@ import {
 import { renderPolicies } from "../src/render.ts";
 import type { RunEvent } from "../src/runs.ts";
 import { simulate } from "../src/simulator.ts";
+import { compileProblems } from "./support/compiled.ts";
 
 type Case = {
   id: string;
@@ -72,6 +73,20 @@ const allowing = (guards: LoopGuard[]): PolicyDocument =>
 
 const now = new Date("2026-11-28T10:00:00.000Z");
 
+/** A call to this tool and operation, as the hook describes it. */
+const callTo = (toolKey = "shell", operationKey = "command.run") => ({
+  agentId: "local-agent",
+  installationId: "local-install",
+  toolKey,
+  operationKey,
+  resourceKind: "command",
+  resourceId: "ls",
+  params: {},
+});
+
+/** The first case where a guard denies: its guards, history and call. */
+const denying = () => fixture.cases.find((c) => c.expected.outcome === "deny")!;
+
 describe("loop guard conformance", () => {
   test("the fixture has the cases every engine runs", () => {
     expect(fixture.version).toBe(1);
@@ -93,15 +108,7 @@ describe("loop guard conformance", () => {
       );
       const decided = simulate({
         document: allowing(guards),
-        descriptor: {
-          agentId: "local-agent",
-          installationId: "local-install",
-          toolKey: call.tool,
-          operationKey: call.operation,
-          resourceKind: "command",
-          resourceId: "ls",
-          params: {},
-        },
+        descriptor: callTo(call.tool, call.operation),
         now,
         run: { run: "conformance", step: null, events: history },
         call: { input: call.input, agent: call.agent },
@@ -117,44 +124,28 @@ describe("loop guard conformance", () => {
   );
 
   test("without the call's digest and agent no guard is asked", () => {
-    const [first] = fixture.cases.filter((c) => c.expected.outcome === "deny");
+    const first = denying();
     const decided = simulate({
-      document: allowing(first!.guards),
-      descriptor: {
-        agentId: "a",
-        installationId: "i",
-        toolKey: "shell",
-        operationKey: "command.run",
-        resourceKind: "command",
-        resourceId: "ls",
-        params: {},
-      },
+      document: allowing(first.guards),
+      descriptor: callTo(),
       now,
-      run: { run: "r", step: null, events: first!.history },
+      run: { run: "r", step: null, events: first.history },
     });
     expect(decided.outcome).toBe("allow");
     expect(decided.guards).toEqual([]);
   });
 
   test("a guard never allows what a rule denies, nor names itself then", () => {
-    const [first] = fixture.cases.filter((c) => c.expected.outcome === "deny");
-    const document = allowing(first!.guards);
+    const first = denying();
+    const document = allowing(first.guards);
     if (document.version !== 5) throw new Error("expected version 5");
     document.rules[0]!.effect = "deny";
     const decided = simulate({
       document,
-      descriptor: {
-        agentId: "a",
-        installationId: "i",
-        toolKey: "shell",
-        operationKey: "command.run",
-        resourceKind: "command",
-        resourceId: "ls",
-        params: {},
-      },
+      descriptor: callTo(),
       now,
-      run: { run: "r", step: null, events: first!.history },
-      call: first!.call,
+      run: { run: "r", step: null, events: first.history },
+      call: first.call,
     });
     expect(decided).toMatchObject({
       outcome: "deny",
@@ -166,10 +157,7 @@ describe("loop guard conformance", () => {
 
 const compile = (text: string) =>
   compilePolicies([{ name: "rules.yaml", text }]);
-const messages = (text: string) => {
-  const result = compile(text);
-  return result.ok ? [] : result.issues.map((issue) => issue.message);
-};
+const messages = (text: string) => compileProblems(text);
 
 const SHELL = `- rule: Shell
   tool: shell
