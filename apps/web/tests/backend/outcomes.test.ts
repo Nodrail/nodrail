@@ -5,22 +5,18 @@
 // usage of the run that worked on its branch, up to the merge. Insights put
 // merge, revert and churn rates next to cost per merged and per surviving
 // PR, by agent, person, project and model.
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { beforeAll, describe, expect, test } from "vitest";
 import * as outcomesRoute from "@/app/api/v1/outcomes/route";
 import { GET as insightsRoute } from "@/app/api/v1/insights/outcomes/route";
 import { PATCH as verifierRoute } from "@/app/api/v1/verifiers/[id]/route";
-import {
-  MAX_OUTCOME_BODY_BYTES,
-  type PrOutcomeItem,
-} from "@/contracts/v1/outcomes";
+import { MAX_OUTCOME_BODY_BYTES } from "@/contracts/v1/outcomes";
 import { withWorkspace } from "@/server/db/context";
 import { createApiToken } from "@/server/modules/api-tokens";
 import { applyRetention } from "@/server/maintenance/retention";
 import { EvidenceError } from "@/server/modules/evidence/errors";
 import {
-  createVerifier,
   listVerifiers,
   revokeVerifier,
   updateVerifier,
@@ -46,8 +42,16 @@ import {
   REPOSITORY_ID,
   refusesUnsigned,
   useIssuer,
-  WORKFLOW,
 } from "./oidc-issuer";
+import {
+  ago,
+  bodyFor,
+  DAY,
+  hex,
+  pr,
+  submitter,
+  trusted,
+} from "./outcomes-world";
 import { MACHINE, reportingToken, send, span } from "./reporting-world";
 import {
   addMember,
@@ -69,55 +73,7 @@ import {
 useDatabase();
 const issuer = useIssuer();
 
-const DAY = 86_400_000;
-const ago = (ms: number) => new Date(Date.now() - ms).toISOString();
-const hex = (bytes: number) => randomBytes(bytes).toString("hex");
-
-/** One merged PR as the job computed it; settled and survived unless said. */
-const pr = (
-  number: number,
-  overrides: Partial<PrOutcomeItem> = {},
-): PrOutcomeItem => ({
-  pr_number: number,
-  head_branch: `feat-${number}`,
-  base_branch: "main",
-  merge_sha: hex(20),
-  merged_at: ago(10 * DAY),
-  merged_unmodified: true,
-  reverted: false,
-  reverted_at: null,
-  lines_added: 100,
-  lines_removed: 4,
-  churn_window_days: 7,
-  churned_lines: 10,
-  observed_at: ago(1000),
-  ...overrides,
-});
-
-const bodyFor = (
-  w: TestWorkspace,
-  outcomes: PrOutcomeItem[],
-  overrides: Record<string, unknown> = {},
-) => ({
-  workspace: w.id,
-  environment: "development",
-  repository_id: REPOSITORY_ID,
-  repository: REPOSITORY,
-  outcomes,
-  ...overrides,
-});
-
-const submit = (
-  w: TestWorkspace,
-  outcomes: PrOutcomeItem[],
-  claims: Record<string, unknown> = {},
-  body: Record<string, unknown> = {},
-) =>
-  ingestOutcomes(
-    jwt(actionsClaims(w.id, claims)),
-    bodyFor(w, outcomes, body),
-    issuer.keys,
-  );
+const submit = submitter(issuer);
 
 /** The refusal's code, or "stored". */
 async function refusal(promise: Promise<unknown>) {
@@ -129,26 +85,6 @@ async function refusal(promise: Promise<unknown>) {
       return error.code;
     throw error;
   }
-}
-
-/** A workspace with a verifier for the outcomes workflow, accepting them unless said. */
-async function trusted(accepts = true, refs = ["refs/heads/main"]) {
-  const w = await createWorkspace();
-  const verifier = await withWorkspace(w.owner, w.id, (context) =>
-    createVerifier(context, {
-      name: "github-actions",
-      repository_id: REPOSITORY_ID,
-      repository: REPOSITORY,
-      job_workflow_ref: WORKFLOW,
-      allowed_refs: refs,
-      environments: ["development"],
-    }),
-  );
-  if (accepts)
-    await withWorkspace(w.owner, w.id, (context) =>
-      updateVerifier(context, verifier.id, { accepts_outcomes: true }),
-    );
-  return { w, verifier };
 }
 
 type Row = Record<string, any>;

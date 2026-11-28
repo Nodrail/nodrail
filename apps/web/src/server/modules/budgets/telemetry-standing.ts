@@ -18,9 +18,10 @@ import {
 import {
   dayOf,
   measuredUsage,
+  standingDto,
   stateOf,
   telemetryLimits,
-  type UsageFilter,
+  usageWindow,
 } from "./telemetry-usage";
 
 // Where the live version's telemetry budgets stand for a host's run, as
@@ -84,27 +85,18 @@ function windowRow(
 
 /**
  * The window a budget counts the asker's usage in, and the usage filter
- * that reads it: this installation's own run (`across: run`, as runs read
- * it), the person it acts for (a machine acting for nobody counts as
- * itself), or the environment; per run, that run only.
+ * that reads it (`usageWindow`), with the window row it keeps.
  */
 function windowOf(budget: TelemetryBudget, asker: Asker) {
   const { context, runRef, person, now } = asker;
-  const day = dayOf(budget, now);
-  const byPerson = budget.across === "person" && person !== null;
-  const byMachine =
-    budget.across === "run" || (budget.across === "person" && !person);
-  const filter: UsageFilter = {
+  const { filter, counts, day } = usageWindow(budget, {
     workspaceId: context.workspaceId,
     environmentId: context.environmentId,
-    day,
-    runRef: budget.per === "run" || budget.across === "run" ? runRef : null,
-    installationId: byMachine ? context.installationId : null,
-    userId: byPerson ? person : null,
-  };
-  // A run's budget with no run counts nothing.
-  const counts =
-    runRef !== null || (budget.per === "day" && budget.across !== "run");
+    installationId: context.installationId,
+    runRef,
+    person,
+    now,
+  });
   return { filter, row: windowRow(budget, asker, day), counts };
 }
 
@@ -163,21 +155,11 @@ async function standingOf(
     used,
     (lever) => model !== null && leverMatches(lever.model, model),
   );
-  return {
-    id: declared,
-    name: budget.name,
-    unit: budget.unit,
-    used,
-    limit: budget.limit,
-    state: judged.state,
-    window: {
-      per: budget.per,
-      across: budget.across,
-      endsAt: filter.day?.end.toISOString() ?? null,
-    },
-    measuredThrough: total?.through?.toISOString() ?? null,
-    ...(judged.state === "lever" ? { lever: judged.lever } : {}),
-  };
+  return standingDto(
+    { budget, declared },
+    { used, through: total?.through ?? null, day: filter.day ?? null },
+    judged,
+  );
 }
 
 /** This installation's connected run whose key hashes to `runRef`, if any. */

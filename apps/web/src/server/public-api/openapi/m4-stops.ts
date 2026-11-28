@@ -10,7 +10,7 @@ import { operation } from "./operation";
 // M4: stopping and resuming a run, by a person and by a host's loop guard.
 
 /** `RunStopDto`, as the API answers it. */
-const runStop = z.object({
+export const runStop = z.object({
   at: z.string(),
   by: z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("person"), name: z.string() }),

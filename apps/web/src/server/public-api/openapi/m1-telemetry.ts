@@ -37,19 +37,19 @@ const usd = z.string().describe("USD as a decimal string").nullable();
 
 export const runUsage = z.object({
   source: z.literal("telemetry"),
-  costUsd: usd,
+  cost_usd: usd,
   tokens: tokenCounts,
-  byModel: z.array(
+  by_model: z.array(
     z.object({
       model: z.string().nullable(),
-      costUsd: usd,
+      cost_usd: usd,
       tokens: tokenCounts,
     }),
   ),
-  byScope: z.object(
+  by_scope: z.object(
     Object.fromEntries(AGENT_SCOPES.map((scope) => [scope, tokenCounts])),
   ),
-  measuredThrough: z.string().nullable(),
+  measured_through: z.string().nullable(),
 });
 
 const spendBreakdown = z.object({

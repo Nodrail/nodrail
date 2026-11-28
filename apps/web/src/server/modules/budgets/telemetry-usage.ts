@@ -8,6 +8,7 @@ import {
 import { dayWindow } from "@nodrail/sdk/ledger";
 import type { EntityManager } from "typeorm";
 import { z } from "zod";
+import type { TelemetryBudgetStandingDto } from "@/contracts/v1/telemetry-budgets";
 import { parseRows } from "@/server/db/context";
 import type { RunPolicy } from "@/server/modules/runs/history";
 import { effectiveUsage } from "@/server/modules/usage/effective";
@@ -161,4 +162,72 @@ export function stateOf(
     (each) => used * 100 >= budget.limit * each.atPercent && applies(each),
   );
   return lever ? { state: "lever" as const, lever } : { state: "ok" as const };
+}
+
+/**
+ * Where a budget counts one run's usage: the run itself (`across: run`, on
+ * its own installation, as runs read it), the person it acts for (a machine
+ * acting for nobody counts as itself), or the environment; per run, that
+ * run only; per day, today's calendar day. `counts` is false when nothing
+ * can count (a run's budget with no run). The hook's standing and a run's
+ * page read the same window.
+ */
+export function usageWindow(
+  budget: TelemetryBudget,
+  who: {
+    workspaceId: string;
+    environmentId: string;
+    installationId: string;
+    runRef: string | null;
+    person: string | null;
+    now: Date;
+  },
+) {
+  const { runRef, person } = who;
+  const day = dayOf(budget, who.now);
+  const byPerson = budget.across === "person" && person !== null;
+  const byMachine =
+    budget.across === "run" || (budget.across === "person" && !person);
+  const filter: UsageFilter = {
+    workspaceId: who.workspaceId,
+    environmentId: who.environmentId,
+    day,
+    runRef: budget.per === "run" || budget.across === "run" ? runRef : null,
+    installationId: byMachine ? who.installationId : null,
+    userId: byPerson ? person : null,
+  };
+  const counts =
+    runRef !== null || (budget.per === "day" && budget.across !== "run");
+  return { filter, counts, day };
+}
+
+/** A telemetry budget's standing as the API and the console show it. */
+export function standingDto(
+  { budget, declared }: { budget: TelemetryBudget; declared: string },
+  {
+    used,
+    through,
+    day,
+  }: {
+    used: number;
+    through: Date | null;
+    day: { end: Date } | null;
+  },
+  judged: ReturnType<typeof stateOf>,
+): TelemetryBudgetStandingDto {
+  return {
+    id: declared,
+    name: budget.name,
+    unit: budget.unit,
+    used,
+    limit: budget.limit,
+    state: judged.state,
+    window: {
+      per: budget.per,
+      across: budget.across,
+      endsAt: day?.end.toISOString() ?? null,
+    },
+    measuredThrough: through?.toISOString() ?? null,
+    ...(judged.state === "lever" ? { lever: judged.lever } : {}),
+  };
 }
