@@ -90,3 +90,24 @@ export const expectDenied = (outcome: Outcome, text: string | RegExp) => {
   expect(answer.permissionDecision).toBe("deny");
   expect(answer.permissionDecisionReason).toMatch(text);
 };
+
+/**
+ * A loop guard with `then: stop_run` stopped the run `key` on the host,
+ * and the hook told the control plane, as `tellStop` does.
+ */
+export async function guardStop(
+  env: Record<string, string>,
+  key: string,
+  guard: string,
+  reason: string,
+) {
+  const response = await fetch(`${server}/api/v1/runtime/runs/stop`, {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${env.NODRAIL_CREDENTIAL}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({ run: key, guard, reason }),
+  });
+  expect(response.status).toBe(200);
+}

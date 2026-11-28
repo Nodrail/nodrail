@@ -14,7 +14,11 @@ import {
   requireCapability,
   type WorkspaceContext,
 } from "@/server/db/context";
-import { listActiveRuns, shownRun } from "@/server/modules/coordination";
+import {
+  countActiveRuns,
+  listActiveRuns,
+  shownRun,
+} from "@/server/modules/coordination";
 import { outcomeTotals } from "@/server/modules/outcomes/reads";
 import { stopColumns, stopRow, toStop } from "@/server/modules/stops/columns";
 import { findEnvironment } from "@/server/modules/workspaces";
@@ -26,23 +30,28 @@ export { getRunOverview, runOverviewOf } from "./run";
 // One console (M6): the overview's dashboard. Each figure comes from the
 // read behind the page it stands for (Insights' spend and outcomes, Live's
 // active runs, a run's stop), through the same row level security, so a
-// figure and its page agree.
+// figure and its page agree. Counts are counted, never read off a list
+// that is capped.
 
-const counted = <T>(all: T[]): CountedDto<T> => ({
-  total: all.length,
-  runs: all.slice(0, DASHBOARD_LIST_LIMIT),
-});
+type ActiveCounts = OverviewDashboardDto["activeRuns"];
 
 /**
  * Runs that need a look, the newest sign first: idle active runs, and runs
  * a loop guard denied a call of in the last hour. A run that is both is
- * listed once, with both reasons.
+ * listed once, with both reasons. The total counts every one: the idle
+ * runs by count, not by the active list, which is capped.
  */
 async function stuckRuns(
   context: WorkspaceContext,
   environmentId: string,
   active: ActiveRunDto[],
-): Promise<StuckRunDto[]> {
+): Promise<{ stuck: CountedDto<StuckRunDto>; active: ActiveCounts }> {
+  const guarded = await recentlyGuardedRuns(context, environmentId);
+  const counts = await countActiveRuns(
+    context,
+    environmentId,
+    guarded.map((row) => row.key_ref),
+  );
   const stuck = new Map<string, StuckRunDto>();
   for (const run of active)
     if (run.activity.idle)
@@ -53,21 +62,35 @@ async function stuckRuns(
         guard: null,
         since: run.activity.lastCallAt,
       });
-  for (const row of await recentlyGuardedRuns(context, environmentId)) {
-    const idle = stuck.get(row.run_id);
+  for (const row of guarded) {
+    const run = shownRun(row.key, row.key_ref);
+    // An idle run whose sessions don't name the connected run yet is
+    // listed by its name or digest: the same run, listed once.
+    stuck.delete(run);
+    stuck.delete(row.key_ref);
     stuck.set(row.run_id, {
-      run: shownRun(row.key, row.key_ref),
+      run,
       runId: row.run_id,
-      reasons: idle ? ["idle", "guard"] : ["guard"],
+      reasons: counts.idleRefs.has(row.key_ref) ? ["idle", "guard"] : ["guard"],
       guard: row.guard,
       since: row.at.toISOString(),
     });
   }
-  return [...stuck.values()].sort(
+  const runs = [...stuck.values()].sort(
     (a, b) =>
       (b.since ?? "").localeCompare(a.since ?? "") ||
       a.run.localeCompare(b.run),
   );
+  const guardedOnly = guarded.filter(
+    (row) => !counts.idleRefs.has(row.key_ref),
+  ).length;
+  return {
+    stuck: {
+      total: counts.idle + guardedOnly,
+      runs: runs.slice(0, DASHBOARD_LIST_LIMIT),
+    },
+    active: { total: counts.total, idle: counts.idle },
+  };
 }
 
 const stoppedRow = z.object({
@@ -119,6 +142,7 @@ export async function getOverviewDashboard(
   requireCapability(context, "workspace:read");
   const environment = await findEnvironment(context, environmentSlug);
   const live = await listActiveRuns(context, environmentSlug);
+  const { stuck, active } = await stuckRuns(context, environment.id, live.runs);
   const outcomes = await outcomeTotals(
     context,
     environment.id,
@@ -132,11 +156,8 @@ export async function getOverviewDashboard(
       merged: outcomes.merged,
       surviving: outcomes.surviving,
     },
-    activeRuns: {
-      total: live.runs.length,
-      idle: live.runs.filter((run) => run.activity.idle).length,
-    },
-    stuckRuns: counted(await stuckRuns(context, environment.id, live.runs)),
+    activeRuns: active,
+    stuckRuns: stuck,
     stoppedRuns: await stoppedRuns(context, environment.id),
     conflicts: live.conflicts,
   };

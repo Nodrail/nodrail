@@ -47,7 +47,10 @@ export type CountedDto<T> = { total: number; runs: T[] };
 
 /** `GET /api/v1/overview/dashboard?environment=`. */
 export type OverviewDashboardDto = {
-  /** Measured spend since midnight UTC, through effectiveUsage(). */
+  /**
+   * Measured spend since midnight UTC, through effectiveUsage(). A point
+   * counts whole on the day its window ends, as Insights counts it.
+   */
   spendToday: {
     since: string;
     costUsd: string | null;

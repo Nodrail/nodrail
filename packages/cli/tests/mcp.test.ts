@@ -204,12 +204,16 @@ describe("reading", () => {
     expect(page.guards).toEqual([
       { id: "no-repeats", kind: "denied", at: "2026-11-28T10:00:00.000Z" },
     ]);
-    // Filters are checked before anything is asked.
+    // Filters and ids are checked before anything is asked.
+    const asked = api.seen.length;
     expect((await call("get_spend", { range: "1y" })).isError).toBe(true);
     expect(
       (await call("list_active_runs", { project: "not-a-uuid" })).isError,
     ).toBe(true);
-    expect((await call("get_run_overview", { id: "nope" })).isError).toBe(true);
+    const notAnId = await call("get_run_overview", { id: "nope" });
+    expect(notAnId.isError).toBe(true);
+    expect(notAnId.text).toMatch(/uuid/i);
+    expect(api.seen).toHaveLength(asked);
   });
 
   test("API errors become tool errors with the code", async () => {

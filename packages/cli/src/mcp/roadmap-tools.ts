@@ -22,7 +22,7 @@ export function registerRoadmapTools(
       description:
         "Everything one run's page shows but its timeline: its summary and status, measured usage by model, `stop` (who stopped it and why), live sessions, the PR it merged as, where telemetry budgets stand for it, what its loop guards did, and other runs that changed the same files (counted by digest)." +
         MEASURED,
-      inputSchema: { id: z.string() },
+      inputSchema: { id: z.uuid() },
       annotations: readOnly,
     },
     ({ id }) => answer(() => api.runOverview(id)),

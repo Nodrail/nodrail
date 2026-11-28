@@ -114,7 +114,8 @@ Always available:
 | `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost     |
 | `get_dashboard`        | The overview's figures (see below)                                         |
 
-`get_run_overview` answers the run's summary with its measured `usage` by
+`get_run_overview` takes the run's `id` (a UUID, as `list_runs` and
+`get_dashboard` give it) and answers the run's summary with its measured `usage` by
 model, `stop`, live sessions (`active`), the PR it merged as (`outcome`),
 where telemetry `budgets` stand for it (empty for a token whose person sees
 only their own usage), what its loop `guards` did (`denied` a call, or

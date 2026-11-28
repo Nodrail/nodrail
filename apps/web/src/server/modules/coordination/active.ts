@@ -181,6 +181,46 @@ export async function listActiveRuns(
   return { runs, conflicts, mergeOrder: mergeOrder(order) };
 }
 
+const countRow = z.object({
+  total: z.number(),
+  idle: z.number(),
+  idle_refs: z.array(z.string()),
+});
+
+/**
+ * How many runs are active in the environment now and how many of them are
+ * idle, all of them (listActiveRuns shows at most MAX_RUNS), by the same
+ * predicates; and which of `refs` (run key digests) are idle now.
+ */
+export async function countActiveRuns(
+  context: WorkspaceContext,
+  environmentId: string,
+  refs: string[] = [],
+) {
+  const [row] = parseRows(
+    countRow,
+    await context.manager.query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE a.idle)::int AS idle,
+              COALESCE(array_agg(a.run_ref)
+                FILTER (WHERE a.idle AND a.run_ref = ANY($3::text[])),
+                '{}') AS idle_refs
+       FROM (
+         SELECT s.run_ref, ${IDLE} AS idle
+         FROM nodrail.active_sessions s
+         WHERE s.workspace_id = $1 AND s.environment_id = $2 AND ${LIVE}
+         GROUP BY s.run_ref
+       ) a`,
+      [context.workspaceId, environmentId, refs],
+    ),
+  );
+  return {
+    total: row!.total,
+    idle: row!.idle,
+    idleRefs: new Set(row!.idle_refs),
+  };
+}
+
 /**
  * A connected run's live activity, for run summaries: null when no
  * session works in it now. Runs are named by key on one installation, so

@@ -112,9 +112,9 @@ async function usage(w: TestWorkspace, point: Point) {
     `INSERT INTO nodrail.usage_points
        (workspace_id, environment_id, installation_id, user_id, session_ref,
         run_ref, host, signal, source, model, token_type, tokens, cost_usd,
-        temporality, window_start, window_end, point_key)
+        temporality, window_start, window_end, grew_at, point_key)
      VALUES ($1, $2, $3, $4, $5, $6, 'claude-code', $7, $8, $9, $10, $11, $12,
-             $13, $14, $14, $15)`,
+             $13, $14, $14, $14, $15)`,
     [
       w.id,
       w.environmentId,

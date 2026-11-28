@@ -16,9 +16,15 @@ import { parseRows, type WorkspaceContext } from "@/server/db/context";
 
 /**
  * Each guard denial among the action requests `where` picks (SQL over
- * `ar`, with the caller's parameters): its run, the guard, and when.
+ * `ar`, with the caller's parameters): its run, the guard, and when it
+ * denied, which is when Cloud decided, or when the hook decided on its
+ * host. `since` (an SQL time), when given, keeps the denials made since
+ * then, by that time and not by when the request reached Cloud: a host's
+ * report can arrive late (buffered or retried). Every denial is recorded
+ * no earlier than it was made, so `ar.created_at >= since` holds for each
+ * one kept, and is kept as the bound the index reads.
  */
-const GUARD_DENIALS = (where: string) => `
+const GUARD_DENIALS = (where: string, since?: string) => `
   SELECT ar.run_id,
          COALESCE(pv.run_policy->'guardKeys'->>e.matched_logical_rule_id::text,
                   e.matched_logical_rule_id::text) AS guard,
@@ -28,6 +34,7 @@ const GUARD_DENIALS = (where: string) => `
     ON e.workspace_id = ar.workspace_id AND e.action_request_id = ar.id
    AND e.decision_code = 'denied_by_guard'
    AND e.matched_logical_rule_id IS NOT NULL
+   ${since ? `AND e.occurred_at >= ${since}` : ""}
   LEFT JOIN nodrail.policy_versions pv
     ON pv.workspace_id = e.workspace_id AND pv.id = e.policy_version_id
   WHERE ${where}
@@ -37,6 +44,7 @@ const GUARD_DENIALS = (where: string) => `
   JOIN nodrail.policy_versions pv
     ON pv.workspace_id = ar.workspace_id AND pv.id = ar.initial_policy_version_id
   WHERE ${where} AND ar.decided_by = 'host' AND ar.initial_evaluation = 'denied'
+    ${since ? `AND ar.host_decided_at >= ${since}` : ""}
     AND EXISTS (SELECT 1 FROM jsonb_each_text(pv.run_policy->'guardKeys') g
                 WHERE g.value = ar.host_rule_id)`;
 
@@ -81,9 +89,12 @@ const guardedRunRow = z.object({
   at: z.date(),
 });
 
+/** The start of the window a guard's denial makes a run stuck in ($3). */
+const SINCE = "clock_timestamp() - make_interval(mins => $3)";
+
 /**
  * Connected runs in the environment a loop guard denied a call of in the
- * last hour, with the guard that denied last and when.
+ * last hour, by when it denied, with the guard that denied last and when.
  */
 export async function recentlyGuardedRuns(
   context: WorkspaceContext,
@@ -98,8 +109,8 @@ export async function recentlyGuardedRuns(
                 max(d.at) AS at
          FROM (${GUARD_DENIALS(
            `ar.workspace_id = $1 AND ar.environment_id = $2
-            AND ar.run_id IS NOT NULL
-            AND ar.created_at >= clock_timestamp() - make_interval(mins => $3)`,
+            AND ar.run_id IS NOT NULL AND ar.created_at >= ${SINCE}`,
+           SINCE,
          )}) d
          GROUP BY d.run_id
        ) g

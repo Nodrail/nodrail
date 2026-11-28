@@ -24,21 +24,21 @@ export type SpendSince = (session: string, since: string) => string;
 /**
  * Agent telemetry (M1), wired in M6: the session's measured usage, read
  * through effectiveUsage() like every other reader, has tokens in a point
- * that ended after `since`. Delta points and events each cover their own
- * window, so a new one is new spend. A cumulative point holds a running
- * total that a re-export keeps moving forward even when nothing was spent,
- * so its time says nothing about spending, and it is left out.
+ * that grew after `since`. A delta point or an event covers its own window,
+ * so it grew at its end. A cumulative total is replaced on every export,
+ * spent or not, so its end says nothing about spending; its `grew_at`
+ * moves only when the total rose (usage/ingest.ts). So a session exporting
+ * cumulative counters only reads as spending while its totals still rise.
  */
 export const measuredSpend: SpendSince = (session, since) => `EXISTS (
   WITH effective AS (${effectiveUsage(
     `p.workspace_id = ${session}.workspace_id
      AND p.environment_id = ${session}.environment_id
      AND p.session_ref = ${session}.session_ref`,
-    "p.window_end, p.tokens, p.temporality",
+    "p.grew_at, p.tokens",
   )})
   SELECT 1 FROM effective p
-  WHERE p.window_end > ${since} AND p.tokens > 0
-    AND p.temporality <> 'cumulative')`;
+  WHERE p.grew_at > ${since} AND p.tokens > 0)`;
 
 /**
  * Session `s` (in environment `e`, read for its threshold) is idle now.

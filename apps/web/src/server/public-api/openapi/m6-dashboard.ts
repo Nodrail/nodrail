@@ -30,12 +30,16 @@ const counted = (item: z.ZodType) =>
   });
 
 const dashboard = z.object({
-  spend_today: z.object({
-    since: at.describe("Midnight UTC"),
-    cost_usd: usd,
-    tokens: runUsage.shape.tokens,
-    measured_through: at.nullable(),
-  }),
+  spend_today: z
+    .object({
+      since: at.describe("Midnight UTC"),
+      cost_usd: usd,
+      tokens: runUsage.shape.tokens,
+      measured_through: at.nullable(),
+    })
+    .describe(
+      "Measured spend since midnight UTC. A point counts whole on the day its window ends, as GET /insights/spend counts it",
+    ),
   cost_per_surviving_pr: z.object({
     range: z.literal("30d"),
     cost_usd: usd,
@@ -43,8 +47,11 @@ const dashboard = z.object({
     surviving: z.number().int(),
   }),
   active_runs: z.object({
-    total: z.number().int(),
-    idle: z.number().int(),
+    total: z.number().int().describe("Every run with a live session now"),
+    idle: z
+      .number()
+      .int()
+      .describe("Of those, the runs whose every live session is idle"),
   }),
   stuck_runs: counted(
     z.object({

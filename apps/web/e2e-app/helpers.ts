@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
   expect,
   type Browser,
@@ -359,6 +359,64 @@ export function setLastSeen(slug: string, agentKey: string, minutes: number) {
     ),
   );
 }
+
+/** A run's key digest (`r` = nodrail.runs), as live sessions and touches name it. */
+const RUN_REF = `substr(encode(sha256(convert_to(r.key, 'UTF8')), 'hex'), 1, 32)`;
+
+/** The connected run `key` of the workspace's, with its installation's agent. */
+const RUN_OF = `FROM nodrail.runs r
+  JOIN nodrail.workspaces w ON w.id = r.workspace_id
+  JOIN nodrail.installations i
+    ON i.workspace_id = r.workspace_id AND i.id = r.installation_id
+  WHERE w.slug = $1 AND r.key = $2`;
+
+/** No session is live in the workspace: the hook's own heartbeats are gone. */
+export const endLiveSessions = (slug: string) =>
+  withDatabase((client) =>
+    client.query(
+      `DELETE FROM nodrail.active_sessions s USING nodrail.workspaces w
+       WHERE s.workspace_id = w.id AND w.slug = $1`,
+      [slug],
+    ),
+  );
+
+/**
+ * A live session in the connected run `key`, as M5's heartbeats keep it:
+ * its last tool call `quiet` minutes ago (past the environment's idle
+ * threshold, five minutes by default, it reads idle), its lease not run out.
+ */
+export const liveSession = (slug: string, key: string, quiet: number) =>
+  withDatabase(async (client) => {
+    const inserted = await client.query(
+      `INSERT INTO nodrail.active_sessions
+         (workspace_id, environment_id, installation_id, agent_id, session_ref,
+          run_ref, run_id, host, started_at, last_seen_at, last_call_at,
+          lease_expires_at)
+       SELECT r.workspace_id, r.environment_id, r.installation_id, i.agent_id,
+              $3, ${RUN_REF}, r.id, 'claude-code',
+              clock_timestamp() - make_interval(mins => $4 + 1),
+              clock_timestamp(), clock_timestamp() - make_interval(mins => $4),
+              clock_timestamp() + interval '5 minutes'
+       ${RUN_OF}`,
+      [slug, key, randomBytes(16).toString("hex"), quiet],
+    );
+    expect(inserted.rowCount).toBe(1);
+  });
+
+/** The connected run `key` changed `path`, as the hook reports it: by digest. */
+export const touched = (slug: string, key: string, path: string) =>
+  withDatabase(async (client) => {
+    const digest = (text: string) =>
+      createHash("sha256").update(text).digest("hex");
+    const inserted = await client.query(
+      `INSERT INTO nodrail.run_touches
+         (workspace_id, environment_id, run_ref, run_id, path_digest, repository)
+       SELECT r.workspace_id, r.environment_id, ${RUN_REF}, r.id, $3, $4
+       ${RUN_OF}`,
+      [slug, key, digest(path), digest("remote:github.com/acme/app")],
+    );
+    expect(inserted.rowCount).toBe(1);
+  });
 
 export function assignAgent(slug: string, agentKey: string, email: string) {
   return withDatabase((client) =>
