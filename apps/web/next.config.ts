@@ -28,6 +28,9 @@ const nextConfig: NextConfig = {
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   poweredByHeader: false,
   devIndicators: false,
+  // `next dev` would otherwise write an untracked AGENTS.md here when it
+  // sees a coding agent; the repository keeps its own agent instructions.
+  agentRules: false,
   serverExternalPackages: ["typeorm"],
   transpilePackages: ["@nodrail/sdk"],
   // Inlined into server and browser code alike; see src/lib/product-path.ts.
