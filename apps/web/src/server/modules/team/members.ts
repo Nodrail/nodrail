@@ -216,6 +216,12 @@ export async function detachMember(
   await manager.delete(ContractEvent, { workspaceId, userId });
   await manager.delete(UsagePoint, { workspaceId, userId });
   await manager.delete(RunSession, { workspaceId, userId });
+  // Their telemetry budget windows (`across: person`) name them next to the
+  // runs they worked in. Those windows hold no reservations, so they go too.
+  await manager.query(
+    `DELETE FROM nodrail.budget_windows WHERE workspace_id = $1 AND user_id = $2`,
+    [workspaceId, userId],
+  );
   await revokeTokensOf(context, userId);
   await closeInvitesFrom(context, userId);
   if (options.erasedEmail !== undefined) {

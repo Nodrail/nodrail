@@ -3,10 +3,12 @@ import { EmptyState } from "@/components/app/card";
 import { Button } from "@/components/ui/button";
 import { loadWorkspaceView, readForPage } from "@/features/shell/load-view";
 import { appPath } from "@/lib/product-path";
+import { telemetryBudgetStatus } from "@/server/modules/budgets/read";
 import { budgetUsage } from "@/server/modules/policies/usage";
 import { activeRunPolicy } from "@/server/modules/runs/policy";
 import { PoliciesHeader } from "./policies-header";
 import { BudgetList, GateList } from "./run-policy-list";
+import { TelemetryBudgets } from "./telemetry-budgets";
 
 /** Where a kind lives under Policies: its tab and its forms. */
 export const runPolicySegment = { gate: "gates", budget: "budgets" } as const;
@@ -33,10 +35,17 @@ export async function RunPolicyTab({
   kind: "gate" | "budget";
 }) {
   const view = await loadWorkspaceView(workspace);
-  const { policy, usage } = await readForPage(workspace, async (context) => ({
-    policy: await activeRunPolicy(context, environment),
-    usage: kind === "budget" ? await budgetUsage(context, environment) : {},
-  }));
+  const { policy, usage, telemetry } = await readForPage(
+    workspace,
+    async (context) => ({
+      policy: await activeRunPolicy(context, environment),
+      usage: kind === "budget" ? await budgetUsage(context, environment) : {},
+      telemetry:
+        kind === "budget"
+          ? await telemetryBudgetStatus(context, environment)
+          : { budgets: 0, standings: [] },
+    }),
+  );
   const where = {
     workspace,
     environment,
@@ -48,7 +57,10 @@ export async function RunPolicyTab({
     ),
     canManage: view.capabilities.includes("policies:write"),
   };
-  const none = kind === "gate" ? !policy.gates.length : !policy.budgets.length;
+  const none =
+    kind === "gate"
+      ? !policy.gates.length
+      : !policy.budgets.length && !telemetry.budgets;
   return (
     <>
       <PoliciesHeader
@@ -72,7 +84,14 @@ export async function RunPolicyTab({
       ) : kind === "gate" ? (
         <GateList gates={policy.gates} where={where} />
       ) : (
-        <BudgetList budgets={policy.budgets} usage={usage} where={where} />
+        <>
+          {policy.budgets.length ? (
+            <BudgetList budgets={policy.budgets} usage={usage} where={where} />
+          ) : null}
+          {telemetry.budgets ? (
+            <TelemetryBudgets standings={telemetry.standings} />
+          ) : null}
+        </>
       )}
     </>
   );

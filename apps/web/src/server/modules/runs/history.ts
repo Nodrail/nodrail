@@ -3,10 +3,13 @@ import {
   explainGuard,
   guardsOf,
   isAccountable,
+  isTelemetryBudget,
   simulate,
+  type AccountableDocument,
   type GuardCall,
   type Descriptor,
   type LoopGuard,
+  type NumericBudget,
   type PolicyBudget,
   type PolicyDocument,
   type PolicyGate,
@@ -68,13 +71,20 @@ export type RunPolicy = {
    * id: what a guard's denial and stop are named by, as the hook names them.
    */
   guardKeys?: Record<string, string>;
+  /**
+   * Each numeric or telemetry budget's id as its file declared it
+   * (`run-spend`), by logical id: what a telemetry budget's denial names, as
+   * the hook names it.
+   */
+  limitKeys?: Record<string, string>;
 } & Partial<
   /**
-   * From a document version 4 (engine level 5), kept whole: numeric budgets
-   * (`limits`, by logical id) and the evidence contracts gates' `evidence`
-   * requirements read. A version stores them exactly when it was version 4.
+   * From a document version 4 or 5 (engine level 5 or 6), kept whole:
+   * numeric and telemetry budgets (`limits`, by logical id) and the evidence
+   * contracts gates' `evidence` requirements read. A version stores them
+   * exactly when it was version 4 or 5; with a telemetry budget, version 5.
    */
-  Pick<Extract<PolicyDocument, { version: 4 }>, "limits" | "evidence">
+  Pick<AccountableDocument, "limits" | "evidence">
 > &
   Partial<
     /**
@@ -154,8 +164,21 @@ function runDocument(
     limits: limits ?? [],
     evidence: evidence ?? {},
   };
-  if (!coordinated) return { version: 4, ...accounted };
-  return { version: 5, ...accounted, ...coordinated };
+  // Telemetry budgets are version 5's, as loop guards, run limits and path
+  // locks are; a version 4 document has none.
+  const numeric = accounted.limits.filter(
+    (limit): limit is NumericBudget => !isTelemetryBudget(limit),
+  );
+  if (!coordinated && numeric.length === accounted.limits.length)
+    return { version: 4, ...accounted, limits: numeric };
+  return {
+    version: 5,
+    ...accounted,
+    guards: [],
+    run_limits: [],
+    path_locks: [],
+    ...coordinated,
+  };
 }
 
 /**

@@ -337,7 +337,7 @@ ${SHELL}- guard: G
     if (!result.ok) throw new Error("did not compile");
     expect(documentV4.safeParse(result.document).success).toBe(false);
     expect(() => renderPolicies(result.document)).toThrow(
-      "A version 5 policy (evidence requirements, numeric budgets, loop guards, run limits or path locks) can't be rendered back to rule files yet; keep its rule files instead.",
+      "A version 5 policy (evidence requirements, numeric budgets, loop guards, run limits, path locks or telemetry budgets) can't be rendered back to rule files yet; keep its rule files instead.",
     );
     expect(guardsOf({ version: 1, rules: [] })).toEqual([]);
   });

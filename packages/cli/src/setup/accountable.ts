@@ -18,6 +18,8 @@ import {
   type EvidenceNeed,
   type NumericBudget,
   type PolicyDocument,
+  telemetryBudgetsOf,
+  type TelemetryBudget,
 } from "@nodrail/sdk";
 import { ledgerDirectory, nodrailDirectory } from "@nodrail/sdk/hook-runs";
 import { compilePolicies } from "@nodrail/sdk/yaml";
@@ -48,7 +50,10 @@ export function effectiveDocument(effective: string): PolicyDocument | null {
   return last.document;
 }
 
-/** The numeric budgets of a version 4 or 5 document, else none. */
+/**
+ * The numeric budgets of a version 4 or later document, else none.
+ * Telemetry budgets are apart: see telemetryIn.
+ */
 export const limitsIn = (document: PolicyDocument | null): NumericBudget[] =>
   document ? limitsOf(document) : [];
 
@@ -163,7 +168,7 @@ export type BudgetLine = {
   limit: number;
   per: NumericBudget["per"];
   timezone: string | null;
-  across: NumericBudget["across"];
+  across: NumericBudget["across"] | TelemetryBudget["across"];
   counts: string;
   /** Who enforces it here, or why nothing does. */
   enforced: string;
@@ -187,12 +192,19 @@ export type EvidenceLine = {
 
 const SHARED =
   "shared budgets need a shared budget authority; the hook would deny every call they cover";
+const TELEMETRY =
+  "telemetry budgets are enforced only on a control-plane-managed connection; the hook would deny every call they cover";
 const NO_GUARD =
   "runtime-observed evidence needs the setup guard, so agents can't run `nodrail evidence run` themselves or write the run ledger";
 
 /** What a budget counts, in words. */
-function counts(budget: NumericBudget) {
+function counts(budget: NumericBudget | TelemetryBudget) {
   const { measure } = budget;
+  const on = (model: string | null) => (model ? ` on ${model}` : "");
+  if (measure.kind === "spend")
+    return `the spend the agents' telemetry measured${on(measure.model)}`;
+  if (measure.kind === "telemetry_tokens")
+    return `the ${measure.types.join(", ")} tokens the agents' telemetry measured${on(measure.model)}`;
   if (measure.kind === "count")
     return `calls of ${measure.tool} ${measure.operation}`;
   if (measure.kind === "sum")
@@ -240,17 +252,22 @@ function coordinationProblems(
 /** What plan shows of numeric budgets and evidence requirements. */
 export type Accountable = { budgets: BudgetLine[]; evidence: EvidenceLine[] };
 
+/** What plan shows of any budget, before who enforces it here. */
+const lineOf = (budget: NumericBudget | TelemetryBudget) => ({
+  id: budget.id,
+  name: budget.name,
+  label: BUDGET_LABELS[budget.label],
+  unit: budget.unit,
+  limit: budget.limit,
+  per: budget.per,
+  timezone: budget.timezone,
+  across: budget.across,
+  counts: counts(budget),
+});
+
 function planBudget(budget: NumericBudget, connected: boolean): BudgetLine {
   return {
-    id: budget.id,
-    name: budget.name,
-    label: BUDGET_LABELS[budget.label],
-    unit: budget.unit,
-    limit: budget.limit,
-    per: budget.per,
-    timezone: budget.timezone,
-    across: budget.across,
-    counts: counts(budget),
+    ...lineOf(budget),
     enforced:
       budget.across === "environment"
         ? "shared budget authority"
@@ -258,6 +275,22 @@ function planBudget(budget: NumericBudget, connected: boolean): BudgetLine {
           ? `the local hook reserves before each call (${windowOf(budget)}), settled on PostToolUse`
           : `the local hook stops further work at the limit (${windowOf(budget)}); a step without a reading is unknown and holds`,
     failure: budget.across === "environment" && !connected ? SHARED : null,
+  };
+}
+
+/** A model lever in words: who is denied, past which share. */
+const leverText = ({ model, atPercent }: TelemetryBudget["models"][number]) =>
+  `subagents on ${model} denied past ${atPercent} %`;
+
+function planTelemetry(
+  budget: TelemetryBudget,
+  connected: boolean,
+): BudgetLine {
+  const levers = budget.models.map(leverText).join("; ");
+  return {
+    ...lineOf(budget),
+    enforced: `the control plane counts it from the agents' telemetry (about a minute behind); the hook denies further work once it is used up${levers ? `; ${levers}` : ""}`,
+    failure: connected ? null : TELEMETRY,
   };
 }
 
@@ -274,9 +307,14 @@ export function accountablePlan(input: {
   connected?: "cloud" | "local";
 }) {
   const document = effectiveDocument(input.effective);
-  const budgets = limitsIn(document).map((budget) =>
-    planBudget(budget, input.connected === "cloud"),
-  );
+  const budgets = [
+    ...limitsIn(document).map((budget) =>
+      planBudget(budget, input.connected === "cloud"),
+    ),
+    ...(document ? telemetryBudgetsOf(document) : []).map((budget) =>
+      planTelemetry(budget, input.connected === "cloud"),
+    ),
+  ];
   const evidence: EvidenceLine[] = evidenceNeeds(document).map(
     ({ gate, index, need, producers }) => {
       const local = readsLocal(need, producers);
@@ -320,7 +358,13 @@ export function accountablePlan(input: {
   const problems = [
     ...coordinationProblems(document, input.connected === "cloud"),
     ...budgets.flatMap((b) =>
-      b.failure ? [`Budget ${b.id} is across: environment: ${b.failure}.`] : [],
+      b.failure
+        ? [
+            b.failure === TELEMETRY
+              ? `Budget ${b.id} is measured by telemetry: ${b.failure}.`
+              : `Budget ${b.id} is across: environment: ${b.failure}.`,
+          ]
+        : [],
     ),
     ...evidence.flatMap((e) =>
       e.failure

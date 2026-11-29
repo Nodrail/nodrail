@@ -1,6 +1,6 @@
 // Which of the policy hook's events in Claude Code's settings are gone or
-// narrowed since apply: the call hook always, the step and outcome hooks
-// when the applied policy needs them.
+// narrowed since apply: the call hook always, the step, outcome and session
+// start hooks when the applied policy needs them.
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
@@ -8,6 +8,7 @@ import {
   STEP_EVENTS,
   usesOutcomes,
   usesRuns,
+  usesTelemetryBudgets,
 } from "./claude-code.ts";
 import { EFFECTIVE_FILE } from "./team-files.ts";
 
@@ -36,6 +37,9 @@ export function missingHooks(
       : []),
     ...(effective && usesOutcomes(effective)
       ? SETTLE_EVENTS.map((event): [string, boolean] => [event, true])
+      : []),
+    ...(effective && usesTelemetryBudgets(effective)
+      ? [["SessionStart", false] as [string, boolean]]
       : []),
   ];
   return wanted.flatMap(([event, matched]): [string, string][] => {

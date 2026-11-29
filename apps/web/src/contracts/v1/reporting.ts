@@ -162,6 +162,34 @@ export const runEventAttributes = z.object({
     .string()
     .regex(/^[a-z0-9][a-z0-9_-]{0,62}$/)
     .optional(),
+  /** A budget event's budget, by its id in the policy. */
+  "nodrail.budget": z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]{0,62}$/)
+    .optional(),
+  /** What a budget reserved or measured, in its unit's whole minor units. */
+  "nodrail.amount": z
+    .string()
+    .regex(/^\d{1,16}$/)
+    .transform(Number)
+    .pipe(z.number().int().max(Number.MAX_SAFE_INTEGER))
+    .optional(),
+  "nodrail.unit": z
+    .string()
+    .regex(/^[a-z][a-z0-9_]{0,31}$/)
+    .optional(),
+  /** How a reservation settled; a person's note never leaves the machine. */
+  "nodrail.state": z.enum(["consumed", "released", "unknown"]).optional(),
+  /** The call's budget key, hashed: never the raw tool_use_id. */
+  "nodrail.call": z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
+  /** The path a measured budget read: `tokens` or `result.<path>`. */
+  "nodrail.measured.path": z
+    .string()
+    .regex(/^(?:tokens|result(?:\.[a-z][a-z0-9_]{0,62}){1,4})$/)
+    .optional(),
 });
 
 /**

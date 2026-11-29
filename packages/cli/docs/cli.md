@@ -336,7 +336,7 @@ nodrail budgets status
 nodrail budgets reconcile claude-code:toolu_01… --released --note "the outbox has no such message"
 ```
 
-Offline except `submit`, and run by a person, never an agent: the setup guard refuses `nodrail` to agents. `evidence run` records what a check wrote to `$NODRAIL_EVIDENCE_OUT` about the current revision; `submit` sends a CI result to the control plane with the job's OIDC token. `budgets status` reads the local run ledger; `reconcile` settles a reservation whose outcome is unknown. See [evidence.md](evidence.md) and [budgets.md](budgets.md).
+Offline except `submit`, and run by a person, never an agent: the setup guard refuses `nodrail` to agents. `evidence run` records what a check wrote to `$NODRAIL_EVIDENCE_OUT` about the current revision; `submit` sends a CI result to the control plane with the job's OIDC token. `budgets status` reads the local run ledger, and lists telemetry budgets as counted by the control plane; `reconcile` settles a reservation whose outcome is unknown. See [evidence.md](evidence.md) and [budgets.md](budgets.md).
 
 ## Policy commands
 

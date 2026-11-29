@@ -54,7 +54,20 @@ function prepareDirectory(io: StoreIO, file: string) {
   privateDirectory(io, directory);
 }
 
-function dpapi(io: StoreIO, operation: "Protect" | "Unprotect", input: string) {
+/**
+ * How long one DPAPI call may take: PowerShell's own start can pass ten
+ * seconds on a loaded machine. Writing (enroll, connect, apply) has nobody
+ * waiting on a deadline; reading runs inside the hook, which must answer
+ * within HOOK_DEADLINE_MS (15 s), and the call blocks while it runs.
+ */
+export const DPAPI_TIMEOUT_MS = { write: 30_000, read: 10_000 } as const;
+
+function dpapi(
+  io: StoreIO,
+  operation: "Protect" | "Unprotect",
+  input: string,
+  timeout: number,
+) {
   const system = win32.join(io.env.SystemRoot ?? "C:\\Windows", "System32");
   try {
     const output = io.execute(
@@ -69,13 +82,16 @@ function dpapi(io: StoreIO, operation: "Protect" | "Unprotect", input: string) {
        $result = [Security.Cryptography.ProtectedData]::${operation}($bytes, $null, 'CurrentUser')
        [Console]::Write([Convert]::ToBase64String($result))`,
       ],
-      { input, encoding: "utf8", timeout: 10_000, windowsHide: true },
+      { input, encoding: "utf8", timeout, windowsHide: true },
     );
     if (!output) throw new Error("Empty DPAPI result");
     return output;
-  } catch {
+  } catch (error) {
+    const slow = (error as NodeJS.ErrnoException).code === "ETIMEDOUT";
     throw new Error(
-      "Could not protect or open the local secret with Windows DPAPI for this account.",
+      slow
+        ? `Could not protect or open the local secret with Windows DPAPI: it took longer than ${timeout / 1000} s. Try again.`
+        : "Could not protect or open the local secret with Windows DPAPI for this account.",
     );
   }
 }
@@ -112,7 +128,10 @@ function readRecord(io: StoreIO, file: string): string | null {
 }
 
 function openProtected(io: StoreIO, text: string) {
-  return Buffer.from(dpapi(io, "Unprotect", text), "base64").toString("utf8");
+  return Buffer.from(
+    dpapi(io, "Unprotect", text, DPAPI_TIMEOUT_MS.read),
+    "base64",
+  ).toString("utf8");
 }
 
 function encrypted(text: string) {
@@ -135,7 +154,8 @@ function readSecret(io: StoreIO, file: string) {
     if (legacy === null) return null;
     const current = encrypted(legacy);
     if (current) return openProtected(io, current);
-    replaceSecret(io, file, legacy);
+    // Moved while reading, so on the reader's (the hook's) clock.
+    replaceSecret(io, file, legacy, { timeout: DPAPI_TIMEOUT_MS.read });
     return legacy;
   });
 }
@@ -144,7 +164,10 @@ function replaceSecret(
   io: StoreIO,
   file: string,
   text: string,
-  commit: Commit = (replace) => replace(),
+  {
+    timeout,
+    commit = (replace) => replace(),
+  }: { timeout: number; commit?: Commit },
 ) {
   const contents = io.windows
     ? JSON.stringify({
@@ -152,6 +175,7 @@ function replaceSecret(
           io,
           "Protect",
           Buffer.from(text).toString("base64"),
+          timeout,
         ),
       })
     : text;
@@ -173,13 +197,16 @@ function replaceSecret(
 
 function writeSecret(io: StoreIO, file: string, text: string, commit?: Commit) {
   prepareDirectory(io, file);
-  replaceSecret(io, file, text, (replace) => {
-    const guarded = () => {
-      if (io.windows) io.lock(`${file}.secret-lock`, replace);
-      else replace();
-    };
-    if (commit) commit(guarded);
-    else guarded();
+  replaceSecret(io, file, text, {
+    timeout: DPAPI_TIMEOUT_MS.write,
+    commit: (replace) => {
+      const guarded = () => {
+        if (io.windows) io.lock(`${file}.secret-lock`, replace);
+        else replace();
+      };
+      if (commit) commit(guarded);
+      else guarded();
+    },
   });
 }
 

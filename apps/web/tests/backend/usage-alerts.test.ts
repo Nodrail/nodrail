@@ -184,10 +184,12 @@ describe("who is told", () => {
       if (email.to === w.owner.email) sent.push(email);
       return Promise.resolve();
     };
+    // Only this workspace's queue: other files' rows are theirs to deliver.
     await deliverNotifications({
       send,
       origin: "https://app.example",
       batch: 1000,
+      workspaceId: w.id,
     });
     const email = sent.find((item) => /80%/.test(item.subject));
     expect(email?.subject).toBe(

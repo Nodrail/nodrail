@@ -14,7 +14,8 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, win32 } from "node:path";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { createSecretStore } from "../src/secret-store.ts";
+import { createSecretStore, DPAPI_TIMEOUT_MS } from "../src/secret-store.ts";
+import { HOOK_DEADLINE_MS } from "../src/hook-guard.ts";
 import { fakeDpapi } from "./support/fake-dpapi.ts";
 
 const fixture = '{"value":"sample-private-record"}';
@@ -65,6 +66,36 @@ test("Windows migrates a plaintext record once and uses the same store to update
   expect(readSecretFile(file)).toBeNull();
   removeSecretFile(file);
   expect(readdirSync(dirname(file))).toEqual([]);
+});
+
+test("writing waits for a slow DPAPI; reading stays within the hook's deadline", () => {
+  expect(DPAPI_TIMEOUT_MS.read).toBeLessThan(HOOK_DEADLINE_MS);
+  expect(DPAPI_TIMEOUT_MS.write).toBeGreaterThan(DPAPI_TIMEOUT_MS.read);
+  execute.mockImplementation(fakeDpapi);
+  const { readSecretFile, writeSecretFile } = windowsStore();
+  const timeouts = () =>
+    execute.mock.calls.map((call) => (call[2] as { timeout?: number }).timeout);
+  writeSecretFile(file, fixture);
+  expect(timeouts()).toEqual([DPAPI_TIMEOUT_MS.write]);
+  execute.mockClear();
+  expect(readSecretFile(file)).toBe(fixture);
+  expect(timeouts()).toEqual([DPAPI_TIMEOUT_MS.read]);
+  // A plaintext record moved while reading is on the reader's clock too.
+  writeFileSync(file, fixture);
+  execute.mockClear();
+  expect(readSecretFile(file)).toBe(fixture);
+  expect(timeouts()).toEqual([DPAPI_TIMEOUT_MS.read]);
+  // Too slow says so, and leaves the record as it was.
+  const before = readFileSync(file, "utf8");
+  execute.mockImplementation(() => {
+    throw Object.assign(new Error("spawnSync powershell.exe ETIMEDOUT"), {
+      code: "ETIMEDOUT",
+    });
+  });
+  expect(() => writeSecretFile(file, "{}")).toThrow(
+    "Windows DPAPI: it took longer than 30 s",
+  );
+  expect(readFileSync(file, "utf8")).toBe(before);
 });
 
 test("DPAPI failure stops both migration and replacement, and an unreadable envelope stays intact", () => {

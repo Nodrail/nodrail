@@ -9,6 +9,7 @@ import {
 } from "./contract-document.ts";
 import { isTimeZone } from "./budget-windows.ts";
 import type { PolicyBudget } from "./policies.ts";
+import type { TelemetryBudget } from "./telemetry-budget.ts";
 import { contractDigest } from "./shapes/digest.ts";
 import { UNIT } from "./shapes/limits.ts";
 
@@ -112,6 +113,8 @@ export const BUDGET_LABELS = {
   "enforced-allowance": "Enforced allowance",
   "measured-usage": "Measured usage · stops further work",
   "agent-reported-usage": "Agent-reported usage · advisory limit",
+  /** Telemetry budgets: what the agents' own telemetry measured (version 5). */
+  "measured-spend": "Measured spend · stops further work",
 } as const;
 export type BudgetLabel = keyof typeof BUDGET_LABELS;
 
@@ -121,6 +124,28 @@ export function sourceOf(measure: BudgetMeasure): BudgetSource {
   if (measure.kind === "sum" && measure.path.startsWith("input."))
     return "admission";
   return "measured";
+}
+
+/**
+ * A day window, and only one, names its timezone, an IANA one: what every
+ * budget with a calendar window checks (numeric and telemetry budgets).
+ */
+export function dayWindowIssues(
+  budget: { per: string; timezone: string | null },
+  context: z.RefinementCtx,
+) {
+  if ((budget.per === "day") !== (budget.timezone !== null))
+    context.addIssue({
+      code: "custom",
+      path: ["timezone"],
+      message: "A day window, and only one, names its IANA timezone",
+    });
+  if (budget.timezone !== null && !isTimeZone(budget.timezone))
+    context.addIssue({
+      code: "custom",
+      path: ["timezone"],
+      message: "Not an IANA timezone",
+    });
 }
 
 /**
@@ -144,14 +169,7 @@ export const numericBudget = z
     effect: z.literal("deny"),
   })
   .strict()
-  .refine((b) => (b.per === "day") === (b.timezone !== null), {
-    path: ["timezone"],
-    message: "A day window, and only one, names its IANA timezone",
-  })
-  .refine((b) => b.timezone === null || isTimeZone(b.timezone), {
-    path: ["timezone"],
-    message: "Not an IANA timezone",
-  })
+  .superRefine(dayWindowIssues)
   .refine((b) => !(b.per === "step" && b.across === "environment"), {
     path: ["across"],
     message: "A step is one machine's; share a run or day instead",
@@ -175,7 +193,9 @@ export const numericBudget = z
 export type NumericBudget = z.infer<typeof numericBudget>;
 
 /** The label a budget shows, whichever document it is in. */
-export function budgetLabel(budget: PolicyBudget | NumericBudget): BudgetLabel {
+export function budgetLabel(
+  budget: PolicyBudget | NumericBudget | TelemetryBudget,
+): BudgetLabel {
   if ("measure" in budget) return budget.label;
   return budget.metric === "tool_calls"
     ? "enforced-allowance"

@@ -78,10 +78,10 @@ const renderBudget = (budget: PolicyBudget) => ({
  */
 export function renderPolicies(document: PolicyDocument) {
   // Rendering would drop its evidence contracts and numeric budgets, and
-  // version 5's loop guards, run limits and path locks.
+  // version 5's loop guards, run limits, path locks and telemetry budgets.
   if (document.version === 4 || document.version === 5)
     throw new Error(
-      `A version ${document.version} policy (evidence requirements, numeric budgets, loop guards, run limits or path locks) can't be rendered back to rule files yet; keep its rule files instead.`,
+      `A version ${document.version} policy (evidence requirements, numeric budgets, loop guards, run limits, path locks or telemetry budgets) can't be rendered back to rule files yet; keep its rule files instead.`,
     );
   const rule = namer("rule");
   const items: object[] = document.rules.map((entry) => ({

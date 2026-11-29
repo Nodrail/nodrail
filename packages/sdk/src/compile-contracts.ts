@@ -310,9 +310,13 @@ function declared(contracts: ContractNeeds | null | undefined) {
 
 const isNumericOutput = (output: unknown) =>
   typeof output === "object" && output !== null && "measure" in output;
+const isTelemetryOutput = (output: unknown) =>
+  isNumericOutput(output) &&
+  (output as { source?: unknown }).source === "telemetry";
 
 /**
- * The document to check: version 3 with contracts, 2 with gates or budgets,
+ * The document to check: version 5 with telemetry budgets, 4 with numeric
+ * budgets or evidence, 3 with contracts, 2 with gates or budgets,
  * else 1. Only a document that needs a version has it, so every other stays
  * readable by older engines; briefs and inputs appear only when declared.
  */
@@ -330,6 +334,16 @@ export function documentOf(
   };
   const limits = all.filter(isNumericOutput);
   const evidence = contracts?.evidence ?? {};
+  // Telemetry budgets are version 5's: older engines refuse it, never ignore them.
+  if (limits.some(isTelemetryOutput))
+    return {
+      version: 5,
+      rules,
+      ...runs,
+      limits,
+      ...declared(contracts),
+      evidence,
+    };
   const accountable =
     limits.length > 0 ||
     Object.keys(evidence).length > 0 ||

@@ -3,6 +3,11 @@ import type { EvidenceNeed, NumericBudget } from "./accountable-document.ts";
 import type { LoopGuard } from "./loop-guard.ts";
 import type { PathLock, RunLimit } from "./coordination-rules.ts";
 import type { PolicyDocument, PolicyGate } from "./policies.ts";
+import {
+  isTelemetryBudget,
+  type AnyLimit,
+  type TelemetryBudget,
+} from "./telemetry-budget.ts";
 
 /** A document that carries declared contracts: version 3 and later. */
 export type ContractsDocument = Extract<PolicyDocument, { version: 3 | 4 | 5 }>;
@@ -17,9 +22,22 @@ export type AccountableDocument = Extract<PolicyDocument, { version: 4 | 5 }>;
 export const isAccountable = (
   document: PolicyDocument,
 ): document is AccountableDocument => document.version >= 4;
-/** The numeric budgets of a document; only version 4 and later have any. */
+/**
+ * The numeric budgets of a document, which a run ledger or the shared
+ * authority counts; only version 4 and later have any. Telemetry budgets
+ * are apart: see telemetryBudgetsOf.
+ */
 export const limitsOf = (document: PolicyDocument): NumericBudget[] =>
-  isAccountable(document) ? document.limits : [];
+  isAccountable(document)
+    ? (document.limits as AnyLimit[]).filter(
+        (limit): limit is NumericBudget => !isTelemetryBudget(limit),
+      )
+    : [];
+/** The telemetry budgets of a document; only version 5 has any. */
+export const telemetryBudgetsOf = (
+  document: PolicyDocument,
+): TelemetryBudget[] =>
+  document.version === 5 ? document.limits.filter(isTelemetryBudget) : [];
 /** The loop guards of a document; only version 5 has any. */
 export const guardsOf = (document: PolicyDocument): LoopGuard[] =>
   document.version === 5 ? document.guards : [];

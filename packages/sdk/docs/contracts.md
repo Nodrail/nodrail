@@ -451,6 +451,8 @@ Labels follow from the source and can't be configured. Sources never mix in one 
 - **`per`.** `step`, `run` or `day`. A day needs `timezone`, an IANA name: the day is local, so it is 23 or 25 hours when the clocks change.
 - **`across`.** `run` (the default for a step or run) or `environment`, and `per: day` must say which. `across: environment` needs the shared online authority: the local hook holds every call such a budget covers ("shared budgets are enforced only on a control-plane-managed connection"), and plan fails its activation.
 
+Engine level 6 adds **telemetry budgets**: `spend: { source: telemetry }` in `usd_cents`, or `tokens: { source: telemetry, types, model }`, limits on what the agents' own usage telemetry measured, `per: run` or `day`, `across: run`, `environment` or `person`, with optional `models` levers. They are the only budgets in US dollars: an agent-reported `usd` stays refused above. They compile into a version 5 document's `limits` with source `telemetry` and the label **Measured spend · stops further work**; only the control plane counts them, so a hook without one denies the calls they cover. See [telemetry budgets](../../cli/docs/budgets.md#telemetry-budgets).
+
 ```yaml
 - required_engine_version: 5
 - contracts:

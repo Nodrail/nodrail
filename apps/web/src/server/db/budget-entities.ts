@@ -32,7 +32,9 @@ import {
 
 /**
  * Numeric budgets in Cloud. A window is where one
- * budget counts: a run, a step, a day in its time zone, or the environment.
+ * budget counts: a run, a step, a day in its time zone, or the environment;
+ * for a telemetry budget also a person. Telemetry budgets keep no
+ * reservations: their totals come from the measured usage itself.
  * Its row is what a permit locks, in key order, before it adds a call, so
  * two calls never both take the last slot. Totals are summed from the
  * reservations under that lock; nothing is kept twice.
@@ -54,11 +56,11 @@ const budgetKey = `"budget_key" ~ '^[a-z0-9][a-z0-9_-]{0,62}$'`;
 @Check("budget_windows_budget", budgetKey)
 @Check(
   "budget_windows_window",
-  `length("window_key") BETWEEN 1 AND 300 AND "per" IN ('step', 'run', 'day') AND "across" IN ('run', 'environment') AND ("per" = 'day') = ("day" IS NOT NULL) AND ("day" IS NULL) = ("timezone" IS NULL) AND ("day" IS NULL) = ("starts_at" IS NULL) AND ("starts_at" IS NULL) = ("ends_at" IS NULL) AND ("starts_at" IS NULL OR "ends_at" > "starts_at")`,
+  `length("window_key") BETWEEN 1 AND 300 AND "per" IN ('step', 'run', 'day') AND "across" IN ('run', 'environment', 'person') AND ("per" = 'day') = ("day" IS NOT NULL) AND ("day" IS NULL) = ("timezone" IS NULL) AND ("day" IS NULL) = ("starts_at" IS NULL) AND ("starts_at" IS NULL) = ("ends_at" IS NULL) AND ("starts_at" IS NULL OR "ends_at" > "starts_at")`,
 )
 @Check(
   "budget_windows_scope",
-  `("across" = 'run') = ("run_id" IS NOT NULL) AND ("per" = 'step') = ("step_key" IS NOT NULL) AND ("run_key" IS NULL OR length("run_key") BETWEEN 1 AND 200) AND length("step_key") <= 200 AND "unit" ~ '^[a-z][a-z0-9_]{0,31}$'`,
+  `("across" = 'run') = ("run_id" IS NOT NULL) AND ("across" = 'person') = ("user_id" IS NOT NULL) AND ("per" = 'step') = ("step_key" IS NOT NULL) AND ("run_key" IS NULL OR length("run_key") BETWEEN 1 AND 200) AND length("step_key") <= 200 AND "unit" ~ '^[a-z][a-z0-9_]{0,31}$'`,
 )
 export class BudgetWindow {
   @Id() id!: string;
@@ -69,10 +71,13 @@ export class BudgetWindow {
   /** Which window of it: built from the run, step and day it counts. */
   @Text() windowKey!: string;
   @Text() per!: "step" | "run" | "day";
-  @Text() across!: "run" | "environment";
+  /** `person`: one person's usage, for telemetry budgets only. */
+  @Text() across!: "run" | "environment" | "person";
   /** The run counted, kept when the run itself is retired: no foreign key. */
   @OptionalUuid() runId!: string | null;
   @OptionalText() runKey!: string | null;
+  /** The person counted, by a telemetry budget `across: person`. */
+  @OptionalUuid() userId!: string | null;
   /** The step counted; empty for actions outside any step. */
   @OptionalText() stepKey!: string | null;
   /** The local date of a day window, `YYYY-MM-DD`. */
@@ -86,6 +91,8 @@ export class BudgetWindow {
   @Clock() touchedAt!: Date;
   @Fk(() => Environment, inWorkspace("environment_id"))
   environment!: Relation<Environment>;
+  @Fk(() => WorkspaceMembership, member("user_id"), { nullable: true })
+  person!: Relation<WorkspaceMembership> | null;
 }
 
 /** One host call's admission response, replayed by installation and fingerprint. */

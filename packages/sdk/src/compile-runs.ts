@@ -16,6 +16,8 @@ import { agentName } from "./names.ts";
 import { sourceOf, type BudgetMeasure } from "./policies.ts";
 import { pick, type Path, type Place, type Where } from "./positions.ts";
 import { otherwiseProblem } from "./removed-syntax.ts";
+import { isTelemetryEntry, telemetryFields } from "./compile-telemetry.ts";
+import { TELEMETRY_ENGINE_LEVEL } from "./telemetry-budget.ts";
 
 type Used = { lists: Set<string>; macros: Set<string> };
 export type Compiling = {
@@ -214,7 +216,9 @@ function measureOf(budget: BudgetFields): BudgetMeasure | string {
 
 /** The limit of a numeric budget, or why it isn't one. */
 function limitOf(budget: BudgetFields, measure: BudgetMeasure) {
-  const limit = measure.kind === "tokens" ? budget.tokens : budget.limit;
+  // A tokens object is a telemetry budget's, compiled apart.
+  const tokens = typeof budget.tokens === "number" ? budget.tokens : undefined;
+  const limit = measure.kind === "tokens" ? tokens : budget.limit;
   if (measure.kind === "tokens" && budget.limit !== undefined)
     return "A measured tokens budget's limit is its tokens value; drop limit.";
   if (limit === undefined) return "A numeric budget needs a limit.";
@@ -294,6 +298,29 @@ function compileNumeric(
   });
 }
 
+/**
+ * A telemetry budget (engine version 6): measured spend in US cents or
+ * measured tokens, counted by the control plane from the agents' telemetry.
+ */
+function compileTelemetry(
+  name: string,
+  budget: Located<BudgetFields>,
+  compiling: Compiling,
+  slug: (text: string) => string,
+): Compiled | null {
+  const fail = (message: string) => {
+    compiling.collector.error(budget, `Budget "${name}": ${message}`);
+    return null;
+  };
+  if ((compiling.state.levels?.get(budget.file) ?? 0) < TELEMETRY_ENGINE_LEVEL)
+    return fail(
+      `telemetry budgets need required_engine_version: ${TELEMETRY_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+    );
+  const fields = telemetryFields(budget);
+  if (typeof fields === "string") return fail(fields);
+  return compiledBudget(name, budget, slug, fields);
+}
+
 /** A budget as the document carries it, and where it came from. */
 function compiledBudget(
   name: string,
@@ -338,6 +365,8 @@ function compileBudget(
     collector.error(pick(budget, [["otherwise"]]), removed);
     return null;
   }
+  if (isTelemetryEntry(budget))
+    return compileTelemetry(name, budget, compiling, slug);
   if (isNumeric(budget)) return compileNumeric(name, budget, compiling, slug);
   if (set.length !== 1) {
     // With two or more, at the second; with none, at the budget.

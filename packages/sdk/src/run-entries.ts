@@ -107,8 +107,38 @@ const budgetFields = {
   step_agent: z.string().nullable().optional(),
   per: z.enum(["step", "run", "day"]).optional(),
   tool_calls: z.number().optional(),
-  tokens: z.number().optional(),
+  /**
+   * A number: agent-reported, or with `source: measured` the host's
+   * measured subagent tokens. Engine version 6: `{ source: telemetry }`, the
+   * tokens the agents' own telemetry measured, by type and model.
+   */
+  tokens: z
+    .union([
+      z.number(),
+      z.strictObject({
+        source: z.literal("telemetry"),
+        types: z.array(z.string()).optional(),
+        model: z.string().optional(),
+      }),
+    ])
+    .optional(),
   usd: z.number().optional(),
+  /** Engine version 6: the spend the agents' own telemetry measured, in US cents. */
+  spend: z
+    .strictObject({
+      source: z.literal("telemetry"),
+      model: z.string().optional(),
+    })
+    .optional(),
+  /** Engine version 6: past a share of a telemetry budget, deny subagents on a model. */
+  models: z
+    .array(
+      z.strictObject({
+        model: z.string(),
+        deny_subagents_at_percent: z.number(),
+      }),
+    )
+    .optional(),
   // Engine version 5 (C03): numeric budgets.
   count: z.strictObject({ tool: z.string(), operation: z.string() }).optional(),
   sum: z
@@ -117,7 +147,8 @@ const budgetFields = {
   unit: z.string().optional(),
   limit: z.number().optional(),
   timezone: z.string().optional(),
-  across: z.enum(["run", "environment"]).optional(),
+  /** `person` is for telemetry budgets only. */
+  across: z.enum(["run", "environment", "person"]).optional(),
   /** `tokens` the host measured, rather than what agents reported. */
   source: z.literal("measured").optional(),
   warn_at: z.number().nullable().optional(),

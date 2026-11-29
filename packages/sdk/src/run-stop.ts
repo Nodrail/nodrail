@@ -14,6 +14,7 @@ import {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
+import { parseEvent } from "./local-hook.ts";
 import type { RunEvent } from "./runs.ts";
 
 export type RunStopped = Extract<RunEvent, { type: "run.stopped" }>;
@@ -85,6 +86,36 @@ export function ledgerStop(
   if (!run || !existsSync(runFile(directory, run))) return null;
   const stop = latestStop(readRun(directory, run));
   return stop ? { run, stop } : null;
+}
+
+/**
+ * A local stop, for rules that keep no run ledger: where the run's ledger
+ * (or the control plane) decides, or the call is refused already, none.
+ */
+export const unledgeredStop = (
+  stdin: string,
+  env: Environment,
+  { ledgered, refused }: { ledgered: boolean; refused: boolean },
+) => (ledgered || refused ? null : localStop(stdin, env));
+
+/** The refusal for a call in a run stopped in the local ledger, or null. */
+function localStop(stdin: string, env: Environment) {
+  const event = parseEvent(stdin);
+  if (!event) return null;
+  try {
+    const found = ledgerStop(event, env);
+    return found
+      ? {
+          accessRefusal: stopRefusal(found.run, found.stop),
+          pausedRun: found.run,
+        }
+      : null;
+  } catch (error) {
+    // The ledger couldn't be read: the stop it may hold can't be ignored.
+    return {
+      accessRefusal: `Nodrail: ${(error as Error).message} So this action is blocked.`,
+    };
+  }
 }
 
 /** Whether the ledger changed, and the stop in force afterwards (null: running). */
