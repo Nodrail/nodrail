@@ -5,11 +5,10 @@
 // order to merge them in; and a merged pull request puts its cost per
 // surviving PR in Insights and on its run's page.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
 import { expect, test } from "@playwright/test";
 import { connected, expectQuiet, server, startSubagent } from "./hook";
 import { connectedProject, type ConnectedProject } from "./project";
+import fixture from "../tests/fixtures/otlp/claude-code-logs.json" with { type: "json" };
 import {
   endLiveSessions,
   expectAccessible,
@@ -40,10 +39,8 @@ const FIXTURE_START = 1795000000000000000n;
  * all), from session `sessionId`, moved to a minute ago.
  */
 function claudeCodeLogs(sessionId: string) {
-  const text = readFileSync(
-    resolve(process.cwd(), "tests/fixtures/otlp/claude-code-logs.json"),
-    "utf8",
-  );
+  // The fixture is part of the test's code, not a file read at run time.
+  const text = JSON.stringify(fixture);
   const shift = BigInt(Date.now() - 60_000) * 1_000_000n - FIXTURE_START;
   return JSON.parse(text, (key, value: unknown) => {
     if (key.endsWith("UnixNano") && typeof value === "string")
