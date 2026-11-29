@@ -118,6 +118,15 @@ const touches = (token: string, body: object) =>
     ...body,
   });
 
+/** The migrations lock, as a change of `place` to `paths` asks for it. */
+const askLock = async (
+  token: string,
+  place: { run: string; session: string },
+  paths: string[] = [],
+) =>
+  (await touches(token, { ...place, paths, locks: ["migrations"] })).json
+    .locks[0];
+
 const release = (token: string, body: object) =>
   postJson(releaseRoute, "runtime/touches/release", token, {
     repository: REPO,
@@ -673,10 +682,7 @@ describe("overlaps and path locks", () => {
          expires_at = clock_timestamp() - interval '1 second' WHERE workspace_id = $1`,
       [w.id],
     );
-    expect(
-      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
-        .locks[0],
-    ).toEqual({
+    expect(await askLock(second, b, path)).toEqual({
       id: "migrations",
       state: "granted",
       holder_run: null,
@@ -712,28 +718,23 @@ describe("overlaps and path locks", () => {
       (await release(token, { ...a, paths: path, locks: ["migrations"] })).json,
     ).toEqual({ released: true });
     expect(await counts()).toEqual([]);
-    expect(
-      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
-        .locks[0],
-    ).toMatchObject({ state: "granted", fresh: true });
+    expect(await askLock(second, b, path)).toMatchObject({
+      state: "granted",
+      fresh: true,
+    });
     // B's second change fails: its first change's touch and its lock stand
     // (the hook names no lock the run held already).
-    expect(
-      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
-        .locks[0],
-    ).toEqual({ id: "migrations", state: "granted", holder_run: null });
+    expect(await askLock(second, b, path)).toEqual({
+      id: "migrations",
+      state: "granted",
+      holder_run: null,
+    });
     await release(second, { ...b, paths: path, locks: [] });
     expect(await counts()).toEqual([1]);
-    expect(
-      (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json
-        .locks[0],
-    ).toMatchObject({ state: "held" });
+    expect(await askLock(token, a, path)).toMatchObject({ state: "held" });
     // A release names only its own run's lock: A can't free B's.
     await release(token, { ...a, paths: [], locks: ["migrations"] });
-    expect(
-      (await touches(token, { ...a, paths: [], locks: ["migrations"] })).json
-        .locks[0].state,
-    ).toBe("held");
+    expect((await askLock(token, a)).state).toBe("held");
   });
 
   test("only paths of one repository overlap, and a lock holds only its own repository's paths", async () => {

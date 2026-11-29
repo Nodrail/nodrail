@@ -110,6 +110,10 @@ const outcome = (at: Place, command: string, id: string, failed: boolean) =>
     event(at.repo, failed ? "PostToolUseFailure" : "PostToolUse", command, id),
   );
 
+/** The actions the run's ledger recorded. */
+const actionsOf = (at: Place) =>
+  readRun(at.ledger, at.run).filter((entry) => entry.type === "action");
+
 /** What the ledger records for a Bash call: the described call's digest. */
 const digestOf = (command: string) =>
   callDigest(describeToolCall("Bash", { command })!)!;
@@ -129,9 +133,7 @@ describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
       "6 times in a row (limit 5)",
     );
     expect((await bash(at, "ls src")).permissionDecision).toBe("allow");
-    const actions = readRun(at.ledger, at.run).filter(
-      (entry) => entry.type === "action",
-    );
+    const actions = actionsOf(at);
     expect(actions.map((entry) => entry.input_sha256)).toEqual([
       ...Array(7).fill(digestOf("ls -la")),
       digestOf("ls src"),
@@ -182,9 +184,7 @@ describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
         })
       ).permissionDecision,
     ).toBe("allow");
-    const actions = readRun(at.ledger, at.run).filter(
-      (entry) => entry.type === "action",
-    );
+    const actions = actionsOf(at);
     expect(actions.map((entry) => entry.input_sha256)).toEqual([
       ...Array(6).fill(digestOf("git status")),
       digestOf("git diff"),
