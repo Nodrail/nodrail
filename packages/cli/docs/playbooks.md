@@ -197,13 +197,13 @@ A pull request that changes `nodrail.yaml` or a local file without running `nodr
 
 ## The catalog
 
-| Module                        | What it does                                                                                                                                                                                 | Values       |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
-| `@nodrail/open-reviewed-pr`   | A publisher agent (`github`) may open draft pull requests after QA, a gatekeeper and a reviewer accept the current candidate. Merging stays denied. Also named `@nodrail/pr_policy.yaml`. | `repository` |
-| `@nodrail/merge-reviewed-pr`  | A separate `merger` agent may merge only after QA, the checks and a review pass on the current head.                                                                                         | `repository` |
-| `@nodrail/triage-issues`      | A `triage` agent may read issues, comment and label. It can't close, assign, edit code or open pull requests.                                                                                | `repository` |
+| Module                        | What it does                                                                                                                                                                                                                                | Values       |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| `@nodrail/open-reviewed-pr`   | A publisher agent (`github`) may open draft pull requests after QA, a gatekeeper and a reviewer accept the current candidate. Merging stays denied. Also named `@nodrail/pr_policy.yaml`.                                                   | `repository` |
+| `@nodrail/merge-reviewed-pr`  | A separate `merger` agent may merge only after QA, the checks and a review pass on the current head.                                                                                                                                        | `repository` |
+| `@nodrail/triage-issues`      | A `triage` agent may read issues, comment and label. It can't close, assign, edit code or open pull requests.                                                                                                                               | `repository` |
 | `@nodrail/dependency-updates` | A `deps` agent may write lockfiles, refresh them with scripts off, commit, and push its own branch. It never changes package.json or pushes to main. It may open a draft pull request after the checks pass, and can't merge or force-push. | `repository` |
-| `@nodrail/read-only`          | The `read-only` starter pack as a module.                                                                                                                                                    | None         |
+| `@nodrail/read-only`          | The `read-only` starter pack as a module.                                                                                                                                                                                                   | None         |
 
 `repository` is one exact repository, as `owner/name`. A wildcard or a path is refused.
 
@@ -302,12 +302,12 @@ spec:
     dev: builder
 ```
 
-| Kind | What it declares |
-| --- | --- |
-| `Agent` | One agent: its name, `description`, `instructions` (a Markdown file), `skills` (folders with a `SKILL.md`) and `model`. Paths start with `./` and are read from the resource's file. |
-| `Team` | The agents that work together, the `entry` agent a session starts as, and the `handoffs`: who may start whom. |
-| `Policy` | A rules file of your own, `spec: { source: ./policies/x.yaml }`. It does nothing until a binding names it. |
-| `PolicyBinding` | Which agent plays each role a module or Policy names. |
+| Kind            | What it declares                                                                                                                                                                     |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Agent`         | One agent: its name, `description`, `instructions` (a Markdown file), `skills` (folders with a `SKILL.md`) and `model`. Paths start with `./` and are read from the resource's file. |
+| `Team`          | The agents that work together, the `entry` agent a session starts as, and the `handoffs`: who may start whom.                                                                        |
+| `Policy`        | A rules file of your own, `spec: { source: ./policies/x.yaml }`. It does nothing until a binding names it.                                                                           |
+| `PolicyBinding` | Which agent plays each role a module or Policy names.                                                                                                                                |
 
 A binding renames the roles everywhere the policy names an agent: a rule's `agent`, a gate's `requires` and `since`, a budget's `step_agent`, and a `kind: agent` resource, such as which agents a role may start. The lock covers the resource files like any other, so a changed binding stops `export --frozen` until it is reviewed and locked again.
 
@@ -389,7 +389,8 @@ A search service of your own, over HTTP: `nodrail` posts `{ collection, query, l
 connections:
   handbook:
     command: nodrail
-    args: [connector, http-search, --endpoint, https://search.example.com/v1/search]
+    args:
+      [connector, http-search, --endpoint, https://search.example.com/v1/search]
     env:
       SEARCH_TOKEN: { fromEnv: HANDBOOK_TOKEN }
     operations:
@@ -500,8 +501,8 @@ To update, change `commit` and run `nodrail plugin fetch` again; the lock shows 
 
 ```yaml
 observe:
-  names: true          # also record names of what nodrail doesn't manage
-  sessionStart: false  # no session-start hook
+  names: true # also record names of what nodrail doesn't manage
+  sessionStart: false # no session-start hook
 ```
 
 - **Counts by default.** A record holds, per host: the revision, whether the hook runs, how many files changed since apply, and how many agents, skills, MCP servers, plugins and hooks the host loads that nodrail doesn't manage. Names only with `names: true`: they say which tools a person uses, so it's the project's choice. Never contents, environments or secrets.
@@ -520,13 +521,13 @@ observe:
 Nodrail can send each decision its hook makes to any OpenTelemetry receiver: a backend that takes OTLP, or a Collector you run, which routes it on.
 
 ```yaml
-id: 3f1c2a8e-5b7d-4e0f-9a6c-1d2e3f405162   # the project's stable id: make one once and commit it
+id: 3f1c2a8e-5b7d-4e0f-9a6c-1d2e3f405162 # the project's stable id: make one once and commit it
 telemetry:
   traces:
     endpoint: http://127.0.0.1:4318/v1/traces
-    protocol: otlp-http/protobuf   # or otlp-http/json
-    bearer: { fromEnv: NODRAIL_TOKEN }       # sent as "Authorization: Bearer <raw token>"
-    headers:                                 # or any header, sent as written
+    protocol: otlp-http/protobuf # or otlp-http/json
+    bearer: { fromEnv: NODRAIL_TOKEN } # sent as "Authorization: Bearer <raw token>"
+    headers: # or any header, sent as written
       x-collector-key: { fromEnv: OTLP_KEY }
 ```
 
@@ -536,11 +537,12 @@ Each export carries `service.name` `nodrail`, `nodrail.schema` `2`, the project'
 
 It also carries the ids the host's own telemetry uses, `session.id`, `gen_ai.conversation.id` and `gen_ai.tool.call.id`. A backend that also receives Claude Code's or Codex's own telemetry can then join each decision to the call it was about. A call's arguments, the resource it names, prompts and secrets are never sent.
 
-With gates, budgets or loop guards, each step and action the run ledger records is a `nodrail.run.event` span. It carries the event, the agent, the step, the verdict and the number of findings (never their text), usage, and the action's tool, operation and outcome. The run is named by a hash of its key, never by the repository or branch in it, and the session by a hash of its id (`nodrail.session`), so the control plane can join the agent's measured usage to the run. An action also carries its input's SHA-256 digest (`nodrail.input_sha256`), an action's result whether it succeeded or failed, a budget event its budget, amount, unit and state, and a run's stop or resume who did it (`nodrail.stop.by`: `person` or `guard`, and the guard's id), never the reason.
+With gates, budgets or loop guards, each step and action the run ledger records is a `nodrail.run.event` span. It carries the event, the agent, the step, the verdict and the number of findings (never their text), usage, and the action's tool, operation and outcome. The run is named by a hash of its key, never by the repository or branch in it, and the session by a hash of its id (`nodrail.session`), so the control plane can join the agent's measured usage to the run. An action also carries the SHA-256 digest of the call as described, the one loop guards compare (`nodrail.input_sha256`), an action's result whether it succeeded or failed, a budget event its budget, amount, unit and state, and a run's stop or resume who did it (`nodrail.stop.by`: `person` or `guard`, and the guard's id), never the reason.
 
 The hook doesn't wait on the network. It adds the span to a queue in `~/.nodrail/telemetry/`, and a separate process sends it. When the receiver is down, decisions go on exactly as before.
 
 `nodrail plan` says how sending went:
+
 - **kept:** spans the receiver accepted.
 - **refused:** spans the receiver rejected, either as an OTLP partial success or with a 4xx. They are never sent again, and the receiver's reason is shown.
 - **no readable answer:** the receiver answered, but whether it kept the spans is unknown.
@@ -618,7 +620,7 @@ When CI provisions an agent installation credential with `actions:read-own`,
 add an explicit secret reference under `connect:`:
 
 ```yaml
-  credential: { fromEnv: NODRAIL_CREDENTIAL }
+credential: { fromEnv: NODRAIL_CREDENTIAL }
 ```
 
 Provide `NODRAIL_CREDENTIAL` through the CI secret store. Set `NODRAIL_URL`

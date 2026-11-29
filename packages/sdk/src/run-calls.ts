@@ -1,11 +1,12 @@
 // What a tool call records in its run's ledger: its action, with the
-// input's digest; what it sets aside in numeric budgets; the stop a loop
+// described call's digest; what it sets aside in numeric budgets; the stop a loop
 // guard makes; and its result once the host says how it went.
 import { randomUUID } from "node:crypto";
 import { nonEmptyText } from "./actions.ts";
 import { reservationsFor } from "./budget-ledger.ts";
 import { isChange } from "./changes.ts";
 import {
+  callDigest,
   callerOf,
   inputDigest,
   type judgeToolCall,
@@ -80,7 +81,9 @@ export function actionEntry(
   const measureTokens =
     SUBAGENT_TOOLS.has(nonEmptyText(event.tool_name) ?? "") &&
     limitsOf(options.document).some((limit) => limit.measure.kind === "tokens");
-  const input = inputDigest(event.tool_input);
+  // The call as described, which loop guards compare: not the host's input,
+  // whose free-text fields (a Bash call's description) vary call to call.
+  const input = callDigest(action);
   return {
     type: "action",
     step: step?.id ?? null,

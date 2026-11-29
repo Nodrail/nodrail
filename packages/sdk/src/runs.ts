@@ -176,8 +176,11 @@ export const runEvent = z.discriminatedUnion("type", [
       /** The host's id for the call (`host:tool_use_id`), when it gave one. */
       key: budgetKey.optional(),
       /**
-       * `fingerprint` of the call's input, which loop guards compare: the
-       * digest only, never the input. Missing in entries written before it.
+       * The digest loop guards compare: the call as described (tool,
+       * operation, resource and parameters, see `callDigest`), so a host's
+       * free-text wording such as a Bash call's `description` never makes a
+       * repeat look new. Cloud's is the descriptor's digest. The digest only,
+       * never the input. Missing in entries written before it.
        */
       input_sha256: digest.optional(),
     })

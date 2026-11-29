@@ -2,14 +2,15 @@
 // `nodrail-policy hook`, in a scratch git repository, with the ledger where it
 // really goes. A guard denies the repeat and names it; a stopped run denies
 // every call until a person resumes it; watch mode only reports.
-import { createHash } from "node:crypto";
 import { readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { describeToolCall } from "../src/actions.ts";
 import { runPolicyCommandLine } from "../src/command-line.ts";
 import { compilePolicies } from "../src/compile.ts";
 import { reportedVerdict, type Observed } from "../src/hook-telemetry.ts";
 import { readRun } from "../src/ledger.ts";
+import { callDigest } from "../src/local-hook.ts";
 import { runEventSpan } from "../src/reporting-spans.ts";
 import { runHook } from "../src/run-hook.ts";
 import type { RunEvent } from "../src/runs.ts";
@@ -35,6 +36,9 @@ const SHELL = `- rule: Shell
   effect: allow
 - rule: Look around
   command: { prefix: ls }
+  effect: allow
+- rule: Git
+  command: { prefix: git }
   effect: allow
 `;
 
@@ -68,20 +72,37 @@ function place(rules: string) {
 type Place = ReturnType<typeof place>;
 
 let calls = 0;
-const event = (repo: string, name: string, command: string, id?: string) =>
+/** Claude Code's Bash input: the command, and the wording the model adds. */
+type Worded = { description?: string; timeout?: number };
+const event = (
+  repo: string,
+  name: string,
+  command: string,
+  id?: string,
+  worded: Worded = {},
+) =>
   JSON.stringify({
     hook_event_name: name,
     session_id: "s-1",
     cwd: repo,
     tool_name: "Bash",
-    tool_input: { command },
+    tool_input: { command, ...worded },
     tool_use_id: id ?? `t${(calls += 1)}`,
   });
 
-const bash = async (at: Place, command: string, id?: string) =>
+const bash = async (
+  at: Place,
+  command: string,
+  id?: string,
+  worded: Worded = {},
+) =>
   hookAnswer(
-    (await cli(["hook", at.file], event(at.repo, "PreToolUse", command, id)))
-      .stdout,
+    (
+      await cli(
+        ["hook", at.file],
+        event(at.repo, "PreToolUse", command, id, worded),
+      )
+    ).stdout,
   );
 const outcome = (at: Place, command: string, id: string, failed: boolean) =>
   cli(
@@ -89,10 +110,9 @@ const outcome = (at: Place, command: string, id: string, failed: boolean) =>
     event(at.repo, failed ? "PostToolUseFailure" : "PostToolUse", command, id),
   );
 
+/** What the ledger records for a Bash call: the described call's digest. */
 const digestOf = (command: string) =>
-  `sha256:${createHash("sha256")
-    .update(JSON.stringify({ command }))
-    .digest("hex")}`;
+  callDigest(describeToolCall("Bash", { command })!)!;
 
 describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
   test("the sixth identical call is denied, naming the repeat; another input goes ahead", async () => {
@@ -128,6 +148,51 @@ describe("loop guards in the hook", { timeout: GIT_TESTS }, () => {
     ]);
     // The ledger holds the digest only, never the command.
     expect(JSON.stringify(readRun(at.ledger, at.run))).not.toContain("ls -la");
+  });
+
+  test("a repeat is caught when Claude Code words each call differently", async () => {
+    // Claude Code's Bash input carries a free-text description the model
+    // writes anew for each call, and sometimes a timeout: neither is the call.
+    const at = place(GUARDED);
+    const wordings: Worded[] = [
+      { description: "Show working tree status" },
+      { description: "Check git status" },
+      { description: "Check the repository status", timeout: 60_000 },
+      { description: "See what changed" },
+      { description: "Status of the working tree", timeout: 120_000 },
+    ];
+    for (const worded of wordings)
+      expect(
+        (await bash(at, "git status", undefined, worded)).permissionDecision,
+      ).toBe("allow");
+    expect(
+      (
+        await bash(at, "git status", undefined, {
+          description: "Check status again",
+        })
+      ).permissionDecisionReason,
+    ).toBe(
+      "Nodrail: guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry.",
+    );
+    // Another command is another call, however it is worded.
+    expect(
+      (
+        await bash(at, "git diff", undefined, {
+          description: "Check status again",
+        })
+      ).permissionDecision,
+    ).toBe("allow");
+    const actions = readRun(at.ledger, at.run).filter(
+      (entry) => entry.type === "action",
+    );
+    expect(actions.map((entry) => entry.input_sha256)).toEqual([
+      ...Array(6).fill(digestOf("git status")),
+      digestOf("git diff"),
+    ]);
+    // Neither the command nor its wording is in the ledger.
+    const ledger = JSON.stringify(readRun(at.ledger, at.run));
+    expect(ledger).not.toContain("git status");
+    expect(ledger).not.toContain("Check status again");
   });
 
   test("three identical failures open the breaker; a success closes it", async () => {
