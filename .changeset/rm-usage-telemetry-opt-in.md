@@ -1,5 +1,0 @@
----
-"@nodrail/cli": minor
----
-
-Agent usage telemetry is now opt-in and set in your own Claude Code user settings. Claude Code ignores its telemetry switches in a repository's `.claude/settings.json`, so `nodrail apply` asks once at a terminal (or takes `--usage-telemetry` / `--no-usage-telemetry`) and, with a yes, merges only its `env` entries and `otelHeadersHelper` into `$CLAUDE_CONFIG_DIR/settings.json` or `~/.claude/settings.json`, keeping the rest of the file, its layout and its mode. Without a terminal or a flag it skips and says so. The answer is remembered per project in `~/.nodrail/usage-telemetry.json`. `plan` shows the change on its own line, outside the project, and reports a second project with another Nodrail as a conflict instead of overwriting the first. `destroy` takes the entries out once no other applied project on the machine relies on them. `nodrail otel-headers` without a folder finds the project from the folder Claude Code runs in, and prints nothing outside a project that said yes, or when the exporter would send elsewhere. The project's settings keep only `OTEL_RESOURCE_ATTRIBUTES`; what an earlier apply wrote there is taken out.

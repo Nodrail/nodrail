@@ -1,6 +1,6 @@
 {
   "name": "@nodrail/sdk",
-  "version": "0.10.1",
+  "version": "0.11.0",
   "description": "Build on Nodrail, the open control plane for AI coding agents, from your own code: guard the tools of your agents (Vercel AI SDK, LangChain, OpenAI Agents, MCP), record runs and steps, and evaluate the same rules locally or against your Nodrail server. Includes nodrail-policy and the Claude Code and Codex hook.",
   "keywords": [
     "ai",
