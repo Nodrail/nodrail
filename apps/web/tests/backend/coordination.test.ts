@@ -592,6 +592,15 @@ describe("max_active_runs", () => {
   });
 });
 
+/** Two runs of the coordinated workspace, the first one dispatched by its key. */
+async function twoRuns() {
+  const world = await coordinated(5);
+  await dispatch(world.token, "dev", { key: "feat/a" });
+  const a = { run: "feat/a", session: session() };
+  const b = { run: "feat/b", session: session() };
+  return { ...world, a, b };
+}
+
 describe("overlaps and path locks", () => {
   test("runs that touch the same paths conflict, and merge in order of fewest overlaps", async () => {
     const { w, token, second } = await coordinated(5);
@@ -652,10 +661,7 @@ describe("overlaps and path locks", () => {
   });
 
   test("a path lock goes to the first active run; another is told who holds it until it is free", async () => {
-    const { w, token, second } = await coordinated(5);
-    await dispatch(token, "dev", { key: "feat/a" });
-    const a = { run: "feat/a", session: session() };
-    const b = { run: "feat/b", session: session() };
+    const { w, token, second, a, b } = await twoRuns();
     const path = [sha("db/migrations/1.ts")];
     await access(token, { ...a, event: "PreToolUse" });
     expect(
@@ -737,6 +743,45 @@ describe("overlaps and path locks", () => {
     expect((await askLock(token, a)).state).toBe("held");
   });
 
+  test("a change a held lock denies counts no touch and takes no other lock", async () => {
+    const { w, token, second, a, b } = await twoRuns();
+    await access(token, { ...a, event: "PreToolUse" });
+    await access(second, { ...b, event: "PreToolUse" });
+    const locked = sha("db/migrations/1.ts");
+    await touches(token, { ...a, paths: [locked], locks: ["migrations"] });
+    // B's change names a free lock and A's: A's is held, so the hook denies
+    // it and it never runs. Nothing of it stays: no touch, no lock.
+    expect(
+      (
+        await touches(second, {
+          ...b,
+          paths: [locked, sha("docs/1.md")],
+          locks: ["docs", "migrations"],
+        })
+      ).json.locks.find((lock: { id: string }) => lock.id === "migrations"),
+    ).toEqual({ id: "migrations", state: "held", holder_run: "feat/a" });
+    expect(
+      await admin.query(
+        `SELECT run_ref FROM nodrail.run_touches WHERE workspace_id = $1`,
+        [w.id],
+      ),
+    ).toHaveLength(1);
+    expect(
+      (
+        await admin.query(
+          `SELECT lock_key FROM nodrail.path_locks WHERE workspace_id = $1`,
+          [w.id],
+        )
+      ).map((row: { lock_key: string }) => row.lock_key),
+    ).toEqual(["migrations"]);
+    // The free lock B named is still free for anyone.
+    expect(
+      (await touches(token, { ...a, paths: [], locks: ["docs"] })).json.locks,
+    ).toEqual([
+      { id: "docs", state: "granted", holder_run: null, fresh: true },
+    ]);
+  });
+
   test("only paths of one repository overlap, and a lock holds only its own repository's paths", async () => {
     const { w, token, second } = await coordinated(5);
     const [a, b, c] = ["feat/a", "feat/b", "feat/c"].map((run) => ({
@@ -754,15 +799,23 @@ describe("overlaps and path locks", () => {
       "granted",
     );
     expect((await active(w)).conflicts).toEqual([]);
-    // The same repository: a conflict, and the lock is a's.
+    // The same repository: the lock is a's, and c's change it denies
+    // counts nothing; c's other changes there conflict with a's.
     expect((await lock(c!, REPO)).json.locks[0]).toEqual({
       id: "migrations",
       state: "held",
       holder_run: ref(a!.run),
     });
+    expect((await active(w)).conflicts).toEqual([]);
+    await touches(token, {
+      ...c!,
+      repository: REPO,
+      paths: files.slice(0, 2),
+      locks: [],
+    });
     const found = await active(w);
     expect(found.conflicts).toEqual([
-      { runs: expect.arrayContaining([ref(a!.run), ref(c!.run)]), paths: 3 },
+      { runs: expect.arrayContaining([ref(a!.run), ref(c!.run)]), paths: 2 },
     ]);
     expect(found.mergeOrder[0]).toBe(ref(b!.run));
     // The touches keep the repository's digest, never its name.
@@ -783,13 +836,19 @@ describe("overlaps and path locks", () => {
     const b = { run: "feat/b", session: session() };
     await access(token, { ...a, event: "PreToolUse" });
     const path = [sha("db/migrations/1.ts")];
-    await touches(token, { ...a, paths: path, locks: ["migrations"] });
+    const readme = [sha("README.md")];
+    await touches(token, {
+      ...a,
+      paths: [...path, ...readme],
+      locks: ["migrations"],
+    });
     await access(second, { ...b, event: "PreToolUse" });
     const held = await touches(second, {
       ...b,
       paths: path,
       locks: ["migrations"],
     });
+    await touches(second, { ...b, paths: readme, locks: [] });
     expect(held.json.locks[0]).toEqual({
       id: "migrations",
       state: "held",

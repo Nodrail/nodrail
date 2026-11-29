@@ -21,7 +21,8 @@ import {
  * of one repository show as a conflict,
  * and each `exclusive_paths` lock the hook matched is taken, or named as
  * held by another active run. A lock whose time is up is free, and taken
- * over in the same statement; the run holding it renews it.
+ * over in the same statement; the run holding it renews it. A change a
+ * held lock denies never runs: it counts no touch and keeps no lock.
  */
 export async function recordTouches(
   context: RuntimeContext,
@@ -32,6 +33,34 @@ export async function recordTouches(
   const runId = await connectedRun(context, body.run);
   // A contended row is retried as a fresh call; the hook never waits long.
   await context.manager.query("SET LOCAL lock_timeout = '250ms'");
+  const locks: PathLockStateDto[] = [];
+  for (const id of [...new Set(body.locks)].sort())
+    locks.push(
+      await takeLock(context, {
+        id,
+        runRef,
+        runId,
+        session: body.session,
+        scope: lockScopeOf(context, body.repository),
+      }),
+    );
+  // A lock another run holds denies the change, so it never runs: it
+  // counts no touch, and the locks it took for it are given back.
+  if (locks.some((lock) => lock.state === "held")) {
+    await freeLocks(context, {
+      runRef,
+      repository: body.repository,
+      ids: locks.filter((lock) => lock.fresh).map((lock) => lock.id),
+    });
+    await touch(context);
+    return {
+      locks: locks.map((lock) =>
+        lock.fresh
+          ? { id: lock.id, state: lock.state, holder_run: null }
+          : lock,
+      ),
+    };
+  }
   const paths = [...new Set(body.paths)].sort();
   if (paths.length)
     await context.manager.query(
@@ -52,17 +81,6 @@ export async function recordTouches(
         paths,
         body.repository,
       ],
-    );
-  const locks: PathLockStateDto[] = [];
-  for (const id of [...new Set(body.locks)].sort())
-    locks.push(
-      await takeLock(context, {
-        id,
-        runRef,
-        runId,
-        session: body.session,
-        scope: lockScopeOf(context, body.repository),
-      }),
     );
   await touch(context);
   return { locks };
@@ -160,19 +178,30 @@ export async function releaseTouches(
       [workspaceId, environmentId, runRef, paths],
     );
   }
-  const locks = [...new Set(body.locks)];
-  if (locks.length)
-    await manager.query(
-      `DELETE FROM nodrail.path_locks
-       WHERE workspace_id = $1 AND environment_id = $2 AND scope_key = $3
-         AND run_ref = $4 AND lock_key = ANY($5::text[])`,
-      [
-        workspaceId,
-        environmentId,
-        lockScopeOf(context, body.repository),
-        runRef,
-        locks,
-      ],
-    );
+  await freeLocks(context, {
+    runRef,
+    repository: body.repository,
+    ids: [...new Set(body.locks)],
+  });
   return { released: true };
+}
+
+/** Frees the named locks a run holds in a repository's scope. */
+async function freeLocks(
+  context: RuntimeContext,
+  input: { runRef: string; repository: string; ids: string[] },
+) {
+  if (!input.ids.length) return;
+  await context.manager.query(
+    `DELETE FROM nodrail.path_locks
+     WHERE workspace_id = $1 AND environment_id = $2 AND scope_key = $3
+       AND run_ref = $4 AND lock_key = ANY($5::text[])`,
+    [
+      context.workspaceId,
+      context.environmentId,
+      lockScopeOf(context, input.repository),
+      input.runRef,
+      input.ids,
+    ],
+  );
 }
