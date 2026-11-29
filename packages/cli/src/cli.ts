@@ -29,7 +29,7 @@ import { example } from "./commands/example.ts";
 import { checkPolicyCommand, policy } from "./commands/policy.ts";
 import { add, parseAddArgs } from "./commands/project.ts";
 import { parseRulesArgs, rules } from "./commands/rules.ts";
-import { apply, plan } from "./commands/setup.ts";
+import { apply, plan, usageFlag } from "./commands/setup.ts";
 import { destroy } from "./commands/destroy.ts";
 import { status } from "./commands/status.ts";
 import { observe } from "./commands/observe.ts";
@@ -71,6 +71,8 @@ const options = {
   days: { type: "string" },
   "token-stdin": { type: "boolean" },
   reason: { type: "string" },
+  "usage-telemetry": { type: "boolean" },
+  "no-usage-telemetry": { type: "boolean" },
 } as const;
 
 const global = ["json", "environment", "workspace", "url", "help", "version"];
@@ -175,8 +177,18 @@ const commands: Record<string, Entry> = {
   },
   plan: {
     run: plan,
-    options: ["runtime", "require-active", "replace-live", "details"],
-    validate: projectFolder("plan"),
+    options: [
+      "runtime",
+      "require-active",
+      "replace-live",
+      "details",
+      "usage-telemetry",
+      "no-usage-telemetry",
+    ],
+    validate: (input) => {
+      projectFolder("plan")(input);
+      usageFlag(input.values);
+    },
   },
   example: {
     run: example,
@@ -197,8 +209,18 @@ const commands: Record<string, Entry> = {
   },
   apply: {
     run: apply,
-    options: ["yes", "runtime", "replace-live", "details"],
-    validate: confirmable("apply"),
+    options: [
+      "yes",
+      "runtime",
+      "replace-live",
+      "details",
+      "usage-telemetry",
+      "no-usage-telemetry",
+    ],
+    validate: (input) => {
+      confirmable("apply")(input);
+      usageFlag(input.values);
+    },
   },
   destroy: {
     run: destroy,
@@ -233,7 +255,7 @@ const commands: Record<string, Entry> = {
   "otel-headers": {
     run: otelHeaders,
     options: [],
-    validate: arity(1, 1, "otel-headers <project folder>"),
+    validate: arity(0, 1, "otel-headers [<project folder>]"),
   },
   stop: {
     run: stop,
@@ -275,7 +297,7 @@ Project policy (offline, no account; run where nodrail.yaml is)
                          personal login stay. Use nodrail logout to end your login.
   status [folder]        Each host as apply set it up, next to what is there now (preview)
   observe <folder>       Record status in ~/.nodrail; the session-start hook runs it (preview)
-  otel-headers <folder>  The header Claude Code's usage telemetry sends; its otelHeadersHelper runs it (preview)
+  otel-headers           The header Claude Code's usage telemetry sends for the project it runs in; its otelHeadersHelper runs it (preview)
   plugin fetch [name]    Copy a plugin from git at its pinned commit; --check compares (preview)
   workspace publish      Make the lock here the revision your team should run (preview)
   workspace show         The team's intended revision next to the lock and each host (preview)
@@ -311,6 +333,8 @@ Options
   --url                  Nodrail's address, for self-hosting (or NODRAIL_URL)
   --workspace <slug>     Select the workspace for a management command
   --runtime              connect, plan, apply, destroy, status: claude-code, codex or copilot
+  --usage-telemetry      plan, apply: send this machine's Claude Code usage to the project's
+                         Nodrail, set in your own Claude Code settings (--no-usage-telemetry: don't)
   -y, --yes              Don't ask before publishing
   --limit, --cursor      Page size (1–100) and the next page's cursor
   -h, --help, -v, --version

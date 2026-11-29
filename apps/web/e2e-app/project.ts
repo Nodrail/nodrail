@@ -65,15 +65,24 @@ export async function connectedProject(page: Page, label: string) {
       page.getByLabel("Create and connect the example project"),
     ).toHaveText(`nodrail example support-desk ./desk && cd desk\n${connect}`);
     await nodrail(connect.split(" ").slice(1));
-    await nodrail(["apply", "--runtime", "claude-code", "--yes"]);
+    await nodrail([
+      "apply",
+      "--runtime",
+      "claude-code",
+      "--yes",
+      "--usage-telemetry",
+    ]);
 
     const settings = JSON.parse(
       readFileSync(join(desk, ".claude/settings.json"), "utf8"),
     ) as {
       hooks: { PreToolUse: { hooks: { command: string }[] }[] };
-      env: Record<string, string>;
-      otelHeadersHelper: string;
+      env?: Record<string, string>;
     };
+    // The person's own Claude Code settings, in this home of the test's.
+    const userSettings = JSON.parse(
+      readFileSync(join(home, ".claude/settings.json"), "utf8"),
+    ) as { env: Record<string, string>; otelHeadersHelper: string };
     const installed = settings.hooks.PreToolUse[0].hooks[0].command;
     /** The installed PreToolUse hook, as Claude Code runs it: its answer. */
     const hook = async (
@@ -95,7 +104,16 @@ export async function connectedProject(page: Page, label: string) {
       );
       return (await call).stdout;
     };
-    return { ...workspace, desk, env, settings, nodrail, hook, close };
+    return {
+      ...workspace,
+      desk,
+      env,
+      settings,
+      userSettings,
+      nodrail,
+      hook,
+      close,
+    };
   } catch (error) {
     close();
     throw error;

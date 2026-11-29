@@ -63,7 +63,10 @@ export type DesiredSettings = {
    * already used up is told so (a session start is never refused).
    */
   start: HookGroup | null;
-  /** The agent's own usage telemetry: `env` entries and the headers helper. */
+  /**
+   * The agent's own usage telemetry, when wanted: the user settings' and the
+   * project's entries. The plan keeps it only once the person says yes.
+   */
   telemetry: AgentUsage | null;
   /**
    * The same policy hook on SessionStart, UserPromptSubmit, Notification,
@@ -249,7 +252,7 @@ export function claudeCodeSetup(input: {
             ],
           }
         : null,
-      telemetry: agentUsage(input.setup, `"\${CLAUDE_PROJECT_DIR:-.}"`),
+      telemetry: agentUsage(input.setup),
     },
     problems: parts.problems,
     skipped: parts.skipped,

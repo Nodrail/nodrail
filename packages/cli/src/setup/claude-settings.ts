@@ -10,7 +10,6 @@ import {
   STEP_EVENTS,
   type DesiredSettings,
 } from "./claude-code.ts";
-import { usageWhy } from "./agent-usage.ts";
 import {
   localEnv,
   mergeUsage,
@@ -102,7 +101,9 @@ function settingsStep(
 
 const settingsWhy = (want: DesiredSettings) =>
   `start as ${want.agent}; the policy hook${
-    want.telemetry ? `; ${usageWhy(want.telemetry)}` : ""
+    want.telemetry && Object.keys(want.telemetry.projectEnv).length > 0
+      ? "; this project's name on its agent usage telemetry"
+      : ""
   }`;
 
 /** Settings' hooks with nodrail's set: the policy hook, session start, steps, settlement. */

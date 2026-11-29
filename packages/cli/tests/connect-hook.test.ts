@@ -2,9 +2,11 @@
 // The hook verifies the policy and judges the call with its local guards.
 import { describe, expect, test } from "vitest";
 import { createHash } from "node:crypto";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   mkdirSync,
+  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
@@ -356,16 +358,28 @@ describe("connected mode, end to end", () => {
   });
 
   test("apply sends Claude Code's usage to the connected Nodrail, with the machine's credential", async () => {
-    const { p } = await applied();
-    const settings = JSON.parse(p.read(".claude/settings.json"));
-    expect(settings.env).toMatchObject({
+    const project = await connected();
+    const { p } = project;
+    // The person's own Claude Code settings, in a folder of the test's.
+    p.env.CLAUDE_CONFIG_DIR = mkdtempSync(join(tmpdir(), "nodrail-claude-"));
+    const applying = await p.run("apply", "--yes", "--usage-telemetry");
+    expect(applying.code, applying.err).toBe(0);
+    const user = JSON.parse(
+      readFileSync(join(p.env.CLAUDE_CONFIG_DIR, "settings.json"), "utf8"),
+    );
+    expect(user.env).toMatchObject({
       CLAUDE_CODE_ENABLE_TELEMETRY: "1",
       OTEL_EXPORTER_OTLP_ENDPOINT: `${URL_}/api/v1/otlp`,
-      OTEL_RESOURCE_ATTRIBUTES: `nodrail.project.id=${ID},nodrail.environment=development`,
       OTEL_LOG_USER_PROMPTS: "0",
     });
+    expect(user.otelHeadersHelper).toMatch(/ otel-headers$/);
+    const settings = JSON.parse(p.read(".claude/settings.json"));
+    expect(settings.env).toEqual({
+      OTEL_RESOURCE_ATTRIBUTES: `nodrail.project.id=${ID},nodrail.environment=development`,
+    });
     expect(p.read(".claude/settings.json")).not.toContain(CREDENTIAL);
-    const printed = await p.run("otel-headers", p.cwd);
+    // As Claude Code runs it: no folder, from the session's folder.
+    const printed = await p.run("otel-headers");
     expect(printed.code).toBe(0);
     expect(JSON.parse(printed.out)).toEqual({
       Authorization: `Bearer ${CREDENTIAL}`,

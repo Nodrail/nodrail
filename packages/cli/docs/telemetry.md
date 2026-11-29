@@ -1,35 +1,94 @@
 # Agent usage telemetry (preview)
 
-A run's real cost is what the model provider charged for it. The coding agents measure that themselves: Claude Code counts the cost and tokens of every API request, by model and by agent. `nodrail apply` turns that telemetry on and points it at the Nodrail the project uses, so every run in the console shows what it cost, measured, next to anything an agent reported about itself.
+A run's real cost is what the model provider charged for it. The coding agents measure that themselves: Claude Code counts the cost and tokens of every API request, by model and by agent. With your yes, `nodrail apply` turns that telemetry on and points it at the Nodrail the project uses, so every run in the console shows what it cost, measured, next to anything an agent reported about itself.
 
-## What apply sets up
+## It is opt-in, and it changes your own settings
 
-For **Claude Code**, when the project is connected (`connect:` with `decide: cloud`) or reports to a Nodrail (`telemetry.traces.endpoint` ending in `/api/v1/otlp/v1/traces`, with a `bearer` token), `apply` adds these to `.claude/settings.json` and records them in `.nodrail/setup-state.json`:
+Claude Code ignores the telemetry switches in a repository's settings: `CLAUDE_CODE_ENABLE_TELEMETRY`, the `OTEL_*` exporters, endpoints and content switches have no effect in `.claude/settings.json` or `.claude/settings.local.json`, so a repository can't turn telemetry on or choose where it goes. They work only in your own Claude Code **user settings**, in managed settings, or in your shell. So `apply` writes them to your user settings, which every project on this machine shares, and only after you say yes:
 
-| `env` entry                                                                                                                               | Value                                                |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
-| `CLAUDE_CODE_ENABLE_TELEMETRY`                                                                                                            | `1`                                                  |
-| `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`                                                                                             | `otlp`                                               |
-| `OTEL_EXPORTER_OTLP_PROTOCOL`                                                                                                             | `http/protobuf`                                      |
-| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                                                             | `<origin>/api/v1/otlp`                               |
-| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE`                                                                                       | `delta`                                              |
-| `OTEL_METRICS_INCLUDE_SESSION_ID`                                                                                                         | `true`                                               |
-| `OTEL_METRICS_INCLUDE_ACCOUNT_UUID`, `OTEL_METRICS_INCLUDE_VERSION`, `OTEL_METRICS_INCLUDE_ENTRYPOINT`, `OTEL_METRICS_INCLUDE_REPOSITORY` | `false`                                              |
-| `OTEL_RESOURCE_ATTRIBUTES`                                                                                                                | `nodrail.project.id=<id>,nodrail.environment=<slug>` |
-| `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_RAW_API_BODIES`      | `0`                                                  |
+- **The file.** `$CLAUDE_CONFIG_DIR/settings.json` when `CLAUDE_CONFIG_DIR` is set, else `~/.claude/settings.json`.
+- **The question.** For a Claude Code project that is connected (`connect:` with `decide: cloud`) or reports to a Nodrail (`telemetry.traces.endpoint` ending in `/api/v1/otlp/v1/traces`, with a `bearer` token), `apply` at a terminal asks once: _Send this machine's Claude Code usage (cost, tokens, model; no prompts) to `<origin>`? This changes your personal Claude Code settings._ The answer is remembered for this project, on this machine, in `~/.nodrail/usage-telemetry.json` (never in the project, whose files may be shared), so later applies don't ask again.
+- **Flags.** `nodrail apply --usage-telemetry` says yes, `--no-usage-telemetry` says no, and both are remembered too. `nodrail plan` takes the same flags, to show what apply would do.
+- **Without a terminal** (a script, `--yes` or `--json`) and without a flag, apply skips it and says so: `skipped: apply couldn't ask …`. Nothing is remembered, so the next apply at a terminal asks.
 
-and `otelHeadersHelper` set to `nodrail otel-headers "${CLAUDE_PROJECT_DIR:-.}"`. Claude Code runs that helper at start and every 29 minutes; it prints the `Authorization` header: the machine's credential for a connected project, read from this machine's credential store, or the reporting token from your environment for local reporting. **No secret is written to any file.** Claude Code's documentation sets `CLAUDE_PROJECT_DIR` for hooks but doesn't say it does for `otelHeadersHelper`, and this hasn't been confirmed against a live session. So the helper doesn't depend on it: from the folder it's given (`.` when the variable is unset), it walks up to the nearest folder holding `nodrail.yaml`, `.nodrail/connect.json` or `.nodrail/telemetry.json`, and uses that project. A helper that fails means Claude Code sends no usage until it works again, so this keeps it working when Claude Code runs it from a folder inside the project. The run key isn't a resource attribute (it changes per session): Nodrail joins usage to runs by the session, as the hook reports which session works in which run.
+`plan` shows the change on its own line, under **Outside this project: your Claude Code user settings**, with the file's path: `+` or `~` when apply would set the entries, `=` when they are already there or you said no, `?` when apply will ask or couldn't, `!` when it would leave them as they are (below), `-` when it takes them out.
 
-`plan` lists it as part of the settings step: `agent usage telemetry → <origin> (metrics, logs; no prompts or tool content)`. `destroy` takes out exactly the entries `apply` added; an entry you already had, even with the same value, stays yours, and so does a headers helper you changed afterwards.
+## What apply writes
 
-`apply` never overwrites telemetry settings that are yours: if `.claude/settings.json` already sets one of these `env` entries to something else (an `OTEL_LOG_*` switch that logs prompts or tool content above all), or another `otelHeadersHelper`, `plan` shows a conflict and `apply` stops. Claude Code merges `env` across its settings files, and your `.claude/settings.local.json` wins over the project's. So if it turns on any of the five `OTEL_LOG_*` content switches (any value but `0`), or any of the four `OTEL_METRICS_INCLUDE_*` switches `apply` sets to `false` (any value but `false`), `plan` shows a conflict too: with Nodrail's exporter, that content or those account and install attributes would leave your machine for Nodrail. Turn it off there first. Your user settings (`~/.claude/settings.json`) rank below the project's, so the project's `0` wins over them and they aren't checked. Managed (enterprise) settings rank above both and aren't read by `apply`.
+In your user settings, `apply` merges only these into `env`, and sets `otelHeadersHelper`. Every other key, and every other `env` entry, stays as it was; so do the file's indentation and its permissions (it is written to a new file beside it, then renamed over it). A settings file that is a link isn't written, since that would replace the link.
 
-To turn it off, set it in `nodrail.yaml`:
+| `env` entry                                                                                                                               | Value                  |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `CLAUDE_CODE_ENABLE_TELEMETRY`                                                                                                            | `1`                    |
+| `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`                                                                                             | `otlp`                 |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`                                                                                                             | `http/protobuf`        |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                                                             | `<origin>/api/v1/otlp` |
+| `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE`                                                                                       | `delta`                |
+| `OTEL_METRICS_INCLUDE_SESSION_ID`                                                                                                         | `true`                 |
+| `OTEL_METRICS_INCLUDE_ACCOUNT_UUID`, `OTEL_METRICS_INCLUDE_VERSION`, `OTEL_METRICS_INCLUDE_ENTRYPOINT`, `OTEL_METRICS_INCLUDE_REPOSITORY` | `false`                |
+| `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_RAW_API_BODIES`      | `0`                    |
+
+and `"otelHeadersHelper": "nodrail otel-headers"` (with the full path of the `nodrail` that applied). In the project's own `.claude/settings.json`, which Claude Code does read for it, `apply` sets only `OTEL_RESOURCE_ATTRIBUTES` to `nodrail.project.id=<id>,nodrail.environment=<slug>`, when the project has an id or an environment. An earlier `apply` wrote all of these into `.claude/settings.json`, where Claude Code ignores them; the next `apply` takes them out of there.
+
+**No secret is written to any file.** Claude Code runs the helper at start and every 29 minutes, in the folder the session runs in, and sends what it prints as headers. One user settings file serves every project here, so the helper names no project: it walks up from that folder (or from `CLAUDE_PROJECT_DIR`, when set) to the nearest folder holding `nodrail.yaml`, `.nodrail/connect.json` or `.nodrail/telemetry.json`. When that project said yes and its usage goes through these settings, it prints `{"Authorization":"Bearer …"}`: the machine's credential for a connected project, read from this machine's credential store, or the reporting token from your environment for local reporting. It prints nothing at all:
+
+- outside a Nodrail project, or in one that said no or isn't set up through these settings;
+- when the exporter would send somewhere else: an `OTEL_EXPORTER_OTLP_*ENDPOINT` in its environment, in the user settings or in a managed-settings file that isn't that project's Nodrail.
+
+When the helper prints nothing, Claude Code treats it as a failed helper and exports nothing from that session (checked with Claude Code 2.1.332: `First logs export: FAILED`), and shows `otelHeadersHelper failed; telemetry is not being exported` once in an interactive session, or on stderr with `-p`. So Claude Code sessions in your other folders send nothing anywhere, and no project's credential reaches another project's Nodrail. The run key isn't a resource attribute (it changes per session): Nodrail joins usage to runs by the session, as the hook reports which session works in which run.
+
+### Several projects on one machine
+
+Every project that says yes relies on the same entries. They name one Nodrail: if a second project uses another origin, `apply` keeps the first one's and leaves the settings as they are, and `plan` says why (`! … it already sends Claude Code usage to <origin> for another Nodrail project on this machine …: left as is, so this project's usage isn't sent`). That project's sessions then get no header. Destroy the other projects here, or use one Nodrail for them, to switch.
+
+### What is yours stays yours
+
+`apply` never overwrites telemetry settings that are yours. If your user settings already set one of these `env` entries to something else (an `OTEL_LOG_*` switch that logs prompts or tool content above all), or another `otelHeadersHelper`, `plan` shows `!` with the reason and `apply` leaves the file alone; the rest of the project is still set up. An entry you already had with the same value stays yours, and `destroy` keeps it.
+
+Claude Code merges `env` across its settings, and the project's `.claude/settings.json` and your `.claude/settings.local.json` rank above your user settings for the switches they may set. So if either turns on any of the five `OTEL_LOG_*` content switches (any value but `0`), or any of the four `OTEL_METRICS_INCLUDE_*` switches `apply` sets to `false` (any value but `false`), and you said yes, `plan` shows a conflict and `apply` stops: with Nodrail's exporter, that content or those account and install attributes would leave your machine for Nodrail. Turn it off there first.
+
+## Undo it
+
+- **For one project:** `nodrail apply --no-usage-telemetry`, or `nodrail destroy`, which also forgets the answer. Nodrail's entries leave your user settings once no other applied project on this machine relies on them; until then `plan` and `destroy` say which ones still do.
+- **For good:** set `telemetry.agent_usage: false` in `nodrail.yaml`; apply then doesn't ask, and takes out what it set.
+- **By hand:** remove the entries above and `otelHeadersHelper` from your user settings, and `~/.nodrail/usage-telemetry.json`. Claude Code then exports nothing.
 
 ```yaml
 telemetry:
   agent_usage: false
 ```
+
+## For companies: managed settings instead
+
+An organization can turn Claude Code's telemetry on for everyone with managed settings, and nobody has to answer: `managed-settings.json` in `/Library/Application Support/ClaudeCode/` on macOS, `/etc/claude-code/` on Linux and WSL, or `C:\Program Files\ClaudeCode\` on Windows (or a `managed-settings.d/*.json` file there, an MDM profile, or server-managed settings). Managed settings rank above everything else, and Claude Code then drops a developer's own endpoints. With people's machines enrolled in a connected project, use the same entries and the helper:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/protobuf",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "https://<your Nodrail>/api/v1/otlp",
+    "OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE": "delta",
+    "OTEL_METRICS_INCLUDE_SESSION_ID": "true",
+    "OTEL_METRICS_INCLUDE_ACCOUNT_UUID": "false",
+    "OTEL_METRICS_INCLUDE_VERSION": "false",
+    "OTEL_METRICS_INCLUDE_ENTRYPOINT": "false",
+    "OTEL_METRICS_INCLUDE_REPOSITORY": "false",
+    "OTEL_LOG_USER_PROMPTS": "0",
+    "OTEL_LOG_TOOL_DETAILS": "0",
+    "OTEL_LOG_TOOL_CONTENT": "0",
+    "OTEL_LOG_ASSISTANT_RESPONSES": "0",
+    "OTEL_LOG_RAW_API_BODIES": "0"
+  },
+  "otelHeadersHelper": "nodrail otel-headers"
+}
+```
+
+`nodrail otel-headers` must be on each machine's `PATH`. With an `OTEL_EXPORTER_OTLP_ENDPOINT` in a `managed-settings.json` (or `managed-settings.d/`) file, it prints a header inside a project connected to that Nodrail, with that machine's credential, without asking anyone; elsewhere it prints nothing. It can't read an MDM profile or server-managed settings, so with those it prints a header only for projects whose person said yes. Answer `--no-usage-telemetry` (or set `telemetry.agent_usage: false`) so `apply` doesn't also write the same entries to people's user settings. Leave out `OTEL_RESOURCE_ATTRIBUTES` here: it is per project, and a machine credential names the project anyway.
+
+## Codex and Copilot
 
 **Codex** isn't set up: its `[otel]` exporter takes only static headers, so the credential would have to be written into `.codex/config.toml`; `plan` says so. If you configure Codex's exporter yourself (`[otel] exporter = { otlp-http = { endpoint = "<origin>/api/v1/otlp/v1/logs", protocol = "binary", headers = { authorization = "Bearer ${NODRAIL_TOKEN}" } } }`), Nodrail keeps its `codex.sse_event` token counts. **Copilot CLI** exports no usage telemetry Nodrail reads yet.
 
@@ -44,7 +103,7 @@ Claude Code's exporter sends more than Nodrail keeps, and not all of it can be t
 - **Every metric and every event it has**, not only usage: `user_prompt` (the prompt redacted, its length kept), `tool_decision`, `tool_result` (tool names, decisions, durations, sizes), `api_error` and others. The content switches keep prompts, responses and tool input and output out of them; their names, counts and timings remain.
 - **Standard attributes on each of them**: `user.email` when you sign in with an account (Claude Code has no switch for it), `organization.id`, `terminal.type`, and `session.id` as it is. `apply` turns off the ones that have a switch: the account id (`user.account_uuid`, on by default), the app version, the entrypoint and the repository.
 
-Nodrail discards all of it on arrival: only the metrics and events in the next table are read, and of those only the attributes listed. Nothing else is read or stored. If even that is too much to send, turn it off with `telemetry.agent_usage: false`.
+Nodrail discards all of it on arrival: only the metrics and events in the next table are read, and of those only the attributes listed. Nothing else is read or stored. If even that is too much to send, say no when apply asks, or turn it off with `telemetry.agent_usage: false`.
 
 ### What is kept
 

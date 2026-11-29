@@ -11,6 +11,12 @@ import type { Step } from "./plan.ts";
 import { removalStep } from "./steps.ts";
 import { CODEX_MARKETPLACE } from "./plugins.ts";
 import {
+  applyUserUsage,
+  planUserUsageUndo,
+  type Registry,
+  type UserUsageStep,
+} from "./user-usage.ts";
+import {
   readState,
   STATE_FILE,
   type Runtime,
@@ -34,6 +40,11 @@ export type DestroyPlan = {
   merged: Record<string, Record<string, unknown>>;
   notes: string[];
   state: SetupState | null;
+  /**
+   * The person's Claude Code user settings, outside the project: nodrail's
+   * usage telemetry entries out, once no other project here relies on them.
+   */
+  user: { steps: UserUsageStep[]; registry: Registry | null };
 };
 
 export function planDestroy(input: {
@@ -69,6 +80,9 @@ export function planDestroy(input: {
     merged,
     notes: notesFor(input, state, hosts, staying),
     state,
+    user: hosts.includes("claude-code")
+      ? planUserUsageUndo({ root, home: input.home })
+      : { steps: [], registry: null },
   };
 }
 
@@ -192,6 +206,7 @@ const fingerprint = (plan: DestroyPlan) =>
     steps: plan.steps,
     merged: plan.merged,
     state: plan.state,
+    user: plan.user,
   });
 
 /** The state once the hosts are out; null when none is left. */
@@ -245,7 +260,14 @@ export function destroySetup(
     );
     if (reviewed.hosts.includes("claude-code"))
       removeAppliedHook(place.home, place.root);
-    return left;
+    return [
+      ...left,
+      ...applyUserUsage(
+        place.home,
+        reviewed.user.steps,
+        reviewed.user.registry,
+      ),
+    ];
   });
   for (const step of reviewed.steps)
     if (step.action === "remove") pruneFolders(place.root, dirname(step.path));

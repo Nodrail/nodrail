@@ -34,6 +34,8 @@ export type Values = {
   days?: string;
   "token-stdin"?: boolean;
   reason?: string;
+  "usage-telemetry"?: boolean;
+  "no-usage-telemetry"?: boolean;
 };
 
 /** What one command gets: its arguments, the terminal and the API. */

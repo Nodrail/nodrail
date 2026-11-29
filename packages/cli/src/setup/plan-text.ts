@@ -5,6 +5,7 @@ import {
   connectedPlanText,
   setupChangeCount,
   setupChangesLabel,
+  userUsageLines,
 } from "./connected-plan-text.ts";
 import {
   isReady,
@@ -95,6 +96,7 @@ function detailedPlanText(
           `  ${MARKS[step.action]} ${step.path.padEnd(width)}  ${step.why}`,
       ),
     );
+  lines.push(...userUsageLines(plan.userUsage?.step));
   if (plan.connections.length > 0)
     lines.push(
       "",

@@ -554,6 +554,7 @@ Rules for this skeleton:
 
 - For Claude Code, `.claude/settings.json` gains `env` entries through `mergeEntries(value, "env", ours?.env ?? [], want.telemetry.env)`, and `otelHeadersHelper` is set to `<launchShell> otel-headers <root>`.
 - `HostState["settings"]` gains `env: string[]` (names nodrail set) and `otelHeadersHelper: string | null` (the value it set). `destroy` takes out exactly those entries, and a helper the person changed stays.
+- Superseded after live testing: Claude Code ignores the exporter switches in a repository's settings. They now go, opt-in, in the person's Claude Code user settings, with a helper that finds the project from its working folder; the project keeps only `OTEL_RESOURCE_ATTRIBUTES`. See `packages/cli/docs/telemetry.md`.
 - Values written:
   - `CLAUDE_CODE_ENABLE_TELEMETRY=1`
   - `OTEL_METRICS_EXPORTER=otlp`
