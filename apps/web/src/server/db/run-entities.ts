@@ -25,6 +25,7 @@ import { Environment, Installation } from "./entities";
 @Unique(["workspaceId", "id"])
 @Index("runs_recent", ["workspaceId", "environmentId", "lastActivityAt"])
 @Index("runs_installation", ["workspaceId", "installationId"])
+@Index("runs_key_ref", ["workspaceId", "environmentId", "keyRef"])
 @Check("runs_key", `length("key") BETWEEN 1 AND 200`)
 export class Run {
   @Id() id!: string;
@@ -32,6 +33,11 @@ export class Run {
   @Uuid() environmentId!: string;
   @Uuid() installationId!: string;
   @Text() key!: string;
+  /**
+   * The key's hash as reports name a run (`run_ref`), set by the
+   * `runs_key_ref` trigger: what joins sessions, local runs and outcomes.
+   */
+  @Text({ insert: false, update: false }) keyRef!: string;
   @Clock() createdAt!: Date;
   @Clock() lastActivityAt!: Date;
   @Fk(() => Environment, inWorkspace("environment_id"))

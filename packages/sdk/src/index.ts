@@ -3,3 +3,4 @@
 // package.json): the client reaches Node's modules.
 export * from "./engine.ts";
 export * from "./client/index.ts";
+export { sessionRef } from "./session-ref.ts";

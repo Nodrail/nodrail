@@ -32,7 +32,7 @@ export type Observed = {
 /** What the hook tells telemetry: each decision, and each run event. */
 export type Reporter = {
   observe: (observed: Observed) => void;
-  report: (run: string, event: RunEvent) => void;
+  report: (run: string, event: RunEvent, session?: string | null) => void;
 };
 
 const now = () => BigInt(Date.now()) * 1_000_000n;
@@ -137,7 +137,7 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
         }),
       );
     },
-    report: (run, event) =>
-      queue(runEventSpan({ run, event, host: input.host, machine })),
+    report: (run, event, session) =>
+      queue(runEventSpan({ run, event, host: input.host, machine, session })),
   };
 }

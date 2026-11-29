@@ -11,6 +11,8 @@ import {
   hostDecisionsResult,
 } from "@/contracts/v1/runtime-decisions";
 import {
+  accessRun,
+  accessSession,
   heartbeatInput,
   idempotencyKey,
   permitInput,
@@ -131,6 +133,12 @@ export const runtimeOperations = [
         workspace_revision: policyDigest
           .optional()
           .describe("Required for enrolled hosts"),
+        run: accessRun
+          .optional()
+          .describe("The run key the call belongs to, with session"),
+        session: accessSession
+          .optional()
+          .describe("The host session's hash: sha256(session id)[0:32]"),
       }),
       result: z.object({
         paused: z.boolean(),

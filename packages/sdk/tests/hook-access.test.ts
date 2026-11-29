@@ -1,5 +1,9 @@
 import { describe, expect, test, vi } from "vitest";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { accessChecks } from "../src/hook-access.ts";
+import { sessionRef } from "../src/session-ref.ts";
 import type { HookConnection } from "../src/hook-connection.ts";
 
 const cloud = {
@@ -13,6 +17,12 @@ const cloud = {
   policy_digest: "a".repeat(64),
   workspace_revision: "b".repeat(64),
 } satisfies HookConnection;
+
+const remote = {
+  url: cloud.url,
+  token: "fixture",
+  workspaceRevision: cloud.workspace_revision,
+};
 
 const reply = {
   agent: "worker",
@@ -134,4 +144,40 @@ describe("connected access checks", () => {
       });
     },
   );
+
+  /** Access checks with `env`, and each query they sent. */
+  function recorded(env: Record<string, string>) {
+    const seen: URLSearchParams[] = [];
+    const fetch: typeof globalThis.fetch = async (url) => {
+      seen.push(new URL(new Request(url).url).searchParams);
+      return Response.json(reply);
+    };
+    return {
+      seen,
+      checks: accessChecks({ ...remote, fetch }, cloud, "entry", { env }),
+    };
+  }
+
+  test("names the run and the hashed session, never the raw id", async () => {
+    const { seen, checks } = recorded({ NODRAIL_RUN: "acme/app/feat-x" });
+    await checks(JSON.stringify({ session_id: "session-1", cwd: "/" }));
+    await checks(JSON.stringify({ cwd: "/" }));
+    expect(seen[0]!.get("run")).toBe("acme/app/feat-x");
+    expect(seen[0]!.get("session")).toBe(sessionRef("session-1"));
+    expect(seen[0]!.toString()).not.toContain("session-1");
+    // Without a session there is nothing to join.
+    expect(seen[1]!.has("run")).toBe(false);
+    expect(seen[1]!.has("session")).toBe(false);
+  });
+
+  test("outside git, the session's own run is named", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-access-"));
+    const { seen, checks } = recorded({
+      HOME: folder,
+      NODRAIL_LEDGER: join(folder, "ledger"),
+    });
+    await checks(JSON.stringify({ session_id: "s2", cwd: folder }));
+    expect(seen[0]!.get("run")).toBe("session:s2");
+    expect(seen[0]!.get("session")).toBe(sessionRef("s2"));
+  });
 });

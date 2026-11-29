@@ -37,16 +37,17 @@ export function telemetrySettings(
   root: string,
   setup: ProjectSetup,
 ): DesiredFile | null {
-  if (!setup.telemetry) return null;
+  const traces = setup.telemetry?.traces;
+  if (!traces) return null;
   const settings = {
     project: basename(root),
     ...(setup.id ? { projectId: setup.id } : {}),
-    traces: setup.telemetry.traces,
+    traces,
   };
   return {
     path: TELEMETRY_FILE,
     content: Buffer.from(`${JSON.stringify(settings, null, 2)}\n`),
-    why: `send each decision to ${setup.telemetry.traces.endpoint}`,
+    why: `send each decision to ${traces.endpoint}`,
   };
 }
 
@@ -59,8 +60,8 @@ export function telemetryNote(
   root: string,
   setup: Pick<ProjectSetup, "telemetry" | "id">,
 ) {
-  if (!setup.telemetry) return null;
-  const to = setup.telemetry.traces.endpoint;
+  const to = setup.telemetry?.traces?.endpoint;
+  if (!to) return null;
   const unbound = setup.id
     ? ""
     : ` Reports name this project by its folder only: add \`id: ${randomUUID()}\` to nodrail.yaml and commit it, so a clone or a rename stays the same project.`;
@@ -87,7 +88,7 @@ export function hookReads(setup: ProjectSetup, path: (file: string) => string) {
     ...(setup.connections.length > 0 || pluginServers(setup)
       ? [`--connections ${path(CONNECTIONS_FILE)}`]
       : []),
-    ...(setup.telemetry ? [`--telemetry ${path(TELEMETRY_FILE)}`] : []),
+    ...(setup.telemetry?.traces ? [`--telemetry ${path(TELEMETRY_FILE)}`] : []),
   ]
     .map((flag) => ` ${flag}`)
     .join("");
@@ -261,9 +262,9 @@ export function secretChecks(
   for (const { name, spec } of setup.connections)
     for (const value of Object.values(spec.env))
       add(value, `connection ${name}`);
-  for (const value of Object.values(setup.telemetry?.traces.headers ?? {}))
+  for (const value of Object.values(setup.telemetry?.traces?.headers ?? {}))
     add(value, "the telemetry sender");
-  if (setup.telemetry?.traces.bearer)
+  if (setup.telemetry?.traces?.bearer)
     add(setup.telemetry.traces.bearer, "the telemetry sender");
   return [...users].map(([key, { ref, names }]) => {
     const who = names.join(", ");

@@ -952,6 +952,62 @@ ${yaml}- budget: Shared read allowance
     ).toMatchObject({ enrollmentAgentKeys: ["engineer", "support"] });
   });
 
+  test("an enrolled or rotated machine may send telemetry and stays fresh after the telemetry grant", async () => {
+    const w = await createWorkspace();
+    const initial = await reviewed(w, w.owner, project());
+    const first = (await apply(w, w.owner, initial)).enrollment!;
+    const scopesOf = async (credential: string) =>
+      (
+        await admin.query(
+          "SELECT scopes FROM nodrail.installation_credentials WHERE public_prefix = $1",
+          [credential.split("_")[1]],
+        )
+      )[0].scopes as string[];
+    const telemetry = (credential: string) =>
+      withRuntime(credential, "telemetry:write", async () => true);
+    expect(await scopesOf(first.credential!)).toContain("telemetry:write");
+    await expect(telemetry(first.credential!)).resolves.toBe(true);
+
+    const machine = { ...initial.machine!, credential: first.credential! };
+    const status = () =>
+      withWorkspace(w.owner, w.id, (context) =>
+        enrollmentPreflight(
+          context,
+          environment,
+          initial.intended.project_id,
+          machine,
+        ),
+      );
+    await expect(status()).resolves.toMatchObject({ valid: true, fresh: true });
+
+    // A credential from before telemetry, given the scope as the
+    // UsageTelemetry migration does, is fresh and keeps it on the next apply.
+    await admin.query(
+      `UPDATE nodrail.installation_credentials
+       SET scopes = array_remove(scopes, 'telemetry:write')
+       WHERE public_prefix = $1`,
+      [first.credential!.split("_")[1]],
+    );
+    await admin.query(
+      `UPDATE nodrail.installation_credentials
+       SET scopes = array_append(scopes, 'telemetry:write')
+       WHERE public_prefix = $1 AND NOT ('telemetry:write' = ANY (scopes))`,
+      [first.credential!.split("_")[1]],
+    );
+    await expect(status()).resolves.toMatchObject({ valid: true, fresh: true });
+    expect(
+      (await apply(w, w.owner, { ...initial, policy_revision: 2, machine }))
+        .enrollment,
+    ).toEqual({ installationId: first.installationId, credential: null });
+    expect(await scopesOf(first.credential!)).toContain("telemetry:write");
+
+    const rotated = await withWorkspace(w.owner, w.id, (context) =>
+      rotateCredential(context, first.installationId),
+    );
+    expect(await scopesOf(rotated.secret)).toContain("telemetry:write");
+    await expect(telemetry(rotated.secret)).resolves.toBe(true);
+  });
+
   test("first apply pins evidence under the gate address used by the runtime", async () => {
     const w = await createWorkspace();
     const input = changedPolicy(emptyProject(), evidenceYaml);

@@ -86,6 +86,17 @@ export { renderPermissionChanges } from "./permission-render.ts";
 export { legacySubagentRuleProblem, type RuleTarget } from "./upgrades.ts";
 export * from "./commands.ts";
 export { decodeSpans, type ReceivedSpans } from "./otlp-decode.ts";
+export {
+  decodeMetrics,
+  type MetricPoint,
+  type ReceivedMetrics,
+  type Temporality,
+} from "./otlp-metrics-decode.ts";
+export {
+  decodeLogs,
+  type LogRecordPoint,
+  type ReceivedLogs,
+} from "./otlp-logs-decode.ts";
 export type { SpanRecord } from "./otlp.ts";
 // Named here so packages whose declarations carry a policy document can name them.
 export type {

@@ -34,6 +34,10 @@ const hostShape = z
         /** Claude Code: the marketplaces and plugins nodrail switched on. */
         marketplaces: z.array(z.string()).optional(),
         plugins: z.array(z.string()).optional(),
+        /** Claude Code: the `env` entries nodrail set, by name. */
+        env: z.array(z.string()).optional(),
+        /** Claude Code: the `otelHeadersHelper` nodrail set, as it set it. */
+        otelHeadersHelper: z.string().nullable().optional(),
       })
       .strict(),
     /**

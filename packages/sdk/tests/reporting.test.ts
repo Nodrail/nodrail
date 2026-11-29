@@ -11,6 +11,7 @@ import { decodeSpans } from "../src/otlp-decode";
 import type { SpanRecord } from "../src/otlp";
 import { deliveryOf } from "../src/otlp-response";
 import { policyRevision, runEventSpan, runRef } from "../src/reporting-spans";
+import { sessionRef } from "../src/session-ref";
 import { runHook } from "../src/run-hook";
 import type { RunEvent } from "../src/runs";
 import { enqueue, readStatus, sendSpool, spoolFolder } from "../src/telemetry";
@@ -280,6 +281,23 @@ describe("what a run reports", () => {
       "nodrail.usage.usd": "0.04",
     });
     expect(JSON.stringify(reported)).not.toContain("feature-x");
+    // With the host's session, only its hash goes along.
+    const joined = runEventSpan({
+      run: "acme/feature-x",
+      host: "claude-code",
+      machine: "a".repeat(32),
+      session: "4b1e-raw-session",
+      event: {
+        type: "step.started",
+        step: "agent-1",
+        agent: "qa",
+        at: "2026-11-20T10:00:00.000Z",
+      },
+    });
+    expect(joined.attributes["nodrail.session"]).toBe(
+      sessionRef("4b1e-raw-session"),
+    );
+    expect(JSON.stringify(joined)).not.toContain("raw-session");
     expect(reported.end).toBe(
       String(Date.parse("2026-11-20T10:00:00.000Z") * 1e6),
     );

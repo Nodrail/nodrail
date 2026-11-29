@@ -9,6 +9,16 @@ import {
   STEP_EVENTS,
   type DesiredSettings,
 } from "./claude-code.ts";
+import { usageWhy } from "./agent-usage.ts";
+import {
+  localEnv,
+  mergeUsage,
+  setHelper,
+  telemetryRefusal,
+  usageOwned,
+  type UsageOwned,
+} from "./claude-usage-settings.ts";
+import { mergeEntries } from "./settings-entries.ts";
 import type { HostState } from "./state.ts";
 
 /** A step in the plan, as plan.ts defines it. */
@@ -16,6 +26,8 @@ type Action = "create" | "update" | "keep" | "conflict";
 type MergedStep = {
   step: { path: string; action: Action; why: string };
   value: Record<string, unknown> | null;
+  /** Settings only: the usage telemetry entries that are nodrail's to undo. */
+  usage?: UsageOwned | null;
 };
 
 /**
@@ -43,10 +55,12 @@ function settingsStep(
   want: DesiredSettings,
 ): MergedStep {
   const path = SETTINGS_FILE;
-  const why = `start as ${want.agent}; the policy hook`;
+  const why = settingsWhy(want);
   const read = readJson(root, path);
   const refusal =
-    typeof read === "string" ? read : settingsRefusal(read.current, ours, want);
+    typeof read === "string"
+      ? read
+      : settingsRefusal(read.current, ours, want, localEnv(root));
   if (refusal !== null || typeof read === "string")
     return conflict(path, `${why}; ${refusal}`);
   const { current } = read;
@@ -78,8 +92,17 @@ function settingsStep(
     ours?.plugins ?? [],
     want.plugins.enabled,
   );
-  return step(path, why, read, value);
+  mergeUsage(value, ours, want.telemetry);
+  return {
+    ...step(path, why, read, value),
+    usage: usageOwned(current, ours, want.telemetry),
+  };
 }
+
+const settingsWhy = (want: DesiredSettings) =>
+  `start as ${want.agent}; the policy hook${
+    want.telemetry ? `; ${usageWhy(want.telemetry)}` : ""
+  }`;
 
 /** Settings' hooks with nodrail's set: the policy hook, observation, steps, settlement. */
 function ourHooks(
@@ -107,29 +130,6 @@ function withOurs(
   const groups = [...withoutOurs(had), ...(group ? [group] : [])];
   const { [event]: _, ...rest } = hooks;
   return groups.length > 0 ? { ...rest, [event]: groups } : rest;
-}
-
-/**
- * An object setting with nodrail's entries set: those it set before and no
- * longer needs out, everyone else's kept. Left out when it ends up empty and
- * wasn't there.
- */
-function mergeEntries(
-  value: Record<string, unknown>,
-  key: string,
-  before: readonly string[],
-  now: Record<string, unknown>,
-) {
-  const had = value[key];
-  const entries = {
-    ...(had !== null && typeof had === "object" && !Array.isArray(had)
-      ? (had as Record<string, unknown>)
-      : {}),
-  };
-  for (const name of before) delete entries[name];
-  Object.assign(entries, now);
-  if (Object.keys(entries).length > 0 || had !== undefined)
-    value[key] = entries;
 }
 
 /** `.mcp.json`'s servers with nodrail's connections, everyone else's kept. */
@@ -228,6 +228,7 @@ function settingsRefusal(
   current: Record<string, unknown>,
   ours: HostState["settings"] | undefined,
   want: DesiredSettings,
+  local: Record<string, unknown>,
 ) {
   if (
     current.agent !== undefined &&
@@ -237,7 +238,7 @@ function settingsRefusal(
     return `agent is set to ${JSON.stringify(current.agent)}, not by nodrail`;
   if (current.disableAllHooks === true)
     return "disableAllHooks is on, so no hook would run";
-  return null;
+  return telemetryRefusal(current, ours, want.telemetry, local);
 }
 
 const isOurs = (hook: unknown) =>
@@ -286,6 +287,7 @@ export function claudeUndoSteps(
         delete value.agent;
       undoHooks(value);
       undoEnabled(value, ours);
+      setHelper(value, ours, null);
     },
   );
   if (settings) steps.push(settings);
@@ -348,6 +350,7 @@ function undoEnabled(
   for (const [key, names] of [
     ["extraKnownMarketplaces", ours?.marketplaces ?? []],
     ["enabledPlugins", ours?.plugins ?? []],
+    ["env", ours?.env ?? []],
   ] as const) {
     mergeEntries(value, key, names, {});
     const left = value[key];

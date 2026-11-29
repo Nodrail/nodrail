@@ -8,6 +8,7 @@ import type { BudgetStandingDto } from "./budgets";
 import type { ContractEventDto } from "./contract-events";
 import type { ContractCheckDto } from "./contract-explain";
 import { outcomeLabels } from "./glossary";
+import type { RunUsageDto } from "./usage";
 
 /** What held an action back: a gate still missing steps, or a used-up budget. */
 export type RunHoldDto = {
@@ -77,6 +78,8 @@ export type RunSummaryDto = {
    */
   holding: Pick<RunHoldDto, "kind" | "name" | "missing"> | null;
   status: RunStatus;
+  /** Measured by the agents' own telemetry; null when none arrived. */
+  usage: RunUsageDto | null;
 };
 
 export type RunStepDto = {

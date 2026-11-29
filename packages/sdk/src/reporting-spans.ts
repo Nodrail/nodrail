@@ -5,6 +5,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { SpanRecord } from "./otlp.ts";
+import { sessionRef } from "./session-ref.ts";
 import type { RunEvent } from "./runs.ts";
 
 /** The policy file's full SHA-256, the same digest the lock records. */
@@ -31,6 +32,8 @@ export function runEventSpan(input: {
   event: RunEvent;
   host: string;
   machine: string;
+  /** The host's session id; only its hash leaves, as `nodrail.session`. */
+  session?: string | null;
 }): SpanRecord {
   const { event } = input;
   const attributes: Record<string, string> = {
@@ -42,6 +45,7 @@ export function runEventSpan(input: {
     "nodrail.agent": event.agent,
   };
   if (event.step) attributes["nodrail.step"] = event.step;
+  if (input.session) attributes["nodrail.session"] = sessionRef(input.session);
   if (event.type === "step.finished") {
     if (event.verdict) attributes["nodrail.verdict"] = event.verdict;
     // A contract's count is the runtime's; past what Cloud takes, it is left out, not clamped.

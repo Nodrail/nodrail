@@ -54,6 +54,10 @@ Use `decide: local` for repository policy with a local record in watch
 mode. See [Connect to Nodrail](docs/playbooks.md#connect-to-nodrail) for the
 manual manifest setup, automatic machine enrollment and CI configuration.
 
+A connected project also sends Claude Code's own usage telemetry (cost and
+tokens, never prompts or tool content), so each run shows what it really
+cost. See [Agent usage telemetry](docs/telemetry.md).
+
 ## A project's policy (offline, no account)
 
 A repository describes its policy in `nodrail.yaml`: catalog modules and its

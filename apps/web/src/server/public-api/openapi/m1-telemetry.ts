@@ -1,0 +1,102 @@
+import { z } from "zod";
+import * as input from "@/contracts/v1/public-api";
+import { AGENT_SCOPES, TOKEN_TYPES } from "@/contracts/v1/usage";
+import { operation } from "./operation";
+
+/** M1: the agents' own usage telemetry in, and measured usage out. */
+
+const telemetry = {
+  runtime: "telemetry:write",
+  personal: "inventory:write",
+} as const;
+const read = { management: "read" } as const;
+
+const partial = (field: "rejectedDataPoints" | "rejectedLogRecords") =>
+  z.object({
+    partialSuccess: z
+      .object({
+        [field]: z.string().describe("How many were refused, as a count"),
+        errorMessage: z.string(),
+      })
+      .optional(),
+  });
+
+const otlpBody = (field: "resourceMetrics" | "resourceLogs") =>
+  z.object({ [field]: z.array(z.unknown()) });
+
+/** The API answers in snake_case (wire.ts). */
+const snake = (key: string) =>
+  key.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
+
+const tokenCounts = z.object(
+  Object.fromEntries(
+    TOKEN_TYPES.map((type) => [snake(type), z.number().int()]),
+  ),
+);
+const usd = z.string().describe("USD as a decimal string").nullable();
+
+export const runUsage = z.object({
+  source: z.literal("telemetry"),
+  costUsd: usd,
+  tokens: tokenCounts,
+  byModel: z.array(
+    z.object({
+      model: z.string().nullable(),
+      costUsd: usd,
+      tokens: tokenCounts,
+    }),
+  ),
+  byScope: z.object(
+    Object.fromEntries(AGENT_SCOPES.map((scope) => [scope, tokenCounts])),
+  ),
+  measuredThrough: z.string().nullable(),
+});
+
+const spendBreakdown = z.object({
+  range: z.string(),
+  by: z.string(),
+  rows: z.array(
+    z.object({
+      key: z.string(),
+      label: z.string(),
+      cost_usd: usd,
+      tokens: tokenCounts,
+    }),
+  ),
+});
+
+export const telemetryOperations = [
+  operation(
+    "post",
+    "/otlp/v1/metrics",
+    "Submit an OTLP metrics export from a coding agent (Claude Code's cost and token counters)",
+    {
+      auth: telemetry,
+      body: otlpBody("resourceMetrics"),
+      result: partial("rejectedDataPoints"),
+      protobuf: true,
+    },
+  ),
+  operation(
+    "post",
+    "/otlp/v1/logs",
+    "Submit an OTLP logs export from a coding agent (Claude Code's api_request, Codex's completed responses)",
+    {
+      auth: telemetry,
+      body: otlpBody("resourceLogs"),
+      result: partial("rejectedLogRecords"),
+      protobuf: true,
+    },
+  ),
+  operation("get", "/runs/{id}/usage", "Read a run's measured usage", {
+    auth: read,
+    query: input.environmentQuery,
+    result: runUsage,
+  }),
+  operation(
+    "get",
+    "/insights/spend",
+    "Read measured spend by model, person, project or agent",
+    { auth: read, query: input.spendQuery, result: spendBreakdown },
+  ),
+];

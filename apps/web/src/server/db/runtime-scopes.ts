@@ -3,7 +3,8 @@
  * runtime API it always had: the published policy, recording the
  * calls it decided, reserving shared budgets and reading
  * verified evidence. The migration DataPlaneScopes grants them to existing
- * credentials; new ones get them from RUNTIME_SCOPES.
+ * credentials; new ones get them from RUNTIME_SCOPES. `telemetry:write`
+ * sends the host agent's own usage telemetry (UsageTelemetry migration).
  */
 export const DATA_PLANE_SCOPES = [
   "policy:read",
@@ -20,4 +21,5 @@ export const RUNTIME_SCOPES = [
   "reports:write-own",
   "heartbeat:write",
   ...DATA_PLANE_SCOPES,
+  "telemetry:write",
 ];

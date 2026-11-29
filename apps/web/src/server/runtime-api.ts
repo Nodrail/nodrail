@@ -32,7 +32,7 @@ export function runtimeRoute<Params = object>(
         token,
         scope,
         (context) => handler(context, { body, request, params }),
-        mode,
+        { mode },
       );
     });
 }

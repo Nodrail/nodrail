@@ -1,20 +1,15 @@
 import { reportingEndpoint } from "../endpoint";
 import { EmptyState } from "@/components/app/card";
-import { ExchangeList } from "@/features/contracts/components/exchange-list";
-import {
-  reportedReceiptLabels,
-  shortDigest,
-} from "@/features/contracts/presentation";
 import { DataTable, DataTitle, ListSummary } from "@/components/app/data-table";
 import { StatusBadge } from "@/components/app/status-badge";
 import type { Tone } from "@/components/app/tones";
 import { cardTitle } from "@/components/app/styles";
 import {
   LOCAL_SOURCE_LABEL,
-  type LocalRunDto,
   type ReportedDecisionDto,
 } from "@/contracts/v1/reporting";
 import { readForPage } from "@/features/shell/load-view";
+import { RunItem } from "./local-run-item";
 import { timeAgo } from "@/lib/time";
 import {
   listLocalRuns,
@@ -82,58 +77,6 @@ function DecisionRow({ row }: { row: ReportedDecisionDto }) {
       </td>
       <td>{timeAgo(row.occurredAt)}</td>
     </tr>
-  );
-}
-
-function stepText(step: LocalRunDto["steps"][number]) {
-  if (!step.finishedAt) return "Not finished, or not reported";
-  const verdict = step.verdict
-    ? `verdict ${step.verdict}`
-    : "no verdict reported";
-  const findings = step.findings === null ? "" : `, ${step.findings} findings`;
-  return `${verdict}${findings}`;
-}
-
-function RunItem({ run }: { run: LocalRunDto }) {
-  return (
-    <li data-slot="local-run" className="rounded-md border p-3">
-      <DataTitle>
-        {run.project} · {run.host}
-      </DataTitle>
-      <small className="block text-muted-foreground">
-        {run.machine ? `Machine ${run.machine.slice(0, 8)}` : "Machine unknown"}
-        {run.projectBound ? "" : " · unbound: no project id"}
-      </small>
-      <small className="block text-muted-foreground">
-        {LOCAL_SOURCE_LABEL} · {run.mine ? "you" : run.person} · last reported{" "}
-        {timeAgo(run.lastAt)} · {run.actions.allowed} allowed,{" "}
-        {run.actions.denied} denied locally
-      </small>
-      <ul className="mt-2 grid gap-1 text-sm">
-        {run.steps.length === 0 ? <li>No steps reported.</li> : null}
-        {run.steps.map((step) => (
-          <li key={step.step}>
-            <strong>{step.agent}</strong>: {stepText(step)}
-            <ExchangeList
-              events={[
-                ...step.exchanges,
-                ...(step.receipt ? [step.receipt] : []),
-              ]}
-            />
-            {!step.receipt && step.receiptState && step.receiptContract ? (
-              <small
-                data-slot="reported-receipt"
-                data-state={step.receiptState}
-                className="block text-muted-foreground"
-              >
-                Receipt: {reportedReceiptLabels[step.receiptState]} · contract{" "}
-                <code>{shortDigest(step.receiptContract)}</code>
-              </small>
-            ) : null}
-          </li>
-        ))}
-      </ul>
-    </li>
   );
 }
 

@@ -9,7 +9,7 @@ const EMAIL_DAYS = 30;
 const CONTENT_DAYS = 90;
 const AUDIT_DETAIL_DAYS = 365;
 /** A run's key and times; after that the run goes, its actions stay (R22). */
-const RUN_DAYS = 365;
+export const RUN_DAYS = 365;
 const BATCH = 1000;
 
 export const EXPIRED_TEXT = "[expired]";
@@ -123,6 +123,27 @@ async function expireContracts(run: (sql: string) => Promise<number>) {
   };
 }
 
+/**
+ * Measured usage goes after a year, like runs: points by the end of their
+ * window, a session's note for a run once it was last seen.
+ */
+async function expireUsage(run: (sql: string) => Promise<number>) {
+  return {
+    usagePoints: await run(
+      `DELETE FROM nodrail.usage_points WHERE id IN (
+         SELECT id FROM nodrail.usage_points
+         WHERE ${olderThan("window_end", RUN_DAYS)}
+         LIMIT ${BATCH})`,
+    ),
+    runSessions: await run(
+      `DELETE FROM nodrail.run_sessions WHERE id IN (
+         SELECT id FROM nodrail.run_sessions
+         WHERE ${olderThan("last_seen_at", RUN_DAYS)}
+         LIMIT ${BATCH})`,
+    ),
+  };
+}
+
 /** How many rows one statement changed. */
 async function changed(manager: EntityManager, sql: string) {
   const [, count]: [unknown, number] = await manager.query(sql);
@@ -207,6 +228,7 @@ export async function applyRetention() {
            LIMIT ${BATCH})`,
       ),
       ...(await expireContracts(run)),
+      ...(await expireUsage(run)),
       audit: await run(
         `UPDATE nodrail.audit_events SET payload_safe = '{}'
          WHERE id IN (

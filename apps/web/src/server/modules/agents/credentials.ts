@@ -7,11 +7,17 @@ import { RUNTIME_SCOPES } from "@/server/db/runtime-scopes";
 import type { RunPolicy } from "@/server/modules/runs/history";
 import { digestSecret, newSecret } from "@/server/security/secrets";
 
+/**
+ * What every enrolled machine may do. `telemetry:write` is here as in
+ * RUNTIME_SCOPES, so enrollment, rotation and the freshness check agree with
+ * the UsageTelemetry migration, which grants it to existing credentials.
+ */
 const HOST_SCOPES = [
   "policy:read",
   "decisions:write",
   "reports:write-own",
   "heartbeat:write",
+  "telemetry:write",
 ];
 
 /** The secret exists only in this response. Only its digest is stored. */

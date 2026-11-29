@@ -25,7 +25,9 @@ export type RuntimeScope =
   | "policy:read"
   | "decisions:write"
   | "budgets:reserve"
-  | "evidence:read";
+  | "evidence:read"
+  // The host agent's own usage telemetry (OTLP metrics and logs).
+  | "telemetry:write";
 
 export type RuntimeContext = {
   manager: EntityManager;
@@ -127,12 +129,22 @@ async function countCall(
  * and environment. Environment and agent are held for the whole call, in the
  * order every security step uses, so a pause, publish or revocation that commits
  * first is always seen.
+ *
+ * `admitted` runs once the credential is checked and before the call's own
+ * transaction opens: work that waits on the caller, such as reading a
+ * request body, holds no connection and no lock while it waits.
  */
 export async function withRuntime<T>(
   token: string,
   scope: RuntimeScope | readonly RuntimeScope[],
   run: (context: RuntimeContext) => Promise<T>,
-  mode: "disconnect" | "normal" = "normal",
+  {
+    mode = "normal",
+    admitted,
+  }: {
+    mode?: "disconnect" | "normal";
+    admitted?: () => Promise<void>;
+  } = {},
 ): Promise<T> {
   const [, prefix, secret] = credentialPattern.exec(token) ?? [];
   if (!prefix || !secret) throw new AppError("UNAUTHENTICATED");
@@ -152,6 +164,7 @@ export async function withRuntime<T>(
     if (found.usable)
       await countCall(manager, workspaceId, found.installation_id);
   });
+  await admitted?.();
 
   const result = await transaction({ workspaceId }, async (manager) => {
     const found = await authenticated(manager, auth);

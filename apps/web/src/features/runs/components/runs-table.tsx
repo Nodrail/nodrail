@@ -12,6 +12,7 @@ import {
   DataTitleLink,
 } from "@/components/app/data-table";
 import { RowActions } from "@/components/app/row-actions";
+import { UsageCell } from "@/features/usage/components/usage-cell";
 
 /** How a run stands, in words and tone; shared with Overview. */
 export const runStatuses: Record<RunStatus, { tone: Tone; label: string }> = {
@@ -99,6 +100,7 @@ export function RunsTable({
           <th scope="col">Agents and steps</th>
           <th scope="col">Verdicts</th>
           <th scope="col">Stopped actions</th>
+          <th scope="col">Measured usage</th>
           <th scope="col">Status</th>
           <th scope="col">Last activity</th>
           <DataActionsHeading />
@@ -116,6 +118,7 @@ export function RunsTable({
             <StepsCell run={run} />
             <VerdictsCell run={run} />
             <HeldCell run={run} />
+            <UsageCell usage={run.usage} />
             <StatusCell run={run} />
             <td>
               <time dateTime={run.lastActivityAt} suppressHydrationWarning>

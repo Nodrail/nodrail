@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ContractEventDto } from "./contract-events";
+import type { RunUsageDto } from "./usage";
 
 /**
  * What an installation reports (reporting contract v2): decisions
@@ -132,6 +133,11 @@ export const runEventAttributes = z.object({
    */
   "nodrail.receipt.state": z.enum(["valid", "invalid", "missing"]).optional(),
   "nodrail.receipt.contract": contractDigestAttribute.optional(),
+  /** The host session's hash, so its measured usage joins the run. */
+  "nodrail.session": z
+    .string()
+    .regex(/^[0-9a-f]{32}$/)
+    .optional(),
 });
 
 /**
@@ -226,4 +232,9 @@ export type LocalRunDto = {
     exchanges: ContractEventDto[];
   }[];
   actions: { allowed: number; denied: number; other: number };
+  /**
+   * What the agents' own telemetry measured for this run's sessions; null
+   * when none arrived. The steps' `tokens` and `usd` are agent-reported.
+   */
+  usage: RunUsageDto | null;
 };

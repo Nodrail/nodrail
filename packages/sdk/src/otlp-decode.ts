@@ -12,7 +12,7 @@ export type ReceivedSpans = {
   spans: SpanRecord[];
 };
 
-type Field = {
+export type Field = {
   field: number;
   wire: number;
   bytes?: Uint8Array;
@@ -21,7 +21,7 @@ type Field = {
 
 const malformed = () => new Error("not an OTLP trace export");
 
-function readVarint(body: Uint8Array, at: number): [bigint, number] {
+export function readVarint(body: Uint8Array, at: number): [bigint, number] {
   let value = 0n;
   let shift = 0n;
   for (let index = at; index < body.length && shift < 70n; index++) {
@@ -33,7 +33,7 @@ function readVarint(body: Uint8Array, at: number): [bigint, number] {
   throw malformed();
 }
 
-function readFixed(
+export function readFixed(
   body: Uint8Array,
   at: number,
   size: number,
@@ -46,7 +46,7 @@ function readFixed(
 }
 
 /** One message's fields, in order. */
-function fields(body: Uint8Array): Field[] {
+export function fields(body: Uint8Array): Field[] {
   const out: Field[] = [];
   let at = 0;
   while (at < body.length) {
@@ -71,17 +71,17 @@ function fields(body: Uint8Array): Field[] {
   return out;
 }
 
-const text = (bytes: Uint8Array | undefined) =>
+export const text = (bytes: Uint8Array | undefined) =>
   new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 const hex = (bytes: Uint8Array | undefined) =>
   Array.from(bytes ?? [], (byte) => byte.toString(16).padStart(2, "0")).join(
     "",
   );
-const each = (list: Field[], field: number) =>
+export const each = (list: Field[], field: number) =>
   list.filter((one) => one.field === field && one.bytes);
 
 /** AnyValue { string 1; bool 2; int 3 }: as text, or null when it's another kind. */
-function anyValue(bytes: Uint8Array | undefined): string | null {
+export function anyValue(bytes: Uint8Array | undefined): string | null {
   for (const one of fields(bytes ?? new Uint8Array())) {
     if (one.field === 1 && one.bytes) return text(one.bytes);
     if (one.field === 2 && one.wire === 0) return String(one.value !== 0n);
@@ -91,7 +91,7 @@ function anyValue(bytes: Uint8Array | undefined): string | null {
   return null;
 }
 
-function protoAttributes(list: Field[], field: number) {
+export function protoAttributes(list: Field[], field: number) {
   const out: Record<string, string> = {};
   for (const pair of each(list, field)) {
     const parts = fields(pair.bytes!);
@@ -128,14 +128,14 @@ function fromProtobuf(body: Uint8Array): ReceivedSpans[] {
   });
 }
 
-type JsonValue = {
+export type JsonValue = {
   stringValue?: unknown;
   boolValue?: unknown;
   intValue?: unknown;
 };
 type JsonAttribute = { key?: unknown; value?: JsonValue };
 
-function jsonAttributes(list: unknown) {
+export function jsonAttributes(list: unknown) {
   const out: Record<string, string> = {};
   if (!Array.isArray(list)) return out;
   for (const { key, value } of list as JsonAttribute[]) {
@@ -154,7 +154,7 @@ function jsonAttributes(list: unknown) {
 type JsonSpan = Record<string, unknown>;
 
 /** A JSON field as text: strings and numbers only, else the fallback. */
-const scalar = (value: unknown, fallback = "") =>
+export const scalar = (value: unknown, fallback = "") =>
   typeof value === "string" || typeof value === "number"
     ? String(value)
     : fallback;
@@ -182,17 +182,35 @@ function fromJson(body: Uint8Array): ReceivedSpans[] {
   }));
 }
 
+/**
+ * A body read as its content type says, JSON or protobuf; `failed()` is
+ * thrown for another type or a body that can't be read as one.
+ */
+export function byContentType<T>(
+  body: Uint8Array,
+  contentType: string,
+  read: { json: (body: Uint8Array) => T; protobuf: (body: Uint8Array) => T },
+  failed: () => Error,
+): T {
+  try {
+    if (contentType.startsWith("application/json")) return read.json(body);
+    if (contentType.startsWith("application/x-protobuf"))
+      return read.protobuf(body);
+  } catch {
+    throw failed();
+  }
+  throw failed();
+}
+
 /** The spans in an export body, by its content type. */
 export function decodeSpans(
   body: Uint8Array,
   contentType: string,
 ): ReceivedSpans[] {
-  try {
-    if (contentType.startsWith("application/json")) return fromJson(body);
-    if (contentType.startsWith("application/x-protobuf"))
-      return fromProtobuf(body);
-  } catch {
-    throw malformed();
-  }
-  throw malformed();
+  return byContentType(
+    body,
+    contentType,
+    { json: fromJson, protobuf: fromProtobuf },
+    malformed,
+  );
 }

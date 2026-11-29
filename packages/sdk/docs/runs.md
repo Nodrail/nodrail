@@ -376,6 +376,8 @@ A hook that sends runs to a server rather than a local ledger can use `@nodrail/
 
 The `@nodrail/sdk` Claude Code hook uses these to send each intent with its run and step, and each `SubagentStart` and `SubagentStop` as a step with its receipt block. A hook can't know whether an intent will go ahead, so the server records `change` with `isChange()` from the main entry once it has decided.
 
+A connected hook's access check also names the run and the session it serves: `run`, the run's key as above (never pinned from there), and `session`, the first 32 hex characters of the session id's SHA-256 (`sessionRef()` from the main entry). A local run's reported events carry the same hash as `nodrail.session`. That is how the control plane joins the host agent's own usage telemetry, which is per session, to the run it worked in. The access check and run events send only the hash, but other things send the raw session id. Decision spans carry it as `session.id` and `gen_ai.conversation.id`, so a backend can join them to the host's own telemetry. The host's own telemetry carries it too: Claude Code's `session.id`, Codex's `conversation.id`. Nodrail hashes the id it receives in usage telemetry on arrival and keeps only the hash.
+
 `@nodrail/sdk/receipts` reads receipts with no git and no files, and `legacySubagentRuleProblem()` from the main entry tells a rule form what the compiler says about a rule written for the old subagent resource.
 
 ## Versions

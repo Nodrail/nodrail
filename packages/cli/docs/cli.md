@@ -405,3 +405,11 @@ The token comes from `NODRAIL_TOKEN` when it is set, else from `nodrail login`. 
 | `--limit`, `--cursor`  | Page size, from 1 to 100, and the next page's cursor                |
 
 Exit codes: `0` done, `1` failed, with the error's code and request ID, `2` the command line was wrong.
+
+## Agent usage telemetry (preview)
+
+| Command                         | What it does                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `otel-headers <project folder>` | Prints `{"Authorization":"Bearer <credential>"}` for Claude Code's `otelHeadersHelper`, and nothing else |
+
+`nodrail apply` sets this up for Claude Code: its own metrics and events go to the Nodrail the project is connected to (or reports to), so runs show what they really cost. Claude Code runs `otel-headers` at start and every 29 minutes; it prints the connected machine's credential (`ndr_`), or the personal reporting token (`ndp_`) of local reporting, and writes nothing. Given a folder inside a project, it uses the nearest project above it. With neither a connection nor local reporting it exits `1` with a one-line reason, and Claude Code sends no usage until it works again. No prompt, response or tool content is ever sent. See [Agent usage telemetry](telemetry.md).

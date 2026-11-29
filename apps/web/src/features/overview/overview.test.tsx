@@ -126,6 +126,7 @@ const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
     missing: [{ agent: "reviewer", verdicts: ["ship"], since: [] }],
   },
   status: "held",
+  usage: null,
   ...overrides,
 });
 

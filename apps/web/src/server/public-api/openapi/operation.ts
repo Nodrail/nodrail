@@ -10,7 +10,8 @@ export type Auth =
   | "workspaceSession"
   | "github"
   | { management: ApiTokenScope; bearerOnly?: boolean }
-  | { runtime: RuntimeScope };
+  /** A runtime scope; `personal` also accepts a personal token with that scope. */
+  | { runtime: RuntimeScope; personal?: ApiTokenScope };
 
 export type Operation = {
   method: "get" | "post" | "patch" | "delete";

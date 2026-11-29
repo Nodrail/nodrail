@@ -1,0 +1,74 @@
+/**
+ * Measured usage: what the agents' own telemetry says a run or session
+ * spent, apart from what an agent reported about itself. USD travels as a
+ * decimal string, so nothing is rounded on the way.
+ */
+
+import type { ReportWindow } from "./reports";
+
+export const TOKEN_TYPES = [
+  "input",
+  "output",
+  "cacheRead",
+  "cacheCreation",
+] as const;
+export type TokenType = (typeof TOKEN_TYPES)[number];
+
+export const AGENT_SCOPES = ["main", "subagent", "auxiliary"] as const;
+export type AgentScope = (typeof AGENT_SCOPES)[number];
+
+export type TokenCountsDto = {
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheCreation: number;
+};
+
+export type UsageByModelDto = {
+  model: string | null;
+  costUsd: string | null;
+  tokens: TokenCountsDto;
+};
+
+export type RunUsageDto = {
+  source: "telemetry";
+  /** Null when the telemetry measured tokens but no cost (Codex). */
+  costUsd: string | null;
+  tokens: TokenCountsDto;
+  byModel: UsageByModelDto[];
+  byScope: {
+    main: TokenCountsDto;
+    subagent: TokenCountsDto;
+    auxiliary: TokenCountsDto;
+  };
+  /** The latest moment the counted telemetry covers. */
+  measuredThrough: string | null;
+};
+
+export const SPEND_RANGES = ["24h", "7d", "30d", "90d"] as const;
+export type SpendRange = (typeof SPEND_RANGES)[number];
+
+/** The spend range that covers an Insights window, day for day. */
+export const spendRangeFor = (days: ReportWindow): SpendRange => `${days}d`;
+export const SPEND_BREAKDOWNS = [
+  "model",
+  "person",
+  "project",
+  "agent",
+] as const;
+export type SpendBreakdown = (typeof SPEND_BREAKDOWNS)[number];
+
+export type SpendBreakdownDto = {
+  range: SpendRange;
+  by: SpendBreakdown;
+  rows: {
+    key: string;
+    label: string;
+    costUsd: string | null;
+    tokens: TokenCountsDto;
+  }[];
+};
+
+/** How a page names where a usage figure comes from. */
+export const MEASURED_USAGE_LABEL = "Measured · agent telemetry";
+export const REPORTED_USAGE_LABEL = "Agent-reported";

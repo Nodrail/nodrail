@@ -3,6 +3,9 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 import { runMigrations } from "../../scripts/local-stack.mjs";
 import { Client } from "pg";
+import { DataSource, type MigrationInterface, type QueryRunner } from "typeorm";
+
+type MigrationClass = new () => MigrationInterface;
 
 // Every test command runs from apps/web; Playwright loads this as CommonJS.
 const web = process.cwd();
@@ -169,4 +172,39 @@ export async function withScratchDatabase<T>(
     await drop();
     await admin.end();
   }
+}
+
+/**
+ * A scratch database (as withScratchDatabase) with an owner connection that
+ * knows only `migrations`, to take them down and up, and an admin query
+ * runner to seed it; both closed afterwards.
+ */
+export async function withMigrationScratch(
+  database: string,
+  migrations: MigrationClass[],
+  run: (handles: {
+    owner: DataSource;
+    seed: QueryRunner;
+    ownerUrl: string;
+  }) => Promise<void>,
+) {
+  await withScratchDatabase(database, async (urls) => {
+    const owner = new DataSource({
+      type: "postgres",
+      url: urls.owner,
+      migrations,
+      migrationsTableName: "nodrail_migrations",
+      migrationsTransactionMode: "each",
+    });
+    const admin = new DataSource({ type: "postgres", url: urls.admin });
+    await owner.initialize();
+    await admin.initialize();
+    const seed = admin.createQueryRunner();
+    try {
+      await run({ owner, seed, ownerUrl: urls.owner });
+    } finally {
+      await seed.release();
+      await Promise.all([owner.destroy(), admin.destroy()]);
+    }
+  });
 }

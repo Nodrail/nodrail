@@ -8,6 +8,7 @@ import {
 } from "@nodrail/sdk/yaml";
 import { evidenceRead } from "./accountable.ts";
 import { hookReads, mcpServerEntries } from "./connections.ts";
+import { agentUsage, type AgentUsage } from "./agent-usage.ts";
 import { connectRead } from "./connect.ts";
 import type { Env } from "../config.ts";
 import type { CompiledContracts } from "../contracts/engine.ts";
@@ -50,6 +51,8 @@ export type DesiredSettings = {
    * budgets, which need them.
    */
   settle: HookGroup | null;
+  /** The agent's own usage telemetry: `env` entries and the headers helper. */
+  telemetry: AgentUsage | null;
 };
 type HookGroup = {
   matcher?: string;
@@ -195,6 +198,7 @@ export function claudeCodeSetup(input: {
             ],
           }
         : null,
+      telemetry: agentUsage(input.setup, `"\${CLAUDE_PROJECT_DIR:-.}"`),
     },
     problems: parts.problems,
     skipped: parts.skipped,

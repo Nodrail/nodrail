@@ -13,6 +13,9 @@ import { getReport } from "@/server/modules/reports";
 import { DecisionsGlance, RulesInsight } from "./decision-insights";
 import { HealthInsight } from "./health-insight";
 import { GatesInsight, TeamsInsight } from "./run-insights";
+import { SpendInsight } from "@/features/usage/components/spend-insight";
+import { SPEND_BREAKDOWNS, spendRangeFor } from "@/contracts/v1/usage";
+import { spendBreakdown } from "@/server/modules/usage/reads";
 import { appPath } from "@/lib/product-path";
 
 export type SectionProps = {
@@ -110,6 +113,23 @@ async function Teams(props: SectionProps) {
   );
 }
 
+async function Spend(props: SectionProps) {
+  // The same window as the sections around it, so their totals line up.
+  const range = spendRangeFor(props.days);
+  const spend = await readForPage(props.workspace, async (context) => {
+    const rows = [];
+    for (const by of SPEND_BREAKDOWNS)
+      rows.push([
+        by,
+        await spendBreakdown(context, props.environment, range, by),
+      ] as const);
+    return Object.fromEntries(rows) as Parameters<
+      typeof SpendInsight
+    >[0]["spend"];
+  });
+  return <SpendInsight spend={spend} range={range} />;
+}
+
 async function Health(props: SectionProps) {
   const health = await readForPage(props.workspace, (context) =>
     getHealth(context, props.environment),
@@ -138,6 +158,9 @@ export function InsightSections({
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={4} columns={6} />}>
         <Teams {...props} />
+      </Suspense>
+      <Suspense fallback={<SectionSkeleton figures={2} columns={3} />}>
+        <Spend {...props} />
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={3} columns={2} />}>
         <Health {...props} />

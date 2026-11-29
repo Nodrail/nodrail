@@ -27,6 +27,7 @@ import {
   writeStatus,
 } from "../src/telemetry";
 import { telemetryObserver } from "../src/hook-telemetry";
+import { sessionRef } from "../src/session-ref";
 import { hasSecret, secretName, secretValue } from "../src/secret-refs";
 import { cli, homeAt } from "./run-cli.ts";
 
@@ -491,6 +492,17 @@ function unreachableTelemetry() {
   return { project, file };
 }
 
+/** The spool for `file`, where no sender starts: the last failure is too recent. */
+function quietSpool(home: string, file: string) {
+  const folder = spoolFolder(home, file);
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "status.json"),
+    JSON.stringify({ retryAfter: Date.now() + 60_000 }),
+  );
+  return folder;
+}
+
 describe("the hook's observer", () => {
   const judged = (stdout: string) => ({
     result: { stdout, stderr: "", exitCode: 0 },
@@ -555,6 +567,42 @@ describe("the hook's observer", () => {
     },
   );
 
+  test("a run's events carry the session's hash, never its id", async () => {
+    const home = mkdtempSync(join(tmpdir(), "nodrail-home-"));
+    const { project, file } = unreachableTelemetry();
+    const rules = join(project, "rules.yaml");
+    writeFileSync(
+      rules,
+      "- required_engine_version: 3\n- rule: Status\n  command: { prefix: git status }\n  effect: allow\n- budget: Calls\n  per: run\n  tool_calls: 10\n  otherwise: deny\n",
+    );
+    const folder = quietSpool(home, file);
+    const restoreHome = homeAt(home);
+    try {
+      const answer = await cli(
+        ["hook", rules, "--telemetry", file],
+        JSON.stringify({
+          hook_event_name: "PreToolUse",
+          session_id: "raw-session-4411",
+          tool_name: "Bash",
+          tool_input: { command: "git status" },
+          cwd: project,
+        }),
+      );
+      expect(answer.code).toBe(0);
+      const spans = readFileSync(join(folder, "spool.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as SpanRecord);
+      const event = spans.find((one) => one.name === "nodrail.run.event")!;
+      expect(event.attributes["nodrail.session"]).toBe(
+        sessionRef("raw-session-4411"),
+      );
+      expect(JSON.stringify(event)).not.toContain("raw-session-4411");
+    } finally {
+      restoreHome();
+    }
+  });
+
   test("records what the host was told, and a failure only warns", () => {
     const home = mkdtempSync(join(tmpdir(), "nodrail-home-"));
     const { file } = unreachableTelemetry();
@@ -572,13 +620,7 @@ describe("the hook's observer", () => {
         self: [],
         warn: (text) => warnings.push(text),
       })!;
-      const folder = spoolFolder(home, file);
-      // No sender is started: the last failure is too recent.
-      mkdirSync(folder, { recursive: true });
-      writeFileSync(
-        join(folder, "status.json"),
-        JSON.stringify({ retryAfter: Date.now() + 60_000 }),
-      );
+      const folder = quietSpool(home, file);
       const denied = JSON.stringify({
         hookSpecificOutput: { permissionDecision: "deny" },
       });
