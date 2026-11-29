@@ -56,14 +56,19 @@ export function cleanRevision(commit: string) {
 }
 
 /** A merge commit isn't the head anyone works on. */
-const UNSUPPORTED_EVENTS = new Set(["pull_request", "pull_request_target"]);
+export const UNSUPPORTED_EVENTS = new Set([
+  "pull_request",
+  "pull_request_target",
+]);
 
 const verifierRow = z.object({
   id: z.string(),
   name: z.string(),
   environment_ids: z.array(z.string()),
   allowed_refs: z.array(z.string()),
+  accepts_outcomes: z.boolean(),
 });
+type VerifierRow = z.infer<typeof verifierRow>;
 
 const storedRow = z.object({
   id: z.string(),
@@ -98,30 +103,31 @@ const STORED = `SELECT id, body_digest, subject_revision, contract_digest,
   FROM nodrail.contract_events`;
 
 /** The token's single audience, which must name the body's workspace. */
-function checkAudience(claims: ActionsClaims, workspaceId: string) {
+export function checkAudience(claims: ActionsClaims, workspaceId: string) {
   const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
   if (audiences.length !== 1 || audiences[0] !== evidenceAudience(workspaceId))
     throw new EvidenceError("audience-mismatch");
 }
 
-type Scope = { manager: EntityManager; workspaceId: string };
+export type Scope = { manager: EntityManager; workspaceId: string };
 
 /**
- * The verifier this token speaks for: active, its repository and exact
- * workflow, a ref it allows, the environment it may submit to, and named
- * by an evidence binding of the environment's intended revision.
+ * The verifiers this token may speak for, in the environment named: active,
+ * with its repository and exact workflow, `keep` (another use's own
+ * condition, refused as `refusal`), a ref they allow, and that environment.
  */
-async function resolveVerifier(
+export async function trustedVerifiers(
   scope: Scope,
   claims: ActionsClaims,
-  body: EvidenceSubmitInput,
+  environmentSlug: string,
+  keep?: { test: (verifier: VerifierRow) => boolean; refusal: () => Error },
 ) {
   const { manager, workspaceId } = scope;
   const candidates = parseRows(
     verifierRow,
     await manager.query(
       `SELECT v.id, v.name, v.environment_ids::text[] AS environment_ids,
-              v.allowed_refs
+              v.allowed_refs, v.accepts_outcomes
        FROM nodrail.evidence_verifiers v
        JOIN nodrail.workspaces w ON w.id = v.workspace_id
        WHERE v.workspace_id = $1 AND v.repository_id = $2
@@ -132,7 +138,9 @@ async function resolveVerifier(
     ),
   );
   if (!candidates.length) throw new EvidenceError("verifier-unknown");
-  const onRef = candidates.filter(
+  const kept = keep ? candidates.filter(keep.test) : candidates;
+  if (!kept.length) throw keep!.refusal();
+  const onRef = kept.filter(
     (v) =>
       !v.allowed_refs.length ||
       v.allowed_refs.some((glob) => refMatches(glob, claims.ref)),
@@ -140,15 +148,33 @@ async function resolveVerifier(
   if (!onRef.length) throw new EvidenceError("ref-not-allowed");
   const [environment]: { id: string }[] = await manager.query(
     `SELECT id FROM nodrail.environments WHERE workspace_id = $1 AND slug = $2`,
-    [workspaceId, body.environment],
+    [workspaceId, environmentSlug],
   );
   const here = onRef.filter(
     (v) => environment && v.environment_ids.includes(environment.id),
   );
   if (!environment || !here.length)
     throw new EvidenceError("environment-not-allowed");
+  return { verifiers: here, environmentId: environment.id };
+}
+
+/**
+ * The verifier this token speaks for: one it may speak for in the
+ * environment, named by an evidence binding of the environment's intended
+ * revision.
+ */
+async function resolveVerifier(
+  scope: Scope,
+  claims: ActionsClaims,
+  body: EvidenceSubmitInput,
+) {
+  const { verifiers: here, environmentId } = await trustedVerifiers(
+    scope,
+    claims,
+    body.environment,
+  );
   const bindings: { contract_digest: string; verifiers: string[] }[] =
-    await manager.query(
+    await scope.manager.query(
       `SELECT b.contract_digest, b.verifiers
        FROM nodrail.evidence_bindings b
        JOIN nodrail.intended_revisions i
@@ -156,7 +182,7 @@ async function resolveVerifier(
         AND i.environment_id = b.environment_id
         AND i.project_id = b.project_id AND i.revision = b.workspace_revision
        WHERE b.workspace_id = $1 AND b.environment_id = $2 AND b.evidence = $3`,
-      [workspaceId, environment.id, body.evidence],
+      [scope.workspaceId, environmentId, body.evidence],
     );
   const verifier = here.find((v) =>
     bindings.some((b) => b.verifiers.includes(v.name)),
@@ -165,7 +191,7 @@ async function resolveVerifier(
   const allowed = bindings.filter((b) => b.verifiers.includes(verifier.name));
   if (!allowed.some((b) => b.contract_digest === body.contract))
     throw new EvidenceError("contract-mismatch");
-  return { verifier, environmentId: environment.id };
+  return { verifier, environmentId };
 }
 
 /** The event a key already holds, if any. */
@@ -191,8 +217,12 @@ async function storedEvent(
   return row;
 }
 
-/** Records the token's one use; a different body under it is a replay. */
-async function useToken(
+/**
+ * Records the token's one use; a different body under it is a replay.
+ * `eventId` is what the use stored: an evidence event, or an outcome
+ * submission.
+ */
+export async function useToken(
   scope: Scope,
   use: {
     verifierId: string;

@@ -138,6 +138,7 @@ const summary = (stop: RunSummaryDto["stop"]): RunSummaryDto => ({
   usage: null,
   stop,
   active: null,
+  outcome: null,
 });
 
 describe("the runs list", () => {

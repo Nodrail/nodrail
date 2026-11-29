@@ -74,6 +74,11 @@ export class EvidenceVerifier {
   /** Globs over the run's `ref`; empty means any. */
   @Column({ type: "text", array: true, default: () => "'{}'" })
   allowedRefs!: string[];
+  /**
+   * Whether its workflow may also send PR outcomes (M3). The one setting an
+   * admin changes on a verifier: what it says about evidence stays as made.
+   */
+  @Column({ type: "boolean", default: false }) acceptsOutcomes!: boolean;
   /** The admin who added it, and when. */
   @Uuid() createdBy!: string;
   @Fk(() => WorkspaceMembership, member("created_by"))

@@ -10,6 +10,7 @@ import {
   REPORTED_USAGE_LABEL,
 } from "@/contracts/v1/usage";
 import { reportedLabel, usageLabel } from "@/features/usage/presentation";
+import { outcomeLine } from "@/features/outcomes/presentation";
 import { timeAgo } from "@/lib/time";
 
 function stepText(step: LocalRunDto["steps"][number]) {
@@ -49,6 +50,14 @@ export function RunItem({ run }: { run: LocalRunDto }) {
           ? `${MEASURED_USAGE_LABEL}: ${usageLabel(run.usage)}`
           : `${MEASURED_USAGE_LABEL}: none received for this run's sessions`}
       </small>
+      {run.outcome ? (
+        <small
+          data-slot="local-run-outcome"
+          className="block text-muted-foreground"
+        >
+          {outcomeLine(run.outcome)}
+        </small>
+      ) : null}
       <ul className="mt-2 grid gap-1 text-sm">
         {run.steps.length === 0 ? <li>No steps reported.</li> : null}
         {run.steps.map((step) => (

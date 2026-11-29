@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ContractEventDto } from "./contract-events";
+import type { PrOutcomeDto } from "./outcomes";
 import type { RunUsageDto } from "./usage";
 import type { RunStopDto } from "./stops";
 
@@ -295,4 +296,6 @@ export type LocalRunDto = {
    * machine, so `reason` only says so.
    */
   stop: RunStopDto | null;
+  /** The latest merged PR from the run's branch (M3), by its key's hash. */
+  outcome: PrOutcomeDto | null;
 };

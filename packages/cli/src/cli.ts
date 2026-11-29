@@ -23,6 +23,7 @@ import { connection, parseConnectionArgs } from "./commands/connection.ts";
 import { connector, parseConnectorArgs } from "./commands/connector.ts";
 import { budgets, checkBudgetArgs } from "./commands/budgets.ts";
 import { checkEvidenceArgs, evidence } from "./commands/evidence.ts";
+import { checkOutcomeArgs, outcome } from "./commands/outcome.ts";
 import { contracts } from "./commands/contracts.ts";
 import { example } from "./commands/example.ts";
 import { checkPolicyCommand, policy } from "./commands/policy.ts";
@@ -100,6 +101,7 @@ const forwarded = new Map<
   ],
   ["evidence", { run: evidence, validate: checkEvidenceArgs }],
   ["budgets", { run: budgets, validate: checkBudgetArgs }],
+  ["outcome", { run: outcome, validate: checkOutcomeArgs }],
 ]);
 
 function arity(min: number, max: number, usage: string) {
@@ -297,6 +299,7 @@ Evidence and budgets (engine level 5; a person runs these, never an agent)
   evidence show <name>           Evidence recorded here, and the gates reading it
   budgets status                 Numeric budgets as the local run ledger counts them
   budgets reconcile <key>        Settle an unknown reservation: --consumed|--released --note
+  outcome submit                 From GitHub Actions: send merged PRs' outcomes (counts only) with the job's OIDC token
 
 Runs on this machine (a person runs these, never an agent)
   stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed

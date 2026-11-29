@@ -193,6 +193,15 @@ export const createVerifierInput = z
   .strict();
 export type CreateVerifierInput = z.infer<typeof createVerifierInput>;
 
+/**
+ * The one thing an admin changes on a verifier (M3): whether its workflow
+ * may also send PR outcomes. Trust in its evidence changes only by a new
+ * verifier.
+ */
+export const updateVerifierInput = z
+  .object({ accepts_outcomes: z.boolean() })
+  .strict();
+
 export type VerifierDto = {
   id: string;
   name: string;
@@ -202,6 +211,8 @@ export type VerifierDto = {
   jobWorkflowRef: string;
   allowedRefs: string[];
   environments: string[];
+  /** Whether its workflow may send PR outcomes (M3). */
+  acceptsOutcomes: boolean;
   /** The `aud` its workflow requests a token for. */
   audience: string;
   createdBy: string;

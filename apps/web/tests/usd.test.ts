@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { addUsd, sumUsd, usdDecimal, usdUnits } from "@/lib/usd";
+import { addUsd, divideUsd, sumUsd, usdDecimal, usdUnits } from "@/lib/usd";
 
 describe("USD as decimals", () => {
   test("adds exactly, at numeric(20,10)'s scale", () => {
@@ -22,5 +22,16 @@ describe("USD as decimals", () => {
   test("refuses what isn't a decimal rather than guessing", () => {
     for (const value of ["", "-1", "1e-7", "abc", "1."])
       expect(() => usdUnits(value)).toThrow(RangeError);
+  });
+
+  test("shares a cost out exactly, rounding half up at 1e-10", () => {
+    expect(divideUsd("3", 2)).toBe("1.5");
+    expect(divideUsd("1", 3)).toBe("0.3333333333");
+    expect(divideUsd("2", 3)).toBe("0.6666666667");
+    expect(divideUsd("0.0000000001", 2)).toBe("0.0000000001");
+    expect(divideUsd("0", 4)).toBe("0");
+    expect(divideUsd(null, 2)).toBeNull();
+    expect(divideUsd("1", 0)).toBeNull();
+    expect(divideUsd("1", 1.5)).toBeNull();
   });
 });

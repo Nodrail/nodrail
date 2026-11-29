@@ -106,7 +106,7 @@ async function usageBy(
 }
 
 /** Whose usage the person may read: everyone's, or their own. */
-const visible = (context: WorkspaceContext, at: number) => ({
+export const visible = (context: WorkspaceContext, at: number) => ({
   where: `($${at} OR p.user_id = $${at + 1})`,
   params: [seesWholeWorkspace(context.role), context.principal.userId],
 });
@@ -206,30 +206,32 @@ const RANGE_INTERVAL: Record<SpendRange, string> = {
 };
 
 /** Each breakdown's key on `p`, and how its rows are named. */
-const BREAKDOWN: Record<SpendBreakdown, { key: string; label: string | null }> =
-  {
-    model: { key: "coalesce(p.model, '')", label: null },
-    person: {
-      key: "coalesce(p.user_id::text, '')",
-      label: `SELECT u.id::text AS key, u.display_name AS label
+export const BREAKDOWN: Record<
+  SpendBreakdown,
+  { key: string; label: string | null }
+> = {
+  model: { key: "coalesce(p.model, '')", label: null },
+  person: {
+    key: "coalesce(p.user_id::text, '')",
+    label: `SELECT u.id::text AS key, u.display_name AS label
       FROM nodrail.workspace_memberships m
       JOIN nodrail.users u ON u.id = m.user_id
       WHERE m.workspace_id = $1 AND m.user_id::text = ANY($2::text[])`,
-    },
-    project: {
-      key: "coalesce(p.project_id::text, '')",
-      label: `SELECT DISTINCT ON (e.project_id) e.project_id::text AS key, e.project AS label
+  },
+  project: {
+    key: "coalesce(p.project_id::text, '')",
+    label: `SELECT DISTINCT ON (e.project_id) e.project_id::text AS key, e.project AS label
       FROM nodrail.reported_events e
       WHERE e.workspace_id = $1 AND e.project_id::text = ANY($2::text[])
       ORDER BY e.project_id, e.occurred_at DESC`,
-    },
-    agent: {
-      key: "coalesce(p.agent_id::text, '')",
-      label: `SELECT a.id::text AS key, a.external_key AS label
+  },
+  agent: {
+    key: "coalesce(p.agent_id::text, '')",
+    label: `SELECT a.id::text AS key, a.external_key AS label
       FROM nodrail.agents a
       WHERE a.workspace_id = $1 AND a.id::text = ANY($2::text[])`,
-    },
-  };
+  },
+};
 
 const UNNAMED: Record<SpendBreakdown, string> = {
   model: "Unknown model",
@@ -265,23 +267,10 @@ export async function spendBreakdown(
       ...scope.params,
     ],
   );
-  const keys = [...grouped.keys()].filter(Boolean);
-  const names = new Map<string, string>();
-  const named = BREAKDOWN[by].label;
-  if (named && keys.length > 0)
-    for (const row of (await context.manager.query(named, [
-      context.workspaceId,
-      keys,
-    ])) as { key: string; label: string }[])
-      names.set(row.key, row.label);
+  const label = await breakdownLabels(context, by, [...grouped.keys()]);
   const rows = [...grouped].map(([key, usage]) => ({
     key,
-    label:
-      key === ""
-        ? UNNAMED[by]
-        : by === "model"
-          ? key
-          : (names.get(key) ?? fallbackLabel(by, key)),
+    label: label(key),
     costUsd: usage.costUsd,
     tokens: usage.tokens,
   }));
@@ -292,6 +281,32 @@ export async function spendBreakdown(
       (a.label < b.label ? -1 : 1),
   );
   return { range, by, rows };
+}
+
+/**
+ * How a breakdown's keys read: a model as itself, a person, project or
+ * agent by name, and the empty key as what it lacks.
+ */
+export async function breakdownLabels(
+  context: WorkspaceContext,
+  by: SpendBreakdown,
+  keys: string[],
+): Promise<(key: string) => string> {
+  const named = BREAKDOWN[by].label;
+  const known = keys.filter(Boolean);
+  const names = new Map<string, string>();
+  if (named && known.length > 0)
+    for (const row of (await context.manager.query(named, [
+      context.workspaceId,
+      known,
+    ])) as { key: string; label: string }[])
+      names.set(row.key, row.label);
+  return (key) =>
+    key === ""
+      ? UNNAMED[by]
+      : by === "model"
+        ? key
+        : (names.get(key) ?? fallbackLabel(by, key));
 }
 
 /** A project no report named yet is shown by its id; anything else as unnamed. */

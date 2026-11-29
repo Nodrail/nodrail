@@ -36,3 +36,14 @@ export const addUsd = (a: string | null, b: string | null): string | null =>
 /** The sum of costs; null when none was measured. */
 export const sumUsd = (values: (string | null)[]): string | null =>
   values.reduce<string | null>(addUsd, null);
+
+/**
+ * A cost shared out over `count` (a cost per PR): exact to 1e-10, rounded
+ * half up; null when nothing measured a cost or there is nothing to share.
+ */
+export function divideUsd(value: string | null, count: number): string | null {
+  if (value === null || !Number.isSafeInteger(count) || count <= 0) return null;
+  const units = usdUnits(value);
+  const by = BigInt(count);
+  return usdDecimal((units * 2n + by) / (2n * by));
+}

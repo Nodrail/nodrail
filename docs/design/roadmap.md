@@ -539,9 +539,9 @@ Rules for this skeleton:
 - **`nodrail stop [run] --reason <text>` / `nodrail resume [run]` (M4)** work on the local ledger only. They write `run.stopped`/`run.resumed` under `withRunLock`. With no `run`, they use the run of the current folder and branch (`runKey` with no session; `--run` is required when that is null).
   - The setup guard refuses them to agents, as it does every `nodrail` command.
   - Connected runs are stopped in the console or through `PATCH /api/v1/runs/{id}/stop`. The CLI says so and does nothing else when the folder is connected.
-- **`nodrail outcome submit --workspace <slug> -e <env> [--churn-days 7] [--since 30d]` (M3)** runs in GitHub Actions with `id-token: write`. It:
+- **`nodrail outcome submit --workspace <id> -e <env> [--churn-days 7] [--since 30d]` (M3)** runs in GitHub Actions with `id-token: write`. `--workspace` is the workspace's id, as for `nodrail evidence submit`: the body's `workspace` is a UUID and the OIDC audience names it. It:
   - Lists the merge commits on the default branch since `--since` with git.
-  - Maps each to its PR number, head branch and head sha through `GET /repos/{repo}/commits/{sha}/pulls`, using `GITHUB_TOKEN` (read-only metadata).
+  - Maps each to its PR number, head branch and head sha by listing the PRs closed into the branch (`GET /repos/{repo}/pulls?state=closed&base=…&sort=updated`, 100 a page), and only for a commit that merged none of them through `GET /repos/{repo}/commits/{sha}/pulls`, using `GITHUB_TOKEN` (read-only metadata). PRs from forks are left out.
   - Computes the counts with git only:
     - `merged_unmodified` = `git merge-tree --write-tree <first parent> <PR head>` equals the merge commit's tree.
     - `reverted` = a later default-branch commit with `This reverts commit <merge sha or a PR commit>`.
@@ -597,7 +597,7 @@ M5 adds the policy hook on `SessionStart` and `SessionEnd` for connected project
 - **M3, `outcomes.ts`:**
   - `PrOutcomeDto = { repository; prNumber; headBranch; mergedAt; mergedUnmodified; reverted; churnedLines: number | null; linesAdded; costUsd: string | null; survived: boolean }`, where `survived` = merged and not reverted and churn ≤ 50 % of the lines added.
   - `PrOutcomeListDto`
-  - `OutcomeInsightsDto = { by; rows: { key; label; merged; mergedUnmodified; reverted; churnRate; costPerMergedUsd: string | null; costPerSurvivingUsd: string | null }[] }`
+  - `OutcomeInsightsDto = { by; totals; truncated: boolean; rows: { key; label; runs; mergeRate: number | null; merged; mergedUnmodified; reverted; surviving; churnRate; costPerMergedUsd: string | null; costPerSurvivingUsd: string | null }[] }`, where `totals` is a row's figures over every PR and run once, and `mergeRate` is the share of runs with measured usage in the window (off a repository's base branch) whose branch had a PR merged in it.
 - **M6, `dashboard.ts`:** `OverviewDashboardDto` and `RunOverviewDto = RunSummaryDto & { usage; stop; active; outcome; budgets: TelemetryBudgetStandingDto[]; guards: { id; kind; at }[]; overlaps: RunConflictDto[] }`.
 - **Shared, `runs.ts` `RunSummaryDto`:** fields are appended after `status`, in milestone order: `usage: RunUsageDto | null` (M1), `stop: RunStopDto | null` (M4), `active: RunActivityDto | null` (M5), `outcome: PrOutcomeDto | null` (M3). `LocalRunDto` gains `usage` (M1) and `stop` (M4) the same way.
 

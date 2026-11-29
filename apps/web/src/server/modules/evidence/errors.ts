@@ -15,14 +15,18 @@ export class EvidenceError extends Error {
   }
 }
 
+/** A refusal of a CI submission in the API's error shape: its code only. */
+export const refusalResponse = (refusal: { code: string; status: number }) =>
+  NextResponse.json(
+    { error: { code: refusal.code, request_id: randomUUID() } },
+    { status: refusal.status, headers: { "Cache-Control": "no-store" } },
+  );
+
 /**
  * The API's error shape for an evidence refusal, or null for anything else,
  * which the shared handler answers.
  */
 export function evidenceFailure(error: unknown) {
   if (!(error instanceof EvidenceError)) return null;
-  return NextResponse.json(
-    { error: { code: error.code, request_id: randomUUID() } },
-    { status: error.status, headers: { "Cache-Control": "no-store" } },
-  );
+  return refusalResponse(error);
 }

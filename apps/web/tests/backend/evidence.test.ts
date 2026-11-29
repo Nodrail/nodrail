@@ -6,23 +6,14 @@
 // a revoked verifier's evidence stops counting retroactively; a reported row
 // never satisfies; the status endpoint evaluates only what a published
 // revision pinned.
-import {
-  createHash,
-  generateKeyPairSync,
-  randomBytes,
-  randomUUID,
-  sign,
-  type KeyObject,
-} from "node:crypto";
-import { createServer, type Server } from "node:http";
-import type { AddressInfo } from "node:net";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { Client } from "pg";
-import { afterAll, beforeAll, describe, expect, test } from "vitest";
+import { beforeAll, describe, expect, test } from "vitest";
 import * as evidenceRoute from "@/app/api/v1/evidence/route";
 import * as statusRoute from "@/app/api/v1/evidence/status/route";
 import {
-  GITHUB_ACTIONS_ISSUER,
+  MAX_EVIDENCE_BODY_BYTES,
   type EvidenceStatusDto,
 } from "@/contracts/v1/evidence";
 import { compileContracts } from "@/contracts/v1/shapes-engine";
@@ -33,7 +24,6 @@ import {
   cleanRevision,
   ingestEvidence,
 } from "@/server/modules/evidence/ingest";
-import { jwksKeySource, type KeySource } from "@/server/modules/evidence/oidc";
 import { withRuntime } from "@/server/db/runtime-context";
 import {
   evidenceStatus,
@@ -55,6 +45,19 @@ import {
   useDatabase,
   type TestWorkspace,
 } from "./world";
+import {
+  actionsClaims,
+  ciPost,
+  forger,
+  jwt,
+  KID,
+  now,
+  ORIGIN,
+  refusesUnsigned,
+  REPOSITORY_ID,
+  useIssuer,
+  WORKFLOW,
+} from "./oidc-issuer";
 import { runMigrations } from "../../scripts/local-stack.mjs";
 import {
   backendTestDatabase,
@@ -64,12 +67,7 @@ import {
 
 useDatabase();
 
-const ORIGIN = "https://nodrail.test";
-process.env.APP_ORIGIN = ORIGIN;
-
 const SECRET = "ghp_never_store_this_secret";
-const REPOSITORY_ID = "424242";
-const WORKFLOW = "acme/ci/.github/workflows/evidence.yml@refs/heads/main";
 const PROJECT_ID = "6d0f6c2e-1b9a-4e47-8a3e-0f4c2d1b7a55";
 const REVISION = "7".repeat(64);
 
@@ -96,66 +94,18 @@ if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
 const ciResult = compiled.contracts!.shapes["ci-result"]!;
 const otherContract = compiled.contracts!.shapes["ci-result-v2"]!.contract;
 
-// ── A local OIDC issuer: its own key pair and JWKS, served over HTTP ──────
+const issuer = useIssuer();
 
-const issuer = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const forger = generateKeyPairSync("rsa", { modulusLength: 2048 });
-const KID = "test-key-1";
-let server: Server;
-let keys: KeySource;
-
-beforeAll(async () => {
-  const jwk = { ...issuer.publicKey.export({ format: "jwk" }), kid: KID };
-  server = createServer((_, response) => {
-    response.setHeader("content-type", "application/json");
-    response.end(JSON.stringify({ keys: [jwk] }));
-  });
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
-  const { port } = server.address() as AddressInfo;
-  keys = jwksKeySource(`http://127.0.0.1:${port}/jwks`);
-});
-afterAll(() => new Promise<void>((done) => server.close(() => done())));
-
-const b64 = (value: unknown) =>
-  Buffer.from(JSON.stringify(value)).toString("base64url");
-
-function jwt(
-  claims: Record<string, unknown>,
-  options: { key?: KeyObject; header?: Record<string, unknown> } = {},
-) {
-  const head = b64(options.header ?? { alg: "RS256", kid: KID, typ: "JWT" });
-  const body = b64(claims);
-  const signature = sign(
-    "RSA-SHA256",
-    Buffer.from(`${head}.${body}`),
-    options.key ?? issuer.privateKey,
-  ).toString("base64url");
-  return `${head}.${body}.${signature}`;
-}
-
-const now = () => Math.floor(Date.now() / 1000);
 const hex = (bytes: number) => randomBytes(bytes).toString("hex");
 
 type Run = { sha: string; runId: string; workspace: string };
 
-const claimsFor = (run: Run, overrides: Record<string, unknown> = {}) => ({
-  iss: GITHUB_ACTIONS_ISSUER,
-  aud: `${ORIGIN}/w/${run.workspace}`,
-  exp: now() + 300,
-  iat: now(),
-  nbf: now(),
-  jti: randomUUID(),
-  sha: run.sha,
-  ref: "refs/heads/main",
-  repository: "acme/ci",
-  repository_id: REPOSITORY_ID,
-  job_workflow_ref: WORKFLOW,
-  run_id: run.runId,
-  run_attempt: "1",
-  event_name: "push",
-  actor_id: "77",
-  ...overrides,
-});
+const claimsFor = (run: Run, overrides: Record<string, unknown> = {}) =>
+  actionsClaims(run.workspace, {
+    sha: run.sha,
+    run_id: run.runId,
+    ...overrides,
+  });
 
 const bodyFor = (run: Run, overrides: Record<string, unknown> = {}) => ({
   workspace: run.workspace,
@@ -250,7 +200,8 @@ const submit = (
   run: Run,
   claims: Record<string, unknown> = {},
   body: Record<string, unknown> = {},
-) => ingestEvidence(jwt(claimsFor(run, claims)), bodyFor(run, body), keys);
+) =>
+  ingestEvidence(jwt(claimsFor(run, claims)), bodyFor(run, body), issuer.keys);
 
 const status = (
   w: TestWorkspace,
@@ -349,7 +300,7 @@ inEachMode(() => {
           ingestEvidence(
             jwt(claimsFor(run), { key: forger.privateKey }),
             bodyFor(run),
-            keys,
+            issuer.keys,
           ),
         ),
       ).toBe("token-invalid");
@@ -358,7 +309,7 @@ inEachMode(() => {
           ingestEvidence(
             jwt(claimsFor(run), { header: { alg: "none", kid: KID } }),
             bodyFor(run),
-            keys,
+            issuer.keys,
           ),
         ),
       ).toBe("token-invalid");
@@ -367,7 +318,7 @@ inEachMode(() => {
           ingestEvidence(
             jwt(claimsFor(run), { header: { alg: "RS256", kid: "unknown" } }),
             bodyFor(run),
-            keys,
+            issuer.keys,
           ),
         ),
       ).toBe("token-invalid");
@@ -419,8 +370,8 @@ inEachMode(() => {
       const run = newRun(w);
       const claims = claimsFor(run);
       const token = jwt(claims);
-      const first = await ingestEvidence(token, bodyFor(run), keys);
-      const again = await ingestEvidence(token, bodyFor(run), keys);
+      const first = await ingestEvidence(token, bodyFor(run), issuer.keys);
+      const again = await ingestEvidence(token, bodyFor(run), issuer.keys);
       expect(again).toMatchObject({ id: first.id, replayed: true });
       // A new token for the same run and attempt, same body: still one event.
       const retried = await submit(run);
@@ -430,7 +381,7 @@ inEachMode(() => {
           ingestEvidence(
             token,
             bodyFor(run, { value: { status: "failed", tests: 3, token: "x" } }),
-            keys,
+            issuer.keys,
           ),
         ),
       ).toBe("token-replayed");
@@ -766,25 +717,10 @@ inEachMode(() => {
   });
 
   describe("route", () => {
-    const post = (body: string, headers: Record<string, string>) =>
-      evidenceRoute.POST(
-        new NextRequest(`${ORIGIN}/api/v1/evidence`, {
-          method: "POST",
-          body,
-          headers: { "content-type": "application/json", ...headers },
-        }),
-      );
+    const post = ciPost(evidenceRoute.POST, "evidence");
 
     test("answers refusals with their code", async () => {
-      const missing = await post("{}", {});
-      expect(missing.status).toBe(401);
-      expect(await missing.json()).toMatchObject({
-        error: { code: "token-invalid" },
-      });
-      const big = await post(JSON.stringify({ value: "x".repeat(20_000) }), {
-        authorization: "Bearer a.b.c",
-      });
-      expect(big.status).toBe(413);
+      await refusesUnsigned(post, MAX_EVIDENCE_BODY_BYTES);
       const garbage = await post("{}", { authorization: "Bearer not-a-jwt" });
       expect(garbage.status).toBe(401);
     });
@@ -805,7 +741,7 @@ inEachMode(() => {
     test("forgets token uses a day after they expire", async () => {
       const run = newRun(w);
       const claims = claimsFor(run);
-      await ingestEvidence(jwt(claims), bodyFor(run), keys);
+      await ingestEvidence(jwt(claims), bodyFor(run), issuer.keys);
       await admin.query(
         `UPDATE nodrail.evidence_token_uses
          SET expires_at = now() - interval '2 days' WHERE jti = $1`,
