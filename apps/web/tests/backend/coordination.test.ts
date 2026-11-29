@@ -4,6 +4,7 @@ import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { GET as accessRoute } from "@/app/api/v1/runtime/access/route";
 import { POST as touchesRoute } from "@/app/api/v1/runtime/touches/route";
+import { POST as releaseRoute } from "@/app/api/v1/runtime/touches/release/route";
 import { GET as activeRoute } from "@/app/api/v1/runs/active/route";
 import {
   GET as environmentRoute,
@@ -113,6 +114,12 @@ const OTHER_REPO = sha("remote:github.com/acme/site");
 
 const touches = (token: string, body: object) =>
   postJson(touchesRoute, "runtime/touches", token, {
+    repository: REPO,
+    ...body,
+  });
+
+const release = (token: string, body: object) =>
+  postJson(releaseRoute, "runtime/touches/release", token, {
     repository: REPO,
     ...body,
   });
@@ -603,7 +610,9 @@ describe("overlaps and path locks", () => {
     expect(
       (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json,
     ).toEqual({
-      locks: [{ id: "migrations", state: "granted", holder_run: null }],
+      locks: [
+        { id: "migrations", state: "granted", holder_run: null, fresh: true },
+      ],
     });
     expect(
       (await touches(second, { ...b, paths: path, locks: ["migrations"] }))
@@ -625,13 +634,64 @@ describe("overlaps and path locks", () => {
     expect(
       (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
         .locks[0],
-    ).toEqual({ id: "migrations", state: "granted", holder_run: null });
+    ).toEqual({
+      id: "migrations",
+      state: "granted",
+      holder_run: null,
+      fresh: true,
+    });
     // When the holder's last session ends, its locks are free at once.
     await access(second, { ...b, event: "SessionEnd" });
     expect(
       (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json
         .locks[0].state,
     ).toBe("granted");
+  });
+
+  test("a change that never ran gives back its touch and the lock it took, and nothing it held before", async () => {
+    const { w, token, second } = await coordinated(5);
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    const path = [sha("db/migrations/1.ts")];
+    const counts = async () =>
+      (
+        await admin.query(
+          `SELECT touches FROM nodrail.run_touches
+           WHERE workspace_id = $1 ORDER BY touches`,
+          [w.id],
+        )
+      ).map((row: { touches: number }) => row.touches);
+    await access(token, { ...a, event: "PreToolUse" });
+    await access(second, { ...b, event: "PreToolUse" });
+    // A's edit is refused by its host after it took the lock: given back,
+    // B gets the lock, and no overlap or touch is left of A's.
+    await touches(token, { ...a, paths: path, locks: ["migrations"] });
+    expect(
+      (await release(token, { ...a, paths: path, locks: ["migrations"] })).json,
+    ).toEqual({ released: true });
+    expect(await counts()).toEqual([]);
+    expect(
+      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
+        .locks[0],
+    ).toMatchObject({ state: "granted", fresh: true });
+    // B's second change fails: its first change's touch and its lock stand
+    // (the hook names no lock the run held already).
+    expect(
+      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
+        .locks[0],
+    ).toEqual({ id: "migrations", state: "granted", holder_run: null });
+    await release(second, { ...b, paths: path, locks: [] });
+    expect(await counts()).toEqual([1]);
+    expect(
+      (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json
+        .locks[0],
+    ).toMatchObject({ state: "held" });
+    // A release names only its own run's lock: A can't free B's.
+    await release(token, { ...a, paths: [], locks: ["migrations"] });
+    expect(
+      (await touches(token, { ...a, paths: [], locks: ["migrations"] })).json
+        .locks[0].state,
+    ).toBe("held");
   });
 
   test("only paths of one repository overlap, and a lock holds only its own repository's paths", async () => {

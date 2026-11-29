@@ -4,8 +4,17 @@
 // lock ids and sha256 digests of repository-relative paths, and of the
 // repository they are in, are ever sent.
 import { createHash } from "node:crypto";
+import {
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
 import { z } from "zod";
-import { patchHeaders } from "./actions.ts";
+import { patchHeaders, type HookResult } from "./actions.ts";
+import type { HostEvent } from "./hook-host-event.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
   locksFor,
@@ -15,7 +24,13 @@ import type { RemoteConfig } from "./evidence-remote.ts";
 import { parseEvent } from "./local-hook.ts";
 import { fullPath, relativePath } from "./paths.ts";
 import { pathLocksOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
-import { git, repositoryName, runKey, type Environment } from "./run-key.ts";
+import {
+  git,
+  nodrailDirectory,
+  repositoryName,
+  runKey,
+  type Environment,
+} from "./run-key.ts";
 import { sessionRef } from "./session-ref.ts";
 
 /** Most path digests one report carries, and most lock ids. */
@@ -112,6 +127,8 @@ const touchReply = z.object({
       id: z.string(),
       state: z.enum(["granted", "held"]),
       holder_run: z.string().nullable(),
+      /** This call took the lock (it wasn't the run's already). */
+      fresh: z.boolean().optional(),
     }),
   ),
 });
@@ -242,6 +259,7 @@ export async function sendTouches(
     );
     if (!response.ok) return fail();
     const reply = touchReply.parse(await response.json());
+    const fresh: string[] = [];
     for (const id of body.locks) {
       const lock = reply.locks.find((item) => item.id === id);
       if (!lock) return fail();
@@ -250,9 +268,180 @@ export async function sendTouches(
           held: pathLockReason({ id, holder: lock.holder_run }),
           lock: id,
         };
+      if (lock.fresh) fresh.push(id);
     }
+    // Counted before the host runs the call: until it says the call ran,
+    // the touch, and a lock it took, are only intended.
+    rememberTouches(
+      event,
+      { run, session: sessionRef(session), ...body, locks: fresh },
+      input.env,
+    );
     return {};
   } catch {
     return fail();
+  }
+}
+
+/**
+ * What a call told the control plane it touches, kept until the host says
+ * the call ran: the paths, and the locks it took for them (not those the
+ * run held already).
+ */
+type Pending = z.infer<typeof pendingShape>;
+const pendingShape = z
+  .object({
+    run: z.string(),
+    session: z.string(),
+    paths: z.array(z.string()).max(MAX_TOUCHED_PATHS),
+    locks: z.array(z.string()).max(MAX_TOUCH_LOCKS),
+    repository: z.string(),
+  })
+  .strict();
+
+/** Where a session's intended touches wait: in the shared git folder, never committed. */
+function pendingFolder(cwd: string, session: string, env: Environment) {
+  return join(nodrailDirectory(cwd, env), "touches", sessionRef(session));
+}
+
+const callFile = (id: string) => `${sha256(id).slice(0, 32)}.json`;
+
+function rememberTouches(
+  event: Record<string, unknown>,
+  pending: Pending,
+  env: Environment,
+) {
+  const cwd = text(event.cwd);
+  const session = text(event.session_id);
+  const id = text(event.tool_use_id);
+  if (!cwd || !session || !id) return;
+  try {
+    const folder = pendingFolder(cwd, session, env);
+    mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, callFile(id)), JSON.stringify(pending));
+  } catch {
+    // Not kept, the touch stays counted as before: it never blocks the call.
+  }
+}
+
+/** Reads and removes the pending touches a call (or, without one, its whole session) left. */
+function takePending(
+  event: Record<string, unknown>,
+  env: Environment,
+  call: string | null,
+): Pending[] {
+  const cwd = text(event.cwd);
+  const session = text(event.session_id);
+  if (!cwd || !session) return [];
+  let folder: string;
+  let names: string[];
+  try {
+    folder = pendingFolder(cwd, session, env);
+    names = call ? [callFile(call)] : readdirSync(folder);
+  } catch {
+    return [];
+  }
+  return names.flatMap((name) => {
+    const file = join(folder, name);
+    try {
+      const parsed = pendingShape.safeParse(
+        JSON.parse(readFileSync(file, "utf8")),
+      );
+      rmSync(file, { force: true });
+      return parsed.success ? [parsed.data] : [];
+    } catch {
+      return [];
+    }
+  });
+}
+
+/** Takes back what calls that never changed their paths told the control plane. */
+async function release(pending: Pending[], target: TouchTarget): Promise<void> {
+  if (!target) return;
+  await Promise.all(
+    pending.map(async (body) => {
+      try {
+        await (target.fetch ?? fetch)(
+          `${target.url}/api/v1/runtime/touches/release`,
+          {
+            method: "POST",
+            headers: {
+              authorization: `Bearer ${target.token}`,
+              "content-type": "application/json",
+            },
+            body: JSON.stringify(body),
+            cache: "no-store",
+            redirect: "error",
+            signal: AbortSignal.timeout(TIMEOUT_MS),
+          },
+        );
+      } catch {
+        // Unreleased, the lock still ends with the run, or its lease.
+      }
+    }),
+  );
+}
+
+/**
+ * Settles the touches a call told before it ran, as the host's next event
+ * says how it went (the rule: a run holds a path's lock, and counts its
+ * touch, only for a change it made or is still about to make):
+ * - PostToolUse: it ran, so they stand.
+ * - PostToolUseFailure: it failed, so they are taken back.
+ * - Stop or SessionEnd: the turn is over, so a call with no outcome never
+ *   ran (the host refused it, or nobody allowed it): taken back.
+ * - A PreToolUse the hook itself denied after telling them: taken back.
+ */
+export async function settleTouches(
+  stdin: string,
+  input: { target: TouchTarget; env: Environment; denied?: boolean },
+) {
+  const event = parseEvent(stdin) as Record<string, unknown> | null;
+  if (!event) return;
+  const name = event.hook_event_name;
+  const call = text(event.tool_use_id);
+  if (name === "PostToolUse") {
+    if (call) takePending(event, input.env, call);
+    return;
+  }
+  if (
+    name === "PostToolUseFailure" ||
+    (name === "PreToolUse" && input.denied)
+  ) {
+    if (call) await release(takePending(event, input.env, call), input.target);
+    return;
+  }
+  if (name === "Stop" || name === "SessionEnd")
+    await release(takePending(event, input.env, null), input.target);
+}
+
+/**
+ * Settles what a Claude Code call told of its touches, as this event says
+ * how it went; and, given the hook's answer, takes them back when the hook
+ * denied the call itself. Copilot's calls aren't told one by one.
+ */
+export function touchSettling(
+  event: HostEvent,
+  input: { target: TouchTarget; env: Environment },
+) {
+  return {
+    settle: async (decided: HookResult | null) => {
+      if (event.copilot) return;
+      if (decided && !deniesCall(decided)) return;
+      await settleTouches(event.stdin, { ...input, denied: !!decided });
+    },
+  };
+}
+
+/** Whether Claude Code is told to deny the call. */
+function deniesCall(result: HookResult) {
+  if (!result.stdout) return false;
+  try {
+    const answer = JSON.parse(result.stdout) as {
+      hookSpecificOutput?: { permissionDecision?: unknown };
+    };
+    return answer.hookSpecificOutput?.permissionDecision === "deny";
+  } catch {
+    return false;
   }
 }

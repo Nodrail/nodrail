@@ -20,6 +20,7 @@ level also calls routes an older server doesn't have:
 | A loop guard stopping a run | `POST /api/v1/runtime/runs/stop`                               |
 | Run limits, stopped runs    | `GET /api/v1/runtime/access` with `run`, `session` and `event` |
 | Path locks and overlaps     | `POST /api/v1/runtime/touches`                                 |
+| A change that never ran     | `POST /api/v1/runtime/touches/release`                         |
 | Telemetry budgets           | `GET /api/v1/runtime/budgets/standing`                         |
 | PR outcomes from CI         | `POST /api/v1/outcomes`                                        |
 

@@ -20,6 +20,7 @@ import {
 import {
   runLimitGate,
   sendTouches,
+  touchSettling,
   touchPlan,
   type Coordination,
   type TouchPlan,
@@ -118,6 +119,10 @@ export async function evaluateHook(
     connected: !!evidence,
     standing,
   });
+  const target = touchTarget(input.settings, evidence);
+  const touches = touchSettling(input.event, { target, env });
+  // The turn is over: a call that told its touches and never ran takes them back.
+  await touches.settle(null);
   if (started) return answer(io, started);
   const execution = budgetExecution(watch ? null : sink, {
     env,
@@ -138,7 +143,7 @@ export async function evaluateHook(
     access,
     execution,
     runs,
-    target: touchTarget(input.settings, evidence),
+    target,
     standing,
   });
   const finish = (result: HookResult, patch: boolean) =>
@@ -150,6 +155,8 @@ export async function evaluateHook(
     finish,
   );
   await stops.tell((text) => io.writeError(text));
+  // Denied after its touches were told: the change won't happen.
+  await touches.settle(decided);
   return answer(io, decided);
 }
 
@@ -345,20 +352,7 @@ function prepareCalls(input: {
         coordination.held ??
         (plan && !asked && locksAsked(plan) && allows() ? raced : undefined);
       const result = decide(
-        locked
-          ? {
-              ...prepared,
-              accessRefusal: locked,
-              ...(coordination.held && coordination.lock
-                ? {
-                    accessDenial: {
-                      kind: "path_lock",
-                      id: coordination.lock,
-                    } as HostDenial,
-                  }
-                : {}),
-            }
-          : prepared,
+        locked ? lockedOut(prepared, coordination, locked) : prepared,
       );
       return watch && !caller.accessRefusal
         ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
@@ -366,6 +360,19 @@ function prepareCalls(input: {
     };
   };
 }
+
+/** A change its path locks refuse: a held lock is named as what denied it. */
+const lockedOut = (
+  prepared: LocalHookOptions,
+  coordination: Coordination,
+  locked: string,
+): LocalHookOptions => ({
+  ...prepared,
+  accessRefusal: locked,
+  ...(coordination.held && coordination.lock
+    ? { accessDenial: { kind: "path_lock", id: coordination.lock } }
+    : {}),
+});
 
 /** A change the rules first denied, and allow by the time they decide. */
 const raced =

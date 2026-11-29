@@ -80,7 +80,7 @@ async function takeLock(
 ): Promise<PathLockStateDto> {
   const { manager, workspaceId, environmentId } = context;
   const { scope } = lock;
-  const taken: unknown[] = await manager.query(
+  const taken: { fresh: boolean }[] = await manager.query(
     `INSERT INTO nodrail.path_locks AS p
        (workspace_id, environment_id, scope_key, lock_key, run_ref, run_id,
         session_ref, expires_at)
@@ -94,7 +94,7 @@ async function takeLock(
        session_ref = EXCLUDED.session_ref,
        expires_at = EXCLUDED.expires_at
      WHERE p.expires_at < clock_timestamp() OR p.run_ref = EXCLUDED.run_ref
-     RETURNING p.id`,
+     RETURNING p.id, p.acquired_at >= statement_timestamp() AS fresh`,
     [
       workspaceId,
       environmentId,
@@ -105,7 +105,15 @@ async function takeLock(
       lock.session,
     ],
   );
-  if (taken.length) return { id: lock.id, state: "granted", holder_run: null };
+  if (taken.length)
+    return {
+      id: lock.id,
+      state: "granted",
+      holder_run: null,
+      // Taken by this call, not held by the run already: the hook gives it
+      // back if the call never runs.
+      ...(taken[0]?.fresh ? { fresh: true } : {}),
+    };
   const [holder]: { key: string | null; run_ref: string }[] =
     await manager.query(
       `SELECT r.key, p.run_ref
@@ -120,4 +128,51 @@ async function takeLock(
     state: "held",
     holder_run: holder ? shownRun(holder.key, holder.run_ref) : null,
   };
+}
+
+/**
+ * A call that told its touches never changed its paths (it failed, or the
+ * host refused it): each path's count for the run goes back down, and the
+ * locks it took for them are freed. A run holds a lock, and counts a touch,
+ * only for a change it made or is about to make. The hook names only the
+ * locks that call took, never ones the run held already.
+ */
+export async function releaseTouches(
+  context: RuntimeContext,
+  rawBody: unknown,
+): Promise<{ released: true }> {
+  const body = parseInput(touchesBody, rawBody);
+  const runRef = runRefOf(body.run);
+  const { manager, workspaceId, environmentId } = context;
+  await manager.query("SET LOCAL lock_timeout = '250ms'");
+  const paths = [...new Set(body.paths)];
+  if (paths.length) {
+    await manager.query(
+      `DELETE FROM nodrail.run_touches
+       WHERE workspace_id = $1 AND environment_id = $2 AND run_ref = $3
+         AND path_digest = ANY($4::text[]) AND touches <= 1`,
+      [workspaceId, environmentId, runRef, paths],
+    );
+    await manager.query(
+      `UPDATE nodrail.run_touches SET touches = touches - 1
+       WHERE workspace_id = $1 AND environment_id = $2 AND run_ref = $3
+         AND path_digest = ANY($4::text[])`,
+      [workspaceId, environmentId, runRef, paths],
+    );
+  }
+  const locks = [...new Set(body.locks)];
+  if (locks.length)
+    await manager.query(
+      `DELETE FROM nodrail.path_locks
+       WHERE workspace_id = $1 AND environment_id = $2 AND scope_key = $3
+         AND run_ref = $4 AND lock_key = ANY($5::text[])`,
+      [
+        workspaceId,
+        environmentId,
+        lockScopeOf(context, body.repository),
+        runRef,
+        locks,
+      ],
+    );
+  return { released: true };
 }

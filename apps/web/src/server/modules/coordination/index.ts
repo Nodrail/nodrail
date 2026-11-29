@@ -12,4 +12,4 @@ export {
 } from "./active";
 export { shownRun } from "./refs";
 export { environmentSettings, updateEnvironmentSettings } from "./settings";
-export { recordTouches } from "./touches";
+export { recordTouches, releaseTouches } from "./touches";

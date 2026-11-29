@@ -71,6 +71,16 @@ export const coordinationOperations = [
     },
   ),
   operation(
+    "post",
+    "/runtime/touches/release",
+    "Take back what a call that never changed its paths reported: its touches, and the path locks it took",
+    {
+      auth: { runtime: "decisions:write" },
+      body: touchesBody,
+      result: z.object({ released: z.literal(true) }),
+    },
+  ),
+  operation(
     "get",
     "/runs/active",
     "List the runs active now, their conflicts and a merge order",
