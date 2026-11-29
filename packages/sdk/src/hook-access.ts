@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nonEmptyText } from "./actions.ts";
+import {
+  runLimitReason,
+  runLimitScopes,
+  SESSION_HEARTBEAT_EVENTS,
+} from "./coordination-rules.ts";
 import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
@@ -30,19 +35,53 @@ const accessReply = z.object({
     })
     .nullable()
     .optional(),
+  run_limit: z
+    .object({
+      id: z.string(),
+      max: z.number().int().positive(),
+      active: z.number().int().nonnegative(),
+      across: z.enum(runLimitScopes),
+    })
+    .nullable()
+    .optional(),
 });
-/** The host whose calls are checked, and the environment its runs are named in. */
-type AccessHost = { host?: string; env?: Environment };
+/**
+ * Which host asks, the environment its run key is read from, and whether
+ * the policy has run limits, which need every call's run.
+ */
+export type AccessHost = {
+  host?: string;
+  env?: Environment;
+  runLimited?: boolean;
+};
 type AccessReply = z.infer<typeof accessReply>;
 
 const unavailable =
   "Nodrail: fresh agent access status is unavailable, so this connected call is blocked. Restore connectivity to the control plane.";
 
+/** The hook events the control plane keeps a session's heartbeat by. */
+const HEARTBEATS = new Set<unknown>([
+  ...SESSION_HEARTBEAT_EVENTS,
+  "PreToolUse",
+  "SubagentStart",
+]);
+
+/** A run limit counts runs: a call whose run can't be named isn't let through. */
+const unplaced =
+  "Nodrail: this policy limits active runs, but this call's run can't be told (it has no session id or working folder, or git didn't answer), so it is blocked.";
+
+/** Where a call is: its run, its session's hash and the heartbeat event. */
+type Place = { run?: string; session?: string; event?: string };
+
 export function accessChecks(
   config: RemoteConfig | null | undefined,
   settings: HookConnection | null,
   entry?: string,
-  { host = "claude-code", env = process.env }: AccessHost = {},
+  {
+    host = "claude-code",
+    env = process.env,
+    runLimited = false,
+  }: AccessHost = {},
 ) {
   return async (
     stdin: string,
@@ -58,9 +97,9 @@ export function accessChecks(
     const agent =
       callerCandidate(event) ?? (event.agent_id ? undefined : entry);
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
-    let joined: { run?: string; session?: string };
+    let place: Place;
     try {
-      joined = runOf(event, env);
+      place = runOf(event, env);
     } catch (error) {
       // The run couldn't be named (git timed out, say): asked without it,
       // the control plane couldn't say it is stopped, so the call is blocked.
@@ -68,43 +107,50 @@ export function accessChecks(
         accessRefusal: `Nodrail: the run for this call couldn't be named (${(error as Error).message}), so whether it is stopped is unknown and this call is blocked.`,
       };
     }
-    return checkAccess(config, settings, { call, agent, ...joined });
+    // A run is counted by its session: without one it can't take a slot.
+    if (runLimited && !place.session) return { accessRefusal: unplaced };
+    return checkAccess(config, settings, { call, agent, place });
   };
 }
 
 /**
  * The call's run and session: the run's raw key, as the ledger names it
  * (never pinned from here), so the control plane can say whether the run is
- * stopped, and with a session its hash, so measured usage joins the run.
- * None: the call is in no run; without a session only the run is sent.
- * Throws when the key can't be computed.
+ * stopped; with a session, its hash, so measured usage joins the run and the
+ * session is kept among the active runs, and the hook event as its
+ * heartbeat. None: the call is in no run; without a session only the run is
+ * sent. Throws when the key can't be computed.
  */
 function runOf(
-  event: { session_id?: unknown; cwd?: unknown },
+  event: { session_id?: unknown; cwd?: unknown; hook_event_name?: unknown },
   env: Environment,
-): { run?: string; session?: string } {
+): Place {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const run = runKey(cwd, session, env, { pin: false });
   if (!run) return {};
-  return session ? { run, session: sessionRef(session) } : { run };
+  if (!session) return { run };
+  const name = event.hook_event_name;
+  return {
+    run,
+    session: sessionRef(session),
+    ...(typeof name === "string" && HEARTBEATS.has(name)
+      ? { event: name }
+      : {}),
+  };
 }
 
 async function checkAccess(
   config: RemoteConfig,
   settings: Extract<HookConnection, { decide: "cloud" }>,
-  {
-    call,
-    agent,
-    ...joined
-  }: { call: string; agent?: string; run?: string; session?: string },
+  { call, agent, place }: { call: string; agent?: string; place: Place },
 ) {
   const query = new URLSearchParams({
     call,
     policy_digest: settings.policy_digest,
     workspace_revision: settings.workspace_revision,
     ...(agent ? { agent } : {}),
-    ...joined,
+    ...place,
   });
   try {
     const response = await (config.fetch ?? fetch)(
@@ -120,14 +166,27 @@ async function checkAccess(
       return { accessRefusal: (await policyRefusal(response)) ?? unavailable };
     return accessResult(accessReply.parse(await response.json()), settings, {
       call,
-      run: joined.run ?? null,
+      run: place.run ?? null,
     });
   } catch {
     return { accessRefusal: unavailable };
   }
 }
 
-/** What the reply lets the call do: bound elsewhere, stopped, paused or admitted. */
+/** Why the call is refused, if it is: a full run limit first, then a pause. */
+function refusalOf(access: AccessReply) {
+  if (access.run_limit)
+    return { accessRefusal: runLimitReason(access.run_limit) };
+  if (!access.paused) return {};
+  return {
+    pausedAgents: access.paused_agents?.length
+      ? access.paused_agents
+      : [access.agent],
+    accessRefusal: `Nodrail: ${access.reason ?? `access for ${access.agent} is paused.`}`,
+  };
+}
+
+/** What the reply lets the call do: bound elsewhere, stopped, limited, paused or admitted. */
 function accessResult(
   access: AccessReply,
   settings: Extract<HookConnection, { decide: "cloud" }>,
@@ -142,7 +201,7 @@ function accessResult(
       accessRefusal:
         "Nodrail: this credential belongs to a different project or environment. Run nodrail apply.",
     };
-  // A stopped run is refused first, before a paused agent.
+  // A stopped run is refused first, before a run limit or a paused agent.
   if (access.run_stopped && run)
     return {
       caller: access.agent,
@@ -153,13 +212,6 @@ function accessResult(
     ...(access.admission_id
       ? { admission: { id: access.admission_id, call } }
       : {}),
-    ...(access.paused
-      ? {
-          pausedAgents: access.paused_agents?.length
-            ? access.paused_agents
-            : [access.agent],
-          accessRefusal: `Nodrail: ${access.reason ?? `access for ${access.agent} is paused.`}`,
-        }
-      : {}),
+    ...refusalOf(access),
   };
 }

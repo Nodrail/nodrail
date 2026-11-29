@@ -77,13 +77,13 @@ export async function changeRunPolicy(
   if (live.revision !== expectedRevision) throw new AppError("RULE_CHANGED");
   const named = await namedDocument(context, environmentId);
   // The form rewrites the file, and a version 4 or 5 file can't be written
-  // back yet: its numeric budgets, evidence and loop guards would be lost,
-  // never kept.
+  // back yet: its numeric budgets, evidence, loop guards, run limits and
+  // path locks would be lost, never kept.
   if (isAccountable(named))
     return {
       ok: false,
       problems: [
-        "This version has numeric budgets, evidence requirements or loop guards. Change it in the YAML file.",
+        "This version has numeric budgets, evidence requirements, loop guards, run limits or path locks. Change it in the YAML file.",
       ],
     };
   const document = withChange(named, change);

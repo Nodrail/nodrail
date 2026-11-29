@@ -198,11 +198,17 @@ export class NotificationPreferences {
 @Unique(["workspaceId", "id"])
 @Check("environments_slug", `"slug" ~ ${slugPattern}`)
 @Check("environments_name", `length("name") BETWEEN 1 AND 80`)
+@Check("environments_idle_after", `"idle_after_seconds" BETWEEN 60 AND 540`)
 export class Environment {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
   @Text() slug!: string;
   @Text() name!: string;
+  /**
+   * A live session with no tool call for this long is idle; shorter than
+   * the session lease (ACTIVE_LEASE_SECONDS), so a quiet one reads idle.
+   */
+  @Int({ default: 300 }) idleAfterSeconds!: number;
   @CreatedAt() createdAt!: Date;
   @Fk(() => Workspace, { workspace_id: "id" }) workspace!: Relation<Workspace>;
 }

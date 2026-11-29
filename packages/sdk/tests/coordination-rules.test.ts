@@ -1,0 +1,405 @@
+import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test, vi } from "vitest";
+import {
+  globMatches,
+  locksFor,
+  pathLockReason,
+  runLimitReason,
+} from "../src/coordination-rules.ts";
+import {
+  repositoryDigest,
+  sendTouches,
+  touchedPaths,
+  touchPlan,
+} from "../src/hook-touches.ts";
+import {
+  isAccountable,
+  limitsOf,
+  pathLocksOf,
+  policyDocument,
+  runLimitsOf,
+  type PolicyDocument,
+} from "../src/policies.ts";
+import { renderPolicies } from "../src/render.ts";
+import { compilePolicies } from "../src/yaml.ts";
+import { compileProblems } from "./support/compiled.ts";
+
+const compile = (text: string) =>
+  compilePolicies([{ name: "rules.yaml", text }]);
+const issues = compileProblems;
+
+const RULE = `- rule: Edit
+  tool: files
+  operation: file.edit
+  resource: { kind: file, match: any }
+  effect: allow
+`;
+const LEVEL = "- required_engine_version: 6\n";
+
+/** A path lock on every file. */
+const LOCKED = `${LEVEL}- path_lock: P\n  id: p\n  exclusive_paths: ["**"]\n`;
+
+/** What a connected hook would tell about a Write of a.ts under a policy. */
+function writePlan(policy: string, event: Record<string, unknown>) {
+  const document = compile(policy);
+  if (!document.ok) throw new Error("expected a document");
+  return touchPlan(
+    JSON.stringify({
+      hook_event_name: "PreToolUse",
+      tool_name: "Write",
+      tool_input: { file_path: "a.ts" },
+      ...event,
+    }),
+    { document: document.document, connected: true },
+  );
+}
+
+describe("run limits and path locks in rule files", () => {
+  test("compile to document version 5, and nothing else changes for files without them", () => {
+    const result = compile(`${LEVEL}${RULE}- run_limit: Two runs at a time
+  id: two-runs
+  max_active_runs: 2
+  across: project
+- run_limit: Environment-wide
+  max_active_runs: 5
+  across: environment
+- path_lock: Migrations one run at a time
+  id: migrations
+  title: Migrations
+  exclusive_paths: ["apps/web/src/server/db/migrations/**"]
+- path_lock: Off
+  enabled: false
+  exclusive_paths: ["x/**"]
+`);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const { document } = result;
+    expect(document.version).toBe(5);
+    expect(runLimitsOf(document)).toEqual([
+      { id: "two-runs", name: "Two runs at a time", max: 2, across: "project" },
+      {
+        id: "environment-wide",
+        name: "Environment-wide",
+        max: 5,
+        across: "environment",
+      },
+    ]);
+    expect(pathLocksOf(document)).toEqual([
+      {
+        id: "migrations",
+        name: "Migrations",
+        globs: ["apps/web/src/server/db/migrations/**"],
+      },
+    ]);
+    expect(isAccountable(document)).toBe(true);
+    expect(limitsOf(document)).toEqual([]);
+    expect(policyDocument.safeParse(document).success).toBe(true);
+
+    const plain = compile(`${LEVEL}${RULE}`);
+    expect(plain.ok && plain.document).toMatchObject({ version: 1 });
+    if (plain.ok) {
+      expect(runLimitsOf(plain.document)).toEqual([]);
+      expect(pathLocksOf(plain.document)).toEqual([]);
+    }
+  });
+
+  test("a run limit defaults to the project", () => {
+    const result = compile(`${LEVEL}- run_limit: One\n  max_active_runs: 1\n`);
+    expect(result.ok && runLimitsOf(result.document)).toEqual([
+      { id: "one", name: "One", max: 1, across: "project" },
+    ]);
+  });
+
+  test.each([
+    [
+      "- run_limit: R\n  max_active_runs: 2\n",
+      'Run limit "R" needs required_engine_version: 6 in this file, so older engines refuse it.',
+    ],
+    [`${LEVEL}- run_limit: R\n`, 'Run limit "R": needs max_active_runs.'],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 0\n`,
+      'Run limit "R": max_active_runs is a whole number from 1 to 1000.',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 2.5\n`,
+      'Run limit "R": max_active_runs is a whole number from 1 to 1000.',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  id: Bad Id\n  max_active_runs: 2\n`,
+      'Run limit "R": its id is lowercase letters, digits, _ and -.',
+    ],
+    [
+      `${LEVEL}- path_lock: P\n`,
+      'Path lock "P": needs exclusive_paths, a list of globs.',
+    ],
+    [
+      `${LEVEL}- path_lock: P\n  exclusive_paths: ["../outside/**"]\n`,
+      'Path lock "P": each glob is repository-relative, such as apps/web/src/server/db/migrations/**, with no leading /, no \\ and no . or .. folder.',
+    ],
+    [
+      `${LEVEL}- path_lock: P\n  exclusive_paths: ["/etc/**"]\n`,
+      'Path lock "P": each glob is repository-relative, such as apps/web/src/server/db/migrations/**, with no leading /, no \\ and no . or .. folder.',
+    ],
+    [
+      `${LEVEL}- path_lock: P\n  id: Bad Id\n  exclusive_paths: ["a/**"]\n`,
+      'Path lock "P": its id is lowercase letters, digits, _ and -.',
+    ],
+    [
+      `${LEVEL}- path_lock: P\n  exclusive_paths: [${Array.from({ length: 21 }, (_, i) => `"a${i}"`).join(", ")}]\n`,
+      'Path lock "P": exclusive_paths has 20 globs at most.',
+    ],
+    [
+      `${LEVEL}${RULE}- run_limit: R\n  id: edit\n  max_active_runs: 2\n`,
+      'Run limit "R": id edit is already used by a rule, gate, budget, run limit or path lock.',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  id: same\n  max_active_runs: 2\n- path_lock: P\n  id: same\n  exclusive_paths: ["a/**"]\n`,
+      'Path lock "P": id same is already used by a rule, gate, budget, run limit or path lock.',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 2\n- run_limit: R\n  max_active_runs: 3\n`,
+      'run_limit "R" is already defined at rules.yaml:2. Use override to change it.',
+    ],
+  ])("refuses %j", (text, message) => {
+    expect(issues(text)).toContain(message);
+  });
+
+  test("a later file overrides a run limit's maximum", () => {
+    const result = compilePolicies([
+      {
+        name: "a.yaml",
+        text: `${LEVEL}- run_limit: R\n  max_active_runs: 2\n`,
+      },
+      {
+        name: "b.yaml",
+        text: `${LEVEL}- run_limit: R\n  max_active_runs: 4\n  override: { max_active_runs: replace }\n`,
+      },
+    ]);
+    expect(result.ok && runLimitsOf(result.document)[0]?.max).toBe(4);
+  });
+
+  test("version 5 refuses a duplicate id and keeps version 4's checks", () => {
+    const base = {
+      version: 5,
+      rules: [],
+      gates: [],
+      budgets: [],
+      limits: [],
+      receipts: {},
+      evidence: {},
+      guards: [],
+      run_limits: [{ id: "a", name: "A", max: 1, across: "project" }],
+      path_locks: [{ id: "a", name: "B", globs: ["x/**"] }],
+    };
+    expect(policyDocument.safeParse(base).success).toBe(false);
+    expect(
+      policyDocument.safeParse({
+        ...base,
+        path_locks: [{ id: "b", name: "B", globs: ["x/**"] }],
+      }).success,
+    ).toBe(true);
+    expect(
+      policyDocument.safeParse({ ...base, path_locks: [], extra: [] }).success,
+    ).toBe(false);
+  });
+
+  test("a version 5 policy is not rendered back to rule files", () => {
+    const result = compile(`${LEVEL}- run_limit: R\n  max_active_runs: 2\n`);
+    if (!result.ok) throw new Error("expected a document");
+    expect(() => renderPolicies(result.document)).toThrow(/version 5/);
+  });
+});
+
+describe("matching path globs", () => {
+  test.each([
+    ["db/migrations/**", "db/migrations/1.sql", true],
+    ["db/migrations/**", "db/migrations/a/b/1.sql", true],
+    ["db/migrations/**", "db/other/1.sql", false],
+    ["db/*.sql", "db/1.sql", true],
+    ["db/*.sql", "db/a/1.sql", false],
+    ["**/schema.prisma", "apps/api/schema.prisma", true],
+    ["src/{a,b}/*.ts", "src/b/x.ts", true],
+    ["src/{a,b}/*.ts", "src/c/x.ts", false],
+    ["Docs/*", "docs/x", false],
+    ["file-?.md", "file-1.md", true],
+    ["x/**", "", false],
+  ])("%s against %s", (glob, path, expected) => {
+    expect(globMatches(glob, path)).toBe(expected);
+  });
+
+  test("locks are found by any of their globs", () => {
+    const locks = [
+      { id: "db", name: "DB", globs: ["db/**", "schema/*.sql"] },
+      { id: "web", name: "Web", globs: ["web/**"] },
+    ];
+    expect(locksFor(locks, ["schema/a.sql", "README.md"])).toEqual([locks[0]]);
+    expect(locksFor(locks, ["README.md"])).toEqual([]);
+  });
+
+  test("reasons name the limit or the holding run", () => {
+    expect(
+      runLimitReason({ id: "r", max: 1, active: 1, across: "environment" }),
+    ).toContain("1 of 1 runs are active in environment");
+    expect(pathLockReason({ id: "db", holder: null })).toContain(
+      "held by another active run",
+    );
+  });
+});
+
+describe("the paths a call changes", () => {
+  const roots: string[] = [];
+  afterEach(() => {
+    for (const root of roots.splice(0))
+      rmSync(root, { recursive: true, force: true });
+    vi.unstubAllGlobals();
+  });
+  const repository = () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "nodrail-touch-")));
+    roots.push(root);
+    spawnSync("git", ["init", "-q"], { cwd: root });
+    return root;
+  };
+
+  test("are repository-relative, for every file-changing tool, and outside paths are left out", () => {
+    const root = repository();
+    mkdirSync(join(root, "src"));
+    const event = (tool_name: string, tool_input: object) => ({
+      tool_name,
+      tool_input,
+      cwd: join(root, "src"),
+    });
+    expect(touchedPaths(event("Write", { file_path: "a.ts" }))).toEqual([
+      "src/a.ts",
+    ]);
+    expect(
+      touchedPaths(event("MultiEdit", { file_path: join(root, "b.ts") })),
+    ).toEqual(["b.ts"]);
+    expect(
+      touchedPaths(event("NotebookEdit", { notebook_path: "../n.ipynb" })),
+    ).toEqual(["n.ipynb"]);
+    expect(
+      touchedPaths(
+        event("apply_patch", {
+          command:
+            "*** Begin Patch\n*** Add File: x.ts\n+a\n*** Update File: ../y.ts\n*** Move to: ../z.ts\n*** Delete File: /etc/passwd\n*** End Patch",
+        }),
+      ),
+    ).toEqual(["src/x.ts", "y.ts", "z.ts"]);
+    expect(touchedPaths(event("Edit", { file_path: "/etc/hosts" }))).toEqual(
+      [],
+    );
+    expect(touchedPaths(event("Edit", {}))).toEqual([]);
+    expect(touchedPaths(event("apply_patch", {}))).toEqual([]);
+    expect(touchedPaths(event("Read", { file_path: "a.ts" }))).toBeNull();
+    expect(touchedPaths({ tool_name: "Edit" })).toBeNull();
+    expect(
+      touchedPaths({ tool_name: "Edit", tool_input: { file_path: "a.ts" } }),
+    ).toEqual([]);
+    const outside = realpathSync(mkdtempSync(join(tmpdir(), "nodrail-none-")));
+    roots.push(outside);
+    expect(
+      touchedPaths({
+        tool_name: "Edit",
+        tool_input: { file_path: "a.ts" },
+        cwd: outside,
+      }),
+    ).toEqual([]);
+  });
+
+  test("only file changes in PreToolUse are coordinated", () => {
+    const document = compile(
+      `${LEVEL}- path_lock: P\n  exclusive_paths: ["**"]\n`,
+    );
+    if (!document.ok) throw new Error("expected a document");
+    const stdin = (fields: object) => JSON.stringify(fields);
+    const input = { document: document.document, connected: false };
+    expect(touchPlan(stdin({ hook_event_name: "PostToolUse" }), input)).toBe(
+      null,
+    );
+    expect(touchPlan("{", input)).toBe(null);
+    const plain: PolicyDocument = { version: 1, rules: [] };
+    expect(
+      touchPlan(stdin({ hook_event_name: "PreToolUse", tool_name: "Edit" }), {
+        ...input,
+        document: plain,
+      }),
+    ).toBe(null);
+  });
+
+  test("a change names its repository by digest: every clone and worktree of a remote agree", () => {
+    const one = repository();
+    const two = repository();
+    // Without a remote, each repository is its own.
+    expect(repositoryDigest(one, one)).not.toBe(repositoryDigest(two, two));
+    for (const root of [one, two])
+      spawnSync(
+        "git",
+        ["remote", "add", "origin", "git@github.com:acme/app.git"],
+        { cwd: root },
+      );
+    expect(repositoryDigest(one, one)).toBe(repositoryDigest(two, two));
+    expect(repositoryDigest(one, one)).toBe(
+      createHash("sha256").update("remote:github.com/acme/app").digest("hex"),
+    );
+    const plan = writePlan(
+      `${LEVEL}- rule: R\n  tool: files\n  operation: file.write\n  resource: { kind: file, match: any }\n  effect: allow\n`,
+      { cwd: one },
+    );
+    expect(plan).toMatchObject({
+      repository: repositoryDigest(one, one),
+      paths: [createHash("sha256").update("a.ts").digest("hex")],
+      locks: [],
+    });
+    // The digest names no remote and no folder.
+    const { event: _, ...told } = plan as Record<string, unknown>;
+    expect(JSON.stringify(told)).not.toMatch(/acme|github|nodrail-touch/);
+  });
+
+  test("without a session or a run, a lock can't be asked for, so the change is denied", async () => {
+    const root = repository();
+    const document = compile(
+      `${LEVEL}- path_lock: P\n  id: p\n  exclusive_paths: ["**"]\n`,
+    );
+    if (!document.ok) throw new Error("expected a document");
+    const send = vi.fn();
+    const plan = touchPlan(
+      JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Write",
+        tool_input: { file_path: "a.ts" },
+        cwd: root,
+      }),
+      { document: document.document, connected: true },
+    );
+    const answer = await sendTouches(plan!, {
+      target: {
+        url: "http://127.0.0.1:9",
+        token: "t",
+        workspaceRevision: "a".repeat(64),
+        fetch: send,
+      },
+      env: {},
+    });
+    expect(answer.refusal).toContain("could not confirm this run's path locks");
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  test("an answer that leaves out a lock asked for denies", async () => {
+    const root = repository();
+    const plan = writePlan(LOCKED, { cwd: root, session_id: "s" });
+    const answer = await sendTouches(plan!, {
+      target: {
+        url: "http://127.0.0.1:9",
+        token: "t",
+        workspaceRevision: "a".repeat(64),
+        fetch: async () => Response.json({ locks: [] }),
+      },
+      env: { NODRAIL_RUN: "r" },
+    });
+    expect(answer.refusal).toContain("could not confirm");
+  });
+});

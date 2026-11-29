@@ -1,4 +1,5 @@
 import "server-only";
+import { connectedRun } from "@/server/modules/runs/connected";
 import { fingerprint } from "@nodrail/sdk/protocol";
 import { z } from "zod";
 import {
@@ -68,16 +69,8 @@ async function pinnedRevision(
 }
 
 /** This installation's run by its key, if it recorded one. */
-async function runOf(context: RuntimeContext, key: string | undefined) {
-  if (!key) return null;
-  const [row]: { id: string }[] = await context.manager.query(
-    `SELECT id FROM nodrail.runs
-     WHERE workspace_id = $1 AND environment_id = $2 AND installation_id = $3
-       AND key = $4`,
-    [context.workspaceId, context.environmentId, context.installationId, key],
-  );
-  return row?.id ?? null;
-}
+const runOf = (context: RuntimeContext, key: string | undefined) =>
+  key ? connectedRun(context, key) : Promise.resolve(null);
 
 /** An action digest binds the event to one of this installation's actions. */
 async function checkAction(

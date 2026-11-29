@@ -9,6 +9,7 @@ const views: { value: ActivityView; label: string }[] = [
   { value: "events", label: "Events" },
   { value: "runs", label: "Runs" },
   { value: "local", label: "OTLP reports" },
+  { value: "live", label: "Live" },
 ];
 
 /**

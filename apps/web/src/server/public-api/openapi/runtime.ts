@@ -11,8 +11,6 @@ import {
   hostDecisionsResult,
 } from "@/contracts/v1/runtime-decisions";
 import {
-  accessRun,
-  accessSession,
   heartbeatInput,
   idempotencyKey,
   permitInput,
@@ -23,6 +21,11 @@ import {
   submitActionInput,
 } from "@/contracts/v1/runtime";
 import { hostObservationInput } from "@/contracts/v1/runtime-inventory";
+import {
+  heartbeatEvents,
+  runKeyText,
+  sessionRef,
+} from "@/contracts/v1/coordination";
 import type { RuntimeScope } from "@/server/db/context";
 import { operation, type Operation } from "./operation";
 
@@ -133,14 +136,18 @@ export const runtimeOperations = [
         workspace_revision: policyDigest
           .optional()
           .describe("Required for enrolled hosts"),
-        run: accessRun
+        run: runKeyText
           .optional()
           .describe(
-            "The call's run key, as the hook's ledger names it; the answer then says whether the run is stopped, and with session the session's usage joins the run",
+            "The call's run key, as the hook's ledger names it; the answer then says whether the run is stopped, and with session the session's usage joins the run. Required with session when the policy has run limits",
           ),
-        session: accessSession
+        session: sessionRef
           .optional()
           .describe("The host session's hash: sha256(session id)[0:32]"),
+        event: z
+          .enum(heartbeatEvents)
+          .optional()
+          .describe("The hook event this check is a heartbeat for"),
       }),
       result: z.object({
         paused: z.boolean(),
@@ -161,6 +168,18 @@ export const runtimeOperations = [
           .nullable()
           .optional()
           .describe("With `run`: the run's stop, or null while it runs"),
+        run_limit: z
+          .object({
+            id: z.string(),
+            max: z.number().int(),
+            active: z.number().int(),
+            across: z.enum(["project", "environment"]),
+          })
+          .nullable()
+          .optional()
+          .describe(
+            "With run and session: the run limit that is full, or null",
+          ),
       }),
     },
   ),

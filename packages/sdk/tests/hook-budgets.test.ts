@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import {
   existsSync,
-  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -25,6 +24,10 @@ import {
 } from "../src/decision-destination.ts";
 import { compilePolicies } from "../src/yaml.ts";
 import { homeAt } from "./run-cli.ts";
+import {
+  HOOK_DESTINATION,
+  writeHookConnection,
+} from "./support/hook-connection.ts";
 
 const RULES = `- required_engine_version: 5
 - rule: Publish
@@ -90,47 +93,9 @@ function setup(
   const root = mkdtempSync(join(tmpdir(), "nodrail-shared-budget-"));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   cleanup.push(homeAt(root));
-  const folder = join(root, ".nodrail");
-  mkdirSync(folder);
-  const file = join(folder, "connect.json");
+  const file = writeHookConnection(root, policy, enforce);
   const policyDigest = createHash("sha256").update(policy).digest("hex");
-  const destination = {
-    url: "http://127.0.0.1:9",
-    credential: { fromEnv: "HOST_TOKEN" },
-  };
-  if (enforce) {
-    const connect = {
-      ...destination,
-      decide: "cloud",
-      enforce,
-      workspace: "example",
-      environment: "dev",
-    };
-    const manifest = JSON.stringify({ connect });
-    const revision = "a".repeat(64);
-    writeFileSync(join(root, "nodrail.yaml"), manifest);
-    writeFileSync(
-      join(root, "nodrail.lock.yaml"),
-      JSON.stringify({
-        manifest: {
-          sha256: createHash("sha256").update(manifest).digest("hex"),
-        },
-        effective: { sha256: policyDigest },
-        workspace: { sha256: revision },
-      }),
-    );
-    writeFileSync(
-      file,
-      JSON.stringify({
-        ...connect,
-        lock: "../nodrail.lock.yaml",
-        workspace_revision: revision,
-        policy_digest: policyDigest,
-      }),
-    );
-  } else {
-    writeFileSync(file, JSON.stringify(destination));
-  }
+  const destination = HOOK_DESTINATION;
   const rules = join(root, "rules.yaml");
   writeFileSync(rules, policy);
   const result = compilePolicies([{ name: "rules.yaml", text: policy }]);

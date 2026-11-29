@@ -137,6 +137,7 @@ const summary = (stop: RunSummaryDto["stop"]): RunSummaryDto => ({
   status: "idle",
   usage: null,
   stop,
+  active: null,
 });
 
 describe("the runs list", () => {

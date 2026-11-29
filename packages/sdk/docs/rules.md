@@ -37,7 +37,6 @@ A rules file is a YAML list of `rule`, `list` and `macro` entries, plus `gate` a
 
 A rule only allows or denies. Every matching rule counts, in any order, and deny beats allow. If no rule matches, the outcome is `none`, and whatever calls the engine must treat that as blocked. Nothing waits for a person: a denied call comes back to the agent with its reason, so it can change course or, for a [gate or budget](runs.md), meet what is missing and try again. Irreversible actions, such as deploying to production, merging to main or deleting data, are for people to do themselves; write rules that deny them to agents.
 
-
 ## Rule fields
 
 | Field                   | Meaning                                                                                        |
@@ -196,4 +195,30 @@ Loop guards need engine level 6. A file that uses them compiles to document vers
 
 500 compiled rules, 20 conditions per rule, 1 MB per file. YAML aliases are limited, and duplicate keys are errors. Gates and budgets have [their own limits (preview)](runs.md#limits).
 
-Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Level 6 adds [loop guards](#loop-guards), up to 50 per policy. See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
+Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Level 6 adds [loop guards](#loop-guards), up to 50 per policy, and [run limits and path locks](#run-limits-and-path-locks). See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
+
+## Run limits and path locks
+
+Several agents can work in one repository at once, each in its own run (a branch, or a session on the default branch). Two entries, at engine level 6, coordinate them through the control plane:
+
+```yaml
+- required_engine_version: 6
+
+- run_limit: Two runs at a time
+  id: two-runs
+  max_active_runs: 2
+  across: project # project | environment
+
+- path_lock: Migrations one run at a time
+  id: migrations
+  exclusive_paths: ["apps/web/src/server/db/migrations/**"]
+```
+
+- **`run_limit`** allows at most `max_active_runs` (1 to 1000) runs to be active at once in the enrolled project (`across: project`, the default) or in the whole environment. An installation enrolled for the whole environment, with no project, counts in the environment either way. A run takes a slot at its session's start or its first call, and keeps it while any of its sessions is active: each heartbeat (the session's start, each prompt, notice, stop and call) renews a 10-minute lease. The slot is given back when the run's last session ends, or when the lease runs out, and the run takes the same slot back when it resumes. A call of a run that finds the limit full is denied with `Nodrail: run limit <id>: <active> of <max> runs are active in <project|environment>. Wait for one to finish or end an idle session, then retry.` Nothing waits: the agent changes course, and retrying works once a run ends. A refused run does no work, so it isn't listed among the active runs. Every call must name its run: one without a session id or a working folder (or whose git doesn't answer) is denied while the policy has a run limit.
+- **`path_lock`** lets only one active run change the files its `exclusive_paths` globs match, in one repository: the enrolled project's, or for an installation enrolled for the whole environment, the repository the change is in. The globs are repository-relative, with `*`, `?`, `[...]`, braces and `**` for any depth, matched by the hook on the machine. The first run whose allowed Edit, Write, MultiEdit, NotebookEdit or `apply_patch` touches a matching path takes the lock, and holds it while it is active; another run's change to those files is denied with `Nodrail: path lock <id> is held by run <key>. Work on other files until that run ends, then retry.` A path lock is checked after the rules, gates and budgets: a call they deny is denied for their reason, and takes no lock and records no touch.
+
+Only lock ids, run keys, and sha256 digests of session ids, of repository-relative paths and of the repository (its origin's host/owner/name, or its git folder when it has no remote) go to the control plane, never a path, a remote or a file's content. A run is named to others (the holder of a lock, the Live view) by its key only when the key names a branch or a run set with `NODRAIL_RUN`; a run on the default branch, whose key is made of the session id, is named by its digest. The control plane also counts which active runs changed the same files of the same repository, by digest, and the console's Activity → Live view shows the active runs, which ones conflict, and a suggested merge order: fewest overlaps first, then the oldest.
+
+A session is idle when it has gone without a tool call for longer than its environment's idle threshold, and spends nothing meanwhile. Nothing has to report it: the Live view, `GET /api/v1/runs/active` and run summaries work it out from the time of the last tool call whenever they are read, and the next tool call ends it. The threshold is 5 minutes unless changed with `PATCH /api/v1/environments/{slug}` (`idleAfterSeconds`, 60 to 540, scope `workspace:settings`); there is no console or CLI setting for it yet. A session with no heartbeat at all for 10 minutes is no longer active: its lease ran out, and its run's slot is free. That is why the threshold stays under 10 minutes: a session that ends a turn and then goes quiet sends no more heartbeats, so it reads idle from the threshold until its lease runs out.
+
+Both entries count runs on every machine, so only a project connected to a control plane (`connect.decide: cloud`) enforces them. Without one, the hook denies every call a run limit covers and every change a path lock covers with `run limits and path locks are enforced only on a control-plane-managed connection`, and `nodrail plan` refuses to activate them. Ids share one namespace with rules, gates, budgets and loop guards. A file with either entry compiles to a version 5 document, which engines before level 6 refuse.

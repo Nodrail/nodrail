@@ -123,7 +123,7 @@ export const POLICY_FILE_MAX_BYTES = 256 * 1024;
  * the compiled policy, not the file that was published.
  */
 export const VERSION_NOT_RENDERABLE_MESSAGE =
-  "The live rules use numeric budgets or evidence requirements (engine level 5), which Cloud can't show as a file yet. Keep the rules file you published as the source: edit it and publish it again to change them.";
+  "The live rules use numeric budgets or evidence requirements (engine level 5), or run limits and path locks (engine level 6), which Cloud can't show as a file yet. Keep the rules file you published as the source: edit it and publish it again to change them.";
 
 export type PolicyFileIssueDto = {
   line: number;

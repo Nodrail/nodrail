@@ -5,6 +5,7 @@ import { classifyCommand } from "./commands.ts";
 import { reportSchemaIssues, warnUnused } from "./compile-issues.ts";
 import { compileGateContracts, documentOf } from "./compile-contracts.ts";
 import { compileGuards, coordinatedOf } from "./compile-guards.ts";
+import { coordinationOf } from "./compile-coordination.ts";
 import {
   compileBudgets,
   compileGates,
@@ -415,19 +416,22 @@ export function compilePolicies(sources: PolicySource[]): CompileResult {
   const gates = compileGates(compiling, ruleCompiler);
   const budgets = compileBudgets(compiling, ruleCompiler);
   const guards = compileGuards(compiling, slug);
+  const sections = { rules: results, gates, budgets };
+  const coordinated = coordinationOf(state, { collector, slug }, sections);
   warnUnused(compiling);
 
   const compiled = results.map((result) => result.compiled);
   const parsed = policyDocument.safeParse(
-    coordinatedOf(
-      documentOf({ rules: results, gates, budgets }, compiling.contracts),
-      { guards: guards.map((guard) => guard.output) },
-    ),
+    coordinatedOf(documentOf(sections, compiling.contracts), {
+      guards: guards.map((guard) => guard.output),
+      run_limits: coordinated.runLimits.map((limit) => limit.output),
+      path_locks: coordinated.pathLocks.map((lock) => lock.output),
+    }),
   );
   if (!parsed.success)
     reportSchemaIssues(
       parsed.error.issues,
-      { rules: results, gates, budgets, guards },
+      { ...sections, guards },
       sources[0]?.name ?? "rules",
       collector,
     );

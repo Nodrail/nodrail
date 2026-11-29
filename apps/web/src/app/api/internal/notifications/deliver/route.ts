@@ -4,6 +4,7 @@ import {
   queueStaleIntegrationAlerts,
 } from "@/server/notifications/delivery";
 import { applyRetention } from "@/server/maintenance/retention";
+import { sweepCoordination } from "@/server/maintenance/coordination";
 import { scheduled, schedulerAuthorized } from "@/server/operations/scheduler";
 
 /**
@@ -21,7 +22,8 @@ export async function POST(request: NextRequest) {
     const stale = await queueStaleIntegrationAlerts();
     const delivery = await deliverNotifications();
     const retention = await applyRetention();
-    return { stale, ...delivery, retention };
+    const coordination = await sweepCoordination();
+    return { stale, ...delivery, retention, ...coordination };
   });
   return NextResponse.json(result, {
     headers: { "Cache-Control": "no-store" },

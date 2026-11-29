@@ -46,7 +46,7 @@ export function filtersFor(
   query: ActivityQuery,
   view: ActivityView,
 ): ActivityQuery {
-  if (view === "local") return activityQuery.parse({});
+  if (view === "local" || view === "live") return activityQuery.parse({});
   return view === "runs"
     ? { ...query, kind: "all", run: "", check_token: undefined }
     : query;

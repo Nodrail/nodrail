@@ -1,0 +1,1209 @@
+import { createHash, randomUUID } from "node:crypto";
+import { NextRequest } from "next/server";
+import { DataSource } from "typeorm";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+import { GET as accessRoute } from "@/app/api/v1/runtime/access/route";
+import { POST as touchesRoute } from "@/app/api/v1/runtime/touches/route";
+import { GET as activeRoute } from "@/app/api/v1/runs/active/route";
+import {
+  GET as environmentRoute,
+  PATCH as environmentPatch,
+} from "@/app/api/v1/environments/[slug]/route";
+import { readWorkspace, withWorkspace } from "@/server/db/context";
+import { pauseAgent } from "@/server/modules/agents";
+import { createApiToken } from "@/server/modules/api-tokens";
+import {
+  environmentSettings,
+  listActiveRuns,
+  updateEnvironmentSettings,
+} from "@/server/modules/coordination";
+import { getRunSummary, listRuns } from "@/server/modules/runs";
+import { publishIntendedRevision } from "@/server/modules/inventory";
+import { publishPlanned } from "@/server/modules/policies/publish";
+import { plan } from "@/server/modules/policies/rule-files";
+import {
+  flagIdleSessions,
+  sweepCoordination,
+} from "@/server/maintenance/coordination";
+import { asMaintenance } from "@/server/db/context";
+import {
+  ACTIVE_LEASE_SECONDS,
+  IDLE_AFTER_DEFAULT_SECONDS,
+  IDLE_AFTER_MAX_SECONDS,
+} from "@/contracts/v1/coordination";
+import { runMigrations } from "../../scripts/local-stack.mjs";
+import {
+  backendTestDatabase,
+  revertMigrationsThrough,
+  withScratchDatabase,
+} from "../support/local-stack";
+import { postJson } from "./reporting-world";
+import { ENV, dispatch, publish } from "./runs-world";
+import {
+  addMember,
+  admin,
+  createAgent,
+  createWorkspace,
+  issueToken,
+  useDatabase,
+  type TestWorkspace,
+} from "./world";
+
+useDatabase();
+
+const getPrincipal = vi.hoisted(() => vi.fn());
+vi.mock("@/server/auth/current", () => ({ getPrincipal }));
+
+const origin = "https://control.example.test";
+beforeEach(() => vi.stubEnv("APP_ORIGIN", origin));
+afterEach(() => {
+  vi.unstubAllEnvs();
+  vi.resetAllMocks();
+});
+
+const POLICY = (max = 1) => `- required_engine_version: 6
+- rule: Anything
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+  effect: allow
+- run_limit: Runs at a time
+  id: runs
+  max_active_runs: ${max}
+  across: environment
+- path_lock: Migrations
+  id: migrations
+  exclusive_paths: ["db/migrations/**"]
+`;
+
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+const ref = (text: string) => sha(text).slice(0, 32);
+const session = () => ref(randomUUID());
+
+type Access = {
+  status: number;
+  json: {
+    run_limit?: { id: string; max: number; active: number; across: string };
+    paused: boolean;
+  };
+};
+
+async function access(
+  token: string,
+  place: { run: string; session: string; event?: string },
+  extra: Record<string, string> = {},
+): Promise<Access> {
+  const query = new URLSearchParams({
+    call: `codex:${randomUUID()}`,
+    ...place,
+    ...extra,
+  });
+  const response = await accessRoute(
+    new NextRequest(`${origin}/api/v1/runtime/access?${query}`, {
+      headers: { authorization: `Bearer ${token}` },
+    }),
+    { params: Promise.resolve({}) },
+  );
+  return { status: response.status, json: await response.json() };
+}
+
+/** Two repositories, as the hook names them: by digest only. */
+const REPO = sha("remote:github.com/acme/app");
+const OTHER_REPO = sha("remote:github.com/acme/site");
+
+const touches = (token: string, body: object) =>
+  postJson(touchesRoute, "runtime/touches", token, {
+    repository: REPO,
+    ...body,
+  });
+
+/**
+ * Time passing for a workspace's sessions: every time they keep moves
+ * back together, so a lease that was live stays as live as it was.
+ */
+const elapse = (w: TestWorkspace, minutes: number) =>
+  admin.query(
+    `UPDATE nodrail.active_sessions SET
+       started_at = started_at - make_interval(secs => $2::float8 * 60),
+       last_seen_at = last_seen_at - make_interval(secs => $2::float8 * 60),
+       last_call_at = last_call_at - make_interval(secs => $2::float8 * 60),
+       lease_expires_at = lease_expires_at - make_interval(secs => $2::float8 * 60)
+     WHERE workspace_id = $1`,
+    [w.id, minutes],
+  );
+
+async function coordinated(max = 1) {
+  const w = await createWorkspace();
+  const bot = await createAgent(w, "bot");
+  const other = await createAgent(w, "other");
+  await publish(w, POLICY(max));
+  return {
+    w,
+    token: await issueToken(w, bot),
+    second: await issueToken(w, other),
+  };
+}
+
+/** A workspace with the default policy, and one run of its agent's. */
+async function idleRun() {
+  const w = await createWorkspace();
+  const bot = await createAgent(w, "bot");
+  await publish(w);
+  const token = await issueToken(w, bot);
+  return { w, token, one: { run: "feat/idle", session: session() } };
+}
+
+/** An API token that may read the workspace's runs. */
+const readerToken = async (w: TestWorkspace) =>
+  (
+    await withWorkspace(w.owner, w.id, (context) =>
+      createApiToken(context, {
+        name: "Reader",
+        scopes: ["read"],
+        expiresInDays: 30,
+      }),
+    )
+  ).secret;
+
+const active = (w: TestWorkspace, query: object = {}) =>
+  withWorkspace(w.owner, w.id, (context) =>
+    listActiveRuns(context, ENV, query),
+  );
+
+/** Whether the workspace's one session has its idle flag recorded. */
+const idleFlagged = async (w: TestWorkspace) =>
+  (
+    await admin.query(
+      `SELECT idle_flagged_at IS NOT NULL AS flagged
+       FROM nodrail.active_sessions WHERE workspace_id = $1`,
+      [w.id],
+    )
+  )[0].flagged;
+
+describe("the active-session registry", () => {
+  test("heartbeats keep a session active, a tool call is its last call, SessionEnd ends it", async () => {
+    const { w, token } = await coordinated(5);
+    const one = { run: "acme/app/feat-a", session: session() };
+    expect(
+      (await access(token, { ...one, event: "SessionStart" })).json,
+    ).toMatchObject({ paused: false, run_limit: null });
+    let runs = (await active(w)).runs;
+    expect(runs).toEqual([
+      expect.objectContaining({
+        run: ref(one.run),
+        runId: null,
+        overlaps: 0,
+        activity: expect.objectContaining({
+          sessions: 1,
+          lastCallAt: null,
+          idle: false,
+        }),
+      }),
+    ]);
+    await access(token, { ...one, event: "PreToolUse" });
+    runs = (await active(w)).runs;
+    expect(runs[0]!.activity.lastCallAt).not.toBeNull();
+    const [row] = await admin.query(
+      `SELECT host, user_id, project_id, session_ref, run_ref, lease_expires_at - last_seen_at AS lease
+       FROM nodrail.active_sessions WHERE workspace_id = $1`,
+      [w.id],
+    );
+    // Only digests: the run key and the session id are never stored.
+    expect(row).toMatchObject({
+      host: "codex",
+      session_ref: one.session,
+      run_ref: ref(one.run),
+    });
+    expect(JSON.stringify(row)).not.toContain("feat-a");
+
+    await access(token, { ...one, event: "SessionEnd" });
+    expect((await active(w)).runs).toEqual([]);
+  });
+
+  test("a check without a run or a session records nothing and answers as before", async () => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(w);
+    const token = await issueToken(w, bot);
+    const response = await access(token, { run: "x", session: "" }, {});
+    expect(response.status).toBe(422);
+    const plain = await accessRoute(
+      new NextRequest(`${origin}/api/v1/runtime/access`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(plain.status).toBe(200);
+    expect(await plain.json()).not.toHaveProperty("run_limit");
+    expect((await active(w)).runs).toEqual([]);
+  });
+
+  test("with run limits, a check that names no run is refused: it can't be counted", async () => {
+    const { w, token } = await coordinated();
+    const plain = await accessRoute(
+      new NextRequest(`${origin}/api/v1/runtime/access?call=codex:x`, {
+        headers: { authorization: `Bearer ${token}` },
+      }),
+      { params: Promise.resolve({}) },
+    );
+    expect(plain.status).toBe(422);
+    expect((await plain.json()).error.message).toContain(
+      "must name its run and session",
+    );
+    expect((await active(w)).runs).toEqual([]);
+  });
+
+  test("a connected run is named by its key, and run summaries carry its activity", async () => {
+    const { w, token } = await coordinated(5);
+    await dispatch(token, "qa", { key: "feat/live" });
+    const live = { run: "feat/live", session: session() };
+    await access(token, { ...live, event: "PreToolUse" });
+    const [listed] = (await active(w)).runs;
+    expect(listed).toMatchObject({
+      run: "feat/live",
+      runId: expect.any(String),
+    });
+    const summary = await withWorkspace(w.owner, w.id, (context) =>
+      getRunSummary(context, ENV, listed!.runId!),
+    );
+    expect(summary.active).toMatchObject({ sessions: 1, idle: false });
+    const { runs } = await withWorkspace(w.owner, w.id, (context) =>
+      listRuns(context, ENV),
+    );
+    expect(runs[0]!.active?.sessions).toBe(1);
+    await access(token, { ...live, event: "SessionEnd" });
+    const ended = await withWorkspace(w.owner, w.id, (context) =>
+      getRunSummary(context, ENV, listed!.runId!),
+    );
+    expect(ended.active).toBeNull();
+  });
+
+  test("a session gone quiet after its turn reads idle before its lease runs out, with no sweep", async () => {
+    const { w, token } = await coordinated(5);
+    await dispatch(token, "qa", { key: "feat/quiet" });
+    const one = { run: "feat/quiet", session: session() };
+    const listed = async () => (await active(w)).runs[0]?.activity;
+    const summarized = async (runId: string) =>
+      (
+        await withWorkspace(w.owner, w.id, (context) =>
+          getRunSummary(context, ENV, runId),
+        )
+      ).active;
+    // What Claude Code sends when its person walks away: the turn's last
+    // tool call, its stop, one notice a minute later, then nothing at all.
+    await access(token, { ...one, event: "PreToolUse" });
+    await access(token, { ...one, event: "Stop" });
+    await elapse(w, 1);
+    await access(token, { ...one, event: "Notification" });
+    const runId = (await active(w)).runs[0]!.runId!;
+    await elapse(w, 3);
+    expect(await listed()).toMatchObject({ idle: false });
+    expect(await summarized(runId)).toMatchObject({ idle: false });
+    // Past the default threshold (5 minutes), and still inside the lease.
+    await elapse(w, 2);
+    expect(await listed()).toMatchObject({ sessions: 1, idle: true });
+    expect(await summarized(runId)).toMatchObject({ sessions: 1, idle: true });
+    // Nothing had to write it down for reads to see it.
+    expect(await idleFlagged(w)).toBe(false);
+    // The sweep records what reads already show.
+    await asMaintenance((manager) => flagIdleSessions(manager));
+    expect(await idleFlagged(w)).toBe(true);
+    // Its lease runs out ten minutes after the notice: no longer active.
+    await elapse(w, 5);
+    expect((await active(w)).runs).toEqual([]);
+    expect(await summarized(runId)).toBeNull();
+    // Back with a tool call: active, not idle, the flag cleared.
+    await access(token, { ...one, event: "PreToolUse" });
+    expect(await listed()).toMatchObject({ sessions: 1, idle: false });
+    expect(await idleFlagged(w)).toBe(false);
+  });
+
+  test("every threshold allowed shows a quiet session idle before its lease runs out", async () => {
+    expect(IDLE_AFTER_DEFAULT_SECONDS).toBeLessThan(ACTIVE_LEASE_SECONDS);
+    expect(IDLE_AFTER_MAX_SECONDS).toBeLessThan(ACTIVE_LEASE_SECONDS);
+    const { w, token, one } = await idleRun();
+    const threshold = (idleAfterSeconds: number) =>
+      withWorkspace(w.owner, w.id, (context) =>
+        updateEnvironmentSettings(context, ENV, { idleAfterSeconds }),
+      );
+    const idle = async () => (await active(w)).runs[0]?.activity.idle;
+    await threshold(IDLE_AFTER_MAX_SECONDS);
+    // The last beat is the tool call itself: the lease runs from it.
+    await access(token, { ...one, event: "PreToolUse" });
+    await elapse(w, IDLE_AFTER_MAX_SECONDS / 60 - 0.5);
+    expect(await idle()).toBe(false);
+    // Half a minute past the highest threshold, half a minute of lease left.
+    await elapse(w, 1);
+    expect(await idle()).toBe(true);
+    // A threshold is read when the session is: a higher one shows it
+    // working again at once, a lower one idle at once.
+    await elapse(w, -2);
+    expect(await idle()).toBe(false);
+    await threshold(IDLE_AFTER_MAX_SECONDS / 2);
+    expect(await idle()).toBe(true);
+  });
+
+  test("a session that keeps talking without a tool call reads idle, and its own beats record it", async () => {
+    const { w, token, one } = await idleRun();
+    const idle = async () => (await active(w)).runs[0]?.activity.idle;
+    await access(token, { ...one, event: "SessionStart" });
+    // A prompt, a stop, a notice every two minutes, no tool call: the
+    // session stays active, and past 5 minutes it is idle.
+    const beats = ["UserPromptSubmit", "Stop", "Notification", "Stop"];
+    const seen: (boolean | undefined)[] = [];
+    for (const event of beats) {
+      await elapse(w, 2);
+      await access(token, { ...one, event });
+      seen.push(await idle());
+    }
+    expect(seen).toEqual([false, false, true, true]);
+    const [row] = await admin.query(
+      `SELECT idle_flagged_at IS NOT NULL AS flagged,
+              lease_expires_at > clock_timestamp() AS live
+       FROM nodrail.active_sessions WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(row).toEqual({ flagged: true, live: true });
+    await access(token, { ...one, event: "PreToolUse" });
+    expect(await idle()).toBe(false);
+  });
+
+  test("the spend hook keeps a session that still spends from being flagged", async () => {
+    const { w, token, one } = await idleRun();
+    await withWorkspace(w.owner, w.id, (context) =>
+      updateEnvironmentSettings(context, ENV, { idleAfterSeconds: 60 }),
+    );
+    await access(token, { ...one, event: "PreToolUse" });
+    await elapse(w, 2);
+    // The hook is SQL over the session's ref and the time since which it
+    // has been quiet, so reads can ask it inside their own statements.
+    const spending = vi.fn(
+      (ref: string, since: string) =>
+        `${ref} = '${one.session}' AND ${since} < clock_timestamp()`,
+    );
+    // The sweep covers every workspace: only this session is looked at.
+    await asMaintenance((manager) => flagIdleSessions(manager, spending));
+    expect(spending).toHaveBeenCalledWith("s.session_ref", expect.any(String));
+    expect(await idleFlagged(w)).toBe(false);
+    await asMaintenance((manager) => flagIdleSessions(manager));
+    expect(await idleFlagged(w)).toBe(true);
+    expect((await active(w)).runs[0]!.activity.idle).toBe(true);
+  });
+});
+
+describe("max_active_runs", () => {
+  test("a full run limit refuses a new run with a reason, and a finished run frees its slot", async () => {
+    const { w, token, second } = await coordinated(1);
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    expect(
+      (await access(token, { ...a, event: "SessionStart" })).json,
+    ).toMatchObject({
+      run_limit: null,
+    });
+    // A second session of the same run shares its slot.
+    expect(
+      (
+        await access(second, {
+          run: a.run,
+          session: session(),
+          event: "PreToolUse",
+        })
+      ).json.run_limit,
+    ).toBeNull();
+    expect(
+      (await access(second, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toEqual({ id: "runs", max: 1, active: 1, across: "environment" });
+    // Refused, it holds no slot: the count stays one.
+    expect(
+      (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toMatchObject({ active: 1 });
+    // Nor is it listed as active: no more runs are shown than the limit lets in.
+    const listed = await active(w);
+    expect(listed.runs.map(({ run }) => run)).toEqual([ref(a.run)]);
+    expect(listed.mergeOrder).toEqual([ref(a.run)]);
+    await access(token, { ...a, event: "SessionEnd" });
+    // The other session of run a still works in it.
+    expect(
+      (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toMatchObject({ active: 1 });
+    await admin.query(
+      `UPDATE nodrail.active_sessions SET ended_at = clock_timestamp()
+       WHERE run_ref = $1`,
+      [ref(a.run)],
+    );
+    await access(second, {
+      run: a.run,
+      session: session(),
+      event: "SessionEnd",
+    });
+    expect(
+      (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+  });
+
+  test("a slot whose lease ran out is released, and the run is admitted again later", async () => {
+    const { w, token } = await coordinated(1);
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    await access(token, { ...a, event: "PreToolUse" });
+    await admin.query(
+      `UPDATE nodrail.budget_reservations SET expires_at = clock_timestamp() - interval '1 second'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(
+      (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    const [released] = await admin.query(
+      `SELECT r.state, r.settled_by, l.call_key FROM nodrail.budget_reservations r
+       JOIN nodrail.budget_leases l ON l.id = r.lease_id
+       WHERE r.workspace_id = $1 AND l.call_key = $2`,
+      [w.id, `run:${ref(a.run)}`],
+    );
+    expect(released).toMatchObject({
+      state: "released",
+      settled_by: "runtime",
+    });
+    // Back after b ends, and again after a ends and resumes: a takes back
+    // its own slot each time, so its rows don't grow with each return.
+    await access(token, { ...b, event: "SessionEnd" });
+    for (let round = 0; round < 3; round++) {
+      expect(
+        (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
+      ).toBeNull();
+      await access(token, { ...a, event: "SessionEnd" });
+    }
+    expect(
+      (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    const slots = await admin.query(
+      `SELECT l.call_key, r.state FROM nodrail.budget_leases l
+       JOIN nodrail.budget_reservations r ON r.lease_id = l.id
+       WHERE l.workspace_id = $1 ORDER BY l.call_key`,
+      [w.id],
+    );
+    expect(slots).toEqual(
+      [
+        { call_key: `run:${ref(a.run)}`, state: "reserved" },
+        { call_key: `run:${ref(b.run)}`, state: "released" },
+      ].sort((x, y) => (x.call_key < y.call_key ? -1 : 1)),
+    );
+  });
+
+  test("a paused agent takes no slot", async () => {
+    const { w, token } = await coordinated(1);
+    await withWorkspace(w.owner, w.id, (context) => pauseAgent(context, "bot"));
+    const answer = await access(token, {
+      run: "feat/paused",
+      session: session(),
+      event: "PreToolUse",
+    });
+    expect(answer.json).toMatchObject({ paused: true, run_limit: null });
+    expect(
+      await admin.query(
+        "SELECT 1 FROM nodrail.budget_reservations WHERE workspace_id = $1",
+        [w.id],
+      ),
+    ).toEqual([]);
+    // Denied every call, it does no work: it isn't listed as active.
+    expect((await active(w)).runs).toEqual([]);
+  });
+
+  test("without run limits nothing is reserved", async () => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(w);
+    const token = await issueToken(w, bot);
+    expect(
+      (
+        await access(token, {
+          run: "feat/x",
+          session: session(),
+          event: "PreToolUse",
+        })
+      ).json.run_limit,
+    ).toBeNull();
+    expect(
+      await admin.query(
+        "SELECT 1 FROM nodrail.budget_windows WHERE workspace_id = $1",
+        [w.id],
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe("overlaps and path locks", () => {
+  test("runs that touch the same paths conflict, and merge in order of fewest overlaps", async () => {
+    const { w, token, second } = await coordinated(5);
+    const runs = ["feat/a", "feat/b", "feat/c"].map((run) => ({
+      run,
+      session: session(),
+    }));
+    for (const run of runs)
+      await access(token, { ...run, event: "PreToolUse" });
+    const [p1, p2, p3] = ["src/a.ts", "src/b.ts", "src/c.ts"].map(sha);
+    expect(
+      (await touches(token, { ...runs[0], paths: [p1, p2], locks: [] })).json,
+    ).toEqual({ locks: [] });
+    await touches(second, { ...runs[1], paths: [p1, p2, p1], locks: [] });
+    await touches(token, { ...runs[2], paths: [p2, p3], locks: [] });
+    await touches(token, { ...runs[0], paths: [p1], locks: [] });
+    const found = await active(w);
+    const name = (key: string) => ref(key);
+    expect(found.conflicts).toEqual(
+      expect.arrayContaining([
+        {
+          runs: expect.arrayContaining([name("feat/a"), name("feat/b")]),
+          paths: 2,
+        },
+        {
+          runs: expect.arrayContaining([name("feat/a"), name("feat/c")]),
+          paths: 1,
+        },
+        {
+          runs: expect.arrayContaining([name("feat/b"), name("feat/c")]),
+          paths: 1,
+        },
+      ]),
+    );
+    expect(found.runs.every((run) => run.overlaps === 2)).toBe(true);
+    // All overlap twice: the oldest first.
+    await admin.query(
+      `UPDATE nodrail.active_sessions SET started_at = started_at - interval '1 hour'
+       WHERE run_ref = $1`,
+      [name("feat/c")],
+    );
+    expect((await active(w)).mergeOrder[0]).toBe(name("feat/c"));
+    const [counted] = await admin.query(
+      `SELECT touches FROM nodrail.run_touches WHERE run_ref = $1 AND path_digest = $2`,
+      [name("feat/a"), p1],
+    );
+    expect(counted.touches).toBe(2);
+    // A run that ended is no longer in conflict.
+    await access(token, { ...runs[1]!, event: "SessionEnd" });
+    const after = await active(w);
+    expect(after.runs).toHaveLength(2);
+    expect(after.conflicts).toEqual([
+      {
+        runs: expect.arrayContaining([name("feat/a"), name("feat/c")]),
+        paths: 1,
+      },
+    ]);
+  });
+
+  test("a path lock goes to the first active run; another is told who holds it until it is free", async () => {
+    const { w, token, second } = await coordinated(5);
+    await dispatch(token, "dev", { key: "feat/a" });
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    const path = [sha("db/migrations/1.ts")];
+    await access(token, { ...a, event: "PreToolUse" });
+    expect(
+      (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json,
+    ).toEqual({
+      locks: [{ id: "migrations", state: "granted", holder_run: null }],
+    });
+    expect(
+      (await touches(second, { ...b, paths: path, locks: ["migrations"] }))
+        .json,
+    ).toEqual({
+      locks: [{ id: "migrations", state: "held", holder_run: "feat/a" }],
+    });
+    // The holder asks again: still its own.
+    expect(
+      (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json
+        .locks[0].state,
+    ).toBe("granted");
+    // Its lock runs out: the other run takes it over.
+    await admin.query(
+      `UPDATE nodrail.path_locks SET acquired_at = acquired_at - interval '1 hour',
+         expires_at = clock_timestamp() - interval '1 second' WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(
+      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
+        .locks[0],
+    ).toEqual({ id: "migrations", state: "granted", holder_run: null });
+    // When the holder's last session ends, its locks are free at once.
+    await access(second, { ...b, event: "SessionEnd" });
+    expect(
+      (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json
+        .locks[0].state,
+    ).toBe("granted");
+  });
+
+  test("only paths of one repository overlap, and a lock holds only its own repository's paths", async () => {
+    const { w, token, second } = await coordinated(5);
+    const [a, b, c] = ["feat/a", "feat/b", "feat/c"].map((run) => ({
+      run,
+      session: session(),
+    }));
+    for (const run of [a, b, c])
+      await access(token, { ...run!, event: "PreToolUse" });
+    // The same files by name, in two repositories.
+    const files = ["README.md", "package.json", "db/migrations/1.ts"].map(sha);
+    const lock = (run: object, repository: string, by = token) =>
+      touches(by, { ...run, repository, paths: files, locks: ["migrations"] });
+    expect((await lock(a!, REPO)).json.locks[0].state).toBe("granted");
+    expect((await lock(b!, OTHER_REPO, second)).json.locks[0].state).toBe(
+      "granted",
+    );
+    expect((await active(w)).conflicts).toEqual([]);
+    // The same repository: a conflict, and the lock is a's.
+    expect((await lock(c!, REPO)).json.locks[0]).toEqual({
+      id: "migrations",
+      state: "held",
+      holder_run: ref(a!.run),
+    });
+    const found = await active(w);
+    expect(found.conflicts).toEqual([
+      { runs: expect.arrayContaining([ref(a!.run), ref(c!.run)]), paths: 3 },
+    ]);
+    expect(found.mergeOrder[0]).toBe(ref(b!.run));
+    // The touches keep the repository's digest, never its name.
+    const kept = await admin.query(
+      "SELECT DISTINCT repository FROM nodrail.run_touches WHERE workspace_id = $1",
+      [w.id],
+    );
+    expect(
+      kept.map((row: { repository: string }) => row.repository).sort(),
+    ).toEqual([REPO, OTHER_REPO].sort());
+  });
+
+  test("a run named by a session id is shown, and named to a lock's other askers, by its digest", async () => {
+    const { w, token, second } = await coordinated(5);
+    const key = `session:${randomUUID()}`;
+    await dispatch(token, "dev", { key });
+    const a = { run: key, session: session() };
+    const b = { run: "feat/b", session: session() };
+    await access(token, { ...a, event: "PreToolUse" });
+    const path = [sha("db/migrations/1.ts")];
+    await touches(token, { ...a, paths: path, locks: ["migrations"] });
+    await access(second, { ...b, event: "PreToolUse" });
+    const held = await touches(second, {
+      ...b,
+      paths: path,
+      locks: ["migrations"],
+    });
+    expect(held.json.locks[0]).toEqual({
+      id: "migrations",
+      state: "held",
+      holder_run: ref(key),
+    });
+    const found = await active(w);
+    expect(found.runs.find(({ runId }) => runId)).toMatchObject({
+      run: ref(key),
+    });
+    expect(found.conflicts[0]!.runs).toContain(ref(key));
+    expect(JSON.stringify({ found, held: held.json })).not.toContain(
+      key.slice("session:".length),
+    );
+  });
+
+  test("a heartbeat keeps the run's locks held", async () => {
+    const { w, token } = await coordinated(5);
+    const a = { run: "feat/a", session: session() };
+    await touches(token, { ...a, paths: [], locks: ["migrations"] });
+    await admin.query(
+      `UPDATE nodrail.path_locks SET acquired_at = acquired_at - interval '1 hour',
+         expires_at = clock_timestamp() + interval '1 minute' WHERE workspace_id = $1`,
+      [w.id],
+    );
+    await access(token, { ...a, event: "PreToolUse" });
+    const [lock] = await admin.query(
+      `SELECT expires_at > clock_timestamp() + interval '9 minutes' AS renewed
+       FROM nodrail.path_locks WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(lock.renewed).toBe(true);
+  });
+
+  test("touches take digests only and refuse anything else", async () => {
+    const { token } = await coordinated();
+    const run = { run: "feat/a", session: session() };
+    for (const body of [
+      { ...run, paths: ["src/a.ts"], locks: [] },
+      { ...run, paths: [], locks: ["Bad Id"] },
+      {
+        ...run,
+        paths: Array.from({ length: 51 }, (_, i) => sha(String(i))),
+        locks: [],
+      },
+      { ...run, paths: [], locks: [], extra: true },
+      { ...run, paths: [], locks: [], repository: "github.com/acme/app" },
+    ])
+      expect((await touches(token, body)).status).toBe(422);
+  });
+});
+
+describe("an enrolled project next to installations for the whole environment", () => {
+  const REVISION = "a".repeat(64);
+  const PROJECT_POLICY = POLICY(1).replace(
+    "across: environment",
+    "across: project",
+  );
+
+  /**
+   * A workspace whose environment's policy is managed by an enrolled
+   * project (its installation is `project`), with another installation
+   * enrolled for the whole environment (`environment`).
+   */
+  async function enrolled() {
+    const w = await createWorkspace();
+    const host = await createAgent(w, "host", [w.owner]);
+    const plain = await createAgent(w, "plain");
+    const project = randomUUID();
+    await admin.query(
+      `UPDATE nodrail.installations SET enrollment_project_id = $2,
+         enrollment_machine_id = $3 WHERE id = $1`,
+      [host.installationId, project, randomUUID()],
+    );
+    await withWorkspace(w.owner, w.id, async (context) => {
+      const pinned = await plan(context, w.environmentId, PROJECT_POLICY);
+      expect(pinned.issues).toEqual([]);
+      await publishPlanned(context, w.environmentId, pinned, {
+        source: PROJECT_POLICY,
+        managed: {
+          project_id: project,
+          revision: REVISION,
+          policy_revision: sha(PROJECT_POLICY),
+        },
+      });
+      await publishIntendedRevision(context, ENV, {
+        project_id: project,
+        project: "app",
+        revision: REVISION,
+        files: [],
+      });
+    });
+    const pin = {
+      policy_digest: sha(PROJECT_POLICY),
+      workspace_revision: REVISION,
+    };
+    return {
+      w,
+      project,
+      tokens: {
+        project: await issueToken(w, host),
+        environment: await issueToken(w, plain),
+      },
+      check: (token: string, place: { run: string; session: string }) =>
+        access(token, { ...place, event: "PreToolUse" }, pin),
+    };
+  }
+
+  test("run limits across: project count each project apart from the environment", async () => {
+    const { w, project, tokens, check } = await enrolled();
+    const p1 = { run: "feat/p1", session: session() };
+    const p2 = { run: "feat/p2", session: session() };
+    const e1 = { run: "feat/e1", session: session() };
+    expect((await check(tokens.project, p1)).json.run_limit).toBeNull();
+    // The environment's installation counts in its own window.
+    expect((await check(tokens.environment, e1)).json.run_limit).toBeNull();
+    expect((await check(tokens.project, p2)).json.run_limit).toEqual({
+      id: "runs",
+      max: 1,
+      active: 1,
+      across: "project",
+    });
+    const windows = await admin.query(
+      `SELECT window_key FROM nodrail.budget_windows WHERE workspace_id = $1
+       ORDER BY window_key`,
+      [w.id],
+    );
+    expect(
+      windows.map((row: { window_key: string }) => row.window_key),
+    ).toEqual([`active-runs:${project}`, "active-runs:environment"].sort());
+    // One project's runs, by its real project row; the refused run isn't one.
+    const reader = await readerToken(w);
+    const listed = await activeRoute(
+      new NextRequest(
+        `${origin}/api/v1/runs/active?environment=${ENV}&project=${project}`,
+        { headers: { authorization: `Bearer ${reader}` } },
+      ),
+      { params: Promise.resolve({}) },
+    );
+    expect((await listed.json()).runs).toEqual([
+      expect.objectContaining({ run: ref(p1.run), project: "app" }),
+    ]);
+    expect((await active(w)).runs.map(({ run }) => run).sort()).toEqual(
+      [ref(p1.run), ref(e1.run)].sort(),
+    );
+  });
+
+  test("a project's lock and the environment's are apart; the same repository's files still overlap", async () => {
+    const { w, tokens, check } = await enrolled();
+    const p1 = { run: "feat/p1", session: session() };
+    const e1 = { run: "feat/e1", session: session() };
+    await check(tokens.project, p1);
+    await check(tokens.environment, e1);
+    const files = [sha("db/migrations/1.ts")];
+    const take = (token: string, run: object, repository: string) =>
+      touches(token, {
+        ...run,
+        repository,
+        paths: files,
+        locks: ["migrations"],
+      });
+    expect((await take(tokens.project, p1, REPO)).json.locks[0].state).toBe(
+      "granted",
+    );
+    expect(
+      (await take(tokens.environment, e1, OTHER_REPO)).json.locks[0].state,
+    ).toBe("granted");
+    // Another project's repository: no conflict.
+    expect((await active(w)).conflicts).toEqual([]);
+    const scopes = await admin.query(
+      "SELECT scope_key FROM nodrail.path_locks WHERE workspace_id = $1 ORDER BY scope_key",
+      [w.id],
+    );
+    expect(scopes).toHaveLength(2);
+    expect(
+      scopes.every(
+        ({ scope_key }: { scope_key: string }) => scope_key !== "environment",
+      ),
+    ).toBe(true);
+    // The environment's installation in the project's repository: a conflict.
+    await touches(tokens.environment, { ...e1, paths: files, locks: [] });
+    expect((await active(w)).conflicts).toEqual([
+      { runs: expect.arrayContaining([ref(p1.run), ref(e1.run)]), paths: 1 },
+    ]);
+  });
+});
+
+describe("settings, reads and the sweep", () => {
+  test("an environment's idle threshold is a workspace setting with bounds", async () => {
+    const w = await createWorkspace();
+    const member = await addMember(w, "viewer");
+    expect(
+      await withWorkspace(w.owner, w.id, (context) =>
+        environmentSettings(context, ENV),
+      ),
+    ).toEqual({
+      environment: ENV,
+      idleAfterSeconds: IDLE_AFTER_DEFAULT_SECONDS,
+    });
+    await expect(
+      withWorkspace(member, w.id, (context) =>
+        updateEnvironmentSettings(context, ENV, { idleAfterSeconds: 120 }),
+      ),
+    ).rejects.toMatchObject({ code: "FORBIDDEN" });
+    // At or past the lease, a quiet session would never read idle.
+    for (const idleAfterSeconds of [59, 541, ACTIVE_LEASE_SECONDS, 1.5])
+      await expect(
+        withWorkspace(w.owner, w.id, (context) =>
+          updateEnvironmentSettings(context, ENV, { idleAfterSeconds }),
+        ),
+      ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+    const issue = (scopes: string[]) =>
+      withWorkspace(w.owner, w.id, (context) =>
+        createApiToken(context, {
+          name: `Token ${scopes.join(" ")}`,
+          scopes: scopes as never,
+          expiresInDays: 30,
+        }),
+      );
+    const settings = (await issue(["read", "workspace:settings"])).secret;
+    const reader = (await issue(["read"])).secret;
+    const patch = (secret: string) =>
+      environmentPatch(
+        new NextRequest(`${origin}/api/v1/environments/${ENV}`, {
+          method: "PATCH",
+          headers: {
+            authorization: `Bearer ${secret}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ idleAfterSeconds: 420 }),
+        }),
+        { params: Promise.resolve({ slug: ENV }) },
+      );
+    expect((await patch(reader)).status).toBe(403);
+    const changed = await patch(settings);
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toEqual({
+      environment: ENV,
+      idle_after_seconds: 420,
+    });
+    const read = await environmentRoute(
+      new NextRequest(`${origin}/api/v1/environments/${ENV}`, {
+        headers: { authorization: `Bearer ${reader}` },
+      }),
+      { params: Promise.resolve({ slug: ENV }) },
+    );
+    expect(await read.json()).toEqual({
+      environment: ENV,
+      idle_after_seconds: 420,
+    });
+  });
+
+  test("the API lists active runs for a reader, one project's when asked", async () => {
+    const { w, token } = await coordinated(5);
+    await access(token, {
+      run: "feat/a",
+      session: session(),
+      event: "PreToolUse",
+    });
+    const reader = await readerToken(w);
+    const list = async (query: string) => {
+      const response = await activeRoute(
+        new NextRequest(`${origin}/api/v1/runs/active?${query}`, {
+          headers: { authorization: `Bearer ${reader}` },
+        }),
+        { params: Promise.resolve({}) },
+      );
+      return { status: response.status, json: await response.json() };
+    };
+    const all = await list(`environment=${ENV}`);
+    expect(all.status).toBe(200);
+    expect(all.json.runs).toHaveLength(1);
+    // The API answers in snake_case, like every other read.
+    expect(all.json.merge_order).toEqual([ref("feat/a")]);
+    expect(all.json.runs[0]).toMatchObject({
+      run_id: null,
+      activity: { sessions: 1, idle: false },
+    });
+    expect((await list(`project=${randomUUID()}`)).json.runs).toEqual([]);
+    expect((await list("project=not-a-uuid")).status).toBe(422);
+  });
+
+  test("another workspace and an unassigned member see nothing", async () => {
+    const { w, token } = await coordinated(5);
+    const a = { run: "feat/a", session: session() };
+    await access(token, { ...a, event: "PreToolUse" });
+    await touches(token, { ...a, paths: [sha("x")], locks: ["migrations"] });
+    const outsider = await createWorkspace();
+    for (const table of ["active_sessions", "run_touches", "path_locks"])
+      expect(
+        await withWorkspace(outsider.owner, outsider.id, (context) =>
+          context.manager.query(`SELECT * FROM nodrail.${table}`),
+        ),
+        table,
+      ).toEqual([]);
+    const member = await addMember(w, "viewer");
+    expect(
+      await readWorkspace(member, w.id, (context) =>
+        listActiveRuns(context, ENV),
+      ),
+    ).toEqual({ runs: [], conflicts: [], mergeOrder: [] });
+    for (const table of ["active_sessions", "run_touches", "path_locks"])
+      expect(
+        await readWorkspace(member, w.id, (context) =>
+          context.manager.query(`SELECT * FROM nodrail.${table}`),
+        ),
+        table,
+      ).toEqual([]);
+    // An admin sees the whole environment.
+    expect(
+      (
+        await readWorkspace(w.owner, w.id, (context) =>
+          listActiveRuns(context, ENV),
+        )
+      ).runs,
+    ).toHaveLength(1);
+  });
+
+  test("the sweep ends expired sessions, releases their slots and removes old rows", async () => {
+    const { w, token } = await coordinated(1);
+    const a = { run: "feat/a", session: session() };
+    await access(token, { ...a, event: "PreToolUse" });
+    await touches(token, { ...a, paths: [sha("x")], locks: ["migrations"] });
+    await admin.query(
+      `UPDATE nodrail.active_sessions SET started_at = started_at - interval '2 hours',
+         last_seen_at = last_seen_at - interval '2 hours',
+         lease_expires_at = clock_timestamp() - interval '1 hour'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    await admin.query(
+      `UPDATE nodrail.budget_reservations SET expires_at = clock_timestamp() - interval '1 second'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    const first = await sweepCoordination();
+    expect(first.coordination.ended).toBeGreaterThanOrEqual(1);
+    expect(first.coordination.released).toBeGreaterThanOrEqual(1);
+    const [session_] = await admin.query(
+      "SELECT ended_at FROM nodrail.active_sessions WHERE workspace_id = $1",
+      [w.id],
+    );
+    expect(session_.ended_at).not.toBeNull();
+    const [slot] = await admin.query(
+      "SELECT state FROM nodrail.budget_reservations WHERE workspace_id = $1",
+      [w.id],
+    );
+    expect(slot.state).toBe("released");
+    await admin.query(
+      `UPDATE nodrail.active_sessions SET ended_at = ended_at - interval '40 days'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    await admin.query(
+      `UPDATE nodrail.run_touches SET first_at = first_at - interval '40 days',
+         last_at = last_at - interval '40 days' WHERE workspace_id = $1`,
+      [w.id],
+    );
+    await admin.query(
+      `UPDATE nodrail.path_locks SET acquired_at = acquired_at - interval '41 days',
+         expires_at = clock_timestamp() - interval '40 days' WHERE workspace_id = $1`,
+      [w.id],
+    );
+    // The run slot given back stays a month, then goes with its lease.
+    expect((await sweepCoordination()).coordination).toMatchObject({
+      slots: 0,
+      leases: 0,
+    });
+    await admin.query(
+      `UPDATE nodrail.budget_reservations SET settled_at = settled_at - interval '40 days'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect((await sweepCoordination()).coordination).toMatchObject({
+      slots: 1,
+      leases: 1,
+    });
+    for (const table of [
+      "active_sessions",
+      "run_touches",
+      "path_locks",
+      "budget_reservations",
+      "budget_leases",
+    ])
+      expect(
+        await admin.query(
+          `SELECT 1 FROM nodrail.${table} WHERE workspace_id = $1`,
+          [w.id],
+        ),
+        table,
+      ).toEqual([]);
+  });
+
+  test("the sweep removes no other budget's reservations or leases", async () => {
+    const { w, token } = await coordinated(1);
+    await access(token, {
+      run: "feat/a",
+      session: session(),
+      event: "PreToolUse",
+    });
+    const [slot] = await admin.query(
+      `SELECT r.lease_id, i.id AS installation
+       FROM nodrail.budget_reservations r
+       JOIN nodrail.budget_leases l ON l.id = r.lease_id
+       JOIN nodrail.installations i ON i.id = l.installation_id
+       WHERE r.workspace_id = $1`,
+      [w.id],
+    );
+    // Another lease of the installation, not a run's.
+    await admin.query(
+      `INSERT INTO nodrail.budget_leases
+         (workspace_id, installation_id, call_key, body_digest, policy_digest)
+       VALUES ($1, $2, 'claude-code:abc', $3, $3)`,
+      [w.id, slot.installation, "a".repeat(64)],
+    );
+    await admin.query(
+      `UPDATE nodrail.budget_reservations SET state = 'released', settled_by = 'runtime',
+         settled_at = clock_timestamp() - interval '40 days' WHERE workspace_id = $1`,
+      [w.id],
+    );
+    await sweepCoordination();
+    expect(
+      (
+        await admin.query(
+          "SELECT call_key FROM nodrail.budget_leases WHERE workspace_id = $1",
+          [w.id],
+        )
+      ).map((row: { call_key: string }) => row.call_key),
+    ).toEqual(["claude-code:abc"]);
+  });
+});
+
+test("the coordination migration goes up and down", async () => {
+  await withScratchDatabase(
+    `${backendTestDatabase().database}_coordination`,
+    async (urls) => {
+      const owner = new DataSource({ type: "postgres", url: urls.owner });
+      await owner.initialize();
+      try {
+        const tables = () =>
+          owner.query(
+            `SELECT table_name FROM information_schema.tables
+             WHERE table_schema = 'nodrail'
+               AND table_name IN ('active_sessions', 'run_touches', 'path_locks')
+             ORDER BY table_name`,
+          );
+        const columns = () =>
+          owner.query(
+            `SELECT table_name, column_name FROM information_schema.columns
+             WHERE table_schema = 'nodrail'
+               AND ((table_name = 'environments' AND column_name = 'idle_after_seconds')
+                 OR (table_name = 'budget_reservations' AND column_name = 'expires_at')
+                 OR (table_name = 'run_touches' AND column_name = 'repository'))
+             ORDER BY table_name`,
+          );
+        expect(await tables()).toHaveLength(3);
+        expect(await columns()).toHaveLength(3);
+        // The idle threshold stays below the lease; the old default and
+        // any threshold past the bound come down with it.
+        const threshold = async () =>
+          (
+            await owner.query(
+              `SELECT column_default FROM information_schema.columns
+               WHERE table_schema = 'nodrail' AND table_name = 'environments'
+                 AND column_name = 'idle_after_seconds'`,
+            )
+          )[0].column_default;
+        expect(await threshold()).toBe("300");
+        revertMigrationsThrough(urls.owner, "IdleBelowLease");
+        expect(await threshold()).toBe("1200");
+        const seed = new DataSource({ type: "postgres", url: urls.admin });
+        await seed.initialize();
+        try {
+          const runner = seed.createQueryRunner();
+          await runner.query("SET session_replication_role = replica");
+          const workspace = randomUUID();
+          for (const seconds of [1200, 900, 400])
+            await runner.query(
+              `INSERT INTO nodrail.environments (id, workspace_id, slug, name, idle_after_seconds)
+               VALUES ($1, $2, $3, $3, $4)`,
+              [randomUUID(), workspace, `env-${seconds}`, seconds],
+            );
+          const kept = async () =>
+            (
+              await runner.query(
+                `SELECT idle_after_seconds AS s FROM nodrail.environments
+                 WHERE workspace_id = $1 ORDER BY slug`,
+                [workspace],
+              )
+            ).map((row: { s: number }) => row.s);
+          runMigrations(urls.owner);
+          // In slug order: env-1200, env-400, env-900.
+          expect(await kept()).toEqual([300, 400, 540]);
+          revertMigrationsThrough(urls.owner, "IdleBelowLease");
+          expect(await kept()).toEqual([1200, 400, 540]);
+          await runner.release();
+        } finally {
+          await seed.destroy();
+        }
+        runMigrations(urls.owner);
+        expect(await threshold()).toBe("300");
+        revertMigrationsThrough(urls.owner, "CoordinationRepositories");
+        expect(await tables()).toHaveLength(3);
+        expect(await columns()).toHaveLength(2);
+        runMigrations(urls.owner);
+        expect(await columns()).toHaveLength(3);
+        revertMigrationsThrough(urls.owner, "Coordination");
+        expect(await tables()).toEqual([]);
+        expect(await columns()).toEqual([]);
+        runMigrations(urls.owner);
+        expect(await tables()).toHaveLength(3);
+        const [rls] = await owner.query(
+          `SELECT bool_and(relrowsecurity AND relforcerowsecurity) AS forced
+           FROM pg_class WHERE relname IN ('active_sessions', 'run_touches', 'path_locks')`,
+        );
+        expect(rls.forced).toBe(true);
+      } finally {
+        await owner.destroy();
+      }
+    },
+  );
+}, 120_000);

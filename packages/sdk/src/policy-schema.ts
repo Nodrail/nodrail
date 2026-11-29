@@ -307,22 +307,40 @@ export const documentV4Shape = {
   evidence: z.record(z.string(), evidenceContract),
 };
 
-/** Rule, gate and budget ids are unique, numeric budgets included. */
-export function uniqueAccountableIds(
-  document: Entries & { limits: { id: string }[] },
+type AccountableEntries = Entries & {
+  limits: { id: string }[];
+  /** Version 5's run limits and path locks, named like rules. */
+  run_limits?: { id: string }[];
+  path_locks?: { id: string }[];
+};
+
+/**
+ * What version 4 checks, and version 5 with it: every id once across rules,
+ * gates, budgets, numeric budgets, run limits and path locks; every pin.
+ */
+export function checkAccountable(
+  document: AccountableEntries & Parameters<typeof checkPins>[0],
   context: z.RefinementCtx,
 ) {
   uniqueIds(
-    { ...document, budgets: [...document.budgets, ...document.limits] },
+    {
+      ...document,
+      budgets: [
+        ...document.budgets,
+        ...document.limits,
+        ...(document.run_limits ?? []),
+        ...(document.path_locks ?? []),
+      ],
+    },
     context,
   );
+  checkPins(document, context);
 }
 
 export const documentV4 = z
   .object(documentV4Shape)
   .strict()
-  .superRefine(uniqueAccountableIds)
-  .superRefine(checkPins);
+  .superRefine(checkAccountable);
 
 export const simulationRequest = z
   .object({

@@ -110,6 +110,7 @@ const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
   status: "idle",
   usage,
   stop: null,
+  active: null,
   ...overrides,
 });
 

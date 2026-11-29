@@ -3,25 +3,29 @@
 // the version 4 shape, so this module only joins them. Keeping the union
 // apart from the shapes it reads leaves no import cycle between them.
 import { z } from "zod";
-import { checkPins } from "./accountable-document.ts";
 import { documentV5 } from "./coordinated-document.ts";
 import {
+  checkAccountable,
   documentV1,
   documentV2,
   documentV3,
   documentV4,
-  uniqueAccountableIds,
 } from "./policy-schema.ts";
 
 export * from "./policy-schema.ts";
-export { COORDINATED_DOCUMENT_VERSION } from "./coordinated-document.ts";
+export * from "./coordination-rules.ts";
+export {
+  COORDINATED_DOCUMENT_VERSION,
+  documentV5,
+} from "./coordinated-document.ts";
 
 /**
- * Version 5: a decision names the entry that won, so a loop guard can't
- * share a rule's, gate's or budget's id either.
+ * Version 5 checks what version 4 does, with its run limits' and path locks'
+ * ids among the rest. A decision names the entry that won, so a loop guard
+ * can't share any of those ids either.
  */
 const coordinated = documentV5
-  .superRefine(uniqueAccountableIds)
+  .superRefine(checkAccountable)
   .superRefine((document, context) => {
     const seen = new Set(
       [
@@ -29,6 +33,8 @@ const coordinated = documentV5
         ...document.gates,
         ...document.budgets,
         ...document.limits,
+        ...document.run_limits,
+        ...document.path_locks,
       ].map(({ id }) => id),
     );
     document.guards.forEach((guard, index) => {
@@ -41,8 +47,7 @@ const coordinated = documentV5
         });
       seen.add(guard.id);
     });
-  })
-  .superRefine(checkPins);
+  });
 
 export const policyDocument = z.discriminatedUnion("version", [
   documentV1,

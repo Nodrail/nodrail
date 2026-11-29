@@ -1,12 +1,17 @@
 import { NextResponse } from "next/server";
+import { z } from "zod";
 import {
-  accessRun,
-  accessSession,
   idempotencyKey,
   policyDigest,
   runtimeAgent,
 } from "@/contracts/v1/runtime";
-import { AppError, parseInput } from "@/server/db/context";
+import {
+  heartbeatEvents,
+  runKeyText,
+  sessionRef,
+} from "@/contracts/v1/coordination";
+import { AppError, parseInput, type RuntimeContext } from "@/server/db/context";
+import { coordinateRun } from "@/server/modules/coordination";
 import { admissionId } from "@/server/modules/runtime/admission";
 import { runtimeCaller } from "@/server/modules/runtime/caller";
 import { readRuntimeBinding } from "@/server/modules/runtime/identity";
@@ -28,12 +33,7 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
     idempotencyKey.optional(),
     query.get("call") ?? undefined,
   );
-  // The run and session a call belongs to, so measured usage joins the run.
-  const run = parseInput(accessRun.optional(), query.get("run") ?? undefined);
-  const session = parseInput(
-    accessSession.optional(),
-    query.get("session") ?? undefined,
-  );
+  const place = readPlace(query);
   const digest = parseInput(
     policyDigest.nullable(),
     query.get("policy_digest"),
@@ -49,8 +49,12 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
   }
   const caller = await runtimeCaller(context, requested);
   const { workspace, environment } = await readRuntimeBinding(context);
-  if (run && session) await noteSession(context, { run, session });
-  const stopped = run === undefined ? undefined : await runStop(context, run);
+  const ran = await runAnswer(context, place, {
+    call,
+    digest,
+    workspaceRevision: query.get("workspace_revision"),
+    refused: caller.refusal !== null,
+  });
   return NextResponse.json(
     {
       agent: caller.agent,
@@ -62,10 +66,55 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
       workspace,
       environment,
       project_id: context.enrollmentProjectId ?? null,
-      ...(stopped === undefined ? {} : { run_stopped: stopped }),
+      ...ran,
     },
     {
       headers: { "cache-control": "private, no-store", vary: "Authorization" },
     },
   );
 });
+
+/**
+ * The run and session a call belongs to, and the hook event it is a
+ * heartbeat for: so measured usage joins the run, its stop is told, and the
+ * session is kept among the active runs.
+ */
+function readPlace(query: URLSearchParams) {
+  return {
+    run: parseInput(runKeyText.optional(), query.get("run") ?? undefined),
+    session: parseInput(
+      sessionRef.optional(),
+      query.get("session") ?? undefined,
+    ),
+    event: parseInput(
+      z.enum(heartbeatEvents).optional(),
+      query.get("event") ?? undefined,
+    ),
+  };
+}
+
+/** What the answer says of the call's run: its stop, and its run limit. */
+async function runAnswer(
+  context: RuntimeContext,
+  { run, session, event }: ReturnType<typeof readPlace>,
+  pinned: {
+    call: string | undefined;
+    digest: string | null;
+    workspaceRevision: string | null;
+    refused: boolean;
+  },
+) {
+  const { call, ...admission } = pinned;
+  if (run && session) await noteSession(context, { run, session });
+  const stopped = run === undefined ? undefined : await runStop(context, run);
+  // A stopped run, like a paused agent, is denied anyway: it takes no slot.
+  const coordinated = await coordinateRun(
+    context,
+    run && session ? { run, session, event, call } : null,
+    { ...admission, refused: admission.refused || !!stopped },
+  );
+  return {
+    ...(stopped === undefined ? {} : { run_stopped: stopped }),
+    ...coordinated,
+  };
+}

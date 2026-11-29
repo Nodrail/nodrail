@@ -7,6 +7,7 @@ import {
 import { ExportMenu } from "@/features/activity/components/export-menu";
 import { ViewSwitch } from "@/features/activity/components/view-switch";
 import { LocalReports } from "@/features/reporting/components/local-reports";
+import { LiveRuns } from "@/features/live/components/live-runs";
 import { exportHref, readActivityParams } from "@/features/activity/filters";
 import { RunsResults } from "@/features/runs/components/runs-results";
 import { PageHeader } from "@/features/shell/components/page-header";
@@ -66,11 +67,15 @@ export default async function ActivityPage({
       <ViewSwitch path={path} query={query} view={view} />
       <Suspense
         fallback={
-          <ActivityResultsSkeleton view={view === "local" ? "events" : view} />
+          <ActivityResultsSkeleton
+            view={view === "local" || view === "live" ? "events" : view}
+          />
         }
       >
         {view === "local" ? (
           <LocalReports workspace={workspace} environment={environment} />
+        ) : view === "live" ? (
+          <LiveRuns workspace={workspace} environment={environment} />
         ) : events ? (
           <ActivityResults
             workspace={workspace}

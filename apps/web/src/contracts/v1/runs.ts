@@ -1,3 +1,4 @@
+import type { RunActivityDto } from "./coordination";
 import {
   resourceScope,
   type Requirement,
@@ -83,6 +84,8 @@ export type RunSummaryDto = {
   usage: RunUsageDto | null;
   /** Set while a person or a loop guard has the run stopped: its calls are denied. */
   stop: RunStopDto | null;
+  /** Its live sessions now (M5), or null when none works in it. */
+  active: RunActivityDto | null;
 };
 
 export type RunStepDto = {
