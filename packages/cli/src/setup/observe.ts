@@ -30,8 +30,10 @@ import {
   codexUnmanaged,
   fileDrift,
   hookAgent,
+  UNMANAGED_KEYS,
   type Drift,
   type Unmanaged,
+  type UnmanagedKey,
 } from "./inventory.ts";
 import { findOnPath } from "./plan.ts";
 import { readState, type HostState, type Runtime } from "./state.ts";
@@ -215,7 +217,8 @@ export type Observation = {
     revision: { applied: string | null; locked: string | null };
     activation: Activation["state"];
     drift: number;
-    unmanaged: Partial<Record<Unmanaged["kind"], number>>;
+    /** Counts by kind, keyed as the control plane reads them (`mcp_server`). */
+    unmanaged: Partial<Record<UnmanagedKey, number>>;
     /** Only with `observe: { names: true }`. */
     names?: { drift: string[]; unmanaged: string[] };
   }[];
@@ -234,9 +237,11 @@ export function observation(
     root,
     inStep: statuses.every(inStep),
     hosts: statuses.map((status) => {
-      const unmanaged: Partial<Record<Unmanaged["kind"], number>> = {};
-      for (const item of status.unmanaged)
-        unmanaged[item.kind] = (unmanaged[item.kind] ?? 0) + 1;
+      const unmanaged: Partial<Record<UnmanagedKey, number>> = {};
+      for (const item of status.unmanaged) {
+        const key = UNMANAGED_KEYS[item.kind];
+        unmanaged[key] = (unmanaged[key] ?? 0) + 1;
+      }
       return {
         host: status.host,
         entry: status.entry,
@@ -306,8 +311,6 @@ const names = (list: string[]) => {
   return JSON.stringify(kept);
 };
 
-const slug = (kind: string) => kind.toLowerCase().replaceAll(" ", "_");
-
 /**
  * An observation as it is sent (W3.3): one span per host, one trace per
  * observation, over the project's telemetry. Counts, revisions and
@@ -334,7 +337,7 @@ export function observationSpans(
     if (host.revision.locked)
       attributes["nodrail.workspace.locked"] = host.revision.locked;
     for (const [kind, count] of Object.entries(host.unmanaged))
-      attributes[`nodrail.unmanaged.${slug(kind)}`] = String(count);
+      attributes[`nodrail.unmanaged.${kind}`] = String(count);
     if (host.names) {
       attributes["nodrail.drift.names"] = names(host.names.drift);
       attributes["nodrail.unmanaged.names"] = names(host.names.unmanaged);

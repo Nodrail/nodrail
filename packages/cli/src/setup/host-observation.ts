@@ -54,8 +54,37 @@ export async function sendHostObservation(
       }),
     ),
   );
-  if (responses.some((response) => !response.ok))
-    throw new Error("Inventory report refused");
+  const failed = responses.find((response) => !response.ok);
+  if (failed) throw await refusalOf(failed);
+}
+
+/**
+ * The control plane answered and said no (4xx): what it refused, with its
+ * error code, as against a control plane that could not be reached.
+ */
+export class InventoryRefused extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: string | null,
+  ) {
+    super(
+      `the control plane refused this machine's Inventory report (${status}${code ? ` ${code}` : ""})`,
+    );
+  }
+}
+
+/** A 4xx names the server's error code; anything else could not be reached. */
+async function refusalOf(response: Response) {
+  if (response.status < 400 || response.status >= 500)
+    return new Error(`Inventory report failed (${response.status})`);
+  const body = (await response.json().catch(() => null)) as {
+    error?: { code?: unknown };
+  } | null;
+  const code = body?.error?.code;
+  return new InventoryRefused(
+    response.status,
+    typeof code === "string" && /^[A-Z0-9_]{1,64}$/.test(code) ? code : null,
+  );
 }
 
 /** Apply reports the configured setup immediately; session starts refresh it. */
@@ -71,7 +100,9 @@ export async function reportAppliedHost(io: Io, root: string, plan: SetupPlan) {
       root,
       observation(root, statuses, plan.observeNames),
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof InventoryRefused)
+      return `Could not report this machine to Inventory: ${error.message}. Run nodrail apply again after upgrading nodrail or the control plane; if it is still refused, report it.`;
     return "Could not report this machine to Inventory. Run nodrail apply again when the control plane is reachable.";
   }
 }
