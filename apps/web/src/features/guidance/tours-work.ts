@@ -76,6 +76,11 @@ export const workTours = {
     label: "Overview",
     steps: [
       {
+        anchor: "overview-dashboard",
+        title: "What the agents cost and where they are stuck.",
+        body: "Spend today and cost per surviving PR, as the agents' own telemetry measured them, and the runs that are active, idle, stopped or changing the same files. Open a run to see all of it in one page.",
+      },
+      {
         anchor: "overview-health",
         title: "How things stand.",
         body: "Installations reporting, problems such as stalled steps, and this month's plan usage. A badge says when something needs a look.",
@@ -91,11 +96,6 @@ export const workTours = {
         body: "A run whose gate or budget denied its last action shows here, with what it is missing. The agent meets it and tries again.",
       },
       {
-        anchor: "overview-runs",
-        title: "Runs in progress.",
-        body: "Jobs your agents are working on, and where each one stands. Open a run to follow it step by step.",
-      },
-      {
         anchor: "overview-first-steps",
         title: "First steps, while some are left.",
         body: "A new workspace lists them at the top: connect an agent, declare, plan and apply, run and watch, invite a teammate. Each one ticks itself once it is done.",
@@ -108,7 +108,7 @@ export const workTours = {
       {
         anchor: "run-summary",
         title: "The run at a glance.",
-        body: "How many steps and actions it has, how many a gate or budget stopped, and when it last moved.",
+        body: "Whether it runs or is stopped, what it cost and on which models, its budgets, loop guards and pull request, and when it last moved.",
       },
       {
         anchor: "run-timeline",

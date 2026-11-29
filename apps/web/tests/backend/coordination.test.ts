@@ -375,16 +375,17 @@ describe("the active-session registry", () => {
     );
     await access(token, { ...one, event: "PreToolUse" });
     await elapse(w, 2);
-    // The hook is SQL over the session's ref and the time since which it
+    // The hook is SQL over the session row and the time since which it
     // has been quiet, so reads can ask it inside their own statements.
     const spending = vi.fn(
-      (ref: string, since: string) =>
-        `${ref} = '${one.session}' AND ${since} < clock_timestamp()`,
+      (row: string, since: string) =>
+        `${row}.session_ref = '${one.session}' AND ${since} < clock_timestamp()`,
     );
     // The sweep covers every workspace: only this session is looked at.
     await asMaintenance((manager) => flagIdleSessions(manager, spending));
-    expect(spending).toHaveBeenCalledWith("s.session_ref", expect.any(String));
+    expect(spending).toHaveBeenCalledWith("s", expect.any(String));
     expect(await idleFlagged(w)).toBe(false);
+    // By default, measured usage decides, and this session measured none.
     await asMaintenance((manager) => flagIdleSessions(manager));
     expect(await idleFlagged(w)).toBe(true);
     expect((await active(w)).runs[0]!.activity.idle).toBe(true);

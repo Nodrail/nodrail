@@ -102,13 +102,20 @@ async function activeRows(
 }
 
 /**
- * Each pair of these runs that touched a path both did, by digest, in the
- * same repository: the same enrolled project, or the same repository digest
- * (which the hook sends with every touch, so an installation enrolled for
- * the whole environment is told apart by it). A README.md in another
- * repository is another file. Touches kept before the repository was would
- * only match each other's, in the same project or none.
+ * Touches `a` and `b` (of run_touches) are of the same path, by digest, in
+ * the same repository: the same enrolled project, or the same repository
+ * digest (which the hook sends with every touch, so an installation
+ * enrolled for the whole environment is told apart by it). A README.md in
+ * another repository is another file. Touches kept before the repository
+ * was would only match each other's, in the same project or none.
  */
+export const SAME_PATH = `b.workspace_id = a.workspace_id AND b.environment_id = a.environment_id
+  AND b.path_digest = a.path_digest
+  AND (b.project_id = a.project_id OR b.repository = a.repository
+    OR (a.repository IS NULL AND b.repository IS NULL
+        AND b.project_id IS NOT DISTINCT FROM a.project_id))`;
+
+/** Each pair of these runs that touched a path both did (SAME_PATH). */
 async function overlapping({ context, environmentId }: Scope, refs: string[]) {
   if (!refs.length) return [];
   return parseRows(
@@ -116,12 +123,7 @@ async function overlapping({ context, environmentId }: Scope, refs: string[]) {
     await context.manager.query(
       `SELECT a.run_ref AS a, b.run_ref AS b, count(*)::int AS paths
        FROM nodrail.run_touches a
-       JOIN nodrail.run_touches b
-         ON b.workspace_id = a.workspace_id AND b.environment_id = a.environment_id
-        AND b.path_digest = a.path_digest AND b.run_ref > a.run_ref
-        AND (b.project_id = a.project_id OR b.repository = a.repository
-          OR (a.repository IS NULL AND b.repository IS NULL
-              AND b.project_id IS NOT DISTINCT FROM a.project_id))
+       JOIN nodrail.run_touches b ON ${SAME_PATH} AND b.run_ref > a.run_ref
        WHERE a.workspace_id = $1 AND a.environment_id = $2
          AND a.run_ref = ANY($3::text[]) AND b.run_ref = ANY($3::text[])
        GROUP BY a.run_ref, b.run_ref
@@ -177,6 +179,46 @@ export async function listActiveRuns(
     startedAt: row.started_at.toISOString(),
   }));
   return { runs, conflicts, mergeOrder: mergeOrder(order) };
+}
+
+const countRow = z.object({
+  total: z.number(),
+  idle: z.number(),
+  idle_refs: z.array(z.string()),
+});
+
+/**
+ * How many runs are active in the environment now and how many of them are
+ * idle, all of them (listActiveRuns shows at most MAX_RUNS), by the same
+ * predicates; and which of `refs` (run key digests) are idle now.
+ */
+export async function countActiveRuns(
+  context: WorkspaceContext,
+  environmentId: string,
+  refs: string[] = [],
+) {
+  const [row] = parseRows(
+    countRow,
+    await context.manager.query(
+      `SELECT count(*)::int AS total,
+              count(*) FILTER (WHERE a.idle)::int AS idle,
+              COALESCE(array_agg(a.run_ref)
+                FILTER (WHERE a.idle AND a.run_ref = ANY($3::text[])),
+                '{}') AS idle_refs
+       FROM (
+         SELECT s.run_ref, ${IDLE} AS idle
+         FROM nodrail.active_sessions s
+         WHERE s.workspace_id = $1 AND s.environment_id = $2 AND ${LIVE}
+         GROUP BY s.run_ref
+       ) a`,
+      [context.workspaceId, environmentId, refs],
+    ),
+  );
+  return {
+    total: row!.total,
+    idle: row!.idle,
+    idleRefs: new Set(row!.idle_refs),
+  };
 }
 
 /**

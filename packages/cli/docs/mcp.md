@@ -105,9 +105,29 @@ Always available:
 | `whoami`               | The token's person, workspace, role, scopes and environments               |
 | `search_activity`      | Activity with its filters: `q`, `agent`, `outcome`, `kind`, `range`, `run` |
 | `get_activity_event`   | One event, with the action's parameters and reports                        |
-| `list_runs`, `get_run` | Runs, and one run's timeline; `stop` says who stopped a run and why         |
+| `list_runs`, `get_run` | Runs, and one run's timeline; `stop` says who stopped a run and why        |
 | `get_rules_yaml`       | The active rules file                                                      |
 | `get_insights`         | Decision and rule numbers                                                  |
+| `get_run_overview`     | One run's whole page but its timeline (see below)                          |
+| `get_spend`            | Measured spend by `model`, `person`, `project` or `agent` over a `range`   |
+| `list_active_runs`     | Runs with a live session now, idle or not, conflicts and a merge order     |
+| `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost     |
+| `get_dashboard`        | The overview's figures (see below)                                         |
+
+`get_run_overview` takes the run's `id` (a UUID, as `list_runs` and
+`get_dashboard` give it) and answers the run's summary with its measured `usage` by
+model, `stop`, live sessions (`active`), the PR it merged as (`outcome`),
+where telemetry `budgets` stand for it (empty for a token whose person sees
+only their own usage), what its loop `guards` did (`denied` a call, or
+`stopped` the run, by the id the rules file declares) and the other runs that
+changed the same files (`overlaps`, counted by sha256 digest: no path leaves
+the machine). `get_dashboard` answers spend today (since midnight UTC), cost
+per surviving PR over 30 days, active and idle runs, stuck runs (idle, or a
+loop guard denied a call in the last hour), stopped runs and conflicts. Cost
+and tokens are what the agents' own telemetry measured, about a minute
+behind; USD is a decimal string. These tools only read: a stop shows as the
+`stop` field, and stopping, resuming or pausing stays with a person in the
+console.
 
 Only when the token can publish rules:
 

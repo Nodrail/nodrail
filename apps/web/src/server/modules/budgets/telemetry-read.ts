@@ -7,6 +7,7 @@ import {
   dayOf,
   MACHINE_KEY,
   measuredUsage,
+  standingDto,
   stateOf,
   telemetryLimits,
   type UsageFilter,
@@ -137,20 +138,12 @@ export async function telemetryStatus(
       // starting a subagent on its model is denied.
       const judged = stateOf(budget, row.used, () => true);
       out.push({
-        id: declared,
-        name: budget.name,
-        unit: budget.unit,
-        used: row.used,
-        limit: budget.limit,
-        state: judged.state,
-        window: {
-          per: budget.per,
-          across: budget.across,
-          endsAt: day?.end.toISOString() ?? null,
-        },
-        measuredThrough: row.through?.toISOString() ?? null,
+        ...standingDto(
+          { budget, declared },
+          { used: row.used, through: row.through, day },
+          judged,
+        ),
         scope: label(group, row.key),
-        ...(judged.state === "lever" ? { lever: judged.lever } : {}),
       });
     }
   }

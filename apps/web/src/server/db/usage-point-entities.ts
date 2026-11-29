@@ -92,6 +92,7 @@ abstract class Placed {
   `"temporality" IN ('delta', 'cumulative', 'event')`,
 )
 @Check("usage_points_window", `"window_end" >= "window_start"`)
+@Check("usage_points_grew", `"grew_at" BETWEEN "window_start" AND "window_end"`)
 @Check("usage_points_key", `"point_key" ~ '^[0-9a-f]{64}$'`)
 export class UsagePoint extends Placed {
   /** From a machine credential (`ndr_`), with its installation. */
@@ -114,6 +115,12 @@ export class UsagePoint extends Placed {
   @Text() temporality!: "delta" | "cumulative" | "event";
   @Time() windowStart!: Date;
   @Time() windowEnd!: Date;
+  /**
+   * When the measure last grew: the window's end for a delta point or an
+   * event; for a cumulative total, the end of the export that last raised
+   * it (a re-export of the same total moves `windowEnd`, not this).
+   */
+  @Time() grewAt!: Date;
   @Text() pointKey!: string;
   @Clock() receivedAt!: Date;
   @Fk(() => Agent, inWorkspace("agent_id"), { nullable: true })

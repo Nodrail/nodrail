@@ -187,6 +187,21 @@ export async function listOutcomes(
   return { range, outcomes: rows.map((row) => toDto(row, cost(row.id))) };
 }
 
+/**
+ * The PRs merged in the window, added up once each with their run's cost
+ * and no breakdown, as `GET /insights/outcomes` totals them: the
+ * dashboard's cost per surviving PR. At most MAX_COUNTED, the newest.
+ */
+export async function outcomeTotals(
+  context: WorkspaceContext,
+  environmentId: string,
+  range: OutcomeRange,
+) {
+  const rows = await mergedIn(context, environmentId, range, MAX_COUNTED);
+  const cost = await totalCosts(context, environmentId, rows);
+  return outcomeStats(rows.map((row) => toDto(row, cost(row.id))));
+}
+
 const runsRow = z.object({
   key: z.string(),
   runs: z.number(),

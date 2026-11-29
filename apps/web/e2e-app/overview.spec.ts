@@ -5,12 +5,17 @@ import {
   confirm,
   connect,
   connectedWorkspace,
+  endLiveSessions,
   expectAccessible,
   expectFitsPhone,
+  liveSession,
+  previewFile,
+  publish,
   seedDecision,
   setLastSeen,
   workspaceWithDecision as withDecision,
 } from "./helpers";
+import { connected, expectQuiet, guardStop, startSubagent } from "./hook";
 
 // While a streamed section renders again, React can keep its previous copy
 // in the page, hidden. Only what a person can see counts.
@@ -27,6 +32,20 @@ const figure = (page: Page, outcome: string) =>
 const activityRows = (page: Page) =>
   page.locator("[data-slot=data-table] tbody tr");
 const decisions = (page: Page) => page.locator("[data-slot=decision-row]");
+
+const dashboardTile = (page: Page, name: string) =>
+  page
+    .locator(`[data-slot=dashboard-tile][data-tile=${name}]`)
+    .filter({ visible: true });
+
+const subagentRules = `- required_engine_version: 3
+
+- rule: Start subagents
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+`;
 
 /** A workspace past setup: its agent has checked in and a call was denied. */
 async function checkedIn(page: Page, label: string, agent = "support") {
@@ -179,6 +198,90 @@ test.describe("overview", () => {
       );
       expect(scrollWidth, `${width}px`).toBeLessThanOrEqual(width);
     }
+  });
+
+  test("agents at work: each figure, the runs that need a look, and where they lead", async ({
+    page,
+  }) => {
+    const { base, slug, env } = await connected(page, "Agents at work");
+    await previewFile(page, base, subagentRules);
+    await publish(page);
+    const stamp = Date.now();
+    const quiet = `feat/quiet-${stamp}`;
+    const halted = `feat/halted-${stamp}`;
+    for (const [at, key] of [quiet, halted].entries())
+      expectQuiet(
+        await startSubagent(
+          { session_id: `e2e-at-work-${stamp}-${at}`, cwd: process.cwd() },
+          "helper",
+          "Tidy the notes",
+          { ...env, NODRAIL_RUN: key },
+        ),
+      );
+    // One run is idle; a loop guard stopped the other. Only the idle run's
+    // session is live.
+    await endLiveSessions(slug);
+    await liveSession(slug, quiet, 10);
+    await guardStop(env, halted, "no-repeats", "The same call repeated");
+
+    await page.goto(`${base}/overview`);
+    const band = page.getByRole("region", { name: "Agents at work" });
+    await expect(band).toBeVisible();
+    const tiles = band.locator("[data-slot=dashboard-tile]");
+    await expect(tiles).toHaveCount(6);
+    await expect(dashboardTile(page, "spend")).toContainText("Spend today");
+    await expect(dashboardTile(page, "spend")).toContainText(
+      "since midnight UTC",
+    );
+    await expect(dashboardTile(page, "cost-per-pr")).toContainText(
+      "0 of 0 merged PRs survived",
+    );
+    await expect(
+      dashboardTile(page, "active").locator("[data-slot=tile-figure]"),
+    ).toHaveText("1");
+    await expect(dashboardTile(page, "active")).toContainText("1 idle now.");
+    await expect(
+      dashboardTile(page, "stuck").locator("[data-slot=tile-figure]"),
+    ).toHaveText("1");
+    await expect(dashboardTile(page, "stuck")).toContainText("Needs a look");
+    await expect(
+      dashboardTile(page, "stopped").locator("[data-slot=tile-figure]"),
+    ).toHaveText("1");
+    await expect(dashboardTile(page, "stopped")).toContainText("Calls denied");
+    await expect(
+      dashboardTile(page, "conflicts").locator("[data-slot=tile-figure]"),
+    ).toHaveText("0");
+
+    // Each tile leads to the page its figure comes from.
+    for (const [name, href] of [
+      ["spend", /\/insights$/],
+      ["cost-per-pr", /\/insights$/],
+      ["active", /\/activity\?view=live$/],
+      ["stuck", /\/activity\?view=live$/],
+      ["stopped", /\/activity\?view=runs$/],
+      ["conflicts", /\/activity\?view=live$/],
+    ] as const)
+      await expect(dashboardTile(page, name)).toHaveAttribute("href", href);
+
+    // The runs that need a look, by name, each linked to its page.
+    const stuck = page.getByRole("region", { name: "Stuck runs" });
+    await expect(stuck.locator("[data-slot=stuck-runs-item]")).toHaveText([
+      new RegExp(`${quiet}\\s*idle`),
+    ]);
+    const stopped = page.getByRole("region", { name: "Stopped runs" });
+    await expect(stopped.locator("[data-slot=stopped-runs-item]")).toHaveText([
+      new RegExp(
+        `${halted}\\s*by loop guard no-repeats: The same call repeated`,
+      ),
+    ]);
+    await expectAccessible(page);
+
+    await stopped.getByRole("link", { name: halted }).click();
+    await page.waitForURL(/activity\/runs\/[0-9a-f-]{36}$/);
+    await expect(page.getByRole("heading", { name: halted })).toBeVisible();
+    await page.goBack();
+    await dashboardTile(page, "active").click();
+    await page.waitForURL(/activity\?view=live$/);
   });
 
   test("works on a phone", async ({ page }) => {

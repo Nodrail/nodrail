@@ -60,6 +60,15 @@ async function connect(setup: Setup = {}) {
   return { api, client, names, call, asked };
 }
 
+/** The one console's reads (M6). */
+const ROADMAP_TOOLS = [
+  "get_dashboard",
+  "get_run_overview",
+  "get_spend",
+  "list_active_runs",
+  "list_pr_outcomes",
+];
+
 const READ_TOOLS = [
   "get_activity_event",
   "get_insights",
@@ -68,7 +77,8 @@ const READ_TOOLS = [
   "list_runs",
   "search_activity",
   "whoami",
-];
+  ...ROADMAP_TOOLS,
+].sort();
 
 describe("which tools exist", () => {
   test("read-only by default, even with an admin token that can do everything", async () => {
@@ -159,6 +169,51 @@ describe("reading", () => {
     expect(
       (await names()).filter((name) => /stop|resume|pause/.test(name)),
     ).toEqual([]);
+  });
+
+  test("the one console's reads call their routes with their filters, and only read", async () => {
+    const { api, call, client } = await connect({
+      scopes: ["read", "rules:write"],
+      flags: ["--allow-publish"],
+    });
+    const { tools } = await client.listTools();
+    for (const name of ROADMAP_TOOLS)
+      expect(
+        tools.find((tool) => tool.name === name)?.annotations,
+      ).toMatchObject({ readOnlyHint: true, openWorldHint: false });
+    const routes: [string, Record<string, unknown>, string, object][] = [
+      ["get_run_overview", { id: RUN_ID }, `/runs/${RUN_ID}/overview`, {}],
+      ["get_dashboard", {}, "/overview/dashboard", {}],
+      [
+        "get_spend",
+        { range: "30d", by: "person" },
+        "/insights/spend",
+        { range: "30d", by: "person" },
+      ],
+      ["list_active_runs", {}, "/runs/active", {}],
+      ["list_pr_outcomes", { range: "90d" }, "/outcomes", { range: "90d" }],
+    ];
+    for (const [name, args, path, query] of routes) {
+      const result = await call(name, args);
+      expect(result.isError, name).toBe(false);
+      expect(api.seen.at(-1)).toMatchObject({ method: "GET", path, query });
+    }
+    const page = JSON.parse(
+      (await call("get_run_overview", { id: RUN_ID })).text,
+    );
+    expect(page.guards).toEqual([
+      { id: "no-repeats", kind: "denied", at: "2026-11-28T10:00:00.000Z" },
+    ]);
+    // Filters and ids are checked before anything is asked.
+    const asked = api.seen.length;
+    expect((await call("get_spend", { range: "1y" })).isError).toBe(true);
+    expect(
+      (await call("list_active_runs", { project: "not-a-uuid" })).isError,
+    ).toBe(true);
+    const notAnId = await call("get_run_overview", { id: "nope" });
+    expect(notAnId.isError).toBe(true);
+    expect(notAnId.text).toMatch(/uuid/i);
+    expect(api.seen).toHaveLength(asked);
   });
 
   test("API errors become tool errors with the code", async () => {

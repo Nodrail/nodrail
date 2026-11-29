@@ -140,6 +140,36 @@ export function fakeApi(options: Options = {}) {
       status: 200,
       body: { ...run(options.stop), timeline: timeline() },
     }),
+    [`GET /runs/${RUN_ID}/overview`]: () => ({
+      status: 200,
+      body: {
+        ...run(options.stop),
+        budgets: [],
+        guards: [
+          { id: "no-repeats", kind: "denied", at: "2026-11-28T10:00:00.000Z" },
+        ],
+        overlaps: [],
+      },
+    }),
+    "GET /overview/dashboard": () => ({
+      status: 200,
+      body: {
+        spend_today: { cost_usd: "1.25" },
+        stuck_runs: { total: 0, runs: [] },
+      },
+    }),
+    "GET /insights/spend": () => ({
+      status: 200,
+      body: { range: "7d", by: "model", rows: [] },
+    }),
+    "GET /runs/active": () => ({
+      status: 200,
+      body: { runs: [], conflicts: [], merge_order: [] },
+    }),
+    "GET /outcomes": () => ({
+      status: 200,
+      body: { range: "30d", outcomes: [] },
+    }),
     "GET /insights": () => ({ status: 200, body: insights() }),
     "GET /rules": () =>
       state.notRenderable

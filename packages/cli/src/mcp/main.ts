@@ -8,10 +8,10 @@ export const HELP = `nodrail mcp — Nodrail for MCP clients, over stdio
 
 Usage: nodrail mcp [--allow-publish] [--client-confirms] [--environment <slug>] [--url <url>]
 
-Reads Activity, runs, Insights and rules with a personal token
-(NODRAIL_TOKEN, else the one saved by \`nodrail login\`). NODRAIL_URL or --url
-for self-hosting; --environment <slug> for an environment other than the
-workspace's default.
+Reads Activity, runs, measured spend, live runs, PR outcomes, Insights and
+rules with a personal token (NODRAIL_TOKEN, else the one saved by
+\`nodrail login\`). NODRAIL_URL or --url for self-hosting; --environment
+<slug> for an environment other than the workspace's default.
 
   --allow-publish     Offer publish_rules, if the token can publish rules
   --client-confirms   Publish even when the client can't ask the

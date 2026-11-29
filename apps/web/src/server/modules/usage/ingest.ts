@@ -11,6 +11,8 @@ import type { Allowed, UsageRow } from "./allowlist";
  * - a cumulative point holds the total since its start, so a later point of
  *   the same series and start replaces it, and an earlier one changes
  *   nothing; a restarted process has a new start, so a row of its own;
+ *   `grew_at` moves to the later point's end only when its total rose, so
+ *   re-exporting an unchanged total isn't read as new spend (idle.ts);
  * - an event is one API request, kept once by its request.
  *
  * The run a session worked in is filled in from `run_sessions` when it is
@@ -58,7 +60,8 @@ const asRecord = (row: UsageRow & { place: UsagePlace }) => ({
 
 const columns = `environment_id, installation_id, agent_id, user_id, project_id,
   session_ref, run_ref, host, signal, source, model, agent_scope, agent_name,
-  token_type, tokens, cost_usd, temporality, window_start, window_end, point_key`;
+  token_type, tokens, cost_usd, temporality, window_start, window_end, grew_at,
+  point_key`;
 
 const recordset = `jsonb_to_recordset($2::jsonb) AS p(
   environment_id uuid, installation_id uuid, agent_id uuid, user_id uuid,
@@ -85,13 +88,16 @@ async function insert(
             p.project_id, p.session_ref, ${knownRun}, p.host, p.signal,
             p.source, p.model, p.agent_scope, p.agent_name, p.token_type,
             p.tokens, p.cost_usd, p.temporality, p.window_start,
-            p.window_end, p.point_key
+            p.window_end, p.window_end, p.point_key
      FROM ${recordset}
      ${
        cumulative
          ? `ON CONFLICT ON CONSTRAINT usage_points_once DO UPDATE
             SET tokens = EXCLUDED.tokens, cost_usd = EXCLUDED.cost_usd,
                 window_end = EXCLUDED.window_end,
+                grew_at = CASE
+                  WHEN EXCLUDED.tokens > u.tokens OR EXCLUDED.cost_usd > u.cost_usd
+                  THEN EXCLUDED.window_end ELSE u.grew_at END,
                 run_ref = coalesce(u.run_ref, EXCLUDED.run_ref)
             WHERE EXCLUDED.window_end > u.window_end`
          : "ON CONFLICT ON CONSTRAINT usage_points_once DO NOTHING"

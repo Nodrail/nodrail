@@ -83,7 +83,7 @@ function summarize(rows: z.infer<typeof usageRow>[]) {
 }
 
 /** Usage grouped by `key`, an expression on `p`, over the rows `where` keeps. */
-async function usageBy(
+export async function usageBy(
   context: WorkspaceContext,
   key: string,
   where: string,

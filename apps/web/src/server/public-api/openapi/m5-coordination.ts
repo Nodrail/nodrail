@@ -11,7 +11,7 @@ import { operation } from "./operation";
 // M5, coordinating parallel agents: active runs, run limits, path locks.
 // Reads answer in snake_case, as the whole personal API does (wire.ts).
 
-const runActivity = z.object({
+export const runActivity = z.object({
   sessions: z.number().int(),
   last_call_at: z.iso.datetime().nullable(),
   idle: z
@@ -20,6 +20,17 @@ const runActivity = z.object({
       "Every live session kept beating with no tool call past the environment's idle threshold",
     ),
   lease_expires_at: z.iso.datetime(),
+});
+
+/** Two runs that touched the same paths, as `RunConflictDto`. */
+export const runConflict = z.object({
+  runs: z.tuple([z.string(), z.string()]),
+  paths: z
+    .number()
+    .int()
+    .describe(
+      "Paths both runs touched in the same repository, counted by digest",
+    ),
 });
 
 const activeRuns = z.object({
@@ -37,17 +48,7 @@ const activeRuns = z.object({
       overlaps: z.number().int(),
     }),
   ),
-  conflicts: z.array(
-    z.object({
-      runs: z.tuple([z.string(), z.string()]),
-      paths: z
-        .number()
-        .int()
-        .describe(
-          "Paths both runs touched in the same repository, counted by digest",
-        ),
-    }),
-  ),
+  conflicts: z.array(runConflict),
   merge_order: z
     .array(z.string())
     .describe("Fewest overlaps first, then the oldest start"),

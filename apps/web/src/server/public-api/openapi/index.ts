@@ -9,6 +9,7 @@ import { m4StopsOperations } from "./m4-stops";
 import { coordinationOperations } from "./m5-coordination";
 import { spendOperations } from "./m2-spend";
 import { outcomeOperations } from "./m3-outcomes";
+import { dashboardOperations } from "./m6-dashboard";
 
 const jsonSchema = (schema: z.ZodType, io: "input" | "output" = "input") => {
   const { $schema: _dialect, ...body } = z.toJSONSchema(schema, {
@@ -201,6 +202,7 @@ export function openApiDocument() {
     ...coordinationOperations,
     ...spendOperations,
     ...outcomeOperations,
+    ...dashboardOperations,
     operation("get", "/openapi.json", "Read this OpenAPI document", {
       auth: "public",
     }),

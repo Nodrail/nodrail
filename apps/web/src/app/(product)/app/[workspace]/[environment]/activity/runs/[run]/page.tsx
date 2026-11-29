@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
-import { Card, FactList } from "@/components/app/card";
+import { Card } from "@/components/app/card";
 import { ActivityLink } from "@/features/activity/components/activity-link";
 import { PageTour } from "@/features/guidance/components/page-tour";
-import { Count } from "@/features/runs/components/run-list";
+import { RunAtAGlance } from "@/features/overview/run/run-at-a-glance";
+import {
+  RunGuardsPanel,
+  RunOverlapsPanel,
+} from "@/features/overview/run/run-panels";
+import { TelemetryBudgets } from "@/features/policies/components/telemetry-budgets";
 import { RunTimeline } from "@/features/runs/components/run-timeline";
 import { RunUsagePanel } from "@/features/usage/components/run-usage-panel";
 import { RunStopControl } from "@/features/stops/components/run-stop-control";
@@ -10,23 +15,31 @@ import { RunActivityPanel } from "@/features/live/components/run-activity-panel"
 import { RunOutcomePanel } from "@/features/outcomes/components/run-outcome-panel";
 import { PageHeader } from "@/features/shell/components/page-header";
 import { readForPage } from "@/features/shell/load-view";
-import { formatUtc, timeAgo } from "@/lib/time";
+import { formatUtc } from "@/lib/time";
 import { getRun } from "@/server/modules/runs";
+import { runOverviewOf } from "@/server/modules/dashboard";
 import { DataEmpty } from "@/components/app/data-table";
 import { appPath } from "@/lib/product-path";
 
 export const metadata: Metadata = { title: "Run" };
 
 /**
- * One run, step by step: the deep view behind Activity's runs. The run is the
- * check that can reject this address, so no placeholder streams before it.
+ * One run, whole: how it stands and what it cost at a glance, its stop, its
+ * timeline of steps and decisions, then its measured usage, telemetry
+ * budgets, loop guards, live sessions and overlaps, and the pull request it
+ * merged as. The run is the check that can reject this address, so no
+ * placeholder streams before it.
  */
 export default async function RunPage({
   params,
 }: PageProps<"/app/[workspace]/[environment]/activity/runs/[run]">) {
   const { workspace, environment, run: runId } = await params;
   const { run, canManage } = await readForPage(workspace, async (context) => ({
-    run: await getRun(context, environment, runId),
+    run: await runOverviewOf(
+      context,
+      environment,
+      await getRun(context, environment, runId),
+    ),
     canManage: context.capabilities.has("agents:manage"),
   }));
   const base = appPath(workspace, environment);
@@ -43,20 +56,16 @@ export default async function RunPage({
           />
         }
       />
-      <div className="grid gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-4 *:min-w-0">
         <div data-tour="run-summary">
-          <FactList
-            facts={[
-              { label: "Steps", value: <Count value={run.steps} /> },
-              { label: "Actions", value: <Count value={run.actions} /> },
-              {
-                label: "Stopped by a gate or budget",
-                value: <Count value={run.held} />,
-              },
-              { label: "Last activity", value: timeAgo(run.lastActivityAt) },
-            ]}
-          />
+          <RunAtAGlance run={run} />
         </div>
+        <RunStopControl
+          workspace={workspace}
+          environment={environment}
+          run={run}
+          canManage={canManage}
+        />
         <div data-tour="run-timeline">
           <Card
             title="Timeline"
@@ -74,13 +83,15 @@ export default async function RunPage({
           </Card>
         </div>
         <RunUsagePanel usage={run.usage} />
-        <RunStopControl
-          workspace={workspace}
-          environment={environment}
-          run={run}
-          canManage={canManage}
+        <TelemetryBudgets
+          standings={run.budgets}
+          empty="No telemetry budget counts this run, or only admins and policy managers see them: they add up every agent's usage."
         />
-        <RunActivityPanel activity={run.active} />
+        <RunGuardsPanel guards={run.guards} />
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,20rem),1fr))] gap-4 *:min-w-0">
+          <RunActivityPanel activity={run.active} />
+          <RunOverlapsPanel overlaps={run.overlaps} />
+        </div>
         <RunOutcomePanel outcome={run.outcome} />
       </div>
       <PageTour tour="run" ready />

@@ -1,13 +1,21 @@
 import { randomUUID } from "node:crypto";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import {
   connected,
   expectDenied,
   expectQuiet,
+  guardStop,
   runHook,
   startSubagent,
 } from "./hook";
-import { expectAccessible, previewFile, publish } from "./helpers";
+import {
+  endLiveSessions,
+  expectAccessible,
+  liveSession,
+  previewFile,
+  publish,
+  touched,
+} from "./helpers";
 
 const rules = `- required_engine_version: 3
 
@@ -70,6 +78,13 @@ const cells = (page: Page, table: string, row: string) =>
     .getByRole("row")
     .filter({ hasText: row })
     .getByRole("cell");
+
+/** The value of one fact in a fact list, by its label. */
+const fact = (list: Locator, label: string) =>
+  list
+    .locator("[data-slot=fact-list] > div")
+    .filter({ has: list.page().locator("dt", { hasText: label }) })
+    .locator("dd");
 
 const section = (page: Page, question: string) =>
   page.getByRole("region", { name: question });
@@ -210,6 +225,23 @@ test.describe("runs in Cloud", () => {
     );
     await expect(timeline).toContainText("Denied: 2 of 2 requirements unmet");
     await expect(timeline).toContainText("qa reported fail (needs pass)");
+    // The rest of the one run page, at a glance and panel by panel.
+    const glance = page.getByRole("region", { name: "The run at a glance" });
+    await expect(fact(glance, "Cost (measured)")).toHaveText(
+      "No telemetry yet",
+    );
+    await expect(fact(glance, "Loop guards")).toHaveText("None fired");
+    await expect(fact(glance, "Overlaps")).toHaveText("None");
+    await expect(fact(glance, "Pull request")).toHaveText("Not merged yet");
+    await expect(
+      page.getByRole("region", { name: "Telemetry budgets" }),
+    ).toContainText("No telemetry budget counts this run");
+    await expect(
+      page.getByRole("region", { name: "Loop guards" }),
+    ).toContainText("No loop guard has fired in this run.");
+    await expect(
+      page.getByRole("region", { name: "Overlapping runs" }),
+    ).toContainText("No other run changed the same files.");
     await expectAccessible(page);
     const runUrl = page.url();
 
@@ -242,6 +274,63 @@ test.describe("runs in Cloud", () => {
       .getByRole("link", { name: "Insights" })
       .click();
     await expectReport(page);
+  });
+
+  test("a run's page shows what its loop guards did and the runs that changed the same files", async ({
+    page,
+  }) => {
+    const { base, slug, env } = await connected(page, "Run page");
+    await previewFile(page, base, rules);
+    await publish(page);
+    const stamp = Date.now();
+    const key = `feat/page-${stamp}`;
+    const other = `feat/other-${stamp}`;
+    for (const [at, run] of [key, other].entries())
+      expectQuiet(
+        await startSubagent(
+          { session_id: `e2e-page-${stamp}-${at}`, cwd: process.cwd() },
+          "helper",
+          "Tidy the notes",
+          { ...env, NODRAIL_RUN: run },
+        ),
+      );
+    // Both are working now and changed the same two files; then a loop
+    // guard stopped this one on its host.
+    await endLiveSessions(slug);
+    for (const run of [key, other]) {
+      await liveSession(slug, run, 0);
+      await touched(slug, run, "src/app.ts");
+      await touched(slug, run, "src/lib.ts");
+    }
+    await guardStop(env, key, "no-repeats", "The same call repeated");
+
+    await page.goto(`${base}/activity?view=runs`);
+    await page
+      .locator("[data-slot=run-row]")
+      .filter({ hasText: key })
+      .getByRole("link", { name: key })
+      .click();
+    await page.waitForURL(/activity\/runs\/[0-9a-f-]{36}$/);
+    const glance = page.getByRole("region", { name: "The run at a glance" });
+    await expect(fact(glance, "State")).toContainText(
+      "by loop guard no-repeats",
+    );
+    await expect(fact(glance, "Loop guards")).toHaveText(
+      "stopped the run once",
+    );
+    await expect(fact(glance, "Overlaps")).toHaveText(
+      "1 run changed the same files",
+    );
+    await expect(fact(glance, "Live")).toContainText("1 session");
+    const guards = page.getByRole("region", { name: "Loop guards" });
+    await expect(guards.locator("[data-slot=run-guard]")).toHaveText([
+      /no-repeats stopped the run\s*Stopped/,
+    ]);
+    const overlaps = page.getByRole("region", { name: "Overlapping runs" });
+    await expect(overlaps.locator("[data-slot=run-overlap]")).toHaveText([
+      new RegExp(`${other}\\s*2 shared files`),
+    ]);
+    await expectAccessible(page);
   });
 
   test("an environment with no runs says how one starts", async ({ page }) => {

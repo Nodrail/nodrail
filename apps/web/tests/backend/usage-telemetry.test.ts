@@ -205,6 +205,17 @@ describe("Claude Code metrics", () => {
       kept.find((row) => row.model === "claude-opus-4-5" && !row.token_type)!
         .cost_usd,
     ).toBe("0.0900000000");
+    // A total that rose grew at the later export's end; one that stayed
+    // (cacheCreation, 2000 in both) grew when it was first kept.
+    const grew = (type: string) => {
+      const row = kept.find((each) => each.token_type === type)!;
+      return [row.grew_at.getTime(), row.window_end.getTime()];
+    };
+    const [inputGrew, end] = grew("input");
+    expect(inputGrew).toBe(end);
+    const [stayedGrew, stayedEnd] = grew("cacheCreation");
+    expect(stayedEnd).toBe(end);
+    expect(stayedGrew).toBe(end - 60_000);
     // A restarted process starts again: a row of its own.
     const restarted = fixture(
       "claude-code-metrics-cumulative-1.json",
@@ -969,7 +980,8 @@ describe("lifecycle", () => {
     await accessCheck(token, { run: "old", session: SESSION });
     await admin.query(
       `UPDATE nodrail.usage_points SET window_start = now() - interval '400 days',
-         window_end = now() - interval '400 days' WHERE workspace_id = $1`,
+         window_end = now() - interval '400 days',
+         grew_at = now() - interval '400 days' WHERE workspace_id = $1`,
       [w.id],
     );
     await admin.query(

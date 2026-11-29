@@ -18,6 +18,8 @@ import { getFirstSteps, readGuidance } from "@/server/modules/guidance";
 import { environmentChecklistKey } from "@/contracts/v1/guidance";
 import type { WorkspaceViewDto } from "@/contracts/v1/workspaces";
 import { COVERAGE } from "@/contracts/v1/glossary";
+import { getOverviewDashboard } from "@/server/modules/dashboard";
+import { OverviewDashboard } from "./dashboard";
 import { HealthTiles, allowanceReached } from "./health-tiles";
 import {
   HealthSkeleton,
@@ -75,6 +77,14 @@ async function Health({
       }
     />
   );
+}
+
+/** Spend, cost per surviving PR, and the runs that need a look. */
+async function Dashboard(place: Place) {
+  const dashboard = await readForPage(place.workspace, (context) =>
+    getOverviewDashboard(context, place.environment),
+  );
+  return <OverviewDashboard base={baseOf(place)} dashboard={dashboard} />;
 }
 
 async function Today(place: Place) {
@@ -171,8 +181,9 @@ const pageGrid = "grid grid-cols-[minmax(0,1fr)] gap-5 *:min-w-0";
 /**
  * The first steps alone until an integration first checks in, an empty page
  * for people with no agents, and otherwise the overview: the first steps,
- * runs a gate holds, health, today, active runs and recent decisions, each
- * loading on its own.
+ * runs a gate holds, the agents at work (spend, cost per surviving PR,
+ * active, stuck and stopped runs, conflicts), health, today, active runs and
+ * recent decisions, each loading on its own.
  */
 async function OverviewBody(place: Place) {
   const { workspace, environment } = place;
@@ -216,6 +227,13 @@ async function OverviewBody(place: Place) {
       <Suspense fallback={null}>
         <Held {...place} />
       </Suspense>
+      <Band title="Agents at work" tour="overview-dashboard">
+        <Suspense
+          fallback={<HealthSkeleton label="agents at work" tiles={6} />}
+        >
+          <Dashboard {...place} />
+        </Suspense>
+      </Band>
       <Band title="Health" tour="overview-health">
         <Suspense fallback={<HealthSkeleton />}>
           <Health
@@ -260,7 +278,7 @@ export async function OverviewView(place: Place) {
     <>
       <PageHeader
         title="Overview"
-        purpose={`How things stand, the runs a gate or budget stopped, and what happened in ${environmentName}.`}
+        purpose={`How things stand, what the agents spend, the runs that need a look, and what happened in ${environmentName}.`}
       />
       <Suspense fallback={<OverviewBodySkeleton />}>
         <OverviewBody {...place} />
