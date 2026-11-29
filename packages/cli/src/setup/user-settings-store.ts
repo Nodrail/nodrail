@@ -14,6 +14,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parse } from "yaml";
 import { z } from "zod";
 import {
   readSecretFile,
@@ -285,6 +286,44 @@ export function relyingOn(home: string, root: string) {
   const key = projectKey(root);
   return Object.entries(registry.files)
     .filter(([, entry]) => entry.projects.includes(key))
+    .map(([path, entry]) => ({ path, origin: entry.origin }));
+}
+
+/** The project id a folder's nodrail.yaml names, or null. */
+function manifestId(folder: string) {
+  try {
+    const value = parse(readFileSync(join(folder, "nodrail.yaml"), "utf8")) as {
+      id?: unknown;
+    } | null;
+    return typeof value?.id === "string" && value.id !== "" ? value.id : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The same, for a folder whose own path nobody answered for: a git worktree
+ * or a second checkout of a project that relies on a user settings file is
+ * the same project, by the id its nodrail.yaml names, so its usage goes out
+ * through the same file. The caller still checks the Nodrail it sends to.
+ */
+export function relyingOnProject(home: string, root: string) {
+  const own = relyingOn(home, root);
+  if (own.length > 0) return own;
+  const id = manifestId(root);
+  if (!id) return [];
+  let registry: Registry;
+  try {
+    registry = readRegistry(home);
+  } catch {
+    return [];
+  }
+  // A no said for this folder itself stands.
+  if (registry.answers[projectKey(root)] === false) return [];
+  return Object.entries(registry.files)
+    .filter(([, entry]) =>
+      entry.projects.some((project) => manifestId(project) === id),
+    )
     .map(([path, entry]) => ({ path, origin: entry.origin }));
 }
 

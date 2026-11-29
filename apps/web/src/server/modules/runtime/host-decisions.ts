@@ -34,6 +34,7 @@ import {
 } from "./policy-revision";
 import { existingRun, pauseDetail } from "./pause-decisions";
 import { recordSubject } from "./subject";
+import { hostDenial } from "./host-denials";
 import { touch } from "./touch";
 
 /**
@@ -129,17 +130,17 @@ async function recordOne(
   const bodyDigest = fingerprint(input);
   const replayed = await known(context, key, bodyDigest);
   if (replayed) return acknowledge(caller, input, replayed);
-  const paused = !!input.paused_agents;
-  const historical = !admitted(caller, input);
+  const { paused, historical, outside, epoch, pause, denied } = reportStanding(
+    caller,
+    input,
+  );
   const descriptor = paused ? redactPausedAction(action) : action;
-  const epoch = historical || paused ? 0 : caller.epoch;
   const version = await versionFor(context, input.policy_digest, live);
   const policyVersionId = version.id;
   const place = await decisionPlace(caller, input.run, version, {
-    paused,
+    paused: outside,
     historical,
   });
-  const pause = paused && !historical ? pauseDetail(caller) : null;
   const evaluation = evaluationOfVerdict[verdict];
   const id = randomUUID();
   const digest = descriptorDigest(context.installationId, descriptor);
@@ -154,14 +155,7 @@ async function recordOne(
     evaluation,
     place,
     hold: null,
-    host: {
-      policyDigest: input.policy_digest,
-      policySkew: policySkew(input.policy_digest, live.source_digest),
-      rule: paused ? null : (input.rule ?? null),
-      reason: hostReason(input, pause),
-      decidedAt: input.decided_at,
-      bodyDigest,
-    },
+    host: hostColumns(input, live, { pause, denied, bodyDigest }),
   });
   if (!inserted) {
     const winner = await known(context, key, bodyDigest);
@@ -173,10 +167,10 @@ async function recordOne(
     access_epoch: epoch,
     historical,
   });
-  if (!historical && !paused)
+  if (!historical && !outside)
     await recordLiveEffects(context, input, { id, descriptor, evaluation });
   await recordRuntimeDecision(context, {
-    ...decisionAudit(input, { historical, pause }),
+    ...decisionAudit(input, { historical, pause, denied }),
     actionRequestId: id,
     agentId: context.agentId,
     environmentId: context.environmentId,
@@ -185,8 +179,54 @@ async function recordOne(
   return result;
 }
 
-function hostReason(input: HostDecisionInput, pause: string | null) {
-  return input.paused_agents ? pause : (input.reason ?? null);
+/**
+ * How a report stands: verified by its admission or late, and whether it
+ * stays out of its run's history (a paused agent's, or a stopped run's, as
+ * Cloud's own stop denials do, so a loop guard doesn't count them once a
+ * person resumes it); with what denied it, when the host said.
+ */
+function reportStanding(
+  caller: Awaited<ReturnType<typeof runtimeCaller>>,
+  input: HostDecisionInput,
+) {
+  const paused = !!input.paused_agents;
+  const historical = !admitted(caller, input);
+  const stopped = !historical && input.denial?.kind === "run_stopped";
+  const outside = paused || stopped;
+  return {
+    paused,
+    historical,
+    outside,
+    epoch: historical || outside ? 0 : caller.epoch,
+    pause: paused && !historical ? pauseDetail(caller) : null,
+    denied:
+      !historical && !paused && input.denial ? hostDenial(input.denial) : null,
+  };
+}
+
+/** What the row keeps of the host's word: its policy, rule, reason and time. */
+function hostColumns(
+  input: HostDecisionInput,
+  live: Revision,
+  {
+    pause,
+    denied,
+    bodyDigest,
+  }: {
+    pause: string | null;
+    denied: ReturnType<typeof hostDenial> | null;
+    bodyDigest: string;
+  },
+) {
+  const paused = !!input.paused_agents;
+  return {
+    policyDigest: input.policy_digest,
+    policySkew: policySkew(input.policy_digest, live.source_digest),
+    rule: paused ? null : (input.rule ?? null),
+    reason: (paused ? pause : (input.reason ?? null)) ?? denied?.detail ?? null,
+    decidedAt: input.decided_at,
+    bodyDigest,
+  };
 }
 
 function decisionPlace(
@@ -206,20 +246,34 @@ function decisionPlace(
 
 function decisionAudit(
   input: HostDecisionInput,
-  { historical, pause }: { historical: boolean; pause: string | null },
-) {
+  {
+    historical,
+    pause,
+    denied,
+  }: {
+    historical: boolean;
+    pause: string | null;
+    denied: ReturnType<typeof hostDenial> | null;
+  },
+): {
+  eventType: string;
+  decisionCode: DecisionCode;
+  payload: Record<string, unknown>;
+} {
+  const detail = pause ?? denied?.detail;
   return {
     eventType: historical
       ? "authorization.host_reported_late"
       : "authorization.host_decided",
     decisionCode: pause
-      ? ("denied_agent_paused" as const)
+      ? "denied_agent_paused"
       : historical
-        ? ("host_reported_late" as const)
-        : codeOf[input.verdict],
+        ? "host_reported_late"
+        : (denied?.decisionCode ?? codeOf[input.verdict]),
     payload: {
       ...(input.check_token ? { check_token: input.check_token } : {}),
-      ...(pause ? { detail: pause } : {}),
+      ...(detail ? { detail } : {}),
+      ...(denied?.hold ? { hold: denied.hold } : {}),
     },
   };
 }

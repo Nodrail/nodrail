@@ -7,7 +7,7 @@ import { Client } from "pg";
 import { describe, expect, test, vi } from "vitest";
 import { lateHostReport } from "@/contracts/v1/activity";
 import { POST as decisionsRoute } from "@/app/api/v1/runtime/decisions/route";
-import { readWorkspace, withRuntime } from "@/server/db/context";
+import { readWorkspace, withRuntime, withWorkspace } from "@/server/db/context";
 import { listActivity } from "@/server/modules/activity";
 import { admissionId } from "@/server/modules/runtime/admission";
 import { runtimeCaller } from "@/server/modules/runtime/caller";
@@ -18,7 +18,9 @@ import {
   requestPermit,
   submitAction,
 } from "@/server/modules/runtime";
+import { getToday } from "@/server/modules/overview";
 import { getReport } from "@/server/modules/reports";
+import { stopRun } from "@/server/modules/stops";
 import { getRun, listRuns } from "@/server/modules/runs";
 import { runEvents } from "@/server/modules/runs/history";
 import { runMigrations } from "../../scripts/local-stack.mjs";
@@ -288,6 +290,122 @@ describe("host decisions", () => {
     expect(hosted.every((item) => item.host?.policyDigest === DIGEST)).toBe(
       true,
     );
+  });
+
+  test("a stopped run's host denial lands in its run as a stop's, with who stopped it", async () => {
+    const { w, token } = await rig();
+    const key = "feat/stopped-on-host";
+    await record(token, [decision({ run: { key } })]);
+    const run = await runOf(w, key);
+    await withWorkspace(w.owner, w.id, (context) =>
+      stopRun(context, ENV, run.id, { reason: "wrong branch" }),
+    );
+    const denied = decision({
+      verdict: "deny",
+      tool: "shell",
+      operation: "command.run",
+      resource: { kind: "command", id: "redacted" },
+      params: {},
+      rule: null,
+      reason: undefined,
+      run: { key },
+      denial: { kind: "run_stopped", by: "person" },
+    });
+    const id = idOf((await record(token, [denied])).results[0]);
+    const activity = await readWorkspace(w.owner, w.id, (context) =>
+      listActivity(context, ENV, { run: run.id }),
+    );
+    const event = activity.items.find(
+      (item) => item.code === "denied_run_stopped",
+    );
+    expect(event).toMatchObject({
+      label: "Denied: run stopped by a person",
+      action: { run: { id: run.id, key } },
+    });
+    const [row] = await admin.query(
+      `SELECT run_id, access_epoch, host_reason FROM nodrail.action_requests WHERE id = $1`,
+      [id],
+    );
+    // In the run, outside its history, as Cloud's own stop denials are.
+    expect(row).toEqual({
+      run_id: run.id,
+      access_epoch: 0,
+      host_reason: "Denied: run stopped by a person",
+    });
+    expect(activity.items.map((item) => item.code)).not.toContain(
+      "host_reported_late",
+    );
+  });
+
+  test("a host's run limit, path lock and budget denials say which, and a budget counts as held", async () => {
+    const { w, token } = await rig();
+    const denied = (denial: Record<string, unknown>) =>
+      decision({
+        verdict: "deny",
+        resource: { kind: "file", id: "redacted" },
+        params: {},
+        // The hook names the limit, lock, budget or guard as the rule.
+        rule: { id: denial.id },
+        reason: undefined,
+        run: { key: "feat/limited" },
+        denial,
+      });
+    const items = [
+      denied({ kind: "run_limit", id: "two-runs", active: 2, max: 2 }),
+      denied({ kind: "path_lock", id: "docs" }),
+      denied({ kind: "telemetry_budget", id: "tiny" }),
+      denied({ kind: "guard", id: "no-repeats" }),
+    ];
+    const ids = (await record(token, items)).results.map(idOf);
+    const rows: { host_rule_id: string | null; host_reason: string | null }[] =
+      await admin.query(
+        `SELECT host_rule_id, host_reason FROM nodrail.action_requests
+         WHERE id = ANY($1) ORDER BY array_position($1, id)`,
+        [ids],
+      );
+    expect(rows).toEqual([
+      {
+        host_rule_id: "two-runs",
+        host_reason: "Denied: run limit two-runs, 2 runs of 2 active",
+      },
+      {
+        host_rule_id: "docs",
+        host_reason: "Denied: path lock docs is held by another active run",
+      },
+      {
+        host_rule_id: "tiny",
+        host_reason: "Denied: telemetry budget tiny is used up",
+      },
+      {
+        host_rule_id: "no-repeats",
+        host_reason: "Denied: loop guard no-repeats",
+      },
+    ]);
+    const activity = await readWorkspace(w.owner, w.id, (context) =>
+      listActivity(context, ENV, {}),
+    );
+    const codes = Object.fromEntries(
+      activity.items
+        .filter((item) => item.host)
+        .map((item) => [item.code, item.label]),
+    );
+    expect(codes).toMatchObject({
+      denied_run_limit: "Denied: run limit two-runs, 2 runs of 2 active",
+      denied_path_lock: "Denied: path lock docs is held by another active run",
+      denied_by_budget: "Denied: telemetry budget tiny is used up",
+      denied_by_guard: "Denied: loop guard no-repeats",
+    });
+    const today = await readWorkspace(w.owner, w.id, (context) =>
+      getToday(context, ENV),
+    );
+    expect(today.held.count).toBe(1);
+    expect(today.denied.count).toBeGreaterThanOrEqual(4);
+    // A denial names what denied it only on a deny.
+    await expect(
+      record(token, [decision({ denial: { kind: "path_lock", id: "docs" } })]),
+    ).resolves.toMatchObject({
+      results: [{ error: { code: "INVALID_INPUT" } }],
+    });
   });
 
   test("a host's allowed change reopens a gate Cloud decides next", async () => {

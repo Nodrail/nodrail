@@ -25,6 +25,46 @@ export const evaluationOfVerdict = {
   would_deny: "ready",
 } as const satisfies Record<HostVerdict, string>;
 
+const denialId = z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/);
+const runCount = z.number().int().min(0).max(1_000_000);
+
+/**
+ * What denied a call the host decided, when it wasn't a plain rule: the
+ * kind and its id, with counts and states only, never the call's values.
+ * Sent even when the project sends no call arguments.
+ */
+export const hostDenial = z.discriminatedUnion("kind", [
+  z
+    .object({
+      kind: z.literal("run_stopped"),
+      by: z.enum(["person", "guard"]),
+      guard: denialId.optional(),
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.literal("run_limit"),
+      id: denialId,
+      active: runCount,
+      max: runCount,
+    })
+    .strict(),
+  z
+    .object({
+      kind: z.enum([
+        "path_lock",
+        "telemetry_budget",
+        "guard",
+        "gate",
+        "budget",
+      ]),
+      id: denialId,
+    })
+    .strict(),
+  z.object({ kind: z.literal("no_rule") }).strict(),
+]);
+export type HostDenial = z.infer<typeof hostDenial>;
+
 /**
  * One decision: the call as the hook described it (the same descriptor,
  * redaction and size limits as a submitted action), what it decided, the
@@ -55,11 +95,13 @@ export const hostDecisionInput = submitActionInput
       .nullable()
       .optional(),
     reason: z.string().max(MAX_HOST_REASON).optional(),
+    denial: hostDenial.optional(),
     decided_at: z.iso.datetime({ offset: true }),
     policy_digest: policyDigest.nullable(),
   })
   .strict()
-  .refine(({ verdict, paused_agents }) => !paused_agents || verdict === "deny");
+  .refine(({ verdict, paused_agents }) => !paused_agents || verdict === "deny")
+  .refine(({ verdict, denial }) => !denial || verdict === "deny");
 export type HostDecisionInput = z.infer<typeof hostDecisionInput>;
 
 /** Each item is read on its own, so one bad item never refuses the rest. */

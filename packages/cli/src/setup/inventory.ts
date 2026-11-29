@@ -31,9 +31,24 @@ export type Drift = {
   detail: string;
 };
 
+/**
+ * Each kind of unmanaged item as the control plane reads it: the key a
+ * report counts it under, and the `nodrail.unmanaged.<key>` attribute. The
+ * kind's words are for people only.
+ */
+export const UNMANAGED_KEYS = {
+  agent: "agent",
+  skill: "skill",
+  "MCP server": "mcp_server",
+  plugin: "plugin",
+  hook: "hook",
+} as const;
+
+export type UnmanagedKey = (typeof UNMANAGED_KEYS)[keyof typeof UNMANAGED_KEYS];
+
 /** Something the host loads that nodrail didn't set up. */
 export type Unmanaged = {
-  kind: "agent" | "skill" | "MCP server" | "plugin" | "hook";
+  kind: keyof typeof UNMANAGED_KEYS;
   name: string;
   /** "project", or "user": every folder this person opens. */
   scope: "project" | "user";

@@ -159,7 +159,7 @@ describe("nodrail observe", () => {
           entry: "lead",
           activation: "configured",
           drift: 0,
-          unmanaged: { agent: 1, "MCP server": 1 },
+          unmanaged: { agent: 1, mcp_server: 1 },
         },
       ],
     });

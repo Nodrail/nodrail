@@ -523,7 +523,7 @@ Rules for this skeleton:
 
 ### Ledger events (`packages/sdk/src/runs.ts` `runEvent` union, owned by M4)
 
-- `action` gains `input_sha256: digest.optional()`, set in `run-hook.ts` `actionEntry` from `fingerprint(event.tool_input)`.
+- `action` gains `input_sha256: digest.optional()`, set in `run-calls.ts` `actionEntry` from `callDigest(action)`: the described call (tool, operation, resource, params), not the raw `tool_input`, whose host wording (a Claude Code Bash `description`, `timeout`) varies per call.
 - New `{ type: "action.result", step, agent, at, key: budgetKey, input_sha256: digest.optional(), execution: "succeeded" | "failed" }`. `settleCall` writes it: PostToolUse → succeeded, PostToolUseFailure → failed. Codex and Copilot write it where their outcome event says which.
 - New `{ type: "run.stopped", at, by: "person" | "guard", guard: key.optional(), reason: string 1..500 }`.
 - New `{ type: "run.resumed", at, by: "person" }`.

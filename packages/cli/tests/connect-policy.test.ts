@@ -62,6 +62,9 @@ async function connected() {
     issues: [] as { line: number; message: string }[],
     requestPaths: [] as string[],
     observations: [] as unknown[],
+    /** Answered instead of recording an Inventory report. */
+    inventoryRefusal: null as { status: number; code: string } | null,
+    inventoryDown: false,
     applies: [] as ProjectApply[],
     intended: null as ProjectApply["intended"] | null,
     managed: null as ProjectApply["intended"] | null,
@@ -92,14 +95,30 @@ async function connected() {
         : null,
     });
   };
+  // The control plane's contract (apps/web runtime-inventory.ts): unmanaged
+  // counts are keyed by kind, as /^[a-z][a-z_]{0,39}$/.
+  const inventoryReport = (body: Record<string, unknown>) => {
+    if (state.inventoryRefusal)
+      return Response.json(
+        { error: { code: state.inventoryRefusal.code, request_id: "r" } },
+        { status: state.inventoryRefusal.status },
+      );
+    const keys = Object.keys((body.unmanaged ?? {}) as object);
+    if (!keys.every((key) => /^[a-z][a-z_]{0,39}$/.test(key)))
+      return Response.json(
+        { error: { code: "VALIDATION_FAILED", request_id: "r" } },
+        { status: 422 },
+      );
+    state.observations.push(body);
+    return Response.json({ recorded: true });
+  };
   const respond = (path: string, body: ProjectApply) => {
     switch (path) {
       case "/api/v1/runtime/disconnect":
         state.credential = null;
         return Response.json({ revoked: true });
       case "/api/v1/runtime/inventory":
-        state.observations.push(body);
-        return Response.json({ recorded: true });
+        return inventoryReport(body as unknown as Record<string, unknown>);
       case "/api/v1/me":
         return Response.json({
           workspace: { slug: "acme", name: "Acme" },
@@ -190,6 +209,8 @@ async function connected() {
     checkRequest(url, init);
     state.requestPaths.push(url.pathname);
     if (state.offline) throw new Error("fetch failed");
+    if (state.inventoryDown && url.pathname === "/api/v1/runtime/inventory")
+      throw new Error("fetch failed");
     const special = connectResponse(url, init);
     if (special) return special;
     if (url.pathname === "/api/v1/cli/login/start") return Response.json({});
@@ -793,6 +814,40 @@ connect: { url: ${ORIGIN}, workspace: acme, environment: development, decide: cl
       installationId: installation,
     });
     expect(state.credential).not.toBe(credential?.credential);
+  });
+
+  test("Inventory counts an unmanaged MCP server under its wire key", async () => {
+    const { p, state } = await connected();
+    p.write(
+      ".mcp.json",
+      JSON.stringify({ mcpServers: { mine: { command: "mine-mcp" } } }),
+    );
+    const apply = await p.run("apply", "--yes");
+    expect(apply.code, apply.err).toBe(0);
+    expect(apply.out).not.toContain("Could not report this machine");
+    expect(state.observations).toMatchObject([
+      { host: "claude-code", unmanaged: { mcp_server: 1 } },
+    ]);
+  });
+
+  test("a refused Inventory report says it was refused, with the server's code", async () => {
+    const { p, state } = await connected();
+    state.inventoryRefusal = { status: 422, code: "VALIDATION_FAILED" };
+    const refused = await p.run("apply", "--yes");
+    expect(refused.code, refused.err).toBe(0);
+    expect(refused.out).toContain(
+      "Could not report this machine to Inventory: the control plane refused this machine's Inventory report (422 VALIDATION_FAILED).",
+    );
+    expect(refused.out).not.toContain("when the control plane is reachable");
+    // A control plane that can't be reached is told apart.
+    state.inventoryRefusal = null;
+    state.inventoryDown = true;
+    const unreachable = await p.run("apply", "--yes");
+    expect(unreachable.code, unreachable.err).toBe(0);
+    expect(unreachable.out).toContain(
+      "Could not report this machine to Inventory. Run nodrail apply again when the control plane is reachable.",
+    );
+    expect(state.observations).toEqual([]);
   });
 
   test("shows all preview issues and real takeover removals", async () => {

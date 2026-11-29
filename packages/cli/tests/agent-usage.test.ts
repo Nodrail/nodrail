@@ -498,6 +498,25 @@ describe("the headers helper", () => {
     expect(await q.run("otel-headers")).toEqual({ code: 0, out: "", err: "" });
   });
 
+  test("in a worktree or second checkout of a project that said yes, it prints the header", async () => {
+    const p = await project();
+    await p.run("apply", "--yes", "--usage-telemetry");
+    // The same project (the same id) checked out again on this machine,
+    // applied without being asked about usage again.
+    const q = await neighbour(p, reporting());
+    const applied = await q.run("apply", "--yes");
+    expect(applied.code, applied.err).toBe(0);
+    expect(JSON.parse((await q.run("otel-headers")).out)).toEqual(HEADER);
+    // Another project there didn't say yes: nothing.
+    const r = await neighbour(p, reporting("", undefined, OTHER_ID));
+    await r.run("apply", "--yes");
+    expect(await r.run("otel-headers")).toEqual({ code: 0, out: "", err: "" });
+    // A checkout that said no itself keeps its no.
+    const s = await neighbour(p, reporting());
+    await s.run("apply", "--yes", "--no-usage-telemetry");
+    expect(await s.run("otel-headers")).toEqual({ code: 0, out: "", err: "" });
+  });
+
   test("when the exporter would send elsewhere, it prints nothing", async () => {
     const p = await project();
     await p.run("apply", "--yes", "--usage-telemetry");

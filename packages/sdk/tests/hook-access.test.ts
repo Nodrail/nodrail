@@ -127,6 +127,53 @@ describe("connected access checks", () => {
     },
   );
 
+  test("a stopped run's refusal carries the admission, so its run records it", async () => {
+    const stopped = accessChecks(
+      {
+        ...remote,
+        fetch: async () =>
+          Response.json({
+            ...reply,
+            admission_id: "receipt",
+            run_stopped: {
+              at: "2026-11-29T10:00:00.000Z",
+              by: "guard",
+              guard: "no-repeats",
+              reason: "guard no-repeats: shell ran with the same input 3 times",
+            },
+          }),
+      },
+      cloud,
+      "entry",
+      { env: { NODRAIL_RUN: "acme/app/feat-x" } },
+    );
+    expect(
+      await stopped(JSON.stringify({ session_id: "s", tool_use_id: "t" })),
+    ).toEqual({
+      caller: "worker",
+      admission: {
+        id: "receipt",
+        call: expect.stringMatching(/^claude-code:/),
+      },
+      accessRefusal: expect.stringContaining("run acme/app/feat-x was stopped"),
+      accessDenial: { kind: "run_stopped", by: "guard", guard: "no-repeats" },
+    });
+  });
+
+  test("a full run limit says which limit, with its counts", async () => {
+    const limited = await check(async () =>
+      Response.json({
+        ...reply,
+        admission_id: "receipt",
+        run_limit: { id: "two-runs", max: 2, active: 2, across: "project" },
+      }),
+    )("{}");
+    expect(limited).toMatchObject({
+      admission: { id: "receipt" },
+      accessDenial: { kind: "run_limit", id: "two-runs", active: 2, max: 2 },
+    });
+  });
+
   test.each([
     [
       409,

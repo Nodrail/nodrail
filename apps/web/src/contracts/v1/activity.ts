@@ -32,6 +32,13 @@ export const activityCatalog = {
   denied_run_stopped: decision("denied", "Denied · run stopped"),
   // A loop guard: the same call repeated, or failing, in a row.
   denied_by_guard: decision("denied", "Denied · loop guard"),
+  // A run limit: as many runs as it allows are active already.
+  denied_run_limit: decision("denied", "Denied · run limit"),
+  // A path lock another active run holds.
+  denied_path_lock: decision("denied", "Denied · path lock"),
+  // A gate or a budget its host decided on: held, as Cloud's holds are.
+  denied_by_gate: decision("denied", "Denied · gate"),
+  denied_by_budget: decision("denied", "Denied · budget"),
   // No rule covers the call: denied, so a person can add a rule if it should run.
   denied_no_rule: decision("denied", "Denied · no rule covers it"),
   rule_create: change("Rule created"),

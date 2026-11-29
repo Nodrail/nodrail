@@ -15,6 +15,7 @@ import { parseEvent } from "./local-hook.ts";
 import { runKey, type Environment } from "./run-key.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
+import { stopDenial, type HostDenial } from "./host-denial.ts";
 
 const accessReply = z.object({
   agent: z.string().min(1),
@@ -88,6 +89,7 @@ export function accessChecks(
   ): Promise<{
     caller?: string;
     accessRefusal?: string;
+    accessDenial?: HostDenial;
     pausedAgents?: string[];
     admission?: { id: string; call: string };
   }> => {
@@ -175,8 +177,13 @@ async function checkAccess(
 
 /** Why the call is refused, if it is: a full run limit first, then a pause. */
 function refusalOf(access: AccessReply) {
-  if (access.run_limit)
-    return { accessRefusal: runLimitReason(access.run_limit) };
+  if (access.run_limit) {
+    const { id, active, max } = access.run_limit;
+    return {
+      accessRefusal: runLimitReason(access.run_limit),
+      accessDenial: { kind: "run_limit", id, active, max } as HostDenial,
+    };
+  }
   if (!access.paused) return {};
   return {
     pausedAgents: access.paused_agents?.length
@@ -201,17 +208,18 @@ function accessResult(
       accessRefusal:
         "Nodrail: this credential belongs to a different project or environment. Run nodrail apply.",
     };
+  // The control plane's proof that it answered this call, so the denial is
+  // recorded in its run, whatever refused it.
+  const admission = access.admission_id
+    ? { admission: { id: access.admission_id, call } }
+    : {};
   // A stopped run is refused first, before a run limit or a paused agent.
   if (access.run_stopped && run)
     return {
       caller: access.agent,
+      ...admission,
       accessRefusal: stopRefusal(run, access.run_stopped),
+      accessDenial: stopDenial(access.run_stopped),
     };
-  return {
-    caller: access.agent,
-    ...(access.admission_id
-      ? { admission: { id: access.admission_id, call } }
-      : {}),
-    ...refusalOf(access),
-  };
+  return { caller: access.agent, ...admission, ...refusalOf(access) };
 }

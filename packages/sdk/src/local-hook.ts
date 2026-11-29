@@ -17,6 +17,7 @@ import type { PendingStop } from "./run-stop.ts";
 import { fingerprint, type ActionDescriptor } from "./protocol.ts";
 import type { RunContext, RunEvent, Subject } from "./runs.ts";
 import { HANDBACK_ACTION } from "./hook-runs.ts";
+import type { HostDenial } from "./host-denial.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
 import {
   touchedData,
@@ -53,6 +54,8 @@ export type LocalHookOptions = Identity & {
   /** The caller admitted by the control plane for a connected event. */
   caller?: string;
   accessRefusal?: string;
+  /** What `accessRefusal` is, for the control plane: states and ids only. */
+  accessDenial?: HostDenial;
   pausedAgents?: string[];
   admission?: { id: string; call: string };
   pausedRun?: string | null;
@@ -128,16 +131,20 @@ export type Judged = {
   action: ActionDescriptor | null;
   decision: SimulationResult | null;
   refusal?: string;
+  /** What refused it before the rules, when that is known: see HostDenial. */
+  denial?: HostDenial;
 };
 
 const refused = (
   text: string,
   action: ActionDescriptor | null = null,
+  denial?: HostDenial,
 ): Judged => ({
   result: deny(text),
   action,
   decision: null,
   refusal: text,
+  ...(denial ? { denial } : {}),
 });
 
 const heldByRun = (decision: SimulationResult) =>
@@ -323,7 +330,8 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const call = describeEvent(stdin, options);
   if (typeof call === "string") return refused(call);
   const { action, event, input } = call;
-  if (options.accessRefusal) return refused(options.accessRefusal, action);
+  if (options.accessRefusal)
+    return refused(options.accessRefusal, action, options.accessDenial);
   const guarded = integrityOf(call, options);
   if (guarded) return refused(guarded, action);
   const contracted = checkContracts(
@@ -337,7 +345,7 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const { document, now, unmatched, run } = options;
   const caller = callerOf(event, options);
   // What loop guards compare: the call as its action entry will record it.
-  const recorded = { input: inputDigest(input), agent: caller.agent };
+  const recorded = { input: callDigest(action), agent: caller.agent };
   const judge = (view: ActionDescriptor) =>
     handbackDefault(
       view,
@@ -407,8 +415,25 @@ export function describedCall(
 }
 
 /**
- * The digest a call's input is recorded and compared by, the same one a
- * mediated connector gives the call; null when it can't be taken.
+ * The digest of the call as described: its tool, operation, resource and
+ * the parameters that say what it does, never the host's wording around
+ * them. Loop guards compare it, so a repeat is caught when the agent
+ * rewords a Bash call's `description` or changes its `timeout`; null when
+ * it can't be taken. Cloud compares the descriptor's digest the same way.
+ */
+export function callDigest(action: ActionDescriptor) {
+  try {
+    const { tool, operation, resource, params } = action;
+    return fingerprint({ tool, operation, resource, params });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The digest of a call's exact input, the same one a mediated connector
+ * gives the call, which joins a budget reservation to it; null when it
+ * can't be taken.
  */
 export function inputDigest(input: unknown) {
   try {

@@ -198,6 +198,64 @@ describe("a connected hook", () => {
     expect(JSON.stringify(touches.body)).not.toMatch(/migrations\/|private/);
   });
 
+  test("a change that never ran gives back its touches and the lock it took", async () => {
+    let fresh = true;
+    const { edit, run, sent, root } = setup({
+      mode: "on",
+      reply: answering("/runtime/touches", () =>
+        Response.json({
+          locks: [
+            {
+              id: "migrations",
+              state: "granted",
+              holder_run: null,
+              ...(fresh ? { fresh: true } : {}),
+            },
+          ],
+        }),
+      ),
+    });
+    const releases = () =>
+      sent
+        .filter(({ path }) => path.endsWith("/runtime/touches/release"))
+        .map(({ body }) => body as { paths: string[]; locks: string[] });
+    const outcome = (hook_event_name: string, tool_use_id: string) =>
+      run({
+        hook_event_name,
+        tool_use_id,
+        tool_name: "Edit",
+        tool_input: { file_path: join(root, "db/migrations/1.sql") },
+      });
+    const touched = [sha("db/migrations/1.sql")];
+    // It ran: what it told stands.
+    expect((await edit("db/migrations/1.sql", "ran")).stdout).toBe("");
+    await outcome("PostToolUse", "ran");
+    await run({ hook_event_name: "Stop" });
+    expect(releases()).toEqual([]);
+    // It failed: given back at once.
+    await edit("db/migrations/1.sql", "failed");
+    await outcome("PostToolUseFailure", "failed");
+    expect(releases()).toMatchObject([
+      { paths: touched, locks: ["migrations"], run: "acme/app/feat-a" },
+    ]);
+    // The host never ran it (its own permissions refused it): no outcome
+    // comes, so the end of the turn gives it back.
+    await edit("db/migrations/1.sql", "refused");
+    await run({ hook_event_name: "Stop" });
+    expect(releases()).toHaveLength(2);
+    expect(releases()[1]).toMatchObject({
+      paths: touched,
+      locks: ["migrations"],
+    });
+    // A lock the run held already isn't the call's to give back.
+    fresh = false;
+    await edit("db/migrations/1.sql", "renewed");
+    await outcome("PostToolUseFailure", "renewed");
+    expect(releases()[2]).toMatchObject({ paths: touched, locks: [] });
+    // Only digests and ids leave.
+    expect(JSON.stringify(releases())).not.toMatch(/migrations\/|private/);
+  });
+
   test("a lock another run holds denies the change and names the holder", async () => {
     const { edit } = setup({
       mode: "on",

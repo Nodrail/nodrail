@@ -4,6 +4,7 @@ import { DataSource } from "typeorm";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { GET as accessRoute } from "@/app/api/v1/runtime/access/route";
 import { POST as touchesRoute } from "@/app/api/v1/runtime/touches/route";
+import { POST as releaseRoute } from "@/app/api/v1/runtime/touches/release/route";
 import { GET as activeRoute } from "@/app/api/v1/runs/active/route";
 import {
   GET as environmentRoute,
@@ -113,6 +114,21 @@ const OTHER_REPO = sha("remote:github.com/acme/site");
 
 const touches = (token: string, body: object) =>
   postJson(touchesRoute, "runtime/touches", token, {
+    repository: REPO,
+    ...body,
+  });
+
+/** The migrations lock, as a change of `place` to `paths` asks for it. */
+const askLock = async (
+  token: string,
+  place: { run: string; session: string },
+  paths: string[] = [],
+) =>
+  (await touches(token, { ...place, paths, locks: ["migrations"] })).json
+    .locks[0];
+
+const release = (token: string, body: object) =>
+  postJson(releaseRoute, "runtime/touches/release", token, {
     repository: REPO,
     ...body,
   });
@@ -492,6 +508,48 @@ describe("max_active_runs", () => {
     );
   });
 
+  test("a newly published run limit counts the runs already active, at once", async () => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(w);
+    const token = await issueToken(w, bot);
+    const [a, b, c] = ["feat/a", "feat/b", "feat/c"].map((run) => ({
+      run,
+      session: session(),
+    }));
+    // Three runs at work before any limit, a the first and c the last.
+    for (const place of [a, b, c]) {
+      await access(token, { ...place, event: "PreToolUse" });
+      await admin.query(
+        `UPDATE nodrail.active_sessions
+         SET started_at = started_at - make_interval(secs => $2)
+         WHERE workspace_id = $1 AND run_ref = $3`,
+        [w.id, place === a ? 30 : place === b ? 20 : 10, ref(place.run)],
+      );
+    }
+    await publish(w, POLICY(2));
+    // A new run is refused by its first call: two of two are active already.
+    const d = { run: "feat/d", session: session() };
+    expect(
+      (await access(token, { ...d, event: "PreToolUse" })).json.run_limit,
+    ).toEqual({ id: "runs", max: 2, active: 3, across: "environment" });
+    // Of the runs already at work, the first two go on and the third waits.
+    expect(
+      (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    expect(
+      (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    expect(
+      (await access(token, { ...c, event: "PreToolUse" })).json.run_limit,
+    ).toMatchObject({ id: "runs", max: 2, active: 2 });
+    // Once one of them ends, the waiting run goes on.
+    await access(token, { ...a, event: "SessionEnd" });
+    expect(
+      (await access(token, { ...c, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+  });
+
   test("a paused agent takes no slot", async () => {
     const { w, token } = await coordinated(1);
     await withWorkspace(w.owner, w.id, (context) => pauseAgent(context, "bot"));
@@ -533,6 +591,15 @@ describe("max_active_runs", () => {
     ).toEqual([]);
   });
 });
+
+/** Two runs of the coordinated workspace, the first one dispatched by its key. */
+async function twoRuns() {
+  const world = await coordinated(5);
+  await dispatch(world.token, "dev", { key: "feat/a" });
+  const a = { run: "feat/a", session: session() };
+  const b = { run: "feat/b", session: session() };
+  return { ...world, a, b };
+}
 
 describe("overlaps and path locks", () => {
   test("runs that touch the same paths conflict, and merge in order of fewest overlaps", async () => {
@@ -594,16 +661,15 @@ describe("overlaps and path locks", () => {
   });
 
   test("a path lock goes to the first active run; another is told who holds it until it is free", async () => {
-    const { w, token, second } = await coordinated(5);
-    await dispatch(token, "dev", { key: "feat/a" });
-    const a = { run: "feat/a", session: session() };
-    const b = { run: "feat/b", session: session() };
+    const { w, token, second, a, b } = await twoRuns();
     const path = [sha("db/migrations/1.ts")];
     await access(token, { ...a, event: "PreToolUse" });
     expect(
       (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json,
     ).toEqual({
-      locks: [{ id: "migrations", state: "granted", holder_run: null }],
+      locks: [
+        { id: "migrations", state: "granted", holder_run: null, fresh: true },
+      ],
     });
     expect(
       (await touches(second, { ...b, paths: path, locks: ["migrations"] }))
@@ -622,16 +688,98 @@ describe("overlaps and path locks", () => {
          expires_at = clock_timestamp() - interval '1 second' WHERE workspace_id = $1`,
       [w.id],
     );
-    expect(
-      (await touches(second, { ...b, paths: path, locks: ["migrations"] })).json
-        .locks[0],
-    ).toEqual({ id: "migrations", state: "granted", holder_run: null });
+    expect(await askLock(second, b, path)).toEqual({
+      id: "migrations",
+      state: "granted",
+      holder_run: null,
+      fresh: true,
+    });
     // When the holder's last session ends, its locks are free at once.
     await access(second, { ...b, event: "SessionEnd" });
     expect(
       (await touches(token, { ...a, paths: path, locks: ["migrations"] })).json
         .locks[0].state,
     ).toBe("granted");
+  });
+
+  test("a change that never ran gives back its touch and the lock it took, and nothing it held before", async () => {
+    const { w, token, second } = await coordinated(5);
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    const path = [sha("db/migrations/1.ts")];
+    const counts = async () =>
+      (
+        await admin.query(
+          `SELECT touches FROM nodrail.run_touches
+           WHERE workspace_id = $1 ORDER BY touches`,
+          [w.id],
+        )
+      ).map((row: { touches: number }) => row.touches);
+    await access(token, { ...a, event: "PreToolUse" });
+    await access(second, { ...b, event: "PreToolUse" });
+    // A's edit is refused by its host after it took the lock: given back,
+    // B gets the lock, and no overlap or touch is left of A's.
+    await touches(token, { ...a, paths: path, locks: ["migrations"] });
+    expect(
+      (await release(token, { ...a, paths: path, locks: ["migrations"] })).json,
+    ).toEqual({ released: true });
+    expect(await counts()).toEqual([]);
+    expect(await askLock(second, b, path)).toMatchObject({
+      state: "granted",
+      fresh: true,
+    });
+    // B's second change fails: its first change's touch and its lock stand
+    // (the hook names no lock the run held already).
+    expect(await askLock(second, b, path)).toEqual({
+      id: "migrations",
+      state: "granted",
+      holder_run: null,
+    });
+    await release(second, { ...b, paths: path, locks: [] });
+    expect(await counts()).toEqual([1]);
+    expect(await askLock(token, a, path)).toMatchObject({ state: "held" });
+    // A release names only its own run's lock: A can't free B's.
+    await release(token, { ...a, paths: [], locks: ["migrations"] });
+    expect((await askLock(token, a)).state).toBe("held");
+  });
+
+  test("a change a held lock denies counts no touch and takes no other lock", async () => {
+    const { w, token, second, a, b } = await twoRuns();
+    await access(token, { ...a, event: "PreToolUse" });
+    await access(second, { ...b, event: "PreToolUse" });
+    const locked = sha("db/migrations/1.ts");
+    await touches(token, { ...a, paths: [locked], locks: ["migrations"] });
+    // B's change names a free lock and A's: A's is held, so the hook denies
+    // it and it never runs. Nothing of it stays: no touch, no lock.
+    expect(
+      (
+        await touches(second, {
+          ...b,
+          paths: [locked, sha("docs/1.md")],
+          locks: ["docs", "migrations"],
+        })
+      ).json.locks.find((lock: { id: string }) => lock.id === "migrations"),
+    ).toEqual({ id: "migrations", state: "held", holder_run: "feat/a" });
+    expect(
+      await admin.query(
+        `SELECT run_ref FROM nodrail.run_touches WHERE workspace_id = $1`,
+        [w.id],
+      ),
+    ).toHaveLength(1);
+    expect(
+      (
+        await admin.query(
+          `SELECT lock_key FROM nodrail.path_locks WHERE workspace_id = $1`,
+          [w.id],
+        )
+      ).map((row: { lock_key: string }) => row.lock_key),
+    ).toEqual(["migrations"]);
+    // The free lock B named is still free for anyone.
+    expect(
+      (await touches(token, { ...a, paths: [], locks: ["docs"] })).json.locks,
+    ).toEqual([
+      { id: "docs", state: "granted", holder_run: null, fresh: true },
+    ]);
   });
 
   test("only paths of one repository overlap, and a lock holds only its own repository's paths", async () => {
@@ -651,15 +799,23 @@ describe("overlaps and path locks", () => {
       "granted",
     );
     expect((await active(w)).conflicts).toEqual([]);
-    // The same repository: a conflict, and the lock is a's.
+    // The same repository: the lock is a's, and c's change it denies
+    // counts nothing; c's other changes there conflict with a's.
     expect((await lock(c!, REPO)).json.locks[0]).toEqual({
       id: "migrations",
       state: "held",
       holder_run: ref(a!.run),
     });
+    expect((await active(w)).conflicts).toEqual([]);
+    await touches(token, {
+      ...c!,
+      repository: REPO,
+      paths: files.slice(0, 2),
+      locks: [],
+    });
     const found = await active(w);
     expect(found.conflicts).toEqual([
-      { runs: expect.arrayContaining([ref(a!.run), ref(c!.run)]), paths: 3 },
+      { runs: expect.arrayContaining([ref(a!.run), ref(c!.run)]), paths: 2 },
     ]);
     expect(found.mergeOrder[0]).toBe(ref(b!.run));
     // The touches keep the repository's digest, never its name.
@@ -680,13 +836,19 @@ describe("overlaps and path locks", () => {
     const b = { run: "feat/b", session: session() };
     await access(token, { ...a, event: "PreToolUse" });
     const path = [sha("db/migrations/1.ts")];
-    await touches(token, { ...a, paths: path, locks: ["migrations"] });
+    const readme = [sha("README.md")];
+    await touches(token, {
+      ...a,
+      paths: [...path, ...readme],
+      locks: ["migrations"],
+    });
     await access(second, { ...b, event: "PreToolUse" });
     const held = await touches(second, {
       ...b,
       paths: path,
       locks: ["migrations"],
     });
+    await touches(second, { ...b, paths: readme, locks: [] });
     expect(held.json.locks[0]).toEqual({
       id: "migrations",
       state: "held",

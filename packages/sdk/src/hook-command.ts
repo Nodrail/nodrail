@@ -21,6 +21,8 @@ import type { PolicyDocument } from "./policies.ts";
 import type { Environment } from "./run-key.ts";
 import { hookGuards, type Guards } from "./hook-setup.ts";
 import { runOutcome } from "./run-hook.ts";
+import { settleTouches } from "./hook-touches.ts";
+import { controlPlaneOrigin } from "./hook-credential.ts";
 import { recordWatchFailure } from "./watch-audit.ts";
 
 /**
@@ -291,6 +293,18 @@ async function finishOutcome(
       : undefined;
   const sink = sinkOf(run, io, settings, token);
   sink?.outcome(event);
+  // A failed call takes back the touches it told before it ran; a call that
+  // ran keeps them.
+  if (!copilot && settings?.decide === "cloud" && token)
+    await settleTouches(event, {
+      target: {
+        url: controlPlaneOrigin(settings.url),
+        token,
+        workspaceRevision: settings.workspace_revision,
+        fetch: io.fetch ?? fetch,
+      },
+      env,
+    });
   const { report } = reporterOf(run, io, sink, sessionOf(event));
   return answer(
     io,

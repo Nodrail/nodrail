@@ -66,6 +66,12 @@ export const pathLockState = z.object({
     .describe(
       "The holding run: its key when that names a branch or a set run, else its digest (a key made of a session id is never sent); null when this run holds it, or it isn't known",
     ),
+  fresh: z
+    .literal(true)
+    .optional()
+    .describe(
+      "Granted to this call: the run didn't hold it before. The hook releases it if the call never runs.",
+    ),
 });
 export type PathLockStateDto = z.infer<typeof pathLockState>;
 export const touchesReply = z.object({ locks: z.array(pathLockState) });

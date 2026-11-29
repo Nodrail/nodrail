@@ -37,7 +37,7 @@ The hook on an enrolled host is part of the trusted data plane, like the kubelet
 
 **Measured usage is the host's own account, and late.** Telemetry budgets and run costs count what the agent host's telemetry reported, about a minute behind. A budget stops further work once it is used up; it can't cap the request that crosses it. A host whose telemetry is off or edited reports less.
 
-**Loop guards and path locks guard against mistakes.** A loop guard compares a call's input by its digest, so any change to the input starts a new streak. A path lock covers the file tools (Edit, Write, MultiEdit, NotebookEdit, `apply_patch`), not files a shell command writes.
+**Loop guards and path locks guard against mistakes.** A loop guard compares a call as described (tool, operation, resource and parameters) by its digest, so a change to what the call does starts a new streak; wording the host adds, such as a Bash call's `description`, does not. A path lock covers the file tools (Edit, Write, MultiEdit, NotebookEdit, `apply_patch`), not files a shell command writes.
 
 **Redaction is best effort.** It catches common credential shapes, not everything.
 

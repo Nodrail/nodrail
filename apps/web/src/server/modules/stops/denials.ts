@@ -14,7 +14,7 @@ import { insertRequest } from "@/server/modules/runtime/records";
 // count them once a person resumes it.
 
 /** What Activity says of a call a stop denied: who stopped the run, never why. */
-export const stopDetail = (stop: RunStoppedDto) =>
+export const stopDetail = (stop: Pick<RunStoppedDto, "by" | "guard">) =>
   stop.by === "guard" && stop.guard
     ? `Denied: run stopped by guard ${stop.guard}`
     : "Denied: run stopped by a person";

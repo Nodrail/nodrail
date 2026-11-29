@@ -127,7 +127,8 @@ async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
   }
 }
 
-function redactDecision(item: QueuedDecision["item"]) {
+/** A decision as it is sent without call arguments: no resource, parameters or reason. */
+export function redactDecision(item: QueuedDecision["item"]) {
   const { params: _params, resource, reason: _reason, ...safe } = item;
   const kind = (resource as { kind?: unknown } | null)?.kind;
   return { ...safe, params: {}, resource: { kind, id: "redacted" } };
