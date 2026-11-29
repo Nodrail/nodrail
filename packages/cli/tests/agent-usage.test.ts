@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { STATE_FILE } from "../src/setup/state.ts";
 import { registryFile } from "../src/setup/user-usage.ts";
+import { readRegistry } from "../src/setup/user-settings-store.ts";
 import { otelHeaders } from "../src/commands/otel-headers.ts";
 import { commandFor } from "../src/context.ts";
 import { fakeIo } from "./support/fake-io.ts";
@@ -345,8 +346,8 @@ describe("agent usage telemetry in the person's user settings", () => {
       env: { CLAUDE_CODE_ENABLE_TELEMETRY: "1", OTEL_LOG_USER_PROMPTS: "0" },
     });
     expect((await p.run("apply", "--yes", "--usage-telemetry")).code).toBe(0);
-    const registry = JSON.parse(readFileSync(registryFile(p.home), "utf8"));
-    const owned: string[] = registry.files[p.userFile].env;
+    // Read as nodrail does: on Windows the file is DPAPI-protected.
+    const owned = readRegistry(p.home).files[p.userFile]!.env;
     expect(owned).not.toContain("CLAUDE_CODE_ENABLE_TELEMETRY");
     expect(owned).toContain("OTEL_EXPORTER_OTLP_ENDPOINT");
     expect((await p.run("destroy", "--yes")).code).toBe(0);
