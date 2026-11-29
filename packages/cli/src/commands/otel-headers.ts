@@ -10,7 +10,7 @@ import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
 import { TRACES_PATH, usageEndpoint } from "../setup/agent-usage.ts";
 import { claudeManaged, MANAGED_FOLDERS } from "../setup/managed.ts";
-import { relyingOn, userSettingsEnv } from "../setup/user-usage.ts";
+import { relyingOnProject, userSettingsEnv } from "../setup/user-usage.ts";
 import { MANIFEST_FILE } from "../project/lockfile.ts";
 import { CONNECT_FILE } from "../setup/connect.ts";
 import { TELEMETRY_FILE } from "../setup/connections.ts";
@@ -152,8 +152,10 @@ function exportsTo(
  * local reporting. It reads only; the credential never goes in a file.
  *
  * Without a folder, as the user settings run it, the project is the one
- * Claude Code runs in, and only one whose usage apply set up to go there,
- * or that an administrator's managed settings send to its Nodrail.
+ * Claude Code runs in, and only one whose usage apply set up to go there
+ * (in this folder, or in another worktree or checkout of the same project,
+ * by its id), or that an administrator's managed settings send to its
+ * Nodrail.
  * Outside such a project, or when the exporter would send elsewhere, it
  * prints nothing: Claude Code then exports nothing from that session, and
  * no credential leaves for a Nodrail it isn't for. With a folder, it prints
@@ -171,7 +173,8 @@ export async function otelHeaders(command: Command, managed?: string) {
   }
   const root = projectRoot(resolve(io.cwd, io.env.CLAUDE_PROJECT_DIR ?? "."));
   if (root === null) return;
-  const relied = relyingOn(io.home, root);
+  // A worktree or second checkout of a project that said yes is that project.
+  const relied = relyingOnProject(io.home, root);
   const folder = managed ?? MANAGED_FOLDERS[process.platform]?.claude;
   const admin = adminEndpoint(folder);
   // Only a project that said yes here, or an organization's managed

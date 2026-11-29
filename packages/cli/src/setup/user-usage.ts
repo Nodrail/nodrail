@@ -22,6 +22,7 @@ export {
   changesUserSettings,
   registryFile,
   relyingOn,
+  relyingOnProject,
   userSettingsEnv,
   type Registry,
   type UserUsagePlan,
