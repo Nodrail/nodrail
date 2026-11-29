@@ -39,6 +39,7 @@ import { workspace } from "./commands/workspace.ts";
 import { stop } from "./commands/stop.ts";
 import { resume } from "./commands/resume.ts";
 import { commandFor, type Command, type Values } from "./context.ts";
+import { checkMcpCommand } from "./mcp/flags.ts";
 import { describeFailure, exitCodeOf, UsageError, type Io } from "./io.ts";
 
 import { VERSION } from "./version.ts";
@@ -383,6 +384,8 @@ export function checkDocumentedCommand(argv: string[]) {
     parseLegacyConnectArgs(argv.slice(1));
     return;
   }
+  // bin.ts routes `nodrail mcp` to the MCP server before main.
+  if (argv[0] === "mcp") return checkMcpCommand(argv.slice(1));
   const delegate = forwarded.get(argv[0] ?? "");
   if (delegate) {
     delegate.validate(argv.slice(1));

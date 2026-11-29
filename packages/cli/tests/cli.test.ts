@@ -9,7 +9,7 @@ import { createHash } from "node:crypto";
 import { readSecretFile } from "@nodrail/sdk/command-line";
 import { describe, expect, test } from "vitest";
 import { configPath } from "../src/config.ts";
-import { VERSION } from "../src/cli.ts";
+import { checkDocumentedCommand, VERSION } from "../src/cli.ts";
 import { EVENT_ID, RUN_ID, TOKEN, fakeApi } from "./support/fake-api.ts";
 import { fakeIo } from "./support/fake-io.ts";
 
@@ -57,6 +57,31 @@ describe("basics", () => {
 });
 
 const windows = process.platform === "win32";
+
+describe("documented command lines", () => {
+  test("nodrail mcp, which bin.ts routes to the MCP server, checks its flags", () => {
+    for (const argv of [
+      ["mcp"],
+      ["mcp", "--help"],
+      ["mcp", "--allow-publish", "--client-confirms"],
+      ["mcp", "--environment", "staging", "--url", "https://nodrail.example"],
+    ])
+      expect(() => checkDocumentedCommand(argv)).not.toThrow();
+    for (const argv of [
+      ["mcp", "--publish"],
+      ["mcp", "serve"],
+    ])
+      expect(() => checkDocumentedCommand(argv)).toThrow(/^nodrail mcp: /);
+  });
+
+  test("the other commands are checked as before", () => {
+    expect(() =>
+      checkDocumentedCommand(["plan", "--usage-telemetry"]),
+    ).not.toThrow();
+    expect(() => checkDocumentedCommand(["otel-headers"])).not.toThrow();
+    expect(() => checkDocumentedCommand(["no-such-command"])).toThrow();
+  });
+});
 
 describe("login", () => {
   test("stores the token for this URL, readable only by its owner", async () => {
