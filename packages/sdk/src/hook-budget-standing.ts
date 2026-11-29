@@ -15,7 +15,7 @@ import { sessionRef } from "./session-ref.ts";
 import {
   UNKNOWN_STANDING,
   leverModel,
-  standingRefusal,
+  standingDenial,
   telemetryStanding,
   unconnectedReason,
   type TelemetryStanding,
@@ -173,25 +173,38 @@ function placeOf(event: Record<string, unknown>, env: Environment) {
 export async function telemetryRefusal(
   stdin: string,
   options: Pick<LocalHookOptions, "document">,
+  where: { target: StandingTarget | null; env?: Environment },
+): Promise<string | null> {
+  return (await telemetryDenial(stdin, options, where))?.reason ?? null;
+}
+
+/**
+ * The same refusal, with the budget that made it when one did: null when
+ * the control plane couldn't say where they stand.
+ */
+export async function telemetryDenial(
+  stdin: string,
+  options: Pick<LocalHookOptions, "document">,
   {
     target,
     env = process.env,
   }: { target: StandingTarget | null; env?: Environment },
-): Promise<string | null> {
+): Promise<{ reason: string; budget: string | null } | null> {
   const budgets = telemetryBudgetsOf(options.document);
   if (!budgets.length) return null;
   const event = parseEvent(stdin) as Record<string, unknown> | null;
   if (!event || !STARTS.has(String(event.hook_event_name))) return null;
-  if (!target) return unconnectedReason(budgets[0]!.id);
+  const first = budgets[0]!.id;
+  if (!target) return { reason: unconnectedReason(first), budget: first };
   try {
     const model = declaredModel(event, env);
     const standing = await askStanding(target, {
       ...placeOf(event, env),
       model,
     });
-    return standingRefusal(standing, { model });
+    return standingDenial(standing, { model });
   } catch {
-    return UNKNOWN_STANDING;
+    return { reason: UNKNOWN_STANDING, budget: null };
   }
 }
 

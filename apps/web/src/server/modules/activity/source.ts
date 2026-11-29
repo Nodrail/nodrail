@@ -156,6 +156,17 @@ const ruleOf = (row: EventRow): ActivityEventDto["rule"] =>
       }
     : null;
 
+/** Denials whose own words say what denied them: which stop, limit, lock or budget. */
+const DETAILED = new Set<string>([
+  "denied_agent_paused",
+  "denied_run_stopped",
+  "denied_by_guard",
+  "denied_run_limit",
+  "denied_path_lock",
+  "denied_by_gate",
+  "denied_by_budget",
+]);
+
 export function toEvent(row: EventRow): ActivityEventDto {
   const { group, outcome, label } = describeActivity(row.decision_code);
   return {
@@ -164,12 +175,9 @@ export function toEvent(row: EventRow): ActivityEventDto {
     code: row.decision_code,
     group,
     outcome,
-    label:
-      row.decision_code === "denied_agent_paused" ||
-      row.decision_code === "denied_run_stopped" ||
-      row.decision_code === "denied_by_guard"
-        ? (row.payload_safe.detail ?? label)
-        : label,
+    label: DETAILED.has(row.decision_code)
+      ? (row.payload_safe.detail ?? label)
+      : label,
     actor: {
       kind: row.actor_kind,
       name: row.actor_name,

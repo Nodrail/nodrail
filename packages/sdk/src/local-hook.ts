@@ -17,6 +17,7 @@ import type { PendingStop } from "./run-stop.ts";
 import { fingerprint, type ActionDescriptor } from "./protocol.ts";
 import type { RunContext, RunEvent, Subject } from "./runs.ts";
 import { HANDBACK_ACTION } from "./hook-runs.ts";
+import type { HostDenial } from "./host-denial.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
 import {
   touchedData,
@@ -53,6 +54,8 @@ export type LocalHookOptions = Identity & {
   /** The caller admitted by the control plane for a connected event. */
   caller?: string;
   accessRefusal?: string;
+  /** What `accessRefusal` is, for the control plane: states and ids only. */
+  accessDenial?: HostDenial;
   pausedAgents?: string[];
   admission?: { id: string; call: string };
   pausedRun?: string | null;
@@ -128,16 +131,20 @@ export type Judged = {
   action: ActionDescriptor | null;
   decision: SimulationResult | null;
   refusal?: string;
+  /** What refused it before the rules, when that is known: see HostDenial. */
+  denial?: HostDenial;
 };
 
 const refused = (
   text: string,
   action: ActionDescriptor | null = null,
+  denial?: HostDenial,
 ): Judged => ({
   result: deny(text),
   action,
   decision: null,
   refusal: text,
+  ...(denial ? { denial } : {}),
 });
 
 const heldByRun = (decision: SimulationResult) =>
@@ -323,7 +330,8 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const call = describeEvent(stdin, options);
   if (typeof call === "string") return refused(call);
   const { action, event, input } = call;
-  if (options.accessRefusal) return refused(options.accessRefusal, action);
+  if (options.accessRefusal)
+    return refused(options.accessRefusal, action, options.accessDenial);
   const guarded = integrityOf(call, options);
   if (guarded) return refused(guarded, action);
   const contracted = checkContracts(

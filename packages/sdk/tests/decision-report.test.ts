@@ -24,7 +24,7 @@ import {
   decisionFolder,
 } from "../src/decision-destination";
 import { deny } from "../src/actions";
-import { sendDecisionQueue } from "../src/decision-sender";
+import { redactDecision, sendDecisionQueue } from "../src/decision-sender";
 import type { Observed } from "../src/hook-telemetry";
 import { compilePolicies } from "../src/yaml";
 import { enqueue, readStatus } from "../src/telemetry";
@@ -236,6 +236,92 @@ describe("what the hook queues", () => {
         { host: "claude-code", document, policyDigest: null },
       ),
     ).toBeNull();
+  });
+
+  test.each([
+    [
+      "a stopped run",
+      { kind: "run_stopped", by: "guard", guard: "no-repeats" },
+      { id: "no-repeats" },
+    ],
+    [
+      "a full run limit",
+      { kind: "run_limit", id: "two-runs", active: 2, max: 2 },
+      { id: "two-runs" },
+    ],
+    ["a held path lock", { kind: "path_lock", id: "docs" }, { id: "docs" }],
+    [
+      "a used-up telemetry budget",
+      { kind: "telemetry_budget", id: "tiny" },
+      { id: "tiny" },
+    ],
+  ] as const)(
+    "%s is reported by kind and id, with no values, even without arguments",
+    (_label, denial, rule) => {
+      const observed: Observed = {
+        judged: {
+          ...allowedWrite("private/a.ts", { query: "private term" }, null),
+          refusal: "Nodrail: private term was refused",
+          result: deny("Nodrail: private term was refused"),
+          denial,
+        },
+        event: { session_id: "s", tool_use_id: "t" },
+        agent: "dev",
+        admission: { id: "receipt", call: "claude-code:call" },
+        run: "feat/a",
+        step: null,
+      };
+      const item = decisionItem(observed, {
+        host: "claude-code",
+        document: compiled(),
+        policyDigest: null,
+      });
+      expect(item).toMatchObject({
+        verdict: "deny",
+        admission_id: "receipt",
+        run: { key: "feat/a" },
+        rule,
+        denial,
+      });
+      // Sent without arguments, it still says nothing of the call's values.
+      expect(JSON.stringify(redactDecision(item!))).not.toContain("private");
+    },
+  );
+
+  test("a rules' denial says whether a guard, gate, budget or no rule made it", () => {
+    const denied = (decision: object) =>
+      decisionItem(
+        {
+          judged: {
+            ...allowedWrite("src/a.ts", {}, decision as never),
+            result: deny("Nodrail: denied"),
+          },
+          event: null,
+          agent: "dev",
+          run: null,
+          step: null,
+        },
+        { host: "claude-code", document: compiled(), policyDigest: null },
+      );
+    expect(
+      denied({ outcome: "deny", reason: "guard", matchedRuleId: "no-repeats" }),
+    ).toMatchObject({
+      rule: { id: "no-repeats" },
+      denial: { kind: "guard", id: "no-repeats" },
+    });
+    expect(
+      denied({ outcome: "deny", reason: "budget", matchedRuleId: "calls" }),
+    ).toMatchObject({ denial: { kind: "budget", id: "calls" } });
+    expect(
+      denied({
+        outcome: "none",
+        reason: "no_matching_rule",
+        matchedRuleId: null,
+      }),
+    ).toMatchObject({ denial: { kind: "no_rule" } });
+    expect(
+      denied({ outcome: "deny", reason: "explicit_rule", matchedRuleId: "r" }),
+    ).not.toHaveProperty("denial");
   });
 
   test("records a watch deny without resource identifiers, arguments or explanations", () => {

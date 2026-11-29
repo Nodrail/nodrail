@@ -32,6 +32,7 @@ import {
   type OutcomeOptions,
 } from "./run-calls.ts";
 import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
+import { stopDenial } from "./host-denial.ts";
 import { type RunEvent } from "./runs.ts";
 import {
   finishedBefore,
@@ -213,6 +214,7 @@ function decideAndRecord(
       result: judgeToolCall(stdin, {
         ...options,
         accessRefusal: stopRefusal(run, stopped),
+        accessDenial: stopDenial(stopped),
         pausedRun: run,
       }).result,
       wentAhead: false,

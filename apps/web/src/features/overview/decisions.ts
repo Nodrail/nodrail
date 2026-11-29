@@ -38,6 +38,13 @@ const wordsFor: Partial<Record<string, (event: ActivityEventDto) => Words>> = {
   denied_no_rule: () => ({ verb: "denied", reason: "no rule covers it" }),
   denied_run_stopped: () => ({ verb: "denied", reason: "the run is stopped" }),
   denied_by_guard: () => ({ verb: "denied", reason: "a loop guard" }),
+  denied_run_limit: () => ({ verb: "denied", reason: "a run limit" }),
+  denied_path_lock: () => ({
+    verb: "denied",
+    reason: "a path lock another run holds",
+  }),
+  denied_by_gate: () => ({ verb: "held", reason: "a gate" }),
+  denied_by_budget: () => ({ verb: "held", reason: "over budget" }),
 };
 
 /**

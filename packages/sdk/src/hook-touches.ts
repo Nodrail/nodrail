@@ -128,6 +128,8 @@ export type Coordination = {
   refusal?: string;
   /** Another active run holds a lock on a path this call changes. */
   held?: string;
+  /** The lock that is held. */
+  lock?: string;
 };
 
 /**
@@ -244,7 +246,10 @@ export async function sendTouches(
       const lock = reply.locks.find((item) => item.id === id);
       if (!lock) return fail();
       if (lock.state === "held")
-        return { held: pathLockReason({ id, holder: lock.holder_run }) };
+        return {
+          held: pathLockReason({ id, holder: lock.holder_run }),
+          lock: id,
+        };
     }
     return {};
   } catch {

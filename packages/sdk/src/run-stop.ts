@@ -14,6 +14,7 @@ import {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
+import { stopDenial } from "./host-denial.ts";
 import { parseEvent } from "./local-hook.ts";
 import type { RunEvent } from "./runs.ts";
 
@@ -107,6 +108,7 @@ function localStop(stdin: string, env: Environment) {
     return found
       ? {
           accessRefusal: stopRefusal(found.run, found.stop),
+          accessDenial: stopDenial(found.stop),
           pausedRun: found.run,
         }
       : null;

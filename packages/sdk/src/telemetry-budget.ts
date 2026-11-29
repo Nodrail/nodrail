@@ -241,8 +241,17 @@ export function standingRefusal(
   standing: TelemetryStanding,
   { model }: { model: string | null },
 ): string | null {
+  return standingDenial(standing, { model })?.reason ?? null;
+}
+
+/** The refusal a standing makes, with the budget that made it. */
+export function standingDenial(
+  standing: TelemetryStanding,
+  { model }: { model: string | null },
+): { reason: string; budget: string } | null {
   const exhausted = standing.budgets.find(({ state }) => state === "exhausted");
-  if (exhausted) return exhaustedReason(exhausted);
+  if (exhausted)
+    return { reason: exhaustedReason(exhausted), budget: exhausted.id };
   if (!model) return null;
   const lever = standing.budgets.find(
     (budget) =>
@@ -250,7 +259,9 @@ export function standingRefusal(
       budget.lever &&
       leverMatches(budget.lever.model, model),
   );
-  return lever?.lever ? leverReason(lever.id, lever.lever) : null;
+  return lever?.lever
+    ? { reason: leverReason(lever.id, lever.lever), budget: lever.id }
+    : null;
 }
 
 /** Whether a declared model can ever match a lever: `inherit` and none never do. */

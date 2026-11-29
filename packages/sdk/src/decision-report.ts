@@ -28,6 +28,7 @@ import {
 } from "./hook-telemetry.ts";
 import { callerCandidate } from "./hook-caller.ts";
 import { receiptText } from "./hook-runs.ts";
+import { decisionDenial, denialRule } from "./host-denial.ts";
 import { parseEvent, type StepReport } from "./local-hook.ts";
 import type { RunEvent } from "./runs.ts";
 import { limitsOf, type PolicyDocument } from "./policies.ts";
@@ -188,6 +189,23 @@ function decisionDescriptor(
   };
 }
 
+/**
+ * What denied the call, by kind and id, sent even without call arguments,
+ * and the id the decision names as its rule.
+ */
+function deniedBy(
+  { judged, pausedAgents }: Observed,
+  verdict: ReturnType<typeof reportedVerdict>,
+) {
+  const denial =
+    verdict === "deny" && !pausedAgents
+      ? (judged.denial ?? decisionDenial(judged.decision))
+      : null;
+  const ruleId =
+    judged.decision?.matchedRuleId ?? (denial && denialRule(denial)) ?? null;
+  return { denial, ruleId };
+}
+
 /** A judged call as the control plane records it, or null when it can't be. */
 export function decisionItem(
   observed: Observed,
@@ -202,7 +220,8 @@ export function decisionItem(
   const { judged, event, agent, run, step, pausedAgents, admission } = observed;
   // A call that couldn't be safely described has no action to record.
   if (!judged.action) return null;
-  const ruleId = judged.decision?.matchedRuleId ?? null;
+  const verdict = reportedVerdict(observed);
+  const { denial, ruleId } = deniedBy(observed, verdict);
   const reason = judged.refusal ?? judged.decision?.explanation;
   return {
     ...decisionMarkers(judged.action.tool, event, pausedAgents),
@@ -217,8 +236,9 @@ export function decisionItem(
       `${input.host}:${randomUUID()}`,
     ...(admission ? { admission_id: admission.id } : {}),
     ...(agent ? { agent } : {}),
-    verdict: reportedVerdict(observed),
+    verdict,
     rule: reportedRule(input.document, ruleId),
+    ...(denial ? { denial } : {}),
     decided_at: (input.now ?? new Date()).toISOString(),
     policy_digest: input.policyDigest,
     ...(run ? { run: decisionRun(run, step, agent) } : {}),
