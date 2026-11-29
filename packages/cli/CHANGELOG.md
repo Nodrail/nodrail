@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.2
+
+### Patch Changes
+
+- 323875e: Describe Nodrail as the open control plane for AI coding agents in the package description and README: the CLI declares and applies the whole agent setup, and the SDK builds on it from your own code.
+- Updated dependencies [323875e]
+  - @nodrail/sdk@0.10.1
+
 ## 0.8.1
 
 ### Patch Changes
