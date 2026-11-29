@@ -1,10 +1,35 @@
 import { connectUrl } from "./connect.ts";
 import { isReady, type SetupPlan } from "./plan.ts";
 import { remotePlanLines } from "./remote-plan-text.ts";
+import { changesUserSettings, type UserUsageStep } from "./user-usage.ts";
 
 export const setupChangeCount = (plan: SetupPlan) =>
   plan.steps.filter(({ action }) => action !== "keep" && action !== "conflict")
-    .length;
+    .length + Number(changesUserSettings(plan.userUsage?.step));
+
+const USER_MARKS: Record<UserUsageStep["action"], string> = {
+  create: "+",
+  update: "~",
+  keep: "=",
+  remove: "-",
+  conflict: "!",
+  ask: "?",
+  skip: "?",
+  off: "=",
+};
+
+/**
+ * The change to the person's own Claude Code user settings, on its own
+ * lines: it is outside the project, and every project here shares it.
+ */
+export function userUsageLines(step: UserUsageStep | null | undefined) {
+  if (!step) return [];
+  return [
+    "",
+    "Outside this project: your Claude Code user settings",
+    `  ${USER_MARKS[step.action]} ${step.path}  ${step.why}`,
+  ];
+}
 
 export const setupChangesLabel = (count: number) =>
   `${count} setup change${count === 1 ? "" : "s"} on this machine`;
@@ -50,6 +75,7 @@ export function connectedPlanText(
       .filter(({ action }) => action === "conflict")
       .map(({ path, why }) => `  ! ${path}: ${why}`),
     ...problems.map((problem) => `  ! ${problem}`),
+    ...userUsageLines(plan.userUsage?.step),
     ...(options.footer ? [next, "Use --details for the full plan."] : []),
   ].join("\n");
 }

@@ -138,7 +138,7 @@ Only when the token can publish rules:
 Preview needs `rules:write` because Nodrail treats it as the first half of
 publishing: it shows the publish plan and returns the revision and digest a
 publish must name. To only check that a file is valid, use
-[`nodrail-policy validate`](https://nodrail.com/docs/cli) locally.
+[`nodrail-policy validate`](https://nodrail.com/docs/nodrail-policy) locally.
 
 Only with `--allow-publish` and a token that can publish:
 

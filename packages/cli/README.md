@@ -58,9 +58,14 @@ manual manifest setup, automatic machine enrollment and CI configuration.
 
 ## Cost, loops and parallel agents
 
-A connected project also sends Claude Code's own usage telemetry (cost and
+A connected project can also send Claude Code's own usage telemetry (cost and
 tokens, never prompts or tool content), so each run shows what it really
-cost. See [Agent usage telemetry](docs/telemetry.md). A GitHub Actions job can
+cost. It is opt-in: Claude Code reads these switches only from your own user
+settings, so `nodrail apply` asks once before it writes them to
+`~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`), and
+`--usage-telemetry` or `--no-usage-telemetry` answer for it. `nodrail destroy`
+takes them out again. See [Agent usage telemetry](docs/telemetry.md), which
+also gives the managed settings for a company-wide setup. A GitHub Actions job can
 then send what happened to each merged PR (merged unmodified, reverted, lines
 changed again soon after; counts only), for the cost of each PR that survives.
 See [PR outcomes](docs/outcomes.md).
@@ -280,7 +285,7 @@ The management API is documented at
 | ------------------------------------------ | ---------------------------------------------------------------------- |
 | [CLI reference](docs/cli.md)               | Every `nodrail` command, including `stop`, `resume` and `otel-headers` |
 | [Playbooks](docs/playbooks.md)             | `nodrail.yaml`, the catalog, the lock and connecting a control plane   |
-| [Agent usage telemetry](docs/telemetry.md) | What `apply` turns on, what is sent and what Nodrail keeps             |
+| [Agent usage telemetry](docs/telemetry.md) | The opt-in, what is written where, what is sent and what Nodrail keeps |
 | [Budgets](docs/budgets.md)                 | Numeric budgets and telemetry budgets                                  |
 | [Evidence](docs/evidence.md)               | CI results that gates read                                             |
 | [PR outcomes](docs/outcomes.md)            | `nodrail outcome submit` and cost per surviving PR                     |

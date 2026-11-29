@@ -1,7 +1,8 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { ApiError } from "../api.ts";
 import { VERSION } from "../version.ts";
-import { HELP, readFlags, serverFor } from "./main.ts";
+import { readFlags } from "./flags.ts";
+import { HELP, serverFor } from "./main.ts";
 
 /**
  * `nodrail mcp`: serves MCP over stdio until the client disconnects. stdout

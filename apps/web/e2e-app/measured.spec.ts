@@ -60,7 +60,8 @@ function claudeCodeLogs(sessionId: string) {
  * otelHeadersHelper prints, the project's machine credential.
  */
 async function sendLogs(project: ConnectedProject, sessionId: string) {
-  const { stdout } = await project.nodrail(["otel-headers", project.desk]);
+  // As Claude Code runs it: no folder, in the project.
+  const { stdout } = await project.nodrail(["otel-headers"]);
   const headers = JSON.parse(stdout) as { Authorization: string };
   expect(headers.Authorization).toMatch(/^Bearer ndr_/);
   const response = await fetch(`${server}/api/v1/otlp/v1/logs`, {
@@ -149,9 +150,10 @@ test.describe("measured work in Cloud", () => {
   }) => {
     test.setTimeout(90_000);
     const project = (opened = await connectedProject(page, "Run cost"));
-    const { base, settings } = project;
-    // apply set Claude Code up to send its usage here, and nothing more.
-    expect(settings.env).toMatchObject({
+    const { base, userSettings } = project;
+    // apply set Claude Code up to send its usage here, in the person's own
+    // settings, and nothing more.
+    expect(userSettings.env).toMatchObject({
       CLAUDE_CODE_ENABLE_TELEMETRY: "1",
       OTEL_METRICS_EXPORTER: "otlp",
       OTEL_LOGS_EXPORTER: "otlp",
@@ -160,7 +162,7 @@ test.describe("measured work in Cloud", () => {
       OTEL_LOG_USER_PROMPTS: "0",
       OTEL_LOG_TOOL_DETAILS: "0",
     });
-    expect(settings.otelHeadersHelper).toMatch(/ otel-headers /);
+    expect(userSettings.otelHeadersHelper).toMatch(/ otel-headers$/);
     const key = `feat/cost-${Date.now()}`;
     await measuredRun(project, key);
 

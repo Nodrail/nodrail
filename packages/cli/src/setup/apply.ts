@@ -6,6 +6,7 @@ import { onDisk, journalWriter, replayReviewed } from "../project/journal.ts";
 import { sha256 } from "../project/lockfile.ts";
 import { holdProject, type Place } from "../project/store.ts";
 import { planSetup, type SetupPlan } from "./plan.ts";
+import { applyUserUsage } from "./user-usage.ts";
 import {
   hostState,
   otherOwners,
@@ -23,6 +24,7 @@ function fingerprint(plan: SetupPlan) {
     merged: plan.merged,
     // A lock made meanwhile is another revision, even with the same files.
     revision: plan.revision,
+    userUsage: plan.userUsage,
   });
 }
 
@@ -144,11 +146,16 @@ function dataOf(connections: SetupPlan["connections"]) {
  * nodrail, and a file someone changes meanwhile is left alone and named.
  */
 export function applySetup(
-  place: Place & { env: Env; runtime?: string },
+  place: Place & {
+    env: Env;
+    runtime?: string;
+    usageTelemetry?: boolean;
+    usageUnasked?: boolean;
+  },
   reviewed: SetupPlan,
   again = "`nodrail apply`",
-) {
-  holdProject(place, (folder) => {
+): string[] {
+  return holdProject(place, (folder) => {
     const left = replayReviewed(
       folder,
       place.root,
@@ -166,5 +173,11 @@ export function applySetup(
     const settings = reviewed.merged[SETTINGS_FILE];
     if (reviewed.runtime === "claude-code" && settings)
       recordAppliedHook(place.home, place.root, settings);
+    // Outside the project, once its own files are in place: the person's
+    // user settings, and what nodrail keeps about them.
+    const usage = reviewed.userUsage;
+    return usage
+      ? applyUserUsage(place.home, [usage.step], usage.registry)
+      : [];
   });
 }

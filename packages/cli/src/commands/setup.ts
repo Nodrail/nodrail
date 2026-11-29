@@ -25,10 +25,44 @@ import {
   setupChangesLabel,
 } from "../setup/connected-plan-text.ts";
 import { checkSetup } from "../setup/preflight.ts";
+import { changesUserSettings } from "../setup/user-usage.ts";
 import { mark, planText } from "../setup/plan-text.ts";
 import { spawnSync } from "../spawn.js";
 
 const modeOf = (plan: SetupPlan) => plan.connect?.enforce ?? "on";
+
+/** The answer `--usage-telemetry` or `--no-usage-telemetry` gives, if either. */
+export function usageFlag(values: Command["values"]): boolean | undefined {
+  if (values["usage-telemetry"] && values["no-usage-telemetry"])
+    throw new UsageError(
+      "Pass --usage-telemetry or --no-usage-telemetry, not both.",
+    );
+  if (values["usage-telemetry"]) return true;
+  if (values["no-usage-telemetry"]) return false;
+  return undefined;
+}
+
+/** The user settings step as `--json` gives it. */
+const userSettingsOf = (plan: SetupPlan) => {
+  const step = plan.userUsage?.step;
+  return step
+    ? {
+        path: step.path,
+        action: step.action,
+        why: step.why,
+        origin: step.origin,
+        answer: step.answer,
+        sending: step.sending,
+      }
+    : null;
+};
+
+/**
+ * The question apply asks once, at a terminal, before it changes the
+ * person's own Claude Code settings.
+ */
+export const usageQuestion = (origin: string) =>
+  `\nSend this machine's Claude Code usage (cost, tokens, model; no prompts) to ${origin}? This changes your personal Claude Code settings. [y/N] `;
 const WATCH_DETAIL =
   "watch mode lets tool calls continue; set enforce: on, lock and apply again";
 
@@ -69,6 +103,7 @@ export async function plan(command: Command, proposed?: ProposedProject) {
     env: io.env,
     runtime,
     proposed,
+    usageTelemetry: usageFlag(values),
   });
   const live = await checkSetup(command, root, result, proposed);
   const active = await activation(result, root, io);
@@ -94,6 +129,7 @@ export async function plan(command: Command, proposed?: ProposedProject) {
       checks: result.checks,
       connections: result.connections.map(connectionLine),
       steps: result.steps,
+      user_settings: userSettingsOf(result),
       control_plane_changes: live.changes,
       problems: result.problems,
       notes: result.notes,
@@ -161,11 +197,13 @@ export async function apply(command: Command) {
   const { root, runtime, again } = target(command, "apply");
   if (values.json && !values.yes)
     throw new UsageError("`nodrail apply --json` needs --yes: it can't ask.");
-  const place = { root, home: io.home, env: io.env, runtime };
-  // A write that stopped partway is finished (or another nodrail at work is
-  // named) before planning, so the plan shown is of a whole project.
-  if (writeInProgress(place)) holdProject(place, () => undefined);
-  const reviewed = planSetup(place);
+  const { place, reviewed } = await planAnswered(command, {
+    root,
+    home: io.home,
+    env: io.env,
+    runtime,
+    usageTelemetry: usageFlag(values),
+  });
   const policy = await checkSetup(command, root, reviewed);
   if (!values.json)
     command.say(
@@ -202,10 +240,40 @@ export async function apply(command: Command) {
   if (changed) await connectionsStart(command, reviewed, root);
   // Publish before installing the hook configuration that pins this policy.
   await applyRemotePolicy(command, place, policy);
-  applySetup(place, reviewed, again("apply"));
+  const userLeft = applySetup(place, reviewed, again("apply"));
+  for (const line of userLeft) command.say(line);
   const inventoryNote = await reportAppliedHost(io, root, reviewed);
   if (inventoryNote) command.say(inventoryNote);
   await finish(command, reviewed, changed, { root, again });
+}
+
+type ApplyPlace = Place & {
+  env: Command["io"]["env"];
+  runtime?: string;
+  usageTelemetry?: boolean;
+  usageUnasked?: boolean;
+};
+
+/**
+ * The plan, once the question about the person's own Claude Code settings
+ * is answered: asked once, at a terminal, unless a flag or an earlier
+ * answer did; skipped where apply can't ask.
+ */
+async function planAnswered(command: Command, start: ApplyPlace) {
+  const { io, values } = command;
+  let place = start;
+  // A write that stopped partway is finished (or another nodrail at work is
+  // named) before planning, so the plan shown is of a whole project.
+  if (writeInProgress(place)) holdProject(place, () => undefined);
+  let reviewed = planSetup(place);
+  const asking = reviewed.userUsage?.step;
+  if (asking?.action !== "ask") return { place, reviewed };
+  if (io.interactive && !values.yes && !values.json) {
+    const said = await io.ask(usageQuestion(asking.origin!));
+    place = { ...place, usageTelemetry: /^y(es)?$/i.test(said.trim()) };
+  } else place = { ...place, usageUnasked: true };
+  reviewed = planSetup(place);
+  return { place, reviewed };
 }
 
 async function applyRemotePolicy(
@@ -315,6 +383,7 @@ async function finish(
   command.print(
     {
       applied,
+      user_settings: userSettingsOf(reviewed),
       start: reviewed.start,
       active: legacyActive(reviewed, active),
       activation: active,
@@ -338,6 +407,7 @@ async function finish(
               "The policy applies to open sessions too, from their next tool call.",
             ]
           : []),
+        ...usageDone(reviewed),
         ...(modeOf(reviewed) === "watch"
           ? [`Policy mode: ${WATCH_DETAIL}.`]
           : reviewed.connect?.decide === "cloud"
@@ -353,6 +423,17 @@ async function finish(
   );
   if (reviewed.start && io.interactive && !values.json && !needsCodexTrust)
     start([program, ...startArgs(reviewed)], root, io);
+}
+
+/** What the person's user settings now do, when apply changed them. */
+function usageDone({ userUsage }: SetupPlan) {
+  const step = userUsage?.step;
+  if (!step || !changesUserSettings(step)) return [];
+  return step.sending
+    ? [
+        `Claude Code sessions started from now on send their usage to ${step.origin} (${step.path}). \`nodrail destroy\` takes it out again.`,
+      ]
+    : [`Took nodrail's usage telemetry out of ${step.path}.`];
 }
 
 const PROGRAMS = {

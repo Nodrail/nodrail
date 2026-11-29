@@ -33,6 +33,7 @@ import {
 import { claudeSteps } from "./claude-settings.ts";
 import type { UsageOwned } from "./claude-usage-settings.ts";
 import { agentUsage, CODEX_USAGE_NOTE } from "./agent-usage.ts";
+import { claudeUsageSettings, type UserUsagePlan } from "./user-usage.ts";
 import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
 import { byPath } from "./team-files.ts";
@@ -112,6 +113,8 @@ export type SetupPlan = {
    * nodrail's (it adds them, or set them before); not the person's own.
    */
   claudeUsage: UsageOwned | null;
+  /** Claude Code: the person's own user settings, outside the project. */
+  userUsage: UserUsagePlan | null;
   /** The setup's plugins, for the hook command and the checks. */
   plugins: ProjectSetup["plugins"];
   /** Numeric budgets and evidence requirements (engine level 5), as enforced here. */
@@ -124,12 +127,8 @@ export const isReady = (plan: SetupPlan) =>
   plan.checks.every((check) => check.ok) &&
   plan.steps.every((step) => step.action !== "conflict");
 
-/**
- * What `nodrail apply` would do here, found by reading only: the files the
- * host needs, compared with the disk and with what nodrail wrote before, and
- * the tools it needs, looked for on PATH.
- */
-export function planSetup(input: {
+/** What planSetup reads from. */
+export type SetupInput = {
   root: string;
   home: string;
   env: Env;
@@ -141,7 +140,17 @@ export function planSetup(input: {
   runtime?: string;
   /** Where an administrator's files are, for tests: by default, the system's. */
   managed?: { claude?: string; codex?: string; profile?: string };
-}): SetupPlan {
+  /** This run's answer on usage telemetry, and whether apply couldn't ask. */
+  usageTelemetry?: boolean;
+  usageUnasked?: boolean;
+};
+
+/**
+ * What `nodrail apply` would do here, found by reading only: the files the
+ * host needs, compared with the disk and with what nodrail wrote before, and
+ * the tools it needs, looked for on PATH.
+ */
+export function planSetup(input: SetupInput): SetupPlan {
   const { root } = input;
   const checks: Check[] = [];
   const policy = lockedPolicy(input, checks);
@@ -184,7 +193,8 @@ export function planSetup(input: {
     policy.text ?? "",
     files,
   );
-  const reviewed = reviewFiles(root, base, files, host.settings);
+  const { userUsage, settings } = claudeUsageSettings(input, host.settings);
+  const reviewed = reviewFiles(root, base, files, settings);
   return {
     ...base,
     steps: reviewed.steps,
@@ -192,7 +202,7 @@ export function planSetup(input: {
     notes: [
       ...notesFor(input, setup, host.skipped),
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
-      ...codexUsageNote(runtime, setup, root),
+      ...codexUsageNote(runtime, setup),
       ...stateNotes({ ...base, runtime }, reviewed.steps),
       ...goneDataNotes(hostState(base.state, runtime)?.data, setup),
       ...policy.contractNotes,
@@ -209,6 +219,7 @@ export function planSetup(input: {
     contracts: policy.contracts,
     claudePlugins: pluginNames(host.settings),
     claudeUsage: reviewed.usage,
+    userUsage,
     plugins: setup.plugins,
     accountable: level5,
   };
@@ -319,8 +330,8 @@ function hostChecks(
 }
 
 /** Codex's usage telemetry isn't set up: said where it would be on. */
-const codexUsageNote = (runtime: Runtime, setup: ProjectSetup, root: string) =>
-  runtime === "codex" && agentUsage(setup, root) ? [CODEX_USAGE_NOTE] : [];
+const codexUsageNote = (runtime: Runtime, setup: ProjectSetup) =>
+  runtime === "codex" && agentUsage(setup) ? [CODEX_USAGE_NOTE] : [];
 
 /** Claude Code's marketplaces and plugins its settings switch on. */
 const pluginNames = (settings: DesiredSettings | null) => ({

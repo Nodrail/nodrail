@@ -10,6 +10,7 @@ import { relative, resolve } from "node:path";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
 import { holdProject, writeInProgress, type Place } from "../project/store.ts";
+import { changesUserSettings } from "../setup/user-usage.ts";
 import {
   destroySetup,
   planDestroy,
@@ -27,7 +28,7 @@ const MARKS = {
 const changesIn = (plan: DestroyPlan) =>
   plan.steps.filter(
     (step) => step.action === "remove" || step.action === "update",
-  ).length;
+  ).length + plan.user.steps.filter(changesUserSettings).length;
 
 const plural = (count: number) => `${count} change${count === 1 ? "" : "s"}`;
 
@@ -51,6 +52,16 @@ function destroyText(plan: DestroyPlan) {
       (step) =>
         `  ${MARKS[step.action]} ${step.path.padEnd(width)}  ${step.why}`,
     ),
+    ...(plan.user.steps.length
+      ? [
+          "",
+          "Outside this project: your Claude Code user settings",
+          ...plan.user.steps.map(
+            (step) =>
+              `  ${MARKS[step.action as keyof typeof MARKS] ?? "="} ${step.path}  ${step.why}`,
+          ),
+        ]
+      : []),
     "",
     ...plan.notes.map((note) => `  ${note}`),
   ].join("\n");
@@ -136,6 +147,11 @@ async function finishDestroy(
         : undefined,
       enrollment_intents_cleared: cleared || undefined,
       steps: reviewed.steps,
+      user_settings: reviewed.user.steps.map(({ path, action, why }) => ({
+        path,
+        action,
+        why,
+      })),
       notes: [...reviewed.notes, ...next, ...errors],
     },
     () =>

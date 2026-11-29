@@ -8,6 +8,10 @@ import { launchShell } from "./launcher.ts";
  * to, or reports to, so runs show their measured cost. Values only: the
  * credential comes from `nodrail otel-headers` when Claude Code asks, and
  * never sits in a file. Prompts, responses and tool content stay off.
+ *
+ * Claude Code ignores the exporter switches in a repository's settings, so
+ * they go in the person's own user settings, and only once they say yes
+ * (user-usage.ts). What names the project stays in its own settings.
  */
 
 /** Where local reporting sends traces, when it is a Nodrail that takes usage. */
@@ -16,10 +20,21 @@ export const TRACES_PATH = "/api/v1/otlp/v1/traces";
 export type AgentUsage = {
   /** Where the usage goes: the Nodrail's origin. */
   origin: string;
-  /** Claude Code's `env` entries, by name. */
+  /**
+   * The user settings' `env` entries, by name: the same for every project
+   * on the machine, since one file serves them all.
+   */
   env: Record<string, string>;
-  /** Claude Code's `otelHeadersHelper`. */
+  /**
+   * The user settings' `otelHeadersHelper`: it finds the project from the
+   * folder Claude Code runs in, so it names none.
+   */
   helper: string;
+  /**
+   * The project's own `.claude/settings.json` `env`: what names this
+   * project's usage, which Claude Code takes from a repository's settings.
+   */
+  projectEnv: Record<string, string>;
 };
 
 /** Content logging Claude Code has; each stays off, whatever else is set. */
@@ -45,8 +60,11 @@ export const IDENTITY_SWITCHES = [
 ] as const;
 
 /** The step's words in the plan. */
-export const usageWhy = (usage: AgentUsage) =>
+export const usageWhy = (usage: Pick<AgentUsage, "origin">) =>
   `agent usage telemetry → ${usage.origin} (metrics, logs; no prompts or tool content)`;
+
+/** The endpoint Claude Code exports to, for a Nodrail's origin. */
+export const usageEndpoint = (origin: string) => `${origin}/api/v1/otlp`;
 
 export const CODEX_USAGE_NOTE =
   "Codex usage telemetry: not set up (its exporter needs a static credential in a file).";
@@ -69,14 +87,13 @@ function destination(setup: Pick<ProjectSetup, "connect" | "telemetry">) {
 }
 
 /**
- * What Claude Code's settings get, or null: telemetry is on when the
- * project is connected or reports to a Nodrail, unless nodrail.yaml says
- * `telemetry: { agent_usage: false }`. `root` is the project folder as the
- * helper's command line names it.
+ * What Claude Code's settings would get, or null: telemetry is wanted when
+ * the project is connected or reports to a Nodrail, unless nodrail.yaml says
+ * `telemetry: { agent_usage: false }`. Whether it is set up is the person's
+ * answer (user-usage.ts).
  */
 export function agentUsage(
   setup: Pick<ProjectSetup, "connect" | "telemetry" | "id">,
-  root: string,
 ): AgentUsage | null {
   if (setup.telemetry?.agent_usage === false) return null;
   const to = destination(setup);
@@ -85,20 +102,21 @@ export function agentUsage(
     ...(setup.id ? [`nodrail.project.id=${setup.id}`] : []),
     ...(to.environment ? [`nodrail.environment=${to.environment}`] : []),
   ].join(",");
+  const origin = new URL(to.origin).origin;
   return {
-    origin: to.origin,
+    origin,
     env: {
       CLAUDE_CODE_ENABLE_TELEMETRY: "1",
       OTEL_METRICS_EXPORTER: "otlp",
       OTEL_LOGS_EXPORTER: "otlp",
       OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
-      OTEL_EXPORTER_OTLP_ENDPOINT: `${to.origin}/api/v1/otlp`,
+      OTEL_EXPORTER_OTLP_ENDPOINT: usageEndpoint(origin),
       OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: "delta",
       OTEL_METRICS_INCLUDE_SESSION_ID: "true",
       ...Object.fromEntries(IDENTITY_SWITCHES.map((name) => [name, "false"])),
-      ...(resource ? { OTEL_RESOURCE_ATTRIBUTES: resource } : {}),
       ...Object.fromEntries(CONTENT_SWITCHES.map((name) => [name, "0"])),
     },
-    helper: `${launchShell} otel-headers ${root}`,
+    helper: `${launchShell} otel-headers`,
+    projectEnv: resource ? { OTEL_RESOURCE_ATTRIBUTES: resource } : {},
   };
 }

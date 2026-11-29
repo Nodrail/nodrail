@@ -1,8 +1,8 @@
 import { homedir } from "node:os";
-import { parseArgs } from "node:util";
 import { NodrailApi } from "../api.ts";
 import { heldBackToken, resolveToken, resolveUrl } from "../config.ts";
 import { createServer } from "./server.ts";
+import { readFlags } from "./flags.ts";
 
 export const HELP = `nodrail mcp — Nodrail for MCP clients, over stdio
 
@@ -21,22 +21,6 @@ Never give a token that can publish to an agent Nodrail governs: it could
 rewrite the rules that hold it.`;
 
 type Env = Record<string, string | undefined>;
-
-export function readFlags(argv: string[]) {
-  const { values } = parseArgs({
-    args: argv,
-    options: {
-      "allow-publish": { type: "boolean" },
-      "client-confirms": { type: "boolean" },
-      environment: { type: "string" },
-      url: { type: "string" },
-      help: { type: "boolean", short: "h" },
-      version: { type: "boolean", short: "v" },
-    },
-    strict: true,
-  });
-  return values;
-}
 
 /** Builds the server for this command line, or explains why it can't. */
 export async function serverFor(
