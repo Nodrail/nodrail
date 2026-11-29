@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import {
   closeSync,
+  constants,
   fsyncSync,
+  fstatSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -136,23 +138,63 @@ export type Read =
   | { text: string | null; current: Record<string, unknown> }
   | { refusal: string };
 
-/** The user settings as they are, or why nodrail can't edit them. */
+const LINK = "the file is a link, which writing would replace";
+const NOT_OBJECT = "it isn't a JSON object";
+
+/** What opening the settings without following a link gives: a file, none, or a refusal. */
+function openSettings(path: string): number | Read {
+  try {
+    return openSync(
+      path,
+      constants.O_RDONLY |
+        (constants.O_NONBLOCK ?? 0) |
+        (constants.O_NOFOLLOW ?? 0),
+    );
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return { text: null, current: {} };
+    if (code === "ELOOP") return { refusal: LINK };
+    if (code === "EISDIR" || code === "EPERM" || code === "EACCES")
+      return { refusal: NOT_OBJECT };
+    throw error;
+  }
+}
+
+/** The open file's text, if it is the regular file the name points at. */
+function readOpened(fd: number, path: string): string | { refusal: string } {
+  const opened = fstatSync(fd, { bigint: true });
+  const named = constants.O_NOFOLLOW
+    ? opened
+    : lstatSync(path, { bigint: true, throwIfNoEntry: false });
+  if (!named || named.isSymbolicLink()) return { refusal: LINK };
+  if (!opened.isFile() || opened.dev !== named.dev || opened.ino !== named.ino)
+    return { refusal: NOT_OBJECT };
+  return readFileSync(fd, "utf8");
+}
+
+/**
+ * The user settings as they are, or why nodrail can't edit them. Read from
+ * one open file, never a name checked and then opened again: the link check
+ * is the open itself (O_NOFOLLOW), and on Windows, which has none, the open
+ * file must be the very one the name points at.
+ */
 export function readUserSettings(path: string): Read {
-  const stat = lstatSync(path, { throwIfNoEntry: false });
-  if (stat?.isSymbolicLink())
-    return {
-      refusal: "the file is a link, which writing would replace",
-    };
-  if (stat && !stat.isFile()) return { refusal: "it isn't a JSON object" };
-  if (!stat) return { text: null, current: {} };
-  const text = readFileSync(path, "utf8");
+  const fd = openSettings(path);
+  if (typeof fd !== "number") return fd;
+  let text: string | { refusal: string };
+  try {
+    text = readOpened(fd, path);
+  } finally {
+    closeSync(fd);
+  }
+  if (typeof text !== "string") return text;
   try {
     const parsed: unknown = JSON.parse(text);
     if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
       throw new Error("not an object");
     return { text, current: parsed as Record<string, unknown> };
   } catch {
-    return { refusal: "it isn't a JSON object" };
+    return { refusal: NOT_OBJECT };
   }
 }
 
