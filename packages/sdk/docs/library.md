@@ -115,6 +115,17 @@ const action = describeToolCall("Bash", { command: "git status" });
 
 It returns `null` for a call it can't describe, which you should treat as blocked.
 
+## OTLP exports
+
+The control plane reads OpenTelemetry exports with the same decoders, which the main entry exports: `decodeSpans` for traces, `decodeMetrics` for metrics (sum and gauge points, with their temporality) and `decodeLogs` for log records. Each takes the request body as a `Uint8Array` and its content type, `application/x-protobuf` or `application/json`, and throws on a body it can't read. `sessionRef(sessionId)` gives the hash Nodrail names a session by off the machine: the first 32 hex characters of its SHA-256.
+
+```ts
+import { decodeMetrics, sessionRef } from "@nodrail/sdk";
+
+const exports = decodeMetrics(body, "application/x-protobuf");
+const session = sessionRef("4f1c…");
+```
+
 ## Behavior
 
 - The simulator needs an explicit clock, and rejects an invalid clock, malformed input and parameters that aren't plain JSON.
@@ -123,4 +134,4 @@ It returns `null` for a call it can't describe, which you should treat as blocke
 
 ## Versioning
 
-The package follows semantic versioning. The rule file format and the compiled policy document are versioned separately: rule files ask for an engine level with `required_engine_version` (level 3 is in preview), and documents are `version: 1`, or `version: 2` when they have gates or budgets. See [Run-history versions (preview)](runs.md#versions). [`tests/fixtures/conformance-v1.json`](https://github.com/Nodrail/nodrail/blob/main/packages/sdk/tests/fixtures/conformance-v1.json) holds test vectors for anyone building a compatible evaluator.
+The package follows semantic versioning. The rule file format and the compiled policy document are versioned separately: rule files ask for an engine level with `required_engine_version` (levels 3 to 6 are in preview), and documents are `version: 1`, `version: 2` when they have gates or budgets, and up to `version: 5` when they use loop guards, run limits, path locks or telemetry budgets (engine level 6). See [Run-history versions (preview)](runs.md#versions). [`tests/fixtures/conformance-v1.json`](https://github.com/Nodrail/nodrail/blob/main/packages/sdk/tests/fixtures/conformance-v1.json) holds test vectors for anyone building a compatible evaluator.

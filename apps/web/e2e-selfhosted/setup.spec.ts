@@ -34,7 +34,7 @@ test("a workspace and a reporting token", async ({ page }) => {
   await page.getByRole("button", { name: "Create token" }).click();
   const dialog = page.getByRole("dialog", { name: "Create an API token" });
   await dialog.getByLabel("Name").fill("acceptance installation");
-  await dialog.getByRole("checkbox", { name: /inventory:write/ }).check();
+  await dialog.getByRole("radio", { name: /Inventory reporting/ }).check();
   await dialog.getByRole("button", { name: "Create token" }).click();
   const token =
     (await page.getByLabel("API token", { exact: true }).textContent()) ?? "";

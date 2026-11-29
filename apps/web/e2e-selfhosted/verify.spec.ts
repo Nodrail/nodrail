@@ -35,9 +35,7 @@ test("the inventory and the local reports show what ran", async ({ page }) => {
   });
   await page.goto(`${base}/activity?view=local`);
   await expect(
-    page.getByText(
-      "Reporting connected. Each local hook decides on its own machine.",
-    ),
+    page.getByText("Received as OpenTelemetry traces."),
   ).toBeVisible();
   for (const text of expected.decisions ?? [])
     await expect(

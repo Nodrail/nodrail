@@ -1,6 +1,6 @@
 # Nodrail: the open control plane for AI coding agents
 
-Nodrail runs your AI coding agents the way a control plane runs infrastructure. One `nodrail.yaml` in your repository declares the agents, their skills, the tools they connect to and the rules they work under, locked in `nodrail.lock.yaml`. `nodrail plan` shows what would change on each agent host (Claude Code, Codex, GitHub Copilot) and `nodrail apply` sets it up, the same way on every machine. Your Nodrail server, self-hosted or Nodrail Cloud, then holds the team's policy and shows each run: what every agent did, the decisions on its actions and the steps it reported.
+Nodrail runs your AI coding agents the way a control plane runs infrastructure. One `nodrail.yaml` in your repository declares the agents, their skills, the tools they connect to and the rules they work under, locked in `nodrail.lock.yaml`. `nodrail plan` shows what would change on each agent host (Claude Code, Codex, GitHub Copilot) and `nodrail apply` sets it up, the same way on every machine. Your Nodrail server, self-hosted or Nodrail Cloud, then holds the team's policy and shows each run: what every agent did, the decisions on its actions and the steps it reported. It also shows what the agents' work really cost, stops stuck loops, coordinates agents working in parallel, limits measured spend and tells which pull requests survive.
 
 Every action goes through an open engine that allows or denies it before it runs, on the machine itself. This is the source repository for all of it: the server and console, the `nodrail` CLI, the `@nodrail/sdk` for your own agents and the Claude Code and Codex plugins. Development, issues, pull requests, CI and releases live here.
 
@@ -8,6 +8,20 @@ Every action goes through an open engine that allows or denies it before it runs
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/Nodrail/nodrail/badge)](https://scorecard.dev/viewer/?uri=github.com/Nodrail/nodrail)
 [![OpenSSF Best Practices](https://www.bestpractices.dev/projects/16692/badge)](https://www.bestpractices.dev/projects/16692)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
+
+## What it does
+
+A rule allows or denies; nothing waits for a person. When something is not allowed yet, the agent is told why, changes course and retries.
+
+- **Rules before every action.** Shell commands, file changes, web requests, MCP tools and starting a subagent are allowed or denied by reviewable YAML rules, with gates (deny until QA or review passed on the current change), budgets and evidence from CI.
+- **Measured cost.** For Claude Code, `nodrail apply` turns on the agent's own usage telemetry (cost and tokens per request, by model and by main agent or subagent) and sends it to your control plane. Prompts, responses and tool content stay off. Each run shows what it cost, measured, next to anything an agent reported about itself.
+- **Stuck loops and a kill switch.** A loop guard denies the same call made again and again, or a call that keeps failing, and can stop the run. A person stops or resumes a run in the console or with `nodrail stop` and `nodrail resume`; a stopped run's calls are all denied.
+- **Parallel agents.** `max_active_runs` caps how many runs work at once in a project or environment, and `exclusive_paths` lets only one active run change matching files. The console's Live view shows the active runs, idle sessions, which runs changed the same files and a merge order. Only sha256 digests of paths leave the machine.
+- **Budgets on real spend.** A telemetry budget limits measured spend (US cents) or tokens per run or per day, for a run, the environment or a person, and denies further work once it is used up. A model lever denies starting subagents on an expensive model past a share of the budget.
+- **Cost per merged PR that survives.** A GitHub Actions job (`nodrail outcome submit`) computes with git whether each merged PR was merged unmodified, reverted or soon rewritten, and sends only those counts. Insights shows cost per merged and per surviving PR by agent, person, repository and model.
+- **One console.** The Overview shows spend today, cost per surviving PR, and the active, stuck and stopped runs. Each run has one page with its timeline, cost by model, budgets, loop guards, stop, live sessions, overlaps and PR. `nodrail mcp` gives an MCP client the same reads, and never stops, resumes or pauses anything.
+
+Run limits, path locks and telemetry budgets count work across machines, so they need a project connected to a control plane. Without one, the hook denies what they cover and `nodrail plan` refuses to activate them.
 
 ## Set up a project
 
@@ -64,15 +78,15 @@ We used the engine in a local adapter to evaluate QA evidence for a pull request
 
 ## Packages
 
-| Package                                            | When to use it                                                                                                                                                                                                    |
-| -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| [`@nodrail/cli`](packages/cli)                     | Declare agents and rules in `nodrail.yaml`, then plan and apply them on Claude Code, Codex and Copilot.                                                                                                           |
-| [`@nodrail/sdk`](packages/sdk)                     | Compile and evaluate rules locally, test them in CI or decide calls in your own harness, no account required. Check wrapped tools against the policy in your Nodrail control plane, self-hosted or Nodrail Cloud. |
-| [`@nodrail/agent-plugins`](packages/agent-plugins) | Build the plugins distributed through the [generated marketplace](https://github.com/Nodrail/agent-plugins).                                                                                                      |
+| Package                                            | When to use it                                                                                                                                                                                                                                                                                                                                |
+| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [`@nodrail/cli`](packages/cli)                     | Declare agents and rules in `nodrail.yaml`, then plan and apply them on Claude Code, Codex and Copilot. Also stops and resumes local runs (`nodrail stop`, `nodrail resume`), sends PR outcomes from CI (`nodrail outcome submit`), reads your workspace from the terminal, and serves those reads to MCP clients (`nodrail mcp`).            |
+| [`@nodrail/sdk`](packages/sdk)                     | Compile and evaluate rules locally, including loop guards, run limits, path locks and telemetry budgets (engine level 6). Test them in CI or decide calls in your own harness, no account required. Check wrapped tools against the policy in your Nodrail control plane, self-hosted or Nodrail Cloud. Decode OTLP traces, metrics and logs. |
+| [`@nodrail/agent-plugins`](packages/agent-plugins) | Build the plugins distributed through the [generated marketplace](https://github.com/Nodrail/agent-plugins).                                                                                                                                                                                                                                  |
 
 ## Connect a team workspace
 
-The control plane is the open Nodrail server, self-hosted or Nodrail Cloud. It keeps the published policy, runs, receipts, decisions, shared budgets and evidence. Run the server and console yourself with Docker Compose or Kubernetes.
+The control plane is the open Nodrail server, self-hosted or Nodrail Cloud. It keeps the published policy, runs, receipts, decisions, shared budgets and evidence, the agents' measured usage, run stops, active sessions and PR outcomes. Run the server and console yourself with Docker Compose or Kubernetes.
 
 In the directory with your connected `nodrail.yaml`, log in to your control plane
 and apply the project. Replace the Cloud URL below with your server’s origin
@@ -131,6 +145,8 @@ Open `APP_ORIGIN`, sign in and create a workspace. Follow the
 to connect a repository and verify an allow and a deny. Set `SMTP_URL` and
 `NOTIFICATIONS_FROM` to enable sign-in links, verified signup and password
 reset email.
+
+Upgrades run their migrations in the migration image before the server starts; back up the database first. The server takes agent usage telemetry at `POST /api/v1/otlp/v1/metrics` and `POST /api/v1/otlp/v1/logs` (next to `/api/v1/otlp/v1/traces`), up to 512 KiB per export: let your reverse proxy pass bodies that large on those paths. Keep the scheduler running (the Compose `scheduler` service, or the Helm chart's CronJob): besides delivery and retention, it ends sessions whose lease ran out, gives back their run slots and records idle sessions. No new setting is needed. See the [Helm chart](apps/web/deploy/helm/nodrail/README.md#agent-telemetry-runs-and-the-scheduler) for details.
 
 ## Enforcement and failure behavior
 

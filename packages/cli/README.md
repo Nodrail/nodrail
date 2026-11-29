@@ -7,7 +7,9 @@ under, locked in `nodrail.lock.yaml`. `nodrail plan` shows what would change on
 each agent host (Claude Code, Codex, Copilot), and `nodrail apply` sets it up
 the same way on every machine, with a hook that checks every action before it
 runs. Connected to your Nodrail server, the team shares one policy and sees
-every run; `nodrail mcp` brings those runs to your assistant.
+every run: what each run really cost, stuck loops stopped, agents working in
+parallel coordinated, measured spend limited and which pull requests survive.
+`nodrail mcp` brings those runs to your assistant.
 
 ```sh
 nodrail example support-desk ./desk
@@ -54,12 +56,31 @@ Use `decide: local` for repository policy with a local record in watch
 mode. See [Connect to Nodrail](docs/playbooks.md#connect-to-nodrail) for the
 manual manifest setup, automatic machine enrollment and CI configuration.
 
+## Cost, loops and parallel agents
+
 A connected project also sends Claude Code's own usage telemetry (cost and
 tokens, never prompts or tool content), so each run shows what it really
 cost. See [Agent usage telemetry](docs/telemetry.md). A GitHub Actions job can
 then send what happened to each merged PR (merged unmodified, reverted, lines
 changed again soon after; counts only), for the cost of each PR that survives.
 See [PR outcomes](docs/outcomes.md).
+
+Rules files at engine level 6 add four entries, each of which only denies,
+with a reason the agent can act on:
+
+| Entry                             | What it does                                                                                                     | Guide                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `guard` (`repeats`, `failures`)   | Denies the same call repeated with the same input, or one that keeps failing; `then: stop_run` stops the run too | [Loop guards](../sdk/docs/rules.md#loop-guards)                             |
+| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment                                                       | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `path_lock` (`exclusive_paths`)   | Lets one active run at a time change matching files                                                              | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `budget` with `source: telemetry` | Limits measured spend or tokens per run or day, for a run, the environment or a person                           | [Telemetry budgets](docs/budgets.md#telemetry-budgets)                      |
+
+Run limits, path locks and telemetry budgets need a connected project
+(`decide: cloud`): without one the hook denies the calls they cover and
+`plan` refuses to activate them. The console's **Overview** shows spend
+today, cost per surviving PR and the active, stuck and stopped runs;
+**Activity → Live** the active runs, idle sessions, conflicts and a merge
+order; each run's page everything about it in one place.
 
 ## A project's policy (offline, no account)
 
@@ -227,7 +248,10 @@ printed), `2` the command line was wrong.
 ## MCP server
 
 `nodrail mcp` serves the same reads to Claude Code or any MCP client over
-stdio, read-only unless you opt in:
+stdio, read-only unless you opt in. Besides Activity, runs, rules and
+Insights, it reads a run's whole overview, measured spend, active runs,
+PR outcomes and the overview dashboard. No tool stops, resumes or pauses
+anything:
 
 ```sh
 claude mcp add nodrail --env NODRAIL_TOKEN=ndp_… -- npx -y @nodrail/cli mcp
@@ -249,6 +273,21 @@ const { items } = await api.runs();
 
 The management API is documented at
 [nodrail.com/docs/api](https://nodrail.com/docs/api).
+
+## Documentation
+
+| Guide                                      |                                                                        |
+| ------------------------------------------ | ---------------------------------------------------------------------- |
+| [CLI reference](docs/cli.md)               | Every `nodrail` command, including `stop`, `resume` and `otel-headers` |
+| [Playbooks](docs/playbooks.md)             | `nodrail.yaml`, the catalog, the lock and connecting a control plane   |
+| [Agent usage telemetry](docs/telemetry.md) | What `apply` turns on, what is sent and what Nodrail keeps             |
+| [Budgets](docs/budgets.md)                 | Numeric budgets and telemetry budgets                                  |
+| [Evidence](docs/evidence.md)               | CI results that gates read                                             |
+| [PR outcomes](docs/outcomes.md)            | `nodrail outcome submit` and cost per surviving PR                     |
+| [MCP server](docs/mcp.md)                  | `nodrail mcp`, its tools and which token to give it                    |
+| [Compatibility](docs/compatibility.md)     | What each host supports                                                |
+| [Contracts](docs/contracts.md)             | Declared receipts, briefs and inputs                                   |
+| [Connectors](docs/connectors.md)           | Nodrail's built-in tool connections                                    |
 
 ## License
 

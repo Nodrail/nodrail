@@ -12,6 +12,8 @@ This page says what the engine guarantees, and what it leaves to you. Read it be
 - A gate never allows anything on its own, and with no run history every gate holds. A budget with no run to count in holds the actions it covers.
 - Gates and budgets only make the rules' decision stricter: an action no rule covers stays blocked.
 - The Claude Code hook never lets a file tool write, edit, patch or delete the rule files it loaded, whatever the rules say.
+- Loop guards, run limits, path locks and telemetry budgets only deny: none allows what the rules don't. A stopped run is checked before the rules, so not even an allow rule passes it.
+- Run limits, path locks and telemetry budgets, which only a control plane can count, never pass silently without one: the hook denies the calls they cover, and when the control plane can't say where a telemetry budget stands or whether a path lock is free, the call is denied.
 
 ## What pause guarantees
 
@@ -32,6 +34,10 @@ The hook on an enrolled host is part of the trusted data plane, like the kubelet
 **Declared facts are declared.** Conditions compare what the caller says. Agent names are not authenticated, and an allow doesn't prove that the action ran or what it did.
 
 **Runs are reported, not proven.** Run keys, steps and receipts are what the integration and the agents report. A receipt is what an agent said, and the local run ledger is a file that an agent able to write there can change. With `repo-work`, tests the agent writes and runs can write the local ledger, so local gates guard against mistakes, not against a determined agent; the control plane keeps the history on its server. See the [limits of runs (preview)](runs.md#limits) and protect the ledger as [described there](runs.md#claude-code).
+
+**Measured usage is the host's own account, and late.** Telemetry budgets and run costs count what the agent host's telemetry reported, about a minute behind. A budget stops further work once it is used up; it can't cap the request that crosses it. A host whose telemetry is off or edited reports less.
+
+**Loop guards and path locks guard against mistakes.** A loop guard compares a call's input by its digest, so any change to the input starts a new streak. A path lock covers the file tools (Edit, Write, MultiEdit, NotebookEdit, `apply_patch`), not files a shell command writes.
 
 **Redaction is best effort.** It catches common credential shapes, not everything.
 

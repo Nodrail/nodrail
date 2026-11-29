@@ -191,12 +191,6 @@ Where a call is decided, its guards are judged:
 
 Loop guards need engine level 6. A file that uses them compiles to document version 5, which older engines refuse instead of ignoring. A file that doesn't compiles exactly as before. The shared conformance cases are in [`tests/fixtures/conformance-guards.json`](../tests/fixtures/conformance-guards.json).
 
-## Limits
-
-500 compiled rules, 20 conditions per rule, 1 MB per file. YAML aliases are limited, and duplicate keys are errors. Gates and budgets have [their own limits (preview)](runs.md#limits).
-
-Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Level 6 adds [loop guards](#loop-guards), up to 50 per policy, and [run limits and path locks](#run-limits-and-path-locks). See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
-
 ## Run limits and path locks
 
 Several agents can work in one repository at once, each in its own run (a branch, or a session on the default branch). Two entries, at engine level 6, coordinate them through the control plane:
@@ -222,3 +216,40 @@ Only lock ids, run keys, and sha256 digests of session ids, of repository-relati
 A session is idle when it has gone without a tool call for longer than its environment's idle threshold, and spends nothing meanwhile: with agent usage telemetry on ([telemetry](../../cli/docs/telemetry.md)), a session whose measured usage shows new tokens since its last tool call (an `api_request` event, or a delta counter) is still working, not idle. Nothing has to report it: the Live view, `GET /api/v1/runs/active` and run summaries work it out from the time of the last tool call whenever they are read, and the next tool call ends it. The threshold is 5 minutes unless changed with `PATCH /api/v1/environments/{slug}` (`idleAfterSeconds`, 60 to 540, scope `workspace:settings`); there is no console or CLI setting for it yet. A session with no heartbeat at all for 10 minutes is no longer active: its lease ran out, and its run's slot is free. That is why the threshold stays under 10 minutes: a session that ends a turn and then goes quiet sends no more heartbeats, so it reads idle from the threshold until its lease runs out.
 
 Both entries count runs on every machine, so only a project connected to a control plane (`connect.decide: cloud`) enforces them. Without one, the hook denies every call a run limit covers and every change a path lock covers with `run limits and path locks are enforced only on a control-plane-managed connection`, and `nodrail plan` refuses to activate them. Ids share one namespace with rules, gates, budgets and loop guards. A file with either entry compiles to a version 5 document, which engines before level 6 refuse.
+
+## Telemetry budgets
+
+A telemetry budget, at engine level 6, limits what the agents' own usage telemetry measured: the provider's cost, in US cents, or tokens by type and model. Claude Code sends that telemetry once `nodrail apply` turns it on for a connected project ([agent usage telemetry](../../cli/docs/telemetry.md)). It is the only kind of budget in US dollars: a budget on what agents report about their own spend stays limited as described in [budgets](runs.md#budgets).
+
+```yaml
+- required_engine_version: 6
+- budget: Run spend
+  id: run-spend
+  spend: { source: telemetry } # USD, in cents
+  unit: usd_cents
+  limit: 2000
+  per: run
+  across: run # run | environment | person
+  models:
+    - { model: "claude-opus-*", deny_subagents_at_percent: 50 }
+- budget: Opus output per person per day
+  id: opus-output
+  tokens: { source: telemetry, types: [output], model: "claude-opus-*" }
+  limit: 2000000
+  per: day
+  timezone: Europe/Madrid
+  across: person
+```
+
+- `spend` counts the measured cost in `usd_cents`; `tokens` counts the measured tokens of `types` (`input`, `output`, `cacheRead`, `cacheCreation`; all four by default). Either can be narrowed to one `model`, a name or a glob with `*`.
+- `per` is `run` or `day` (with its IANA `timezone`); telemetry knows no steps, so `per: step` is refused. `across` is `run`, `environment` or `person`.
+- Once a budget is used up, every further call it covers is denied: `Nodrail: budget run-spend used $20.13 of $20.00 this run (measured by telemetry, about a minute behind). Further work in this run is denied.` Telemetry arrives about a minute after the requests it measures, so a budget stops further work; it can't cap the request that crosses it. Its label is **Measured spend · stops further work**.
+- A `models` lever denies starting a subagent whose declared model matches `model` once the budget has used `deny_subagents_at_percent` of its limit: `Nodrail: budget run-spend is past 50 %: subagents on claude-opus-* are denied; start it on another model.` The main agent and subagents already running go on until the budget is used up.
+
+Only the control plane counts measured usage, so a hook enforces telemetry budgets only on a project connected to one (`connect.decide: cloud`). Without one, the hook denies every call they cover and `nodrail plan` refuses to activate them. A file with a telemetry budget compiles to a version 5 document, whose `limits` hold it with source `telemetry`. How the hook asks where they stand, and what it sends: [telemetry budgets](../../cli/docs/budgets.md#telemetry-budgets).
+
+## Limits
+
+500 compiled rules, 20 conditions per rule, 1 MB per file. YAML aliases are limited, and duplicate keys are errors. Gates and budgets have [their own limits (preview)](runs.md#limits).
+
+Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Levels 4 and 5 add declared contracts, numeric budgets and evidence ([contracts](contracts.md)). Level 6 adds [loop guards](#loop-guards), up to 50 per policy, [run limits and path locks](#run-limits-and-path-locks), up to 20 of each, and [telemetry budgets](#telemetry-budgets). See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.

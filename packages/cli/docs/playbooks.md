@@ -536,7 +536,7 @@ Each export carries `service.name` `nodrail`, `nodrail.schema` `2`, the project'
 
 It also carries the ids the host's own telemetry uses, `session.id`, `gen_ai.conversation.id` and `gen_ai.tool.call.id`. A backend that also receives Claude Code's or Codex's own telemetry can then join each decision to the call it was about. A call's arguments, the resource it names, prompts and secrets are never sent.
 
-With gates or budgets, each step and action the run ledger records is a `nodrail.run.event` span. It carries the event, the agent, the step, the verdict and the number of findings (never their text), usage, and the action's tool, operation and outcome. The run is named by a hash of its key, never by the repository or branch in it.
+With gates, budgets or loop guards, each step and action the run ledger records is a `nodrail.run.event` span. It carries the event, the agent, the step, the verdict and the number of findings (never their text), usage, and the action's tool, operation and outcome. The run is named by a hash of its key, never by the repository or branch in it, and the session by a hash of its id (`nodrail.session`), so the control plane can join the agent's measured usage to the run. An action also carries its input's SHA-256 digest (`nodrail.input_sha256`), an action's result whether it succeeded or failed, a budget event its budget, amount, unit and state, and a run's stop or resume who did it (`nodrail.stop.by`: `person` or `guard`, and the guard's id), never the reason.
 
 The hook doesn't wait on the network. It adds the span to a queue in `~/.nodrail/telemetry/`, and a separate process sends it. When the receiver is down, decisions go on exactly as before.
 
@@ -548,7 +548,7 @@ The hook doesn't wait on the network. It adds the span to a queue in `~/.nodrail
 
 A receiver that is down or busy (408, 429, 5xx, no connection) gets the same spans again, with the same ids, after 30 seconds. A receiver that deduplicates, like Nodrail's, keeps each once. A batch the receiver partly accepted is never resent.
 
-Claude Code and Codex can export their own telemetry too, which this doesn't switch on. Both send the person's email and account ids with every record, and Codex sends each tool call's arguments and output: route theirs through a Collector that drops what you don't want sent.
+Claude Code's own usage telemetry (cost and tokens) is separate: when the project is connected, or its `traces` go to a Nodrail with a `bearer`, `apply` turns it on for Claude Code with prompt and tool content off, and sends it to that Nodrail, which keeps only cost and token counts. `telemetry.agent_usage: false` turns it off. See [Agent usage telemetry](telemetry.md). Codex's own telemetry isn't switched on: it sends the person's email and account ids with every record, and each tool call's arguments and output, so route it through a Collector that drops what you don't want sent.
 
 ### Connect to Nodrail
 

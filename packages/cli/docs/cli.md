@@ -1,10 +1,11 @@
 # CLI reference (nodrail)
 
-`nodrail` is Nodrail's one command line. It has three parts:
+`nodrail` is Nodrail's one command line. It has four parts:
 
 - **Project commands**, offline: `nodrail add`, `nodrail policy lock` and `nodrail policy export --frozen` manage a repository's policy from catalog modules and your own files. See [Playbooks](playbooks.md).
 - **Policy commands**, offline: `nodrail policy init`, `validate`, `compile`, `eval`, `test`, `check`, `exec`, `hook` and `runs` check and apply a rules file on your machine.
-- **Control plane commands**, with a personal token: `login`, `activity`, `runs`, `run`, `insights` and `rules pull` or `rules push` work with your workspace on the Nodrail control plane, self-hosted or Nodrail Cloud.
+- **Control plane commands**, with a personal token: `login`, `activity`, `runs`, `run`, `insights` and `rules pull` or `rules push` work with your workspace on the Nodrail control plane, self-hosted or Nodrail Cloud. `mcp` serves the same reads, and the one console's (a run's overview, spend, active runs, PR outcomes, the dashboard), to an MCP client: see [MCP](mcp.md).
+- **Runs and CI**, run by a person, never an agent: `stop` and `resume` for a local run ([Stopping a run](#stopping-a-run)), `outcome submit` from a GitHub Actions job ([PR outcomes](outcomes.md)), and `otel-headers`, which Claude Code itself runs for its usage telemetry ([Agent usage telemetry](telemetry.md)).
 
 The project and policy commands need no account and send nothing anywhere.
 
@@ -384,6 +385,7 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 | `rules push <file>`                    | Previews, shows the difference, asks and publishes                                                |
 | `workspace publish [folder]` (preview) | Makes the lock here the revision your team should run, after asking; digests only (`rules:write`) |
 | `workspace show [folder]` (preview)    | The team's intended revision, next to the lock here and each host                                 |
+| `mcp`                                  | Serves these reads, and the one console's, to an MCP client over stdio; see [MCP](mcp.md)         |
 
 ```sh
 nodrail login

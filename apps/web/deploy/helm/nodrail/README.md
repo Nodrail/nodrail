@@ -45,4 +45,13 @@ Have the proxy overwrite `X-Real-IP`, or set the chart value to the header your 
 
 Migrations run before installation and upgrade. Back up the database first. After a failed hook, inspect the migration Job logs before retrying. Use the [first-account Job and protected-call walkthrough](https://nodrail.com/docs/self-hosting#install-on-kubernetes) with the same images and migration Secret. SMTP is optional and enables sign-in links, verified signup and password reset. Set `NOTIFICATIONS_FROM` and use `smtps://` for implicit TLS or `smtp://` for STARTTLS.
 
+## Agent telemetry, runs and the scheduler
+
+No new value or Secret key is needed for agent usage telemetry, run stops, active runs or PR outcomes. What the deployment must allow:
+
+- **OTLP exports.** Agents' hosts send usage telemetry to `POST /api/v1/otlp/v1/metrics` and `POST /api/v1/otlp/v1/logs` with an `ndr_` machine credential or an `ndp_` personal token, and local run reports to `POST /api/v1/otlp/v1/traces` with an `ndp_` personal token, each as `application/x-protobuf` or `application/json` of at most 512 KiB. Let the Ingress or proxy pass request bodies of that size on those paths (with ingress-nginx, the default 1 MiB is enough).
+- **The scheduler.** Keep `scheduler.enabled`, or call the same endpoint from your own scheduler. Each run delivers notifications, applies retention (measured usage, session-to-run links and PR outcomes go after a year, like runs) and sweeps coordination: it ends sessions whose 10-minute lease ran out, gives back their `max_active_runs` slots and records idle sessions. Reads don't wait for it: a lease that ran out stops counting at once, and idle is worked out from the clock whenever it is read, so the schedule only limits when these are written down.
+- **Migrations.** Upgrading adds the tables for measured usage (`usage_points`, `run_sessions`), active sessions, path touches and locks (`active_sessions`, `run_touches`, `path_locks`) and PR outcomes (`pr_outcomes`), and columns for run stops and telemetry budgets. They run in the migration hook like any other; back up first.
+- **CI outcomes.** `nodrail outcome submit` posts to `POST /api/v1/outcomes` with a GitHub Actions OIDC token, as evidence does, so the server must be reachable from your CI runners.
+
 Run chart regressions from `apps/web` with `node --test tests/helm.test.mjs` and Helm installed.

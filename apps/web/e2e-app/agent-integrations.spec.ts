@@ -90,9 +90,9 @@ test.describe("the TypeScript SDK inside real agent frameworks", () => {
 
     const { stdout } = await run(
       "node",
-      ["--import", "tsx", "tests/live/frameworks.ts"],
+      ["--import", "tsx", "tests/client/live/frameworks.ts"],
       {
-        cwd: join(packages, "client"),
+        cwd: join(packages, "sdk"),
         env: { PATH: process.env.PATH, ...env },
         timeout: 90_000,
       },
