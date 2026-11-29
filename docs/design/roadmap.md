@@ -414,7 +414,7 @@ export const ENGINE_VERSION = 6;
 
 ```ts
 import { z } from "zod";
-import { documentV4Shape } from "./policies.ts";
+import { documentV4Shape } from "./policy-schema.ts";
 // M4
 import { loopGuard } from "./loop-guard.ts";
 // M5
@@ -442,7 +442,7 @@ Rules for this skeleton:
 
 - A milestone that lands before another leaves the other's lines out.
 - On integration, merge conflicts here are resolved by keeping every milestone's lines.
-- `policies.ts` exports `documentV4Shape` (the v4 object's shape). The first of M4, M5 or M2 to land adds that export, `documentV5` to the `policyDocument` union, and the accessors `guardsOf`, `runLimitsOf` and `pathLocksOf` in `document-kinds.ts` (each returns `[]` below version 5).
+- `documentV4Shape` (the v4 object's shape) is exported from `policy-schema.ts`, which holds the version 1–4 schemas, and re-exported from `policies.ts` (`export * from "./policy-schema.ts"`). `coordinated-document.ts` imports it from `./policy-schema.ts`, never from `./policies.ts`: `policies.ts` imports `documentV5` for the union, so importing back from it is a cycle that leaves the shape undefined when the schema is built. M4 landed first and made this split, added `documentV5` to the `policyDocument` union, and added the accessors `guardsOf`, `runLimitsOf` and `pathLocksOf` in `document-kinds.ts` (each returns `[]` below version 5). `runLimitsOf` and `pathLocksOf` return `never[]` until M5 gives them its types and reads `run_limits` and `path_locks`.
 - `compile.ts` emits version 5 only when a file uses level-6 syntax. Otherwise output is unchanged, byte for byte.
 - An older engine refuses a version 5 document and never ignores it.
 

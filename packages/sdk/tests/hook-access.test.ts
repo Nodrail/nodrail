@@ -165,8 +165,9 @@ describe("connected access checks", () => {
     expect(seen[0]!.get("run")).toBe("acme/app/feat-x");
     expect(seen[0]!.get("session")).toBe(sessionRef("session-1"));
     expect(seen[0]!.toString()).not.toContain("session-1");
-    // Without a session there is nothing to join.
-    expect(seen[1]!.has("run")).toBe(false);
+    // Without a session the run is still named, for its stop, but there is
+    // no session to join.
+    expect(seen[1]!.get("run")).toBe("acme/app/feat-x");
     expect(seen[1]!.has("session")).toBe(false);
   });
 

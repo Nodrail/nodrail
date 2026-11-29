@@ -6,8 +6,15 @@ type CallerRow = {
   external_key: string;
   access_epoch: number;
   paused_at: Date | null;
+  pause_reason: string | null;
   admitted: boolean;
 };
+
+/** What a paused agent's calls are told: whose access, and why when a person said. */
+const pausedText = ({ external_key, pause_reason }: CallerRow) =>
+  pause_reason
+    ? `Access for ${external_key} is paused: ${pause_reason}`
+    : `Access for ${external_key} is paused.`;
 
 /** The credential authenticates the machine. Caller names are reports from it. */
 export async function runtimeCaller(
@@ -16,7 +23,7 @@ export async function runtimeCaller(
 ) {
   const { manager, workspaceId, installationId, enrollmentProjectId } = context;
   const rows: CallerRow[] = await manager.query(
-    `SELECT a.id, a.external_key, a.access_epoch, a.paused_at,
+    `SELECT a.id, a.external_key, a.access_epoch, a.paused_at, a.pause_reason,
             coalesce((to_jsonb(i)->'enrollment_agent_keys') ? a.external_key, false) AS admitted
      FROM nodrail.installations i
      LEFT JOIN nodrail.active_policies live
@@ -49,9 +56,7 @@ export async function runtimeCaller(
     pausedAgents: paused.map(({ external_key }) => external_key),
     agent: agent.external_key,
     enrolled: !!enrollmentProjectId,
-    refusal: paused.length
-      ? `Access is paused for ${paused.map(({ external_key }) => external_key).join(", ")}.`
-      : null,
+    refusal: paused.length ? paused.map(pausedText).join(" ") : null,
     epoch: machine.access_epoch + (identified?.access_epoch ?? 0),
     accessAgents,
   };

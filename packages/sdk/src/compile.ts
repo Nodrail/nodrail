@@ -4,6 +4,7 @@ import type { z } from "zod";
 import { classifyCommand } from "./commands.ts";
 import { reportSchemaIssues, warnUnused } from "./compile-issues.ts";
 import { compileGateContracts, documentOf } from "./compile-contracts.ts";
+import { compileGuards, coordinatedOf } from "./compile-guards.ts";
 import {
   compileBudgets,
   compileGates,
@@ -15,6 +16,7 @@ import { REMOVED_EFFECT, removedRuleEffect } from "./removed-syntax.ts";
 import { legacySubagentRuleProblem } from "./upgrades.ts";
 import {
   Collector,
+  emptyState,
   readFile,
   type CompileResult,
   type CompiledRule,
@@ -390,13 +392,7 @@ const ruleCompiler: RuleCompiler = {
  */
 export function compilePolicies(sources: PolicySource[]): CompileResult {
   const collector = new Collector();
-  const state: State = {
-    lists: new Map(),
-    macros: new Map(),
-    rules: new Map(),
-    gates: new Map(),
-    budgets: new Map(),
-  };
+  const state = emptyState();
   for (const source of sources) readFile(source, state, collector);
   const compiling: Compiling = {
     state,
@@ -418,16 +414,20 @@ export function compilePolicies(sources: PolicySource[]): CompileResult {
   }
   const gates = compileGates(compiling, ruleCompiler);
   const budgets = compileBudgets(compiling, ruleCompiler);
+  const guards = compileGuards(compiling, slug);
   warnUnused(compiling);
 
   const compiled = results.map((result) => result.compiled);
   const parsed = policyDocument.safeParse(
-    documentOf({ rules: results, gates, budgets }, compiling.contracts),
+    coordinatedOf(
+      documentOf({ rules: results, gates, budgets }, compiling.contracts),
+      { guards: guards.map((guard) => guard.output) },
+    ),
   );
   if (!parsed.success)
     reportSchemaIssues(
       parsed.error.issues,
-      { rules: results, gates, budgets },
+      { rules: results, gates, budgets, guards },
       sources[0]?.name ?? "rules",
       collector,
     );

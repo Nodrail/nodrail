@@ -8,6 +8,7 @@ import {
   BUDGET_LABELS,
   type NumericBudget,
   type PolicyDocument,
+  isAccountable,
 } from "@nodrail/sdk";
 import {
   ledgerDirectory,
@@ -121,7 +122,7 @@ const usedText = (state: LimitState) =>
   `${state.used}${state.unread ? ` (≥, ${state.unread} step${state.unread === 1 ? "" : "s"} unknown)` : ""} of ${state.limit} ${state.unit}${state.reserved ? `, ${state.reserved} reserved` : ""}${state.unknown ? `, ${state.unknown} unknown` : ""}${state.resets ? `; resets ${state.resets}` : ""}`;
 
 function limitsOf(document: PolicyDocument) {
-  const limits = document.version === 4 ? document.limits : [];
+  const limits = isAccountable(document) ? document.limits : [];
   if (limits.length === 0)
     throw new CliError(
       "The policy has no numeric budgets (engine level 5 `count`, `sum` or measured `tokens`).",

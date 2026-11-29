@@ -53,6 +53,8 @@ describe("each reason a call is blocked", () => {
   test.each([
     ["budget", /budget .* is used up/],
     ["agent_paused", /agent is paused/],
+    ["run_stopped", /run is stopped in Nodrail.*until a person resumes it/],
+    ["guard", /loop guard .* too many times in a row\. Change the approach/],
     ["rule", /^Nodrail: this action is denied\. Request APR-1\.$/],
   ])("a %s reason", (reason, message) => {
     expect(

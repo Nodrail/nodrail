@@ -306,6 +306,34 @@ describe("reading", () => {
     expect(await t.run("activity", "--kind", "x", "--days", "7")).toBe(2);
   });
 
+  test("a stopped run says who stopped it and why", async () => {
+    const api = fakeApi({
+      stop: {
+        at: "2026-11-28T10:00:00.000Z",
+        by: { kind: "guard", guard: "no-repeats" },
+        reason: "guard no-repeats: shell ran with the same input 5 times",
+      },
+    });
+    const t = withToken(api);
+    expect(await t.run("runs")).toBe(0);
+    expect(t.stdout()).toMatch(/ENG-42\s+dev-bot\s+stopped/);
+    expect(await t.run("run", RUN_ID)).toBe(0);
+    expect(t.stdout()).toContain(
+      "Stopped by guard no-repeats at 2026-11-28T10:00:00.000Z: guard no-repeats: shell ran with the same input 5 times",
+    );
+    const person = withToken(
+      fakeApi({
+        stop: {
+          at: "2026-11-28T10:00:00.000Z",
+          by: { kind: "person", name: "Ana Ruiz" },
+          reason: "wrong branch",
+        },
+      }),
+    );
+    expect(await person.run("run", RUN_ID)).toBe(0);
+    expect(person.stdout()).toContain("Stopped by Ana Ruiz");
+  });
+
   test("an unknown run is NOT_FOUND", async () => {
     const t = withToken();
     expect(await t.run("run", "nope")).toBe(1);

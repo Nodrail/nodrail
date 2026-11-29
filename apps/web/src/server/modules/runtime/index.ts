@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import {
   descriptorDigest,
   nonceDigest,
-  type ActionDescriptor,
   type ActionStatus,
   type PermitResponse,
 } from "@nodrail/sdk/protocol";
@@ -24,7 +23,13 @@ import { readingFor, settle } from "@/server/modules/budgets/settle";
 import { consumeIntent } from "@/server/modules/billing/metering";
 import { holdOf, placeOf } from "@/server/modules/runs/history";
 import { enterRun } from "@/server/modules/runs/steps";
-import { activePolicy, initialFor, judge, readsRuns } from "./decide";
+import {
+  activePolicy,
+  initialFor,
+  judge,
+  readsRuns,
+  type CallerOfCall,
+} from "./decide";
 import {
   insertRequest,
   noteHold,
@@ -44,12 +49,16 @@ import {
   recordPolicyHeartbeat,
   requirePolicyOwnership,
 } from "./policy-revision";
-import {
-  pauseReplayDigest,
-  refuseSubmission,
-  recordServerPause,
-} from "./pause-decisions";
+import { pauseReplayDigest, refuseSubmission } from "./pause-decisions";
 import { touch } from "./touch";
+import { stoppedPermit, stoppedSubmission } from "./stop-decisions";
+import {
+  blocked,
+  deniedPermit,
+  descriptorOf,
+  pausedPermit,
+} from "./permit-decisions";
+import { recordSubmitDenial, stopForGuard } from "./guard-decisions";
 
 /**
  * A repeat of the same call returns its first result and never a second one.
@@ -109,6 +118,13 @@ export async function submitAction(
   const known = await findByKey(context, key);
   if (known) return replay(context, known, digest);
 
+  const stopped = await stoppedSubmission(
+    context,
+    { key, adapterVersion, descriptor, runKey: declared?.key },
+    (row) => replay(context, row, digest),
+  );
+  if (stopped) return stopped;
+
   const policy = await activePolicy(context);
   const place = declared
     ? await enterRun(
@@ -117,7 +133,10 @@ export async function submitAction(
         readsRuns(policy),
       )
     : null;
-  const decided = await judge(context, policy, descriptor, { place });
+  const decided = await judge(context, policy, descriptor, {
+    place,
+    caller: { agent: caller.agent, enrolled: caller.enrolled },
+  });
   const { policyVersionId, verdict } = decided;
   const evaluation = initialFor[verdict.outcome];
   const hold = holdOf(verdict);
@@ -144,20 +163,11 @@ export async function submitAction(
 
   await consumeIntent(context);
   const held = noteHold(context, id, hold);
-  // No rule covers it: denied, and said so, so a person can add one.
   const unmatched = verdict.outcome === "none";
 
   if (evaluation === "denied")
-    await recordRuntimeDecision(context, {
-      eventType: "authorization.decided",
-      decisionCode: unmatched ? "denied_no_rule" : "denied_by_rule",
-      actionRequestId: id,
-      agentId: context.agentId,
-      environmentId: context.environmentId,
-      policyVersionId,
-      matchedLogicalRuleId: verdict.matchedRuleId ?? undefined,
-      payload: held,
-    });
+    await recordSubmitDenial(context, { id, policyVersionId, verdict, held });
+  await stopForGuard(context, verdict, place, policy.guardKeys);
   await observe(
     context,
     descriptor,
@@ -183,35 +193,26 @@ export async function findActionByKey(
   return toStatus(row, context);
 }
 
-function blocked(
-  row: StatusRow,
-  code: Exclude<ActionStatus["code"], "READY" | "PERMIT_ISSUED">,
-  reason: string | null,
-): PermitResponse {
-  return { code, action_id: row.id, reason };
-}
-
 /**
  * The same decision the submit made, against the state now: the active
  * version, and the run's history as it stands, so a builder that has started
  * again since then closes its gate again.
  */
-const descriptorOf = (row: StatusRow): ActionDescriptor => ({
-  tool: row.tool_key,
-  operation: row.operation_key,
-  resource: { kind: row.resource_kind, id: row.resource_id },
-  params: row.params_safe as ActionDescriptor["params"],
-});
-
-async function recheck(context: RuntimeContext, row: StatusRow) {
+async function recheck(
+  context: RuntimeContext,
+  row: StatusRow,
+  caller: CallerOfCall,
+) {
   const descriptor = descriptorOf(row);
   const policy = await activePolicy(context);
   const place = await placeOf(context, row.id, readsRuns(policy));
-  return judge(context, policy, descriptor, {
+  const judged = await judge(context, policy, descriptor, {
     place,
     beforeActionId: row.id,
     lock: true,
+    caller,
   });
+  return { ...judged, place, guardKeys: policy.guardKeys };
 }
 
 async function issuePermit(
@@ -284,25 +285,20 @@ export async function requestPermit(
   if (row.decided_by === "host") throw new AppError("DECIDED_ON_HOST");
   if (row.action_digest !== input.action_digest)
     throw new AppError("ACTION_CHANGED");
-  if (caller.refusal) {
-    const place = await placeOf(context, row.id, false);
-    await recordServerPause(caller, {
-      key: `pause-permit:${row.id}`,
-      descriptor: descriptorOf(row),
-      runKey: place?.key,
-    });
-    return blocked(
-      row,
-      "DENIED",
-      row.access_status === "paused" ? "agent_paused" : caller.refusal,
-    );
-  }
+  if (caller.refusal) return pausedPermit(caller, row);
 
   const { code, reason } = toCode(row);
   if (code === "PERMIT_ISSUED") throw new AppError("PERMIT_ALREADY_ISSUED");
   if (code !== "READY") return blocked(row, code, reason);
 
-  const { policyVersionId, verdict } = await recheck(context, row);
+  const place = await placeOf(context, row.id, false);
+  if (await stoppedPermit(context, row, place, descriptorOf(row)))
+    return blocked(row, "DENIED", "run_stopped");
+
+  const { policyVersionId, verdict, ...judged } = await recheck(context, row, {
+    agent: caller.agent,
+    enrolled: caller.enrolled,
+  });
   const decision = {
     actionRequestId: row.id,
     agentId,
@@ -310,15 +306,8 @@ export async function requestPermit(
     policyVersionId,
     matchedLogicalRuleId: verdict.matchedRuleId ?? undefined,
   };
-  if (verdict.outcome === "deny") {
-    await recordRuntimeDecision(context, {
-      ...decision,
-      eventType: "authorization.decided",
-      decisionCode: "denied_by_rule",
-      payload: noteHold(context, row.id, holdOf(verdict)),
-    });
-    return blocked(row, "DENIED", holdOf(verdict)?.kind ?? "rule");
-  }
+  if (verdict.outcome === "deny")
+    return deniedPermit(context, row, { ...judged, verdict, decision });
   // Only an allow counts: anything else since the submit closes it.
   if (verdict.outcome !== "allow")
     return blocked(

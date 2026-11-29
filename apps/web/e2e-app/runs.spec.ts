@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import { connected, expectDenied, runHook, type Outcome } from "./hook";
+import {
+  connected,
+  expectDenied,
+  expectQuiet,
+  runHook,
+  startSubagent,
+} from "./hook";
 import { expectAccessible, previewFile, publish } from "./helpers";
 
 const rules = `- required_engine_version: 3
@@ -56,19 +62,7 @@ async function work(
 }
 
 const dispatchGithub = (env: Record<string, string>) =>
-  runHook(
-    {
-      ...session,
-      hook_event_name: "PreToolUse",
-      tool_name: "Agent",
-      tool_input: { subagent_type: "github", prompt: "Open the pull request" },
-      tool_use_id: `toolu_${randomUUID()}`,
-    },
-    env,
-  );
-
-const expectQuiet = (outcome: Outcome) =>
-  expect(outcome).toEqual({ code: 0, stdout: "", stderr: "" });
+  startSubagent(session, "github", "Open the pull request", env);
 
 const cells = (page: Page, table: string, row: string) =>
   page

@@ -29,6 +29,9 @@ export const activityCatalog = {
   would_deny: decision("allowed", "Would deny"),
   denied_by_rule: decision("denied", "Denied by rule"),
   denied_agent_paused: decision("denied", "Denied · agent paused"),
+  denied_run_stopped: decision("denied", "Denied · run stopped"),
+  // A loop guard: the same call repeated, or failing, in a row.
+  denied_by_guard: decision("denied", "Denied · loop guard"),
   // No rule covers the call: denied, so a person can add a rule if it should run.
   denied_no_rule: decision("denied", "Denied · no rule covers it"),
   rule_create: change("Rule created"),
@@ -59,6 +62,8 @@ export const activityCatalog = {
   verifier_created: change("Evidence verifier added"),
   verifier_revoked: change("Evidence verifier revoked"),
   budget_reconciled: change("Budget reservation reconciled"),
+  run_stopped: change("Run stopped"),
+  run_resumed: change("Run resumed"),
 } as const satisfies Record<string, Entry>;
 
 export type DecisionCode = keyof typeof activityCatalog;

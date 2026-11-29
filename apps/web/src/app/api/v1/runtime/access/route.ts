@@ -15,6 +15,7 @@ import {
   requirePolicyOwnership,
 } from "@/server/modules/runtime/policy-revision";
 import { noteSession } from "@/server/modules/usage/sessions";
+import { runStop } from "@/server/modules/stops";
 import { runtimeRoute } from "@/server/runtime-api";
 
 export const GET = runtimeRoute("policy:read", async (context, { request }) => {
@@ -49,6 +50,7 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
   const caller = await runtimeCaller(context, requested);
   const { workspace, environment } = await readRuntimeBinding(context);
   if (run && session) await noteSession(context, { run, session });
+  const stopped = run === undefined ? undefined : await runStop(context, run);
   return NextResponse.json(
     {
       agent: caller.agent,
@@ -60,6 +62,7 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
       workspace,
       environment,
       project_id: context.enrollmentProjectId ?? null,
+      ...(stopped === undefined ? {} : { run_stopped: stopped }),
     },
     {
       headers: { "cache-control": "private, no-store", vary: "Authorization" },

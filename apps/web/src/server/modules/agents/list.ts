@@ -94,7 +94,7 @@ export async function listAgents(
     listRow,
     await manager.query(
       `SELECT a.id, a.external_key, a.description, a.access_status, a.paused_at,
-              p.display_name AS paused_by_name, a.created_at::text AS cursor_at,
+              a.pause_reason, p.display_name AS paused_by_name, a.created_at::text AS cursor_at,
               a.managed_project_id, r.project AS project_name, r.entry_agent
        FROM nodrail.agents a
        LEFT JOIN nodrail.users p ON p.id = a.paused_by

@@ -128,6 +128,33 @@ export type BudgetFields = {
   [K in keyof typeof budgetFields]?: z.infer<(typeof budgetFields)[K]>;
 };
 
+/** A loop guard (engine version 6). Compiled in compile-guards.ts. */
+const guardEntry = z.strictObject({
+  guard: z.string().min(1).max(200),
+  id: z.string().optional(),
+  title: z.string().max(120).optional(),
+  desc: z.string().max(500).optional(),
+  repeats: z.number().optional(),
+  failures: z.number().optional(),
+  tool: z.string().optional(),
+  operation: z.string().optional(),
+  step_agent: z.string().nullable().optional(),
+  /** `deny`, the default, or `stop_run`. */
+  // oxlint-disable-next-line unicorn/no-thenable -- the roadmap fixes the field as `then: "deny" | "stop_run"`, a string, never a function
+  then: z.string().optional(),
+  enabled: z.boolean().optional(),
+});
+export type GuardFields = Omit<z.infer<typeof guardEntry>, "guard">;
+const guardFields = Object.keys(guardEntry.shape).filter(
+  (field) => field !== "guard",
+) as [string, ...string[]];
+
+export const guardItem = guardEntry.extend({
+  override: z
+    .partialRecord(z.enum(guardFields), z.literal("replace"))
+    .optional(),
+});
+
 export const budgetItem = z.strictObject({
   budget: z.string().min(1).max(200),
   ...budgetFields,

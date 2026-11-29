@@ -13,6 +13,8 @@ import {
 } from "@/components/app/data-table";
 import { RowActions } from "@/components/app/row-actions";
 import { UsageCell } from "@/features/usage/components/usage-cell";
+import { stoppedBy } from "@/features/stops/stop-words";
+import { runStopConfirm } from "@/features/stops/run-stop-confirm";
 
 /** How a run stands, in words and tone; shared with Overview. */
 export const runStatuses: Record<RunStatus, { tone: Tone; label: string }> = {
@@ -69,12 +71,21 @@ function HeldCell({ run }: { run: RunSummaryDto }) {
   return <td>{run.held ? plural(run.held, "action") : "None"}</td>;
 }
 
+/** How a run stands: stopped by a person or a loop guard, else its status. */
+export const runStatusOf = (run: Pick<RunSummaryDto, "stop" | "status">) =>
+  run.stop
+    ? { tone: "danger" as const, label: "Stopped" }
+    : runStatuses[run.status];
+
 /** How the run stands, and the gate or budget holding it, if one is. */
 function StatusCell({ run }: { run: RunSummaryDto }) {
-  const status = runStatuses[run.status];
+  const status = runStatusOf(run);
   return (
     <td>
       <StatusBadge tone={status.tone}>{status.label}</StatusBadge>
+      {run.stop ? (
+        <small data-slot="run-stopped">by {stoppedBy(run.stop)}</small>
+      ) : null}
       {run.holding ? (
         <small data-slot="run-holding">
           {holdLabel(run.holding.kind, run.holding.name)}
@@ -84,13 +95,28 @@ function StatusCell({ run }: { run: RunSummaryDto }) {
   );
 }
 
-/** Runs, the most recently active first; each opens its timeline. */
+/**
+ * Where the runs are, for stopping and resuming them from their rows: only
+ * for people who manage agents.
+ */
+export type RunStops = {
+  workspace: string;
+  environment: string;
+  canManage: boolean;
+};
+
+/**
+ * Runs, the most recently active first; each opens its timeline, and with
+ * `stops`, a person who manages agents stops or resumes one from its row.
+ */
 export function RunsTable({
   base,
   runs,
+  stops,
 }: {
   base: string;
   runs: RunSummaryDto[];
+  stops?: RunStops;
 }) {
   return (
     <DataTable aria-label="Runs" data-tour="activity-table">
@@ -142,6 +168,14 @@ export function RunsTable({
                     copy: run.id,
                     copied: `Copied the ID of ${run.key}.`,
                   },
+                  "separator",
+                  stops?.canManage
+                    ? {
+                        label: run.stop ? "Resume run" : "Stop run",
+                        destructive: !run.stop,
+                        confirm: runStopConfirm({ ...stops, run }),
+                      }
+                    : null,
                 ]}
               />
             </DataActionsCell>

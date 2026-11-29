@@ -127,6 +127,7 @@ const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
   },
   status: "held",
   usage: null,
+  stop: null,
   ...overrides,
 });
 
@@ -151,6 +152,37 @@ describe("runs", () => {
     expect(
       holdText({ kind: "budget", name: "Builder step", missing: [] }),
     ).toBe("Over budget · Builder step");
+  });
+
+  test("an active run that is stopped says so, and who stopped it", () => {
+    render(
+      <ActiveRuns
+        base={base}
+        runs={[
+          run({
+            holding: null,
+            status: "idle",
+            stop: {
+              at: new Date().toISOString(),
+              by: { kind: "person", name: "Ana Ruiz" },
+              reason: "wrong branch",
+            },
+          }),
+          run({ id: "run-2", key: "other", holding: null, status: "idle" }),
+        ]}
+      />,
+    );
+    const [stoppedRun, idle] = screen.getAllByRole("listitem");
+    expect(within(stoppedRun!).getByText("Stopped")).toHaveAttribute(
+      "data-tone",
+      "danger",
+    );
+    expect(
+      within(stoppedRun!).getByText("bot · stopped by Ana Ruiz"),
+    ).toBeVisible();
+    // The reason stays on the run's page.
+    expect(stoppedRun).not.toHaveTextContent("wrong branch");
+    expect(within(idle!).getByText("Idle")).toBeVisible();
   });
 
   test("no held runs show nothing; no active runs say so", () => {

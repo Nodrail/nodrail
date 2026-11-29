@@ -6,7 +6,7 @@ import { join } from "node:path";
 import {
   SETTLE_EVENTS,
   STEP_EVENTS,
-  usesLimits,
+  usesOutcomes,
   usesRuns,
 } from "./claude-code.ts";
 import { EFFECTIVE_FILE } from "./team-files.ts";
@@ -34,7 +34,7 @@ export function missingHooks(
     ...(effective && usesRuns(effective)
       ? STEP_EVENTS.map((event): [string, boolean] => [event, false])
       : []),
-    ...(effective && usesLimits(effective)
+    ...(effective && usesOutcomes(effective)
       ? SETTLE_EVENTS.map((event): [string, boolean] => [event, true])
       : []),
   ];

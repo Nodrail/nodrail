@@ -57,6 +57,28 @@ export const shell = (command: string, id = `toolu_${randomUUID()}`) => ({
   tool_use_id: id,
 });
 
+/** A PreToolUse that starts `subagent` in `session`, through the built hook. */
+export const startSubagent = (
+  session: { session_id: string; cwd: string },
+  subagent: string,
+  prompt: string,
+  env: Record<string, string>,
+) =>
+  runHook(
+    {
+      ...session,
+      hook_event_name: "PreToolUse",
+      tool_name: "Agent",
+      tool_input: { subagent_type: subagent, prompt },
+      tool_use_id: `toolu_${randomUUID()}`,
+    },
+    env,
+  );
+
+/** The hook let the call go ahead, and said nothing. */
+export const expectQuiet = (outcome: Outcome) =>
+  expect(outcome).toEqual({ code: 0, stdout: "", stderr: "" });
+
 export const expectDenied = (outcome: Outcome, text: string | RegExp) => {
   expect(outcome.code).toBe(0);
   const { hookSpecificOutput: answer } = JSON.parse(outcome.stdout) as {

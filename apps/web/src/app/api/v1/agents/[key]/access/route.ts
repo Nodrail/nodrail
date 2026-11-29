@@ -7,8 +7,9 @@ import { publicRoute } from "@/server/public-api/route";
 export const PATCH = publicRoute<{ key: string }>(
   { scope: "agents:manage", access: "write", query: environmentQuery },
   (context, call) => {
-    const { status } = parseInput(agentAccessBody, call.body);
-    const change = status === "paused" ? pauseAgent : resumeAgent;
-    return change(context, call.params.key);
+    const { status, reason } = parseInput(agentAccessBody, call.body);
+    return status === "paused"
+      ? pauseAgent(context, call.params.key, reason)
+      : resumeAgent(context, call.params.key);
   },
 );

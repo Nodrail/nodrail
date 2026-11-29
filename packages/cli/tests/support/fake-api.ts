@@ -9,6 +9,8 @@ type Options = {
   role?: "viewer" | "policy_manager" | "admin";
   /** Answers every call with this error instead. */
   failWith?: { status: number; code: string };
+  /** The run is stopped, as the API says it. */
+  stop?: Record<string, unknown>;
 };
 
 type Seen = {
@@ -132,11 +134,11 @@ export function fakeApi(options: Options = {}) {
     }),
     "GET /runs": () => ({
       status: 200,
-      body: { items: [run()], next_cursor: null },
+      body: { items: [run(options.stop)], next_cursor: null },
     }),
     [`GET /runs/${RUN_ID}`]: () => ({
       status: 200,
-      body: { ...run(), timeline: timeline() },
+      body: { ...run(options.stop), timeline: timeline() },
     }),
     "GET /insights": () => ({ status: 200, body: insights() }),
     "GET /rules": () =>
@@ -206,7 +208,7 @@ function activityEvent() {
   };
 }
 
-function run() {
+function run(stop: Record<string, unknown> | null = null) {
   return {
     id: RUN_ID,
     key: "ENG-42",
@@ -221,6 +223,7 @@ function run() {
     agents: [],
     holding: null,
     status: "idle",
+    stop,
   };
 }
 

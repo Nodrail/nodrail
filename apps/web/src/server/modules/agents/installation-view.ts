@@ -21,6 +21,7 @@ export const accessColumns = {
   access_status: z.enum(["active", "paused"]),
   paused_at: z.date().nullable(),
   paused_by_name: z.string().nullable(),
+  pause_reason: z.string().nullable(),
 };
 
 const accessRow = z.object(accessColumns);
@@ -30,6 +31,7 @@ export function toAccess(row: z.infer<typeof accessRow>): AgentAccessDto {
     status: row.access_status,
     pausedAt: row.paused_at?.toISOString() ?? null,
     pausedBy: row.paused_by_name,
+    pauseReason: row.pause_reason,
   };
 }
 

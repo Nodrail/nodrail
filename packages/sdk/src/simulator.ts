@@ -11,10 +11,18 @@ import {
   type EvidenceReader,
 } from "./run-evidence.ts";
 import {
+  explainGuard,
+  guardStates,
+  type GuardCall,
+  type GuardState,
+} from "./loop-guard.ts";
+import {
   POLICY_DOCUMENT_VERSION,
   declaredGateId,
   evidenceOf,
+  guardsOf,
   hasContracts,
+  isAccountable,
   limitsOf,
   policyDocument,
   type EvidenceNeed,
@@ -75,6 +83,12 @@ export type SimulationInput = {
    * Without one, a numeric budget that covers the call holds it.
    */
   budgets?: BudgetAuthority;
+  /**
+   * The call as the run's ledger records it (version 5): its input digest
+   * and the agent it is recorded under, which loop guards compare with the
+   * history. Without it, no guard holds the call.
+   */
+  call?: Pick<GuardCall, "input" | "agent"> | null;
 };
 
 /** An evidence requirement a gate still needs, and why, in declared words. */
@@ -95,12 +109,14 @@ export type GateResult = {
 };
 
 export type SimulationResult = Evaluation & {
-  reason: "explicit_rule" | "gate" | "budget" | "no_matching_rule";
+  reason: "explicit_rule" | "gate" | "budget" | "guard" | "no_matching_rule";
   explanation: string;
   gates: GateResult[];
   budgets: BudgetState[];
   /** Version 4: each numeric budget that covers the call, and where it stands. */
   limits?: LimitState[];
+  /** Version 5: each loop guard that covers the call, and its streak. */
+  guards?: GuardState[];
   warnings: string[];
 };
 
@@ -197,8 +213,8 @@ function judgeGates(checked: Checked) {
   return document.gates.map((gate: PolicyGate) => {
     const covers = evaluate(descriptor, [toEvaluated(gate)], now, values);
     const applies = covers.outcome !== "none";
-    const evidence =
-      document.version === 4 ? unmetEvidence(gate, checked, applies) : [];
+    const accountable = isAccountable(document);
+    const evidence = accountable ? unmetEvidence(gate, checked, applies) : [];
     return {
       gate,
       result: {
@@ -206,7 +222,7 @@ function judgeGates(checked: Checked) {
         name: gate.name,
         applies,
         missing: unmetRequirements(gate, run, applies ? subject : null),
-        ...(document.version === 4 ? { evidence } : {}),
+        ...(accountable ? { evidence } : {}),
       } satisfies GateResult,
     };
   });
@@ -244,11 +260,12 @@ type Judged = {
   gates: ReturnType<typeof judgeGates>;
   budgets: BudgetState[];
   limits: LimitState[];
+  guards: GuardState[];
 };
 
 function explain(
   winner: Evaluation,
-  { gates, budgets, limits }: Judged,
+  { gates, budgets, limits, guards }: Judged,
   checked: Checked,
 ): Pick<SimulationResult, "reason" | "explanation"> {
   if (winner.outcome === "none")
@@ -267,6 +284,8 @@ function explain(
   if (budget) return { reason: "budget", explanation: explainBudget(budget) };
   const limit = limits.find(({ id }) => id === winner.matchedRuleId);
   if (limit) return { reason: "budget", explanation: explainLimit(limit) };
+  const guard = guards.find(({ id }) => id === winner.matchedRuleId);
+  if (guard) return { reason: "guard", explanation: explainGuard(guard) };
   return {
     reason: "explicit_rule",
     explanation: `Matched ${winner.matchedRuleId} with effect ${winner.outcome}.`,
@@ -322,6 +341,13 @@ export function simulate(input: SimulationInput): SimulationResult {
         authority: input.budgets ?? null,
       }) ?? [],
   );
+  const guards = input.call
+    ? guardStates(guardsOf(document), run?.events ?? null, {
+        tool: descriptor.toolKey,
+        operation: descriptor.operationKey,
+        ...input.call,
+      })
+    : [];
   const candidates: Evaluation[] = [
     ruled,
     ...(gated.outcome === "none" ? [] : [gated]),
@@ -331,16 +357,21 @@ export function simulate(input: SimulationInput): SimulationResult {
     ...limits
       .filter(holds)
       .map((limit) => ({ outcome: limit.effect, matchedRuleId: limit.id })),
+    // A loop guard only ever denies; it never allows what the rules didn't.
+    ...guards
+      .filter((guard) => guard.held)
+      .map((guard) => ({ outcome: "deny" as const, matchedRuleId: guard.id })),
   ];
   const winner = candidates.reduce((best, next) =>
     strength[next.outcome] < strength[best.outcome] ? next : best,
   );
   return {
     ...winner,
-    ...explain(winner, { gates, budgets, limits }, checked),
+    ...explain(winner, { gates, budgets, limits, guards }, checked),
     gates: gates.map(({ result }) => result),
     budgets,
-    ...(document.version === 4 ? { limits } : {}),
+    ...(isAccountable(document) ? { limits } : {}),
+    ...(document.version === 5 ? { guards } : {}),
     warnings: budgets
       .filter((budget) => budget.state === "warn")
       .map(explainBudget),

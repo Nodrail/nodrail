@@ -165,7 +165,9 @@ export function toEvent(row: EventRow): ActivityEventDto {
     group,
     outcome,
     label:
-      row.decision_code === "denied_agent_paused"
+      row.decision_code === "denied_agent_paused" ||
+      row.decision_code === "denied_run_stopped" ||
+      row.decision_code === "denied_by_guard"
         ? (row.payload_safe.detail ?? label)
         : label,
     actor: {

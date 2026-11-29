@@ -6,6 +6,7 @@ import {
   type ConnectedAgentDto,
   type IssuedCredentialDto,
 } from "@/contracts/v1/agents";
+import { stopReason } from "@/contracts/v1/stops";
 import { runWorkspaceAction } from "@/features/shell/load-view";
 import {
   connectAgent,
@@ -58,12 +59,17 @@ export async function connectAgentAction(
 }
 
 export async function pauseAgentAction(
-  workspace: string,
-  agentKey: string,
-  machine: boolean,
+  { workspace, agentKey, machine }: PauseTarget,
+  _previous?: unknown,
+  formData?: FormData,
 ): Promise<ActionResult> {
+  const given = formData?.get("reason");
+  const text = typeof given === "string" ? given : "";
+  const reason = text.trim() ? stopReason.safeParse(text) : null;
+  if (reason && !reason.success)
+    return { status: "error", message: "Say why in up to 500 characters." };
   const result = await runWorkspaceAction(workspace, (context) =>
-    pauseAgent(context, agentKey),
+    pauseAgent(context, agentKey, reason?.data),
   );
   return result.status === "ok"
     ? {
@@ -72,6 +78,9 @@ export async function pauseAgentAction(
       }
     : result;
 }
+
+/** The agent, or the machine's own agent, a pause is about. */
+type PauseTarget = { workspace: string; agentKey: string; machine: boolean };
 
 export async function resumeAgentAction(
   workspace: string,

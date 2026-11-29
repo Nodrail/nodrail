@@ -26,10 +26,15 @@ export async function RunsResults({
   environment: string;
   query: ActivityQuery;
 }) {
-  const [page, agents] = await readForPage(workspace, async (context) => [
-    await listRuns(context, environment, query),
-    await listAgentOptions(context, environment),
-  ]);
+  const [page, agents, canManage] = await readForPage(
+    workspace,
+    async (context) =>
+      [
+        await listRuns(context, environment, query),
+        await listAgentOptions(context, environment),
+        context.capabilities.has("agents:manage"),
+      ] as const,
+  );
   const base = appPath(workspace, environment);
   const path = `${base}/activity`;
   const href = (cursor: string | undefined) =>
@@ -67,7 +72,11 @@ export async function RunsResults({
           order="Most recently active first"
         />
         {page.runs.length ? (
-          <RunsTable base={base} runs={page.runs} />
+          <RunsTable
+            base={base}
+            runs={page.runs}
+            stops={{ workspace, environment, canManage }}
+          />
         ) : (
           <NoMatch noun="runs" clearHref={`${path}?view=runs`} />
         )}

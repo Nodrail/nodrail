@@ -64,7 +64,8 @@ function registerHistoryTools(server: McpServer, { api }: ServerOptions) {
   server.registerTool(
     "list_runs",
     {
-      description: "Runs, the most recently active first.",
+      description:
+        "Runs, the most recently active first. A stopped run has `stop`: when, by whom (a person or a loop guard) and why.",
       inputSchema: {
         q: z.string().optional(),
         agent: z.string().optional(),
@@ -79,7 +80,8 @@ function registerHistoryTools(server: McpServer, { api }: ServerOptions) {
   server.registerTool(
     "get_run",
     {
-      description: "One run with its timeline of steps and actions.",
+      description:
+        "One run with its timeline of steps and actions, and `stop` while a person or a loop guard has it stopped. Reading only: a person stops and resumes runs in the console.",
       inputSchema: { id: z.string() },
       annotations: readOnly,
     },

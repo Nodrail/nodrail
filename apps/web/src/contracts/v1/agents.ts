@@ -73,6 +73,8 @@ export type AgentAccessDto = {
   status: "active" | "paused";
   pausedAt: string | null;
   pausedBy: string | null;
+  /** Why a person paused it, when they said; the hook's denials show it. */
+  pauseReason: string | null;
 };
 
 export type InstallationDto = {

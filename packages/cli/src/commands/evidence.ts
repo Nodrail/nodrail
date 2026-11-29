@@ -23,6 +23,7 @@ import {
   evidenceOf,
   type EvidenceContract,
   type PolicyDocument,
+  isAccountable,
 } from "@nodrail/sdk";
 import {
   checkValue,
@@ -217,7 +218,7 @@ function show({ name, values }: ReturnType<typeof parseShowArgs>, io: Io) {
   }
   const reader = { local: () => events, remote: () => null };
   const gates =
-    document?.version === 4
+    document && isAccountable(document)
       ? declaredGates(document.gates).flatMap((gate) =>
           evidenceOf(gate).flatMap((need, index) =>
             need.evidence === name

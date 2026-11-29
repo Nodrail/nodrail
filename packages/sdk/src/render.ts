@@ -77,10 +77,11 @@ const renderBudget = (budget: PolicyBudget) => ({
  * gates and budgets included, so exporting never quietly drops a restriction.
  */
 export function renderPolicies(document: PolicyDocument) {
-  // Rendering would drop its evidence contracts and numeric budgets.
-  if (document.version === 4)
+  // Rendering would drop its evidence contracts and numeric budgets, and
+  // version 5's loop guards.
+  if (document.version === 4 || document.version === 5)
     throw new Error(
-      "A version 4 policy (evidence requirements or numeric budgets) can't be rendered back to rule files yet; keep its rule files instead.",
+      `A version ${document.version} policy (evidence requirements, numeric budgets or loop guards) can't be rendered back to rule files yet; keep its rule files instead.`,
     );
   const rule = namer("rule");
   const items: object[] = document.rules.map((entry) => ({

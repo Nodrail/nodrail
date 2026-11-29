@@ -2,6 +2,7 @@
 // Node module (tests/browser-entries.test.ts).
 export {
   ACCOUNTABLE_DOCUMENT_VERSION,
+  COORDINATED_DOCUMENT_VERSION,
   BUDGET_LABELS,
   POLICY_DOCUMENT_VERSION,
   RUN_DOCUMENT_VERSION,
@@ -14,9 +15,13 @@ export {
   evidenceContract,
   evidenceNeed,
   evidenceOf,
+  guardsOf,
   hasContracts,
+  isAccountable,
   limitsOf,
   numericBudget,
+  pathLocksOf,
+  runLimitsOf,
   sourceOf,
   condition,
   conditionOperators,
@@ -30,6 +35,7 @@ export {
   type BudgetMeasure,
   type BudgetMetric,
   type BudgetSource,
+  type AccountableDocument,
   type Condition,
   type ContractsDocument,
   type EvidenceContract,
@@ -45,6 +51,15 @@ export {
   type RuleInput,
   type SimulationRequest,
 } from "./policies.ts";
+export {
+  explainGuard,
+  guardFinding,
+  guardStates,
+  loopGuard,
+  type GuardCall,
+  type GuardState,
+  type LoopGuard,
+} from "./loop-guard.ts";
 export {
   evaluate,
   type Descriptor,

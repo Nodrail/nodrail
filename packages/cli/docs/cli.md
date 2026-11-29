@@ -413,3 +413,25 @@ Exit codes: `0` done, `1` failed, with the error's code and request ID, `2` the 
 | `otel-headers <project folder>` | Prints `{"Authorization":"Bearer <credential>"}` for Claude Code's `otelHeadersHelper`, and nothing else |
 
 `nodrail apply` sets this up for Claude Code: its own metrics and events go to the Nodrail the project is connected to (or reports to), so runs show what they really cost. Claude Code runs `otel-headers` at start and every 29 minutes; it prints the connected machine's credential (`ndr_`), or the personal reporting token (`ndp_`) of local reporting, and writes nothing. Given a folder inside a project, it uses the nearest project above it. With neither a connection nor local reporting it exits `1` with a one-line reason, and Claude Code sends no usage until it works again. No prompt, response or tool content is ever sent. See [Agent usage telemetry](telemetry.md).
+
+## Stopping a run
+
+`nodrail stop` and `nodrail resume` are a kill switch for one local run. A person runs them, never an agent: the setup guard refuses every `nodrail` command to agents.
+
+```sh
+nodrail stop --reason "it keeps rerunning the same failing test"
+nodrail resume
+nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrail-policy runs lists it
+```
+
+| Command                        | Does                                                                            |
+| ------------------------------ | ------------------------------------------------------------------------------- |
+| `stop [<run>] --reason <text>` | Records `run.stopped` in the run's ledger; every call in the run is then denied |
+| `resume [<run>]`               | Records `run.resumed`; the rules decide the run's calls again                   |
+
+- Without a run (or `--run`), they use the run of the current folder and branch, as the hook names it. On the default branch, where runs are per session, name the run.
+- A run you name must already be in this folder's ledger (`nodrail-policy runs` lists them). A name it doesn't have is refused and nothing is written, so a typo can't report a stop while the real run goes on.
+- The reason is required, one line of at most 500 characters. It stays in the ledger on this machine: reports say a person stopped the run, never why. Stopping a run that is already stopped keeps the first reason.
+- The hook checks the stop before the rules, so not even an allow rule passes it. The agent is told `Nodrail: run <key> was stopped (person): <reason>. A person can resume it in the console or with nodrail resume.`
+- A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
+- In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing. The one exception: when a loop guard stopped the run and the control plane refused the stop (a control plane without the route yet, a token without the scope), the console never saw it and the ledger alone holds it, so `nodrail resume` lifts it there.

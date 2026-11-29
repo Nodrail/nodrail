@@ -5,6 +5,24 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+/** Commits everything in the repository, as someone with no signing set up. */
+export function commitAll(repo: string, message = "one") {
+  const git = (...args: string[]) => spawnSync("git", args, { cwd: repo });
+  git("add", "-A");
+  git(
+    "-c",
+    "user.email=t@example.com",
+    "-c",
+    "user.name=T",
+    "-c",
+    "commit.gpgsign=false",
+    "commit",
+    "-q",
+    "-m",
+    message,
+  );
+}
+
 /** A fresh git repository on `branch`, with `rules` in rules.yaml. */
 export function scratchRepo(rules: string, prefix: string, branch: string) {
   const repo = mkdtempSync(join(tmpdir(), prefix));

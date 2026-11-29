@@ -80,7 +80,7 @@ export async function getAgent(
   const [agent] = parseRows(
     detailRow,
     await manager.query(
-      `SELECT a.id, a.external_key, a.description, a.managed_project_id, a.access_status, a.paused_at,
+      `SELECT a.id, a.external_key, a.description, a.managed_project_id, a.access_status, a.paused_at, a.pause_reason,
               p.display_name AS paused_by_name, r.project AS project_name, r.entry_agent
        FROM nodrail.agents a
        LEFT JOIN nodrail.users p ON p.id = a.paused_by
@@ -292,6 +292,7 @@ export async function lockAgent(context: WorkspaceContext, agentKey: string) {
 export async function pauseAgent(
   context: WorkspaceContext,
   agentKey: string,
+  reason?: string,
 ): Promise<AccessChangeDto> {
   requireCapability(context, "agents:manage");
   const agent = await lockAgent(context, agentKey);
@@ -300,15 +301,16 @@ export async function pauseAgent(
   await context.manager.query(
     `UPDATE nodrail.agents
      SET access_status = 'paused', paused_at = clock_timestamp(), paused_by = $3,
-         access_epoch = access_epoch + 1
+         pause_reason = $4, access_epoch = access_epoch + 1
      WHERE workspace_id = $1 AND id = $2`,
-    [context.workspaceId, agent.id, context.principal.userId],
+    [context.workspaceId, agent.id, context.principal.userId, reason ?? null],
   );
   // Its requests not yet permitted are closed by the new epoch (INVALIDATED).
   await recordAudit(context, {
     eventType: "agent.paused",
     decisionCode: "agent_paused",
     agentId: agent.id,
+    ...(reason ? { payload: { detail: reason, reason } } : {}),
   });
   return { status: "paused" };
 }
@@ -325,7 +327,7 @@ export async function resumeAgent(
   await context.manager.query(
     `UPDATE nodrail.agents
      SET access_status = 'active', paused_at = NULL, paused_by = NULL,
-         access_epoch = access_epoch + 1
+         pause_reason = NULL, access_epoch = access_epoch + 1
      WHERE workspace_id = $1 AND id = $2`,
     [context.workspaceId, agent.id],
   );

@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { ConfirmProps } from "@/components/app/confirm-dialog";
+import { FormField } from "@/components/app/form-field";
 import type { AgentAccessDto, InstallationDto } from "@/contracts/v1/agents";
 import { pauseAgentAction, resumeAgentAction } from "./actions";
 
@@ -38,32 +39,47 @@ export function accessConfirm(
     kicker: `Pause ${scope}`,
     title: `Pause ${name}?`,
     confirmLabel: `Pause ${scope}`,
-    action: pauseAgentAction.bind(null, workspace, agent.key, !!machine),
+    action: pauseAgentAction.bind(null, {
+      workspace,
+      agentKey: agent.key,
+      machine: !!machine,
+    }),
     children: (
-      <p>
-        {machine
-          ? "Blocks new covered calls from every caller on this machine, including unidentified callers."
-          : "Stops this agent on machines that report it. To contain a machine you don't trust, pause or revoke the machine."}{" "}
-        {!machine && agent.project ? (
-          <>
-            In Claude Code, the main session runs as{" "}
-            {agent.entryAgent ? (
-              <code>{agent.entryAgent}</code>
-            ) : (
-              "the entry agent declared in nodrail.yaml"
-            )}
-            . Subagents are identified by host metadata. Unidentified subagents
-            are blocked while an applicable agent is paused.{" "}
-          </>
-        ) : null}
-        {"machinesHref" in target ? (
-          <Link href={target.machinesHref} className="underline">
-            Manage machines
-          </Link>
-        ) : null}{" "}
-        Pending requests must be submitted again after resuming. Calls already
-        cleared to run and calls outside the integration are unaffected.
-      </p>
+      <>
+        <p>
+          {machine
+            ? "Blocks new covered calls from every caller on this machine, including unidentified callers."
+            : "Stops this agent on machines that report it. To contain a machine you don't trust, pause or revoke the machine."}{" "}
+          {!machine && agent.project ? (
+            <>
+              In Claude Code, the main session runs as{" "}
+              {agent.entryAgent ? (
+                <code>{agent.entryAgent}</code>
+              ) : (
+                "the entry agent declared in nodrail.yaml"
+              )}
+              . Subagents are identified by host metadata. Unidentified
+              subagents are blocked while an applicable agent is paused.{" "}
+            </>
+          ) : null}
+          {"machinesHref" in target ? (
+            <Link href={target.machinesHref} className="underline">
+              Manage machines
+            </Link>
+          ) : null}{" "}
+          Pending requests must be submitted again after resuming. Calls already
+          cleared to run and calls outside the integration are unaffected.
+        </p>
+        <FormField
+          id={`pause-reason-${name}`}
+          name="reason"
+          label="Reason"
+          hint="Denied calls show it, so whoever runs the agent knows why."
+          maxLength={500}
+          autoComplete="off"
+          optional
+        />
+      </>
     ),
   };
 }

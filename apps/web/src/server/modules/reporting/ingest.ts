@@ -1,4 +1,5 @@
 import "server-only";
+import { stopDetails } from "./details-m4";
 import type { ReceivedSpans } from "@nodrail/sdk";
 import type { z } from "zod";
 import { CONTRACT_REPORTING_SCHEMA } from "@/contracts/v1/declared-contracts";
@@ -133,6 +134,7 @@ function runEventOf(span: Span, schema: string): Event | null {
       usd: a["nodrail.usage.usd"],
       outcome: a["nodrail.outcome"],
       change: a["nodrail.change"],
+      ...stopDetails(a),
       ...(contracts
         ? {
             receiptState: a["nodrail.receipt.state"],

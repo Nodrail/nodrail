@@ -106,6 +106,16 @@ type Settings = {
   hooks: Record<string, { matcher?: string; hooks: { command: string }[] }[]>;
 };
 
+/** Claude Code calls the policy hook on each call's outcome too, without blocking. */
+function expectOutcomeHooks(p: { read: (path: string) => string }) {
+  const settings = JSON.parse(p.read(".claude/settings.json")) as Settings;
+  const pre = settings.hooks.PreToolUse![0]!.hooks[0]!.command;
+  for (const event of ["PostToolUse", "PostToolUseFailure"])
+    expect(settings.hooks[event]).toEqual([
+      { matcher: "*", hooks: [{ type: "command", command: pre }] },
+    ]);
+}
+
 afterEach(() => {
   delete process.env.NODRAIL_RUN;
 });
@@ -114,12 +124,7 @@ describe("apply registers the hook where budgets settle", () => {
   test("Claude Code: PostToolUse and PostToolUseFailure get the policy hook, without blocking", async () => {
     const p = await locked(withPolicy(OUTBOX));
     expect((await p.run("apply", "--yes")).code).toBe(0);
-    const settings = JSON.parse(p.read(".claude/settings.json")) as Settings;
-    const pre = settings.hooks.PreToolUse![0]!.hooks[0]!.command;
-    for (const event of ["PostToolUse", "PostToolUseFailure"])
-      expect(settings.hooks[event]).toEqual([
-        { matcher: "*", hooks: [{ type: "command", command: pre }] },
-      ]);
+    expectOutcomeHooks(p);
     // destroy takes them out with the rest: the file held only nodrail's.
     const destroyed = await p.run("destroy", "--yes");
     expect([destroyed.code, existsSync(join(p.cwd, ".claude"))]).toEqual([
@@ -135,6 +140,28 @@ describe("apply registers the hook where budgets settle", () => {
     expect(Object.keys(settings.hooks)).toEqual(["PreToolUse", "SessionStart"]);
     expect(existsSync(join(p.cwd, EVIDENCE_FILE))).toBe(false);
     expect(existsSync(join(p.cwd, CONTRACTS_FILE))).toBe(false);
+  });
+
+  test("a failures loop guard alone registers both, so its breaker can trip", async () => {
+    const guarded = (guard: string) => `- required_engine_version: 6
+- rule: Publish
+  tool: outbox
+  operation: publish
+  resource: { kind: mcp_tool, match: any }
+  effect: allow
+- guard: Failing call breaker
+  id: breaker
+  ${guard}
+`;
+    const p = await locked(withPolicy(guarded("failures: 3")));
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    expectOutcomeHooks(p);
+    // A repeats guard counts calls, never outcomes: no outcome hooks.
+    const repeats = await locked(withPolicy(guarded("repeats: 5")));
+    expect((await repeats.run("apply", "--yes")).code).toBe(0);
+    const plain = JSON.parse(repeats.read(".claude/settings.json")) as Settings;
+    expect(plain.hooks.PostToolUse).toBeUndefined();
+    expect(plain.hooks.PostToolUseFailure).toBeUndefined();
   });
 
   test.skipIf(windows)(

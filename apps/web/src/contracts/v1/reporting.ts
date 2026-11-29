@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { ContractEventDto } from "./contract-events";
 import type { RunUsageDto } from "./usage";
+import type { RunStopDto } from "./stops";
 
 /**
  * What an installation reports (reporting contract v2): decisions
@@ -111,7 +112,18 @@ export const runEventAttributes = z.object({
   "nodrail.run": z.string().regex(/^[0-9a-f]{32}$/),
   "nodrail.step": label(200).optional(),
   "nodrail.agent": label(200),
-  "nodrail.run.event": z.enum(["step.started", "step.finished", "action"]),
+  "nodrail.run.event": z.enum([
+    "step.started",
+    "step.finished",
+    "action",
+    "connection.call",
+    "budget.reserved",
+    "budget.settled",
+    "budget.measured",
+    "action.result",
+    "run.stopped",
+    "run.resumed",
+  ]),
   /** The step's receipt verdict: a name the rules use, such as pass. */
   "nodrail.verdict": z
     .string()
@@ -137,6 +149,18 @@ export const runEventAttributes = z.object({
   "nodrail.session": z
     .string()
     .regex(/^[0-9a-f]{32}$/)
+    .optional(),
+  /** An action's input digest, which loop guards compare; never the input. */
+  "nodrail.input_sha256": contractDigestAttribute.optional(),
+  /** How a call went, on `action.result` (and a mediated call's). */
+  "nodrail.execution": z
+    .enum(["succeeded", "failed", "not-called", "unknown"])
+    .optional(),
+  /** Who stopped or resumed the run, on `run.stopped` and `run.resumed`; never why. */
+  "nodrail.stop.by": z.enum(["person", "guard"]).optional(),
+  "nodrail.stop.guard": z
+    .string()
+    .regex(/^[a-z0-9][a-z0-9_-]{0,62}$/)
     .optional(),
 });
 
@@ -237,4 +261,10 @@ export type LocalRunDto = {
    * when none arrived. The steps' `tokens` and `usd` are agent-reported.
    */
   usage: RunUsageDto | null;
+  /**
+   * Set while the run is stopped, as the machine reported it: a person's
+   * `nodrail stop` or a loop guard's. A local stop's reason stays on the
+   * machine, so `reason` only says so.
+   */
+  stop: RunStopDto | null;
 };

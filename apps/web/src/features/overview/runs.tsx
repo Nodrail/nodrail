@@ -4,7 +4,8 @@ import { DataEmpty } from "@/components/app/data-table";
 import { focusRing } from "@/components/app/styles";
 import { StatusBadge } from "@/components/app/status-badge";
 import type { RunSummaryDto } from "@/contracts/v1/runs";
-import { runStatuses } from "@/features/runs/components/runs-table";
+import { runStatusOf } from "@/features/runs/components/runs-table";
+import { stoppedBy } from "@/features/stops/stop-words";
 import { runPath } from "@/features/runs/presentation";
 import { timeAgo } from "@/lib/time";
 import { cn } from "@/lib/utils";
@@ -92,7 +93,7 @@ export function ActiveRuns({
       {runs.length ? (
         <ItemList data-slot="active-runs">
           {runs.map((run) => {
-            const status = runStatuses[run.status];
+            const status = runStatusOf(run);
             return (
               <li
                 key={run.id}
@@ -107,7 +108,11 @@ export function ActiveRuns({
                     {run.key}
                   </Link>
                   <small className="truncate text-xs text-muted-foreground">
-                    {[run.agentKey, run.holding ? holdText(run.holding) : null]
+                    {[
+                      run.agentKey,
+                      run.stop ? `stopped by ${stoppedBy(run.stop)}` : null,
+                      run.holding ? holdText(run.holding) : null,
+                    ]
                       .filter(Boolean)
                       .join(" · ")}
                   </small>

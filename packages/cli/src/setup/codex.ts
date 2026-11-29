@@ -131,7 +131,9 @@ export function codexSetup(input: {
  * `.codex/hooks.json`: the policy hook, the observation at session start,
  * and, with numeric budgets, the same hook on PostToolUse to settle them.
  * Codex has no PostToolUseFailure: a failed call's reservation stays
- * unknown, and counted, until the person reconciles it.
+ * unknown, and counted, until the person reconciles it, and a `failures`
+ * loop guard never trips there (its PostToolUse doesn't say a call
+ * failed), so a guards-only policy needs no PostToolUse hook.
  */
 function hooksFile(
   root: string,

@@ -141,8 +141,59 @@ Unlike Falco, redefining a name without `override` is an error, so a later file 
 
 Conditions are structured YAML rather than an expression language, which makes them simple to validate and leaves nothing to inject into. There is no general `or`: write two rules, or use `contains` with a list.
 
+## Loop guards
+
+An agent that is stuck often makes the same call again and again: the same command with the same arguments, or the same failing call. A loop guard notices and denies the repeat, with a reason that names it, so the agent changes course. Nothing waits for a person.
+
+```yaml
+- required_engine_version: 6
+- rule: Run commands
+  tool: shell
+  operation: command.run
+  resource: { kind: command, match: any }
+  effect: allow
+- guard: Same call again and again
+  id: no-repeats
+  repeats: 5 # allows 5 identical calls in a row, denies the 6th
+  tool: shell # optional; with operation, as rules match
+  step_agent: dev # optional
+  then: stop_run # optional; default deny
+- guard: Failing call breaker
+  id: breaker
+  failures: 3 # after 3 identical failures in a row, the next identical call is denied
+```
+
+- Set exactly one of `repeats` or `failures`, a whole number from 2 to 100. `id`, `title`, `desc` and `enabled` work as they do for rules, and a later file changes a guard with `override` (replace only).
+- **Identical** means the same tool, operation and input. The input is compared by its SHA-256 digest (`input_sha256` in the run ledger); the input itself is never kept or sent.
+- **In a row** means one agent's consecutive calls: a subagent's within its step, or `main` outside steps. Other agents' calls neither count nor break a streak. Denied attempts count too, so repeating a denied call keeps it denied.
+- **`failures`** counts calls the host said failed: Claude Code's `PostToolUseFailure`, Copilot's `postToolUse` with a failed `resultType`. A success, or any other call by the same agent, closes the breaker. `nodrail apply` installs the outcome hooks whenever a policy has a `failures` guard, even without budgets. Codex has no failure event and its `PostToolUse` doesn't say whether a call failed, so no outcome is recorded there: a `failures` guard never trips on Codex, and never closes either. A `repeats` guard works on every host.
+- `tool`, `operation` and `step_agent` narrow what a guard watches. Without them it watches every call.
+- `then: stop_run` also [stops the run](runs.md#stopping-a-run): every later call in it is denied until a person resumes it. Without it, only the repeat is denied.
+
+The reason names the repeat and what to do instead:
+
+```text
+Nodrail: guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry.
+```
+
+A guard with `then: stop_run` doesn't tell the agent to retry, since every call in the run is denied from then on. The call that trips it is told the run is stopped, and later calls get the stopped-run reason, which carries what the guard found:
+
+```text
+Nodrail: guard no-repeats: shell ran with the same input 5 times in a row (limit 5), so the run is stopped. A person can resume it in the console or with nodrail resume.
+Nodrail: run acme/app/feature/login was stopped (guard): guard no-repeats: shell ran with the same input 5 times in a row (limit 5). A person can resume it in the console or with nodrail resume.
+```
+
+A guard only ever denies: it never allows what the rules didn't. It is judged with the run's history, under the run's lock, like gates and budgets, so two calls at once can't both slip past it. In watch mode a guard's deny is reported as `would_deny` and never stops a run.
+
+Where a call is decided, its guards are judged:
+
+- **By the hook** (local rules, or a connected folder that decides on the host): against the run ledger, as above.
+- **By the control plane** (the marketplace plugin's client hook, or an SDK `authorize` call in a run): against the run's history there, when the call is submitted and again at its permit. Identical there means the same tool, operation, resource and parameters (the call's descriptor digest), from the same agent. A `failures` guard counts the outcomes the client reported for earlier identical calls. A `then: stop_run` guard stops the run in the control plane, and the denial reads `guard` in Activity. A call submitted without a run has no history, so no guard holds it.
+
+Loop guards need engine level 6. A file that uses them compiles to document version 5, which older engines refuse instead of ignoring. A file that doesn't compiles exactly as before. The shared conformance cases are in [`tests/fixtures/conformance-guards.json`](../tests/fixtures/conformance-guards.json).
+
 ## Limits
 
 500 compiled rules, 20 conditions per rule, 1 MB per file. YAML aliases are limited, and duplicate keys are errors. Gates and budgets have [their own limits (preview)](runs.md#limits).
 
-Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
+Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Level 6 adds [loop guards](#loop-guards), up to 50 per policy. See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.

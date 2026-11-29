@@ -380,12 +380,30 @@ A connected hook's access check also names the run and the session it serves: `r
 
 `@nodrail/sdk/receipts` reads receipts with no git and no files, and `legacySubagentRuleProblem()` from the main entry tells a rule form what the compiler says about a rule written for the old subagent resource.
 
+## Stopping a run
+
+Stopping a run is a kill switch for one piece of work. While a run is stopped, every call in it is denied, whatever the rules say, even one an allow rule covers. The agent is told why and that a person can resume it:
+
+```text
+Nodrail: run acme/app/feature/login was stopped (person): wrong branch. A person can resume it in the console or with nodrail resume.
+```
+
+A run is stopped by a person, or by a [loop guard](rules.md#loop-guards) with `then: stop_run`:
+
+- **Local runs.** `nodrail stop [run] --reason <text>` and `nodrail resume [run]` record `run.stopped` and `run.resumed` in the run ledger, under the run's lock. Without a run they use the current folder and branch. The hook reads the latest of the two before anything else, so a stop holds even for rules that otherwise keep no ledger. A guard's stop is recorded the same way, with `by: guard`. Agents can't run either command: the setup guard refuses every `nodrail` command to them.
+- **Connected runs.** The control plane holds the stop. A person stops or resumes the run in the console, or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The hook sends the run's key with each access check, and the answer says whether the run is stopped. Calls the control plane decides (the plugin's client hook, SDK `authorize`) are denied in a stopped run too, at submit and at permit, with the reason `run_stopped`. When a guard stops a connected run, the hook tells the control plane (`POST /api/v1/runtime/runs/stop`) with what the guard found. Until the control plane confirms it, the ledger's stop holds on this machine and each later call tells it again, so a failed or timed-out request never lets the run go on. If the control plane refuses it with a 4xx other than 408 or 429 (one without that route yet, a token without the scope), its console never sees the stop, so the hook warns that a person resumes it here: `nodrail resume` lifts a guard's stop the control plane hasn't taken, even in a connected folder. Once confirmed, the hook records `run.resumed` with `by: control_plane`: the stop is handed over, a resume in the console is the one that counts, and the folder used later without the control plane isn't blocked by a stop resumed there. If the hook can't name the call's run (git doesn't answer, say), it can't ask whether the run is stopped, so it blocks the call.
+
+Each stop has a reason of up to 500 characters. Reports say who stopped a run (`nodrail.stop.by`: `person` or `guard`, and `nodrail.stop.guard`), never why: a local stop's reason stays on the machine.
+
+A stop never waits for anything. The run's calls are denied with a reason, and the agent stops and says so.
+
 ## Versions
 
 Two numbers are involved, and neither is the package version:
 
 - The **engine level** is what a rules file asks for with `required_engine_version`. Level 2 added `contains` with a list; level 3 adds gates and budgets, and describes starting a subagent as an `agent` resource. A file that asks for more than the engine has is refused. Declare `required_engine_version: 3` in files with gates or budgets, so an older engine says why it refuses them.
 - The compiled **document version**. A file with gates or budgets compiles to `version: 2`; a file without them still compiles to `version: 1`, unchanged. Engines before level 3 reject version 2 documents, so an older engine refuses gates instead of ignoring them.
+- Level 6 adds [loop guards](rules.md#loop-guards). A file that uses them compiles to `version: 5`: everything version 4 says, plus `guards`. Older engines refuse it.
 
 ## Limits
 

@@ -53,7 +53,7 @@ describe("checking YAML as you type", () => {
       }),
     ]);
     expect(lintPolicyYaml("- required_engine_version: 99\n")[0]?.message).toBe(
-      "This file needs engine version 99; this is 5.",
+      "This file needs engine version 99; this is 6.",
     );
   });
 

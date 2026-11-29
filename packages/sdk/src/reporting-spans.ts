@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { SpanRecord } from "./otlp.ts";
 import { sessionRef } from "./session-ref.ts";
-import type { RunEvent } from "./runs.ts";
+import { isAgentEvent, MAIN_AGENT, type RunEvent } from "./runs.ts";
 
 /** The policy file's full SHA-256, the same digest the lock records. */
 export function policyRevision(paths: readonly string[]) {
@@ -26,6 +26,85 @@ export const runRef = (run: string) =>
 const nanos = (iso: string) =>
   (BigInt(Date.parse(iso)) * 1_000_000n).toString();
 
+type Attributes = Record<string, string>;
+
+/** A finished step: its verdict and counts; a receipt's state and digest only. */
+function finishedAttributes(
+  event: Extract<RunEvent, { type: "step.finished" }>,
+): Attributes {
+  const attributes: Attributes = {};
+  if (event.verdict) attributes["nodrail.verdict"] = event.verdict;
+  // A contract's count is the runtime's; past what Cloud takes, it is left out, not clamped.
+  const findings = event.receipt?.findings ?? event.findings.length;
+  if (findings <= 1000) attributes["nodrail.findings"] = String(findings);
+  // A contract receipt's state and digest; its values never leave here.
+  if (event.receipt) {
+    attributes["nodrail.receipt.state"] = event.receipt.state;
+    attributes["nodrail.receipt.contract"] = event.receipt.contract;
+  }
+  if (event.usage.tokens !== undefined)
+    attributes["nodrail.usage.tokens"] = String(event.usage.tokens);
+  if (event.usage.usd !== undefined)
+    attributes["nodrail.usage.usd"] = String(event.usage.usd);
+  return attributes;
+}
+
+/** A mediated call: states, digests and the execution only, never a value. */
+function mediatedAttributes(
+  event: Extract<RunEvent, { type: "connection.call" }>,
+): Attributes {
+  const { call } = event;
+  const attributes: Attributes = {
+    "nodrail.tool": call.connection,
+    "nodrail.operation": call.operation,
+    "nodrail.execution": call.execution,
+    "nodrail.delivered": String(call.delivered),
+  };
+  for (const [side, check] of [
+    ["input", call.input],
+    ["result", call.result],
+  ] as const)
+    if (check) {
+      attributes[`nodrail.${side}.state`] = check.state;
+      attributes[`nodrail.${side}.contract`] = check.contract;
+    }
+  return attributes;
+}
+
+/** What each kind of event adds to the attributes every one carries. */
+function eventAttributes(event: RunEvent): Attributes {
+  switch (event.type) {
+    case "step.finished":
+      return finishedAttributes(event);
+    case "action":
+      return {
+        "nodrail.tool": event.tool,
+        "nodrail.operation": event.operation,
+        "nodrail.outcome": event.outcome,
+        "nodrail.change": String(event.change === true),
+        // The input's digest, which loop guards compare; never the input.
+        ...(event.input_sha256
+          ? { "nodrail.input_sha256": event.input_sha256 }
+          : {}),
+      };
+    case "action.result":
+      return { "nodrail.execution": event.execution };
+    // Who stopped or resumed the run, and which guard; a stop's reason stays here.
+    case "run.stopped":
+      return {
+        "nodrail.stop.by": event.by,
+        ...(event.guard ? { "nodrail.stop.guard": event.guard } : {}),
+      };
+    // A guard stop handed over to the control plane is never reported.
+    case "run.resumed":
+      return event.by === "person" ? { "nodrail.stop.by": event.by } : {};
+    case "connection.call":
+      return mediatedAttributes(event);
+    default:
+      return {};
+  }
+}
+
 /** A run's step or action, as the ledger recorded it. */
 export function runEventSpan(input: {
   run: string;
@@ -36,53 +115,20 @@ export function runEventSpan(input: {
   session?: string | null;
 }): SpanRecord {
   const { event } = input;
-  const attributes: Record<string, string> = {
+  const attributes: Attributes = {
     "nodrail.machine": input.machine,
     "nodrail.host": input.host,
     // The ledger's key can name a repository and branch: only its hash leaves.
     "nodrail.run": runRef(input.run),
     "nodrail.run.event": event.type,
-    "nodrail.agent": event.agent,
+    // Stopping or resuming the run is no agent's: it is the run's, as main.
+    "nodrail.agent": isAgentEvent(event) ? event.agent : MAIN_AGENT,
+    ...(isAgentEvent(event) && event.step
+      ? { "nodrail.step": event.step }
+      : {}),
+    ...eventAttributes(event),
   };
-  if (event.step) attributes["nodrail.step"] = event.step;
   if (input.session) attributes["nodrail.session"] = sessionRef(input.session);
-  if (event.type === "step.finished") {
-    if (event.verdict) attributes["nodrail.verdict"] = event.verdict;
-    // A contract's count is the runtime's; past what Cloud takes, it is left out, not clamped.
-    const findings = event.receipt?.findings ?? event.findings.length;
-    if (findings <= 1000) attributes["nodrail.findings"] = String(findings);
-    // A contract receipt's state and digest; its values never leave here.
-    if (event.receipt) {
-      attributes["nodrail.receipt.state"] = event.receipt.state;
-      attributes["nodrail.receipt.contract"] = event.receipt.contract;
-    }
-    if (event.usage.tokens !== undefined)
-      attributes["nodrail.usage.tokens"] = String(event.usage.tokens);
-    if (event.usage.usd !== undefined)
-      attributes["nodrail.usage.usd"] = String(event.usage.usd);
-  }
-  if (event.type === "action") {
-    attributes["nodrail.tool"] = event.tool;
-    attributes["nodrail.operation"] = event.operation;
-    attributes["nodrail.outcome"] = event.outcome;
-    attributes["nodrail.change"] = String(event.change === true);
-  }
-  if (event.type === "connection.call") {
-    // States, digests and the execution only: never a value.
-    const { call } = event;
-    attributes["nodrail.tool"] = call.connection;
-    attributes["nodrail.operation"] = call.operation;
-    attributes["nodrail.execution"] = call.execution;
-    attributes["nodrail.delivered"] = String(call.delivered);
-    for (const [side, check] of [
-      ["input", call.input],
-      ["result", call.result],
-    ] as const)
-      if (check) {
-        attributes[`nodrail.${side}.state`] = check.state;
-        attributes[`nodrail.${side}.contract`] = check.contract;
-      }
-  }
   const at = nanos(event.at);
   return {
     traceId: randomBytes(16).toString("hex"),

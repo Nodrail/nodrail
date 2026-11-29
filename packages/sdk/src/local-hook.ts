@@ -13,7 +13,8 @@ import type { BudgetAuthority } from "./budget-ledger.ts";
 import type { Descriptor } from "./evaluator.ts";
 import type { EvidenceReader } from "./run-evidence.ts";
 import type { PolicyDocument } from "./policies.ts";
-import type { ActionDescriptor } from "./protocol.ts";
+import type { PendingStop } from "./run-stop.ts";
+import { fingerprint, type ActionDescriptor } from "./protocol.ts";
 import type { RunContext, RunEvent, Subject } from "./runs.ts";
 import { HANDBACK_ACTION } from "./hook-runs.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
@@ -56,6 +57,16 @@ export type LocalHookOptions = Identity & {
   admission?: { id: string; call: string };
   pausedRun?: string | null;
   watch?: boolean;
+  /**
+   * The control plane holds this run's stop (a connected call): the access
+   * check already refused a stopped run, so the ledger's stops aren't read.
+   */
+  controlPlaneStops?: boolean;
+  /**
+   * Told when a loop guard stops the run, or a stop it made is still
+   * pending, so the control plane can be told too.
+   */
+  guardStopped?: ((stop: PendingStop) => void) | null;
   now: Date;
   /**
    * What to do when no rule covers a call: deny it, or allow it and leave it
@@ -138,6 +149,8 @@ const heldByRun = (decision: SimulationResult) =>
  * used-up budget stays used up for the step or run. Nothing waits for a person.
  */
 function denied(decision: SimulationResult, subject: string) {
+  // A loop guard names the repeat and what to do instead.
+  if (decision.reason === "guard") return `Nodrail: ${decision.explanation}`;
   if (!heldByRun(decision))
     return `Nodrail: rule ${decision.matchedRuleId} denies ${subject}.`;
   return decision.reason === "budget"
@@ -323,6 +336,8 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
 
   const { document, now, unmatched, run } = options;
   const caller = callerOf(event, options);
+  // What loop guards compare: the call as its action entry will record it.
+  const recorded = { input: inputDigest(input), agent: caller.agent };
   const judge = (view: ActionDescriptor) =>
     handbackDefault(
       view,
@@ -337,6 +352,7 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
         budgets: options.budgets,
         // A read a shell call also is has no declared input.
         values: view === action ? values : null,
+        call: recorded,
       }),
     );
   // A shell command that only reads a file is also judged as that read, so
@@ -388,6 +404,18 @@ export function describedCall(
     describeToolCall(name, input, nonEmptyText(event.cwd)) ??
     "Nodrail: this call could not be described, so it is blocked."
   );
+}
+
+/**
+ * The digest a call's input is recorded and compared by, the same one a
+ * mediated connector gives the call; null when it can't be taken.
+ */
+export function inputDigest(input: unknown) {
+  try {
+    return fingerprint(input ?? null);
+  } catch {
+    return null;
+  }
 }
 
 export function decideToolCall(

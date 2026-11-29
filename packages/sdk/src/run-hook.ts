@@ -1,11 +1,9 @@
 // The Claude Code hook with a run ledger, used when the rules have gates,
 // budgets or contracts. Rules without them never touch the ledger: see
 // hookCommand.
-import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { deny, nonEmptyText, type HookResult } from "./actions.ts";
-import { earlierDelivery, reservationsFor, settle } from "./budget-ledger.ts";
-import { isChange } from "./changes.ts";
+import { earlierDelivery, settle } from "./budget-ledger.ts";
 import { HANDBACK_TOOL } from "./hook-runs.ts";
 import {
   ledgerDirectory,
@@ -17,16 +15,23 @@ import {
   type Environment,
 } from "./ledger.ts";
 import {
-  callerOf,
   judgeToolCall,
   parseEvent,
   type LocalHookOptions,
   type StepReport,
 } from "./local-hook.ts";
-import { hasContracts, limitsOf } from "./policies.ts";
+import { hasContracts } from "./policies.ts";
 import { tokensOf } from "./outcome-readings.ts";
-import { fingerprint } from "./protocol.ts";
 import { resolveHookCaller } from "./hook-caller.ts";
+import {
+  actionEntry,
+  callKey,
+  guardStop,
+  reserve,
+  resultEntry,
+  type OutcomeOptions,
+} from "./run-calls.ts";
+import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { type RunEvent } from "./runs.ts";
 import {
   finishedBefore,
@@ -52,8 +57,6 @@ export function runPlacement(
     cwd,
   };
 }
-
-const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
 
 export const stepOf = (event: Event, options?: LocalHookOptions): Step | null =>
   resolveHookCaller(event, options?.agent ?? "unnamed", options?.caller).step ??
@@ -150,88 +153,7 @@ function recordStep(
 const wentAhead = (outcome: string, unmatched: LocalHookOptions["unmatched"]) =>
   outcome === "allow" || (outcome === "none" && unmatched === "allow");
 
-type OutcomeOptions = Pick<
-  LocalHookOptions,
-  "host" | "keyHost" | "now" | "report"
->;
-
 type Decided = { result: HookResult; wentAhead: boolean };
-
-const KEY = /^[a-z][a-z0-9-]{0,31}:[\x21-\x7e]{1,200}$/;
-
-/** The call's key, `host:tool_use_id`, or null when the host gave no id. */
-function callKey(event: Event, options: OutcomeOptions) {
-  const id = nonEmptyText(event.tool_use_id);
-  const key = `${options.keyHost ?? options.host ?? "claude-code"}:${id}`;
-  return id && KEY.test(key) ? key : null;
-}
-
-/** The input digest a mediated connector gives the same call. */
-function inputDigest(event: Event) {
-  try {
-    return fingerprint(event.tool_input ?? null);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * What a call that goes ahead sets aside in each numeric budget that covers
- * it. Without a key from the host it can never be settled: it stays counted.
- */
-function reserve(
-  event: Event,
-  options: LocalHookOptions,
-  call: {
-    key: string | null;
-    decision: NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
-    action: { tool: string; operation: string };
-    step: string | null;
-    agent: string;
-  },
-) {
-  const limits = call.decision.limits ?? [];
-  if (!limits.length) return [];
-  const host = options.keyHost ?? options.host ?? "claude-code";
-  return reservationsFor(limits, limitsOf(options.document), {
-    key: call.key ?? `${host}:unkeyed-${randomUUID()}`,
-    tool: call.action.tool,
-    operation: call.action.operation,
-    step: call.step,
-    agent: call.agent,
-    at: options.now.toISOString(),
-    input_sha256: inputDigest(event),
-  });
-}
-
-function actionEntry(
-  event: Event,
-  options: LocalHookOptions,
-  call: {
-    key: string | null;
-    step: Step | null;
-    action: NonNullable<ReturnType<typeof judgeToolCall>["action"]>;
-    decision: NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
-    ahead: boolean;
-  },
-): Extract<RunEvent, { type: "action" }> {
-  const { key, step, action, decision, ahead } = call;
-  const measureTokens =
-    SUBAGENT_TOOLS.has(nonEmptyText(event.tool_name) ?? "") &&
-    limitsOf(options.document).some((limit) => limit.measure.kind === "tokens");
-  return {
-    type: "action",
-    step: step?.id ?? null,
-    agent: callerOf(event, options).agent,
-    at: options.now.toISOString(),
-    tool: action.tool,
-    operation: action.operation,
-    outcome: decision.outcome,
-    change: isChange(action) && ahead,
-    ...(measureTokens ? { measure_tokens: true } : {}),
-    ...(key ? { key } : {}),
-  };
-}
 
 function judgeInRun(
   stdin: string,
@@ -248,6 +170,29 @@ function judgeInRun(
 }
 
 /**
+ * The stop that denies the call before the rules, so not even an allow
+ * passes it. Connected, the control plane holds the stop and the access
+ * check said, except a guard's stop it hasn't confirmed: told again, and
+ * still denied here.
+ */
+function stoppedRun(
+  events: readonly RunEvent[],
+  options: LocalHookOptions,
+  { directory, run }: { directory: string; run: string },
+) {
+  if (!options.controlPlaneStops) return latestStop(events);
+  const pending = pendingGuardStop(events);
+  if (pending?.guard)
+    options.guardStopped?.({
+      run,
+      guard: pending.guard,
+      reason: pending.reason,
+      directory,
+    });
+  return pending;
+}
+
+/**
  * A tool call, decided with the run's history, then recorded in it, while no
  * other hook works on the run: two calls at once can't both pass a budget's
  * last slot, nor be decided without seeing each other.
@@ -261,6 +206,16 @@ function decideAndRecord(
   const step = stepOf(event, options);
   const key = callKey(event, options);
   const events = readRun(directory, run);
+  const stopped = stoppedRun(events, options, { directory, run });
+  if (stopped)
+    return {
+      result: judgeToolCall(stdin, {
+        ...options,
+        accessRefusal: stopRefusal(run, stopped),
+        pausedRun: run,
+      }).result,
+      wentAhead: false,
+    };
   // A host that delivers the same call again gets the decision it got the
   // first time, judged on the history then, and nothing is counted twice.
   const earlier = key ? earlierDelivery(events, key) : -1;
@@ -280,6 +235,17 @@ function decideAndRecord(
     });
     record(directory, run, entry);
     reported(options, run, entry);
+    const stop = guardStop(decision, options);
+    if (stop) {
+      record(directory, run, stop);
+      reported(options, run, stop);
+      options.guardStopped?.({
+        run,
+        guard: stop.guard!,
+        reason: stop.reason,
+        directory,
+      });
+    }
     // Reserved in the same lock as the decision: no other call can take the
     // slot in between.
     if (ahead)
@@ -373,6 +339,14 @@ function settleCall(event: Event, options: OutcomeOptions, place: Where) {
       const settled = settle(events, key, failed ? "unknown" : "consumed", at);
       if (settled) entries.push(settled);
       const admission = events[earlierDelivery(events, key)];
+      // Codex has no PostToolUseFailure, so its PostToolUse doesn't say the
+      // call succeeded: no result is recorded, which neither counts toward
+      // a breaker nor closes it.
+      const result =
+        options.host === "codex"
+          ? null
+          : resultEntry(events, admission, { key, at, failed });
+      if (result) entries.push(result);
       if (
         admission?.type === "action" &&
         admission.measure_tokens &&

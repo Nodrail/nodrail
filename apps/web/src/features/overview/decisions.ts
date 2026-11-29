@@ -36,6 +36,8 @@ const wordsFor: Partial<Record<string, (event: ActivityEventDto) => Words>> = {
     reason: `${agentName(event)} is paused`,
   }),
   denied_no_rule: () => ({ verb: "denied", reason: "no rule covers it" }),
+  denied_run_stopped: () => ({ verb: "denied", reason: "the run is stopped" }),
+  denied_by_guard: () => ({ verb: "denied", reason: "a loop guard" }),
 };
 
 /**

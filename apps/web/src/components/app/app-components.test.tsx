@@ -1,20 +1,14 @@
 import { act, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeAll, describe, expect, test, vi } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+import { useModalDialogs } from "../../../test/dialogs";
 import { ConfirmDialog } from "./confirm-dialog";
 import { FormField } from "./form-field";
 import { SecretReveal } from "./secret-reveal";
 import { StatusBadge } from "./status-badge";
 import { ToastProvider } from "./toast";
 
-beforeAll(() => {
-  HTMLDialogElement.prototype.showModal = function showModal() {
-    this.open = true;
-  };
-  HTMLDialogElement.prototype.close = function close() {
-    this.open = false;
-  };
-});
+useModalDialogs();
 
 describe("FormField", () => {
   test("connects its label, hint and error", () => {
