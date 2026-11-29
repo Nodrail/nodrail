@@ -15,7 +15,9 @@ import { RUN_LEASE, leaseEnd, runRefOf, scopeKeyOf } from "./refs";
 // window (`active-runs:<project id | environment>`), held as a budget
 // reservation on a lease keyed `run:<run_ref>`. A slot counts while it is
 // reserved and its lease hasn't expired; heartbeats move the lease forward,
-// and a slot whose lease ran out is released before anyone is counted.
+// and a slot whose lease ran out is released before anyone is counted. A
+// run the registry shows active without a slot (it was working before the
+// limit was published) counts too, so a new limit holds at once.
 
 /** What the access check answers when a run limit is full. */
 export type RunLimitRefusal = {
@@ -116,15 +118,21 @@ type Standing = { held: boolean; active: number };
 
 /**
  * Where a window stands for this run: whether the run already holds a live
- * slot there (which then lives another lease), and how many runs do.
- * Slots whose lease ran out are released first, as the sweep would.
+ * slot there (which then lives another lease), and how many other runs are
+ * active. Slots whose lease ran out are released first, as the sweep would.
+ * A run counts while it holds a slot, and so does a run the registry shows
+ * active in the limit's scope that was never admitted under it: one already
+ * working when the limit was published, so the limit holds from the first
+ * call after it, not from each of those runs' next call. Of those, a run
+ * already active only counts the ones that started before it, so the first
+ * `max` of them go on.
  */
 async function standing(
   context: RuntimeContext,
-  windowId: string,
-  runRef: string,
+  input: { windowId: string; runRef: string; limit: RunLimit },
 ): Promise<Standing> {
-  const { manager, workspaceId } = context;
+  const { manager, workspaceId, environmentId } = context;
+  const { windowId, runRef, limit } = input;
   await manager.query(
     `UPDATE nodrail.budget_reservations
      SET state = 'released', settled_by = 'runtime', settled_at = clock_timestamp()
@@ -133,14 +141,51 @@ async function standing(
     [workspaceId, windowId],
   );
   const held = await renew(context, windowId, runRef);
+  const byProject = limit.across === "project";
   const [{ active }]: { active: number }[] = await manager.query(
-    `SELECT count(DISTINCT split_part(l.call_key, ':', 2))::int AS active
-     FROM nodrail.budget_reservations r
-     JOIN nodrail.budget_leases l
-       ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
-     WHERE r.workspace_id = $1 AND r.window_id = $2 AND r.state = 'reserved'
-       AND r.expires_at > clock_timestamp()`,
-    [workspaceId, windowId],
+    `WITH slots AS (
+       SELECT split_part(l.call_key, ':', 2) AS run_ref
+       FROM nodrail.budget_reservations r
+       JOIN nodrail.budget_leases l
+         ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
+       WHERE r.workspace_id = $1 AND r.window_id = $2 AND r.state = 'reserved'
+         AND r.expires_at > clock_timestamp()
+     ), live AS (
+       -- Active in the registry, never admitted under this limit: working
+       -- since before it. A run whose slot here ran out isn't one.
+       SELECT s.run_ref, min(s.started_at) AS started_at
+       FROM nodrail.active_sessions s
+       WHERE s.workspace_id = $1 AND s.environment_id = $3
+         AND s.ended_at IS NULL AND s.lease_expires_at > clock_timestamp()
+         -- The window's runs: the environment's, or one project's (an
+         -- installation enrolled for the whole environment has none).
+         AND (NOT $6::boolean OR s.project_id IS NOT DISTINCT FROM $5::uuid)
+         AND NOT EXISTS (
+           SELECT 1 FROM nodrail.budget_reservations r
+           JOIN nodrail.budget_leases l
+             ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
+           WHERE r.workspace_id = $1 AND r.window_id = $2
+             AND split_part(l.call_key, ':', 2) = s.run_ref)
+       GROUP BY s.run_ref
+     ), mine AS (
+       SELECT started_at FROM live WHERE run_ref = $4
+     )
+     SELECT count(*)::int AS active FROM (
+       SELECT run_ref FROM slots
+       UNION
+       SELECT run_ref FROM live
+       WHERE NOT EXISTS (SELECT 1 FROM mine)
+          OR started_at < (SELECT started_at FROM mine)
+     ) runs
+     WHERE run_ref <> $4`,
+    [
+      workspaceId,
+      windowId,
+      environmentId,
+      runRef,
+      context.enrollmentProjectId ?? null,
+      byProject,
+    ],
   );
   return { held, active };
 }
@@ -280,7 +325,11 @@ export async function admitRun(
     const known = await knownWindow(context, limit);
     if (known && (await renew(context, known, runRef))) continue;
     const windowId = await lockWindow(context, limit);
-    const { held, active } = await standing(context, windowId, runRef);
+    const { held, active } = await standing(context, {
+      windowId,
+      runRef,
+      limit,
+    });
     if (held) continue;
     if (active >= limit.max)
       return { id: limit.id, max: limit.max, active, across: limit.across };

@@ -499,6 +499,48 @@ describe("max_active_runs", () => {
     );
   });
 
+  test("a newly published run limit counts the runs already active, at once", async () => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(w);
+    const token = await issueToken(w, bot);
+    const [a, b, c] = ["feat/a", "feat/b", "feat/c"].map((run) => ({
+      run,
+      session: session(),
+    }));
+    // Three runs at work before any limit, a the first and c the last.
+    for (const place of [a, b, c]) {
+      await access(token, { ...place, event: "PreToolUse" });
+      await admin.query(
+        `UPDATE nodrail.active_sessions
+         SET started_at = started_at - make_interval(secs => $2)
+         WHERE workspace_id = $1 AND run_ref = $3`,
+        [w.id, place === a ? 30 : place === b ? 20 : 10, ref(place.run)],
+      );
+    }
+    await publish(w, POLICY(2));
+    // A new run is refused by its first call: two of two are active already.
+    const d = { run: "feat/d", session: session() };
+    expect(
+      (await access(token, { ...d, event: "PreToolUse" })).json.run_limit,
+    ).toEqual({ id: "runs", max: 2, active: 3, across: "environment" });
+    // Of the runs already at work, the first two go on and the third waits.
+    expect(
+      (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    expect(
+      (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    expect(
+      (await access(token, { ...c, event: "PreToolUse" })).json.run_limit,
+    ).toMatchObject({ id: "runs", max: 2, active: 2 });
+    // Once one of them ends, the waiting run goes on.
+    await access(token, { ...a, event: "SessionEnd" });
+    expect(
+      (await access(token, { ...c, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+  });
+
   test("a paused agent takes no slot", async () => {
     const { w, token } = await coordinated(1);
     await withWorkspace(w.owner, w.id, (context) => pauseAgent(context, "bot"));
