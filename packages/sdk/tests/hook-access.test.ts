@@ -185,6 +185,8 @@ describe("connected access checks", () => {
 });
 
 describe("the access check's run and session", () => {
+  // A folder of its own: the shared temp folder is never where a run is pinned.
+  const folder = () => mkdtempSync(join(tmpdir(), "nodrail-access-"));
   const queried = async (stdin: string, env: Record<string, string> = {}) => {
     let query = new URLSearchParams();
     await accessChecks(
@@ -214,7 +216,7 @@ describe("the access check's run and session", () => {
     const query = await queried(
       JSON.stringify({
         session_id: "secret-session",
-        cwd: tmpdir(),
+        cwd: folder(),
         hook_event_name: "SubagentStart",
       }),
       { NODRAIL_RUN: "feat/x" },
@@ -228,7 +230,7 @@ describe("the access check's run and session", () => {
   });
 
   test("are left out without a session or a run, a folder defaults to the hook's, and an unknown event isn't named", async () => {
-    expect((await queried(JSON.stringify({ cwd: tmpdir() }))).has("run")).toBe(
+    expect((await queried(JSON.stringify({ cwd: folder() }))).has("run")).toBe(
       false,
     );
     const here = await queried(JSON.stringify({ session_id: "s" }), {
@@ -239,7 +241,7 @@ describe("the access check's run and session", () => {
     const other = await queried(
       JSON.stringify({
         session_id: "s",
-        cwd: tmpdir(),
+        cwd: folder(),
         hook_event_name: "PermissionRequest",
       }),
       { NODRAIL_RUN: "r" },

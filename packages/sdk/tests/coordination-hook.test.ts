@@ -82,7 +82,10 @@ const fullLimit = (across: string, fields: object = {}) =>
 function setup(
   options: { mode?: "on" | "watch"; extra?: string; reply?: Reply } = {},
 ) {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "nodrail-coord-")));
+  // The disk's own spelling (no 8.3 short names on Windows), as the engine sees it.
+  const root = realpathSync.native(
+    mkdtempSync(join(tmpdir(), "nodrail-coord-")),
+  );
   const restoreHome = homeAt(root);
   onTestFinished(() => {
     restoreHome();
