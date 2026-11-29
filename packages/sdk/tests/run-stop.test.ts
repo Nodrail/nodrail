@@ -315,6 +315,16 @@ describe("a person stopping a local run", { timeout: GIT_TESTS }, () => {
     expect(stopRefusal("r", { by: "guard", reason: "loops. " })).toBe(
       "Nodrail: run r was stopped (guard): loops. A person can resume it in the console or with nodrail resume.",
     );
+    // A reason full of spaces that never ends in one is read in linear time.
+    const spaced = `a${" \t".repeat(50_000)}b`;
+    const started = performance.now();
+    expect(stopRefusal("r", { by: "person", reason: spaced })).toContain(
+      "b. A person",
+    );
+    expect(performance.now() - started).toBeLessThan(500);
+    expect(stopRefusal("r", { by: "person", reason: " x .. \n" })).toContain(
+      ": x. A person",
+    );
   });
 });
 

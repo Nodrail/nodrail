@@ -44,12 +44,22 @@ export function pendingGuardStop(events: readonly RunEvent[]) {
   return stop?.by === "guard" && stop.guard ? stop : null;
 }
 
+/**
+ * The reason without its trailing dots and spaces, so the sentence ends once.
+ * A plain scan: a regex here would backtrack on long runs of spaces.
+ */
+function withoutTrailingStops(text: string) {
+  let end = text.length;
+  while (end > 0 && /[.\s]/.test(text[end - 1]!)) end--;
+  return text.slice(0, end).trim();
+}
+
 /** What a stopped run's calls are told, so the agent stops and says why. */
 export function stopRefusal(
   run: string,
   stop: { by: "person" | "guard"; reason: string },
 ) {
-  const reason = stop.reason.trim().replace(/[.\s]+$/, "");
+  const reason = withoutTrailingStops(stop.reason);
   return `Nodrail: run ${run} was stopped (${stop.by}): ${reason}. A person can resume it in the console or with nodrail resume.`;
 }
 
