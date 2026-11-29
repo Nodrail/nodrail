@@ -23,6 +23,9 @@ const NOW = Math.floor(Date.now() / 1000) * 1000;
 const WORKSPACE = "6d1c2f0a-1111-4111-8111-111111111111";
 const REPOSITORY = "acme/shop";
 const API = "https://api.github.test";
+/** Whether a request went to the GitHub API: its parsed origin, not a prefix. */
+const toApi = (url: string) =>
+  URL.canParse(url) && new URL(url).origin === new URL(API).origin;
 /** Words only commit messages carry: none may be sent. */
 const MESSAGE_WORDS = "Quarterly-secret-plan";
 
@@ -542,7 +545,7 @@ const rawPull = (p: Pull) => ({
 
 /** GitHub's API: the PRs closed into main, and which PRs a commit belongs to. */
 function githubApi(url: string) {
-  if (!url.startsWith(API)) return null;
+  if (!toApi(url)) return null;
   if (url.includes("/pulls?state=closed")) {
     const all = new Map(
       [...history.pulls.values()].flat().map((p) => [p.number, p]),
@@ -600,14 +603,14 @@ describe("nodrail outcome submit", () => {
     const { io, run, seen, posts } = job([stored(9)]);
     expect(await run()).toBe(SUBMIT_EXIT.stored);
     // The PRs are listed once; no merge commit is asked about on its own.
-    const asked = seen.filter((s) => s.url.startsWith(API)).map((s) => s.url);
+    const asked = seen.filter((s) => toApi(s.url)).map((s) => s.url);
     expect(asked.filter((url) => url.includes("/pulls?state=closed"))).toEqual([
       `${API}/repos/acme/shop/pulls?state=closed&base=main&sort=updated&direction=desc&per_page=100&page=1`,
     ]);
     const merges = [...history.pulls.values()].flat().map((p) => p.mergeSha);
     for (const sha of merges)
       expect(asked.some((url) => url.includes(`/commits/${sha}/`))).toBe(false);
-    const api = seen.find((s) => s.url.startsWith(API))!;
+    const api = seen.find((s) => toApi(s.url))!;
     expect((api.init!.headers as Record<string, string>).authorization).toBe(
       "Bearer ghs_read_only",
     );
@@ -644,7 +647,7 @@ describe("nodrail outcome submit", () => {
     );
     const [body] = JSON.parse(io.stdout());
     expect(body.outcomes.map((o: Outcome) => o.pr_number)).toEqual([6]);
-    expect(seen.every((s) => s.url.startsWith(API))).toBe(true);
+    expect(seen.every((s) => toApi(s.url))).toBe(true);
   });
 
   test("--json answers the totals; nothing merged answers so", async () => {
@@ -652,7 +655,7 @@ describe("nodrail outcome submit", () => {
     expect(await answered.run("--json", "--churn-days", "3")).toBe(0);
     expect(JSON.parse(answered.io.stdout())).toEqual({ stored: 5, ignored: 2 });
     const quiet = job([], { GITHUB_REF_NAME: "" }, (url) =>
-      url.startsWith(API) ? new Response("[]") : null,
+      toApi(url) ? new Response("[]") : null,
     );
     expect(await quiet.run("--branch", "main")).toBe(0);
     expect(quiet.io.stdout()).toMatch(
