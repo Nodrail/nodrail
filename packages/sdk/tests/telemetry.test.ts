@@ -366,6 +366,12 @@ describe("sending", () => {
     const deadline = Date.now() + 25_000;
     while (otlp.got.length === before && Date.now() < deadline)
       await new Promise((done) => setTimeout(done, 100));
+    // When nothing came, say what the spool holds and what the sender recorded.
+    const spool = spoolFolder(home, file);
+    expect(
+      otlp.got.length,
+      `nothing delivered; spool ${JSON.stringify(existsSync(spool) ? readdirSync(spool) : null)}, status ${JSON.stringify(readStatus(spool))}`,
+    ).toBeGreaterThan(before);
     const body = otlp.got[before]!.body.toString();
     expect(body).toContain('"gen_ai.tool.call.id"');
     expect(body).toContain("toolu_9");
