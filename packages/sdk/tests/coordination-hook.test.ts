@@ -25,7 +25,7 @@ const policyFor = (root: string, extra = "") => `- required_engine_version: 6
   id: frozen
   tool: files
   operation: file.edit
-  resource: { kind: file, match: exact, value: "${root}/db/migrations/frozen.sql" }
+  resource: { kind: file, match: exact, value: ${JSON.stringify(join(root, "db", "migrations", "frozen.sql"))} }
   effect: deny
 - rule: Edit files
   id: edit
