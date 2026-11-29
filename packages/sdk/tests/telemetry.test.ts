@@ -360,8 +360,11 @@ describe("sending", () => {
       restoreHome();
       delete process.env.OTLP_TOKEN;
     }
-    // The detached sender delivers it within moments.
-    for (let wait = 0; wait < 100 && otlp.got.length === before; wait++)
+    // The sender is a detached process: on a busy Windows runner it can take
+    // well over ten seconds to start, so wait until shortly before the
+    // test's own deadline rather than a fixed count.
+    const deadline = Date.now() + 25_000;
+    while (otlp.got.length === before && Date.now() < deadline)
       await new Promise((done) => setTimeout(done, 100));
     const body = otlp.got[before]!.body.toString();
     expect(body).toContain('"gen_ai.tool.call.id"');
@@ -374,7 +377,7 @@ describe("sending", () => {
     expect(body).toContain(
       '{"key":"nodrail.match","value":{"stringValue":"none"}}',
     );
-  }, 20_000);
+  }, 30_000);
 });
 
 describe("what can go wrong around sending", () => {
