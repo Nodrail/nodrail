@@ -329,6 +329,8 @@ spec:
 - **Said, never dropped.** A field the file has that an Agent has no place for, such as `color`, is a note under its agent; `nodrail plan --strict` and `nodrail apply --strict` make it a problem. Reading is offline, and a file over 1 MB is refused.
 - **Eject.** `nodrail eject <agent>` (or `--all`) writes the Agent out in full, with its instructions in `<name>.md` beside the resource file, and takes `from` away. What `apply` writes stays the same.
 
+**Team size.** A member may start exactly the members it hands off to, and no other. Up to 12 members, each pair is its own rule, as it always was. A bigger team gets a rule per member, effect and host, naming up to 50 members in each. Both forms decide every start alike, and a team of 50 or more still fits a policy's 500 rules.
+
 **A team without an `entry`.** Leave `entry` out and sessions start as your own, not as an agent: `apply` sets no `agent` in `.claude/settings.json` (and takes out one it set before), Codex's config starts no one and every member gets its own agent file, and Copilot starts with no `--agent`. The policy hook names that session `main`. It may start any member; members still start only those they hand off to, and the rest of the policy decides the session's other calls. A member can't be named `main` then.
 
 A binding renames the roles everywhere the policy names an agent: a rule's `agent`, a gate's `requires` and `since`, a budget's `step_agent`, and a `kind: agent` resource, such as which agents a role may start. The lock covers the resource files like any other, so a changed binding stops `export --frozen` until it is reviewed and locked again.
