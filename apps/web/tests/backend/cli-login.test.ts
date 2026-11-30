@@ -1,8 +1,10 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { GET as approvePage } from "@/app/api/v1/cli/login/approve/[challenge]/route";
 import { GET as workspaces } from "@/app/api/v1/cli/workspaces/route";
 import { GET as me } from "@/app/api/v1/me/route";
 import {
+  approvalFromOwnPage,
   approveCliLogin,
   exchangeCliLogin,
   resolveCliSession,
@@ -93,4 +95,36 @@ test("the exchange requires its verifier and origin, is single use, and logs int
   ).toEqual([left.id, right.id].sort());
   await revokeCliSession(token);
   expect(await resolveCliSession(token)).toBeNull();
+});
+
+test("the approve page keeps its Origin on its own form post", async () => {
+  const challenge = tokenDigest(newToken());
+  const response = await approvePage(
+    new NextRequest(`${origin}/api/v1/cli/login/approve/${challenge}`),
+    { params: Promise.resolve({ challenge }) },
+  );
+  // Under no-referrer a browser posts the form with `Origin: null`.
+  expect(response.headers.get("referrer-policy")).toBe("same-origin");
+  expect(await response.text()).toContain(
+    '<meta name="referrer" content="same-origin">',
+  );
+});
+
+test("only the app's own page may confirm a CLI login", () => {
+  const from = (headers: Record<string, string>) =>
+    approvalFromOwnPage(new Headers(headers));
+  expect(from({ origin })).toBe(true);
+  // A browser that hides the Origin still marks its own request.
+  expect(from({ origin: "null", "sec-fetch-site": "same-origin" })).toBe(true);
+  expect(from({ origin: "null" })).toBe(false);
+  expect(from({ origin: "null", "sec-fetch-site": "cross-site" })).toBe(false);
+  expect(from({ origin: "null", "sec-fetch-site": "same-site" })).toBe(false);
+  expect(
+    from({
+      origin: "https://attacker.example",
+      "sec-fetch-site": "same-origin",
+    }),
+  ).toBe(false);
+  expect(from({ "sec-fetch-site": "same-origin" })).toBe(false);
+  expect(from({})).toBe(false);
 });
