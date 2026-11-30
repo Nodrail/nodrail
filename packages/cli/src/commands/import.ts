@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { SETUP_PLACES } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
@@ -134,7 +140,11 @@ export async function importSetup(command: Command) {
       mcp: values.mcp ?? [],
       user: values.user === true,
     }),
-    { into, prefer: values.prefer ? PREFER[values.prefer]! : null },
+    {
+      into,
+      prefer: values.prefer ? PREFER[values.prefer]! : null,
+      copy: values.copy === true,
+    },
   );
   const blocked = blockers(root, plan, values);
   command.print(
@@ -205,10 +215,14 @@ function writeImport(root: string, plan: ImportPlan) {
   const adopted = readAdopted(root);
   for (const place of plan.adoption.places) {
     const content = readFileSync(join(root, place));
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    // A link is kept as a link: destroy puts it back, not a copy.
+    if (lstatSync(join(root, place)).isSymbolicLink()) {
+      adopted.files[place] = { sha256, link: readlinkSync(join(root, place)) };
+      continue;
+    }
     put(adoptedCopy(place), content);
-    adopted.files[place] = {
-      sha256: createHash("sha256").update(content).digest("hex"),
-    };
+    adopted.files[place] = { sha256 };
   }
   Object.assign(adopted.mcpServers, plan.adoption.adopted.mcpServers);
   if (

@@ -3,7 +3,7 @@ import { CONTENT_SWITCHES, usageWhy, type AgentUsage } from "./agent-usage.ts";
 import { envOf, ownedEntries } from "./claude-usage-settings.ts";
 import { mergeEntries } from "./settings-entries.ts";
 import type { DesiredSettings } from "./claude-code.ts";
-import type { SetupInput } from "./plan.ts";
+import type { SetupInput, SetupPlan } from "./plan.ts";
 import {
   projectKey,
   readRegistry,
@@ -381,3 +381,18 @@ export function claudeUsageSettings(
     },
   };
 }
+
+/** The user settings step as `--json` gives it. */
+export const userSettingsOf = (plan: SetupPlan) => {
+  const step = plan.userUsage?.step;
+  return step
+    ? {
+        path: step.path,
+        action: step.action,
+        why: step.why,
+        origin: step.origin,
+        answer: step.answer,
+        sending: step.sending,
+      }
+    : null;
+};

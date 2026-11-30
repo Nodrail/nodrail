@@ -2,11 +2,13 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { CliError } from "../io.ts";
 import { sha256 } from "./lockfile.ts";
 
@@ -24,7 +26,31 @@ export type JournalEntry = {
   before: string | null;
   /** The new bytes' hash, or null to remove the file. */
   after: string | null;
+  /**
+   * A link to put back instead of bytes, by its target as written: what
+   * `nodrail import` took over, restored by destroy. It must lead inside
+   * the project. `after` is then `link:<target>`.
+   */
+  link?: string;
 };
+
+/** What is at a path, for a link entry: the link itself, else the bytes. */
+function linkState(root: string, path: string) {
+  try {
+    if (lstatSync(join(root, path)).isSymbolicLink())
+      return `link:${readlinkSync(join(root, path))}`;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  return onDisk(root, path);
+}
+
+/** Whether a link put at `path` would lead inside the project. */
+function linkInside(root: string, path: string, target: string) {
+  if (isAbsolute(target)) return false;
+  const inside = relative(root, resolve(dirname(join(root, path)), target));
+  return inside !== "" && !inside.startsWith("..") && !isAbsolute(inside);
+}
 
 const JOURNAL = "setup.json";
 const READY = "setup-ready";
@@ -53,7 +79,7 @@ export function stageJournal(
   mkdirSync(join(folder, "setup"));
   entries.forEach((entry, index) => {
     if (!safePath(entry.path)) throw new Error(`Unsafe path ${entry.path}`);
-    if (entry.after !== null)
+    if (entry.after !== null && entry.link === undefined)
       writeFileSync(
         join(folder, "setup", String(index)),
         contents.get(entry.path)!,
@@ -125,6 +151,13 @@ function remove(root: string, path: string) {
   rmSync(join(root, path), { force: true });
 }
 
+/** Puts a link back where a file is, never following one on the way. */
+function putLink(root: string, path: string, target: string) {
+  folderFor(root, path);
+  rmSync(join(root, path), { force: true });
+  symlinkSync(target, join(root, path));
+}
+
 /**
  * Replays a ready journal onto the project. Returns the paths left alone
  * because someone changed them since the plan, or null when the journal
@@ -135,13 +168,20 @@ export function replayJournal(root: string, folder: string) {
   if (entries === null) return null;
   const left: string[] = [];
   entries.forEach((entry, index) => {
-    const now = onDisk(root, entry.path);
+    const now =
+      entry.link === undefined
+        ? onDisk(root, entry.path)
+        : linkState(root, entry.path);
     if (now === entry.after) return;
     if (now !== entry.before) {
       left.push(entry.path);
       return;
     }
-    if (entry.after === null) remove(root, entry.path);
+    if (entry.link !== undefined) {
+      if (linkInside(root, entry.path, entry.link))
+        putLink(root, entry.path, entry.link);
+      else left.push(entry.path);
+    } else if (entry.after === null) remove(root, entry.path);
     else {
       const bytes = readFileSync(join(folder, "setup", String(index)));
       if (sha256(bytes) !== entry.after) {
@@ -169,7 +209,15 @@ export function journalWriter(root: string) {
       after: bytes ? sha256(bytes) : null,
     });
   };
-  return { entries, contents, change };
+  /** Puts back a link `nodrail import` took over, where nodrail's file is. */
+  const relink = (path: string, target: string) =>
+    entries.push({
+      path,
+      before: onDisk(root, path),
+      after: `link:${target}`,
+      link: target,
+    });
+  return { entries, contents, change, relink };
 }
 
 /**

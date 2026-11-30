@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, realpathSync } from "node:fs";
+import { readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import type { ProjectHost } from "@nodrail/sdk/yaml";
 
@@ -6,7 +6,8 @@ const missing = (error: unknown) =>
   (error as NodeJS.ErrnoException).code === "ENOENT";
 /** Not a file to read: nothing there, or a folder. */
 const notAFile = (error: unknown) =>
-  missing(error) || (error as NodeJS.ErrnoException).code === "EISDIR";
+  missing(error) ||
+  ["EISDIR", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
 
 /**
  * The project folder for the resolver. Paths are `/`-separated from the
@@ -18,6 +19,8 @@ export function folderHost(root: string): ProjectHost {
   return {
     read(path) {
       try {
+        // Only a regular file: a pipe or device would never end.
+        if (!statSync(join(base, path)).isFile()) return undefined;
         return readFileSync(join(base, path), "utf8");
       } catch (error) {
         if (notAFile(error)) return undefined;

@@ -1,3 +1,4 @@
+import { agentSources, sourceSteps, type SourcePlan } from "./agent-sources.ts";
 import { hasLegacySetup, LEGACY_HINT } from "./legacy.ts";
 import { launcherCheck } from "./launcher.ts";
 import { HOST_NAMES } from "./state.ts";
@@ -39,7 +40,7 @@ import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
 import { byPath } from "./team-files.ts";
 import { connectFile, connectNotes } from "./connect.ts";
-import { fileStep, goneStep } from "./steps.ts";
+import { planFileSteps } from "./steps.ts";
 import { runningHere, testedCheck } from "./tested.ts";
 import {
   claudePluginNote,
@@ -78,6 +79,8 @@ export type Check = {
 
 export type SetupPlan = {
   runtime: Runtime;
+  /** The Agents read from host files, each resolved and pinned by digest. */
+  sources: SourcePlan[];
   team: string;
   /** The agent a session starts as, or null when it is the person's own. */
   entry: string | null;
@@ -145,6 +148,8 @@ export type SetupInput = {
   /** This run's answer on usage telemetry, and whether apply couldn't ask. */
   usageTelemetry?: boolean;
   usageUnasked?: boolean;
+  /** What a `from` file says that an Agent can't carry stops apply. */
+  strict?: boolean;
 };
 
 /**
@@ -197,11 +202,14 @@ export function planSetup(input: SetupInput): SetupPlan {
   );
   const { userUsage, settings } = claudeUsageSettings(input, host.settings);
   const reviewed = reviewFiles(root, base, files, settings);
+  const sources = agentSources(root, setup, base.state, input.strict === true);
   return {
     ...base,
-    steps: reviewed.steps,
-    problems: [...host.problems, ...level5.problems],
+    sources: sources.sources,
+    steps: sourceSteps(reviewed.steps, sources.sources, runtime),
+    problems: [...sources.problems, ...host.problems, ...level5.problems],
     notes: [
+      ...sources.notes,
       ...notesFor(input, setup, host.skipped),
       ...hostLosses(runtime, setup),
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
@@ -261,19 +269,6 @@ function setupFiles(
     return files.filter((file) => !file.path.startsWith(".nodrail/"));
   const connection = connectFile(connect, revision, id ?? undefined);
   return connection ? [...files, connection].sort(byPath) : files;
-}
-
-function planFileSteps(
-  root: string,
-  owner: { state: SetupState | null; runtime: Runtime },
-  files: DesiredFile[],
-) {
-  const steps = files.map((file) => fileStep(root, owner, file));
-  const previous = hostState(owner.state, owner.runtime)?.files ?? {};
-  for (const [path, hash] of Object.entries(previous))
-    if (!files.some((file) => file.path === path))
-      steps.push(goneStep(root, owner, path, hash));
-  return steps;
 }
 
 /** What the host needs, and whether its program is there. */

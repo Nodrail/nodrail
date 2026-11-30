@@ -10,8 +10,13 @@ import { readPlugin } from "./project-plugins.ts";
 import { agentName } from "./names.ts";
 import type { ProjectHost, ProjectInput, ProjectProblem } from "./project.ts";
 import type { ProjectManifest } from "./project-manifest.ts";
-import { joinPath } from "./project-paths.ts";
-import { COPILOT_PLACES, SETUP_PLACES } from "./project-team.ts";
+import { declareAgent } from "./project-agents.ts";
+import {
+  inProject,
+  isWrittenPlace,
+  LEAVES,
+  WRITTEN,
+} from "./project-setup-paths.ts";
 import {
   resource,
   rolesProblems,
@@ -30,19 +35,7 @@ export type SetupContext = {
   problem(ref: string, from: string, message: string): void;
 };
 
-const LEAVES = "The path leaves the project folder";
-const WRITTEN =
-  "nodrail apply writes there, so it can't be a source; keep it in a folder of your own";
-
-/**
- * Whether nodrail writes this path for a host. A skill or instructions there
- * would be copied onto itself, then taken for nodrail's own file and one day
- * removed with it.
- */
-const written = (path: string) =>
-  [...SETUP_PLACES, ...COPILOT_PLACES].some(
-    (place) => path === place || path.startsWith(`${place}/`),
-  ) && !path.startsWith("nodrail.");
+const written = isWrittenPlace;
 
 /**
  * Reads nodrail.yaml's resources into `context.setup` and checks them. Returns
@@ -205,6 +198,7 @@ export function dataProblems(
     ...result.inputs.map((input) => input.path),
     ...setup.agents.flatMap((agent) => [
       agent.instructions ?? "",
+      agent.source?.path ?? "",
       ...agent.skills,
     ]),
     ...setup.plugins.map((plugin) => plugin.folder),
@@ -227,11 +221,6 @@ export const membersOf = (setup: ProjectSetup) =>
   new Set(setup.team?.members ?? agentNames(setup));
 
 /** A path written in `file`, followed into the project; undefined if out. */
-function inProject(context: SetupContext, file: string, ref: string) {
-  const path = joinPath(file, ref);
-  return path === null ? undefined : context.host.real(path);
-}
-
 function resourceRef(context: SetupContext, ref: string, from: string) {
   const { host } = context;
   const real = inProject(context, from, ref);
@@ -312,54 +301,6 @@ function declare(context: SetupContext, item: Resource, file: string) {
       roles: Object.fromEntries(roles),
     });
   }
-}
-
-/** The host-native limits an Agent asks for, null where it doesn't. */
-const hostLimits = (spec: Extract<Resource, { kind: "Agent" }>["spec"]) => ({
-  model: spec.model ?? null,
-  tools: spec.tools ?? null,
-  disallowedTools: spec.disallowedTools ?? null,
-  effort: spec.effort ?? null,
-});
-
-function declareAgent(
-  context: SetupContext,
-  item: Extract<Resource, { kind: "Agent" }>,
-  file: string,
-) {
-  const { spec } = item;
-  let instructions: string | null = null;
-  if (spec.instructions !== undefined) {
-    const path = inProject(context, file, spec.instructions);
-    if (path === undefined) context.problem(spec.instructions, file, LEAVES);
-    else if (written(path)) context.problem(spec.instructions, file, WRITTEN);
-    else if (context.host.read(path) === undefined)
-      context.problem(spec.instructions, file, "No such file");
-    else instructions = path;
-  }
-  const skills: string[] = [];
-  for (const ref of spec.skills) {
-    const folder = inProject(context, file, ref.replace(/\/+$/, ""));
-    // The SKILL.md itself may be a link: follow it too, so it can't lead out.
-    const skill =
-      folder === undefined
-        ? undefined
-        : context.host.real(`${folder}/SKILL.md`);
-    if (folder === undefined || skill === undefined)
-      context.problem(ref, file, LEAVES);
-    else if (written(folder)) context.problem(ref, file, WRITTEN);
-    else if (context.host.read(skill) === undefined)
-      context.problem(ref, file, "No SKILL.md in that folder");
-    else skills.push(folder);
-  }
-  context.setup.agents.push({
-    name: item.metadata.name,
-    file,
-    description: spec.description ?? null,
-    instructions,
-    skills,
-    ...hostLimits(spec),
-  });
 }
 
 /** The team named, else the only one; a host can't start without one. */

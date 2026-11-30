@@ -45,6 +45,8 @@ export type Values = {
   "dry-run"?: boolean;
   force?: boolean;
   strict?: boolean;
+  copy?: boolean;
+  all?: boolean;
 };
 
 /** What one command gets: its arguments, the terminal and the API. */

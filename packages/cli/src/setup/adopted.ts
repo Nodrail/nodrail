@@ -1,5 +1,5 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { z } from "zod";
 import { CliError } from "../io.ts";
 
@@ -19,8 +19,18 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 const adoptedShape = z
   .object({
     adopted: z.literal(1),
-    /** Each host file taken over, by project path: its hash then. */
-    files: z.record(z.string(), z.object({ sha256 }).strict()).default({}),
+    /**
+     * Each host file taken over, by project path: its hash then, and the
+     * link's target when it was a link, which destroy puts back.
+     */
+    files: z
+      .record(
+        z.string(),
+        z
+          .object({ sha256, link: z.string().min(1).max(4096).optional() })
+          .strict(),
+      )
+      .default({}),
     /** Each `.mcp.json` server entry taken over, as it was. */
     mcpServers: z.record(z.string(), z.unknown()).default({}),
   })
@@ -74,3 +84,27 @@ function sortKeys(value: unknown): unknown {
 
 export const adoptedText = (adopted: Adopted) =>
   `${JSON.stringify(adopted, null, 2)}\n`;
+
+/**
+ * The target of a link `nodrail import` took over at `path`, while it is
+ * still that link and the folders above it aren't links: apply may then
+ * replace the link itself, never writing through it. Null otherwise.
+ */
+export function adoptedLink(root: string, path: string, adopted: Adopted) {
+  const target = adopted.files[path]?.link;
+  if (target === undefined) return null;
+  try {
+    if (!lstatSync(join(root, path)).isSymbolicLink()) return null;
+    if (readlinkSync(join(root, path)) !== target) return null;
+    const parent = dirname(path);
+    const base = realpathSync(root);
+    if (
+      parent !== "." &&
+      realpathSync(join(root, parent)) !== join(base, parent)
+    )
+      return null;
+  } catch {
+    return null;
+  }
+  return target;
+}

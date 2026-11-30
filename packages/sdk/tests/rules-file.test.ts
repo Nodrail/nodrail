@@ -842,9 +842,12 @@ describe("the package boundary", () => {
     /^(\.\/|\.\.\/(?:shapes\/)?[a-z-]+\.ts$|node:|zod$|yaml$|canonicalize$)/;
   // The package's own manifest too, for --version: bundling inlines it.
   const manifest = fileURLToPath(new URL("../package.json", import.meta.url));
-  // LangChain is an optional peer, for the client's middleware alone.
+  // LangChain is an optional peer, for the client's middleware alone. Codex
+  // agent files are TOML: smol-toml, exactly pinned and with no dependencies
+  // of its own, reads them for the agent adapters alone.
   const peers: Record<string, RegExp> = {
     "client/langchain.ts": /^langchain$/,
+    "agent-formats.ts": /^smol-toml$/,
   };
 
   // Folders too, such as shapes/ and client/: each file is checked on its own.

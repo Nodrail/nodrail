@@ -49,6 +49,7 @@ export function contentFiles(
   };
   for (const agent of setup.agents) {
     if (agent.instructions) add(agent.instructions);
+    if (agent.source) add(agent.source.path);
     for (const folder of agent.skills) walk(folder);
   }
   // A plugin's code and skills, which the hosts load from its folder.

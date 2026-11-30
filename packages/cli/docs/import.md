@@ -34,11 +34,15 @@ nodrail import --user                              # your own ~/.claude, ~/.code
 
 A link is followed only when where it leads, its whole chain resolved, stays inside the project or inside the folder you pointed import at. So `.claude/agents/*.md` files that link to `skills/agents/` in the same project come through, each read once however it is reached. A link that leads anywhere else, round in a loop, or to something that isn't a file or folder stops the import, naming the link and where it leads. Nothing outside those folders is read.
 
-import still leaves every link as it is. `apply` never writes through a link, so `plan` lists each linked agent file, and the files of a linked skill folder, as `!` conflicts. When you want Nodrail to write them, remove the links; to keep editing the files they lead to, leave the links and run `nodrail import --force` again after you change one.
+import leaves every link as it is, and takes over each agent link as a link. `plan` then says that `apply` replaces the link itself with the file it writes, never writing through it, and to edit the file the link led to; `destroy` puts the link back. A host folder that is itself a link, such as a linked `.claude/skills/<skill>`, isn't taken over: `apply` never writes through it, so `plan` lists its files as conflicts until you remove the link.
 
 ### Notes beside your agents
 
 A `.md` file with no frontmatter, or with frontmatter that has neither a `name` nor a `description`, isn't an agent: notes, archives and references kept beside agents are skipped and listed under **Skipped (not an agent)**. `--strict` stops when any file is skipped, so point import at the agent files alone. Frontmatter that isn't valid YAML still stops the import, naming the file.
+
+## Agents read where they are
+
+An agent file already in the project, outside the folders nodrail writes (for example `skills/agents/reviewer.md`, or what a `.claude/agents` link leads to), isn't copied: its Agent is written with `from`, and `plan` reads that file each time. Keep editing it there. The same goes for a skill folder in the project outside those folders: the Agent names it where it is. Files from outside the project, and agent files inside `.claude/agents`, `.codex/agents` or `.github/agents` themselves, are copied in as below. `--copy` copies everything, as import did before `from`. See [an Agent read from a host file](playbooks.md#give-the-roles-to-your-agents-preview) and `nodrail eject` to write one out in full later.
 
 ## What it writes
 

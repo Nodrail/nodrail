@@ -25,7 +25,7 @@ import {
   setupChangesLabel,
 } from "../setup/connected-plan-text.ts";
 import { checkSetup } from "../setup/preflight.ts";
-import { changesUserSettings } from "../setup/user-usage.ts";
+import { changesUserSettings, userSettingsOf } from "../setup/user-usage.ts";
 import { mark, planText } from "../setup/plan-text.ts";
 import { spawnSync } from "../spawn.js";
 
@@ -41,21 +41,6 @@ export function usageFlag(values: Command["values"]): boolean | undefined {
   if (values["no-usage-telemetry"]) return false;
   return undefined;
 }
-
-/** The user settings step as `--json` gives it. */
-const userSettingsOf = (plan: SetupPlan) => {
-  const step = plan.userUsage?.step;
-  return step
-    ? {
-        path: step.path,
-        action: step.action,
-        why: step.why,
-        origin: step.origin,
-        answer: step.answer,
-        sending: step.sending,
-      }
-    : null;
-};
 
 /**
  * The question apply asks once, at a terminal, before it changes the
@@ -104,6 +89,7 @@ export async function plan(command: Command, proposed?: ProposedProject) {
     runtime,
     proposed,
     usageTelemetry: usageFlag(values),
+    strict: values.strict === true,
   });
   const live = await checkSetup(command, root, result, proposed);
   const active = await activation(result, root, io);
@@ -131,6 +117,7 @@ export async function plan(command: Command, proposed?: ProposedProject) {
       steps: result.steps,
       user_settings: userSettingsOf(result),
       control_plane_changes: live.changes,
+      sources: result.sources,
       problems: result.problems,
       notes: result.notes,
       ...(result.accountable.budgets.length ||
@@ -203,6 +190,7 @@ export async function apply(command: Command) {
     env: io.env,
     runtime,
     usageTelemetry: usageFlag(values),
+    strict: values.strict === true,
   });
   const policy = await checkSetup(command, root, reviewed);
   if (!values.json)
@@ -250,6 +238,7 @@ export async function apply(command: Command) {
 type ApplyPlace = Place & {
   env: Command["io"]["env"];
   runtime?: string;
+  strict?: boolean;
   usageTelemetry?: boolean;
   usageUnasked?: boolean;
 };

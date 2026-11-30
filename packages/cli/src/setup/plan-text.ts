@@ -14,6 +14,7 @@ import {
   type StepAction,
 } from "./plan.ts";
 import { remotePlanLines } from "./remote-plan-text.ts";
+import { sourceLines } from "./agent-sources.ts";
 import { HOST_NAMES } from "./state.ts";
 
 /** ✓ passed, ! blocks, ? passes but wasn't proven here. */
@@ -86,6 +87,7 @@ function detailedPlanText(
     ...plan.checks.map(
       (check) => `  ${mark(check)} ${check.name}: ${check.detail}`,
     ),
+    ...sourceLines(plan.sources),
   ];
   if (plan.steps.length > 0)
     lines.push(
