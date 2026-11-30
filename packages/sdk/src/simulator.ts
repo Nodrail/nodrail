@@ -17,7 +17,6 @@ import {
   type GuardState,
 } from "./loop-guard.ts";
 import {
-  POLICY_DOCUMENT_VERSION,
   declaredGateId,
   evidenceOf,
   guardsOf,
@@ -145,12 +144,13 @@ function checkInput({ document, descriptor, now, run }: SimulationInput) {
   if (!Number.isFinite(now.getTime()))
     throw new Error("Simulation clock must be a valid date");
   const parsed = policyDocument.parse(document);
-  const request = simulationRequest.parse({
-    version: POLICY_DOCUMENT_VERSION,
-    descriptor,
-    rules: parsed.rules,
-    now: now.toISOString(),
-  });
+  // The rules were just checked, by the document's own version: only the
+  // call and the clock are new. Checking the rules again, as a request's,
+  // doubled the cost of every simulation.
+  const request = {
+    descriptor: simulationRequest.shape.descriptor.parse(descriptor),
+    now: simulationRequest.shape.now.parse(now.toISOString()),
+  };
   if (!isPlainJson(request.descriptor.params))
     throw new Error("Simulation parameters must be finite plain JSON");
   const effectiveNow = new Date(request.now);

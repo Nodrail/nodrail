@@ -110,7 +110,20 @@ const runs = [
     events: stepEvents(steps, at),
   })),
 ];
+/**
+ * Every call decided in every run, once per distinct policy: shrinking
+ * tries the same policies again and again, and each decision validates the
+ * whole document anew.
+ */
+const decided = new Map<string, ReturnType<typeof decideAll>>();
 function decide(document: PolicyDocument) {
+  const key = JSON.stringify(document);
+  let decisions = decided.get(key);
+  if (!decisions) decided.set(key, (decisions = decideAll(document)));
+  return decisions;
+}
+
+function decideAll(document: PolicyDocument) {
   return runs.flatMap((run) =>
     calls.map((descriptor) => {
       const result = simulate({ document, descriptor, now, run } as Parameters<
@@ -141,52 +154,42 @@ const says = (changes: PermissionChange[], impacts: string[]) =>
   changes.some((change) => impacts.includes(change.impact));
 
 const cases = { numRuns: 400 };
-// Each case decides every call twice; CI with coverage needs more than 5s.
+// Bounded: each case decides at most 2 policies × 5 runs × 96 calls once,
+// 384,000 simulations in all, about 10 s with coverage on a quiet machine.
+// The limit leaves room for a loaded CI runner.
 const timeout = 60_000;
 
 describe("the permission diff agrees with the evaluator", () => {
+  // One property, so each pair of policies is decided once for every claim.
   test(
-    "anything let through more is reported as more, or for review",
+    "what the review says agrees with every decision that changed",
     () => {
       fc.assert(
         fc.property(policy, policy, (before, after) => {
-          if (!effect(before, after).wider) return;
+          const changed = effect(before, after);
+          // Unblocking a call lets it through more, so it is wider too.
+          if (!changed.wider && !changed.narrower) return;
           const changes = permissionChanges(before, after);
-          expect(
-            says(changes, ["granted", "loosened", "changed", "needs_review"]),
-          ).toBe(true);
-        }),
-        cases,
-      );
-    },
-    timeout,
-  );
-
-  test(
-    "anything let through less is reported as less, or for review",
-    () => {
-      fc.assert(
-        fc.property(policy, policy, (before, after) => {
-          if (!effect(before, after).narrower) return;
-          const changes = permissionChanges(before, after);
-          expect(
-            says(changes, ["revoked", "tightened", "changed", "needs_review"]),
-          ).toBe(true);
-        }),
-        cases,
-      );
-    },
-    timeout,
-  );
-
-  test(
-    "a call a deny or a gate blocked, now allowed, is always flagged",
-    () => {
-      fc.assert(
-        fc.property(policy, policy, (before, after) => {
-          if (!effect(before, after).unblocked) return;
-          const changes = permissionChanges(before, after);
-          expect(changes.some((change) => change.warning)).toBe(true);
+          if (changed.wider)
+            expect(
+              says(changes, ["granted", "loosened", "changed", "needs_review"]),
+              "anything let through more is reported as more, or for review",
+            ).toBe(true);
+          if (changed.narrower)
+            expect(
+              says(changes, [
+                "revoked",
+                "tightened",
+                "changed",
+                "needs_review",
+              ]),
+              "anything let through less is reported as less, or for review",
+            ).toBe(true);
+          if (changed.unblocked)
+            expect(
+              changes.some((change) => change.warning),
+              "a call a deny or a gate blocked, now allowed, is always flagged",
+            ).toBe(true);
         }),
         cases,
       );
