@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.11.0
+
+### Minor Changes
+
+- 8b9cba4: An Agent can be read `from` a host agent file in the project: `from: { path, format }`, with `claude-agent/v1`, `codex-agent/v1` and `copilot-agent/v1`. The file is resolved into the canonical Agent before anything else reads it. Fields set in nodrail.yaml win, and plan names what they replace. The flow is one way: the file is never a place nodrail writes or a file apply recorded, and it is followed through links only inside the project. plan shows each resolved Agent with the file's sha256, and the file is in the lock and the workspace revision. A field the file has that an Agent can't carry is a note, or a problem with `plan --strict` and `apply --strict`.
+
+  `nodrail import` now references in-project agent files and skill folders where they are instead of copying them; `--copy` keeps copying. A `.claude/agents` file that is a link is taken over as a link: apply replaces the link itself, never writing through it, and destroy puts it back. `nodrail eject <agent>|--all` writes such an Agent out in full.
+
+### Patch Changes
+
+- 8b9cba4: `nodrail import` follows a link when where it leads stays inside the project or the folder it is pointed at, so `.claude/agents` files that link into the project come through, each read once. A link that leads elsewhere, loops, or reaches something that isn't a file or folder still stops it, naming the link. A `.md` file without agent frontmatter, such as notes kept beside agents, is skipped and listed instead of stopping the import; `--strict` refuses skipped files. A file outside the hosts' own agents folders is no longer reported as seen twice.
+- c544a69: A Team of more than 12 members now compiles. Its start rules were one per pair of members and host, so a policy's 500 rules held 12 members at most. Above 12, each member gets one rule per effect and host, naming up to 50 members in each, and the rule count grows with the members. Every start decides as before. Teams of up to 12 members are written exactly as before, so existing locks don't change.
+- Updated dependencies [8b9cba4]
+- Updated dependencies [c544a69]
+  - @nodrail/sdk@0.13.0
+
 ## 0.10.0
 
 ### Minor Changes
