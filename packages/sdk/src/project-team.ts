@@ -42,11 +42,53 @@ export const COPILOT_PLACES = [
 
 const FILE_CHANGES = ["file.write", "file.edit", "file.patch", "file.delete"];
 
-/** How each host's hook names starting an agent. */
+/**
+ * How each host's hook names starting an agent: the tool, and the parameter
+ * that carries the started agent's name, the same name as the resource's.
+ * Copilot's hook names its starts as Claude Code's.
+ */
 const HOSTS = [
-  { tool: "claude-code", suffix: "" },
-  { tool: "codex", suffix: " on Codex" },
+  { tool: "claude-code", suffix: "", field: "subagent_type" },
+  { tool: "codex", suffix: " on Codex", field: "agent_type" },
 ] as const;
+
+/** The most names one condition holds. */
+const NAMES_PER_RULE = 50;
+
+/** Names in groups one condition can hold, in order. */
+const chunks = (names: readonly string[]) =>
+  Array.from({ length: Math.ceil(names.length / NAMES_PER_RULE) }, (_, at) =>
+    names.slice(at * NAMES_PER_RULE, (at + 1) * NAMES_PER_RULE),
+  );
+
+/**
+ * Who may start which agents, on each host: one rule for each group of up
+ * to 50 names, the started agent named by the host's parameter. Rules grow
+ * with the members, not with their square, so a team of any size fits a
+ * policy. `who` is shown in the rule's name.
+ */
+function startRules(
+  team: SetupTeam,
+  start: {
+    agent: string;
+    who: string;
+    names: readonly string[];
+    effect: "allow" | "deny";
+  },
+) {
+  const groups = chunks(start.names);
+  return groups.flatMap((names, at) =>
+    HOSTS.map((host) => ({
+      rule: `Team ${team.name}: ${start.who}${groups.length > 1 ? ` (${at + 1} of ${groups.length})` : ""}${host.suffix}`,
+      agent: start.agent,
+      tool: host.tool,
+      operation: "agent",
+      resource: { kind: "agent", match: "any" },
+      condition: [{ field: host.field, op: "in", value: [...names] }],
+      effect: start.effect,
+    })),
+  );
+}
 
 /**
  * The rules a Team means, as a rules file:
@@ -87,24 +129,7 @@ export function teamRules(
       condition: [{ field: "path_parts", op: "contains", list }],
       effect: "deny",
     });
-  for (const from of team.members) {
-    const targets = new Set(
-      team.handoffs
-        .filter((handoff) => handoff.from === from)
-        .map((handoff) => handoff.to),
-    );
-    for (const to of team.members)
-      for (const host of HOSTS)
-        items.push({
-          rule: `Team ${team.name}: ${from} ${targets.has(to) ? "may" : "never"} start ${to}${host.suffix}`,
-          agent: from,
-          tool: host.tool,
-          operation: "agent",
-          resource: { kind: "agent", match: "exact", value: to },
-          effect: targets.has(to) ? "allow" : "deny",
-        });
-  }
-  items.push(...sessionStarts(team));
+  items.push(...teamStarts(team));
   // Run by an agent, nodrail could lock and apply a setup the agent changed.
   const commands = `${team.name}-nodrail-commands`;
   items.push(
@@ -138,20 +163,101 @@ export function teamRules(
 ${stringify(items, { lineWidth: 0, flowCollectionPadding: false })}`;
 }
 
-/** Without an entry, the person's own session may start any member. */
-const sessionStarts = (team: SetupTeam) =>
-  team.entry !== null
-    ? []
-    : team.members.flatMap((to) =>
-        HOSTS.map((host) => ({
+/**
+ * Up to this many members, a Team's starts are written a rule per pair, as
+ * they always were, so a lock made before stays byte for byte; above it,
+ * where the pairs never fit a policy, a rule per member and effect.
+ */
+export const PAIRWISE_MEMBERS = 12;
+
+/**
+ * Who may start whom: each member exactly the members it hands off to and
+ * no other, and, without an entry, the person's session any member. The
+ * two forms decide every start alike.
+ */
+export function teamStarts(
+  team: SetupTeam,
+  form: "pairs" | "members" = team.members.length <= PAIRWISE_MEMBERS
+    ? "pairs"
+    : "members",
+) {
+  return form === "pairs" ? pairStarts(team) : memberStarts(team);
+}
+
+const targetsOf = (team: SetupTeam, from: string) =>
+  new Set(
+    team.handoffs
+      .filter((handoff) => handoff.from === from)
+      .map((handoff) => handoff.to),
+  );
+
+/** A rule for each member, each member it could start, and each host. */
+function pairStarts(team: SetupTeam) {
+  const items: unknown[] = [];
+  for (const from of team.members) {
+    const targets = targetsOf(team, from);
+    for (const to of team.members)
+      for (const host of HOSTS)
+        items.push({
+          rule: `Team ${team.name}: ${from} ${targets.has(to) ? "may" : "never"} start ${to}${host.suffix}`,
+          agent: from,
+          tool: host.tool,
+          operation: "agent",
+          resource: { kind: "agent", match: "exact", value: to },
+          effect: targets.has(to) ? "allow" : "deny",
+        });
+  }
+  if (team.entry === null)
+    for (const to of team.members)
+      for (const host of HOSTS)
+        items.push({
           rule: `Team ${team.name}: the session may start ${to}${host.suffix}`,
           agent: SESSION_AGENT,
           tool: host.tool,
           operation: "agent",
           resource: { kind: "agent", match: "exact", value: to },
           effect: "allow",
-        })),
+        });
+  return items;
+}
+
+/** A rule for each member, effect and host, naming the members it covers. */
+function memberStarts(team: SetupTeam) {
+  const items: unknown[] = [];
+  for (const from of team.members) {
+    const targets = targetsOf(team, from);
+    const may = team.members.filter((to) => targets.has(to));
+    const never = team.members.filter((to) => !targets.has(to));
+    if (may.length > 0)
+      items.push(
+        ...startRules(team, {
+          agent: from,
+          who: `${from} may start ${may.length === 1 ? may[0] : "the members it hands off to"}`,
+          names: may,
+          effect: "allow",
+        }),
       );
+    if (never.length > 0)
+      items.push(
+        ...startRules(team, {
+          agent: from,
+          who: `${from} never starts ${never.length === 1 ? never[0] : "the other members"}`,
+          names: never,
+          effect: "deny",
+        }),
+      );
+  }
+  if (team.entry === null)
+    items.push(
+      ...startRules(team, {
+        agent: SESSION_AGENT,
+        who: "the session may start any member",
+        names: team.members,
+        effect: "allow",
+      }),
+    );
+  return items;
+}
 
 /**
  * Each member may load the skills its Agent lists: the host was given them
