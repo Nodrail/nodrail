@@ -104,7 +104,16 @@ nodrail import --agents "~/work/**/reviewer*.md" --mcp ./servers.json --dry-run
 nodrail import --user --prefer claude --yes
 ```
 
-Brings the agents, skills and MCP servers you already have into `nodrail.yaml`: from Claude Code (`.claude/agents`, `.claude/skills`, `.mcp.json`), Codex (`.codex/agents`, `.agents/skills`, `[mcp_servers]` in `.codex/config.toml`) and Copilot (`.github/agents`, `.github/skills`, `.github/mcp.json`) in this folder, and from any folder, glob or file you point it at. `--user` also reads your own `~/.claude`, `~/.codex`, `~/.agents` and `~/.copilot` agents and skills. It shows what it would write and everything it can't carry, then asks; `--yes` doesn't ask, `--dry-run` only shows, and without a terminal it shows and writes nothing unless `--yes`. `--strict` stops when anything can't be carried, `--force` writes over a `nodrail.yaml` or file already there, and `--prefer claude|codex|copilot` settles an agent the hosts describe differently. It never follows a link. See [Bring your existing setup](import.md).
+Brings the agents, skills and MCP servers you already have into `nodrail.yaml`: from Claude Code (`.claude/agents`, `.claude/skills`, `.mcp.json`), Codex (`.codex/agents`, `.agents/skills`, `[mcp_servers]` in `.codex/config.toml`) and Copilot (`.github/agents`, `.github/skills`, `.github/mcp.json`) in this folder, and from any folder, glob or file you point it at. `--user` also reads your own `~/.claude`, `~/.codex`, `~/.agents` and `~/.copilot` agents and skills. It shows what it would write and everything it can't carry, then asks; `--yes` doesn't ask, `--dry-run` only shows, and without a terminal it shows and writes nothing unless `--yes`. `--strict` stops when anything can't be carried or a file is skipped as not an agent, `--force` writes over a `nodrail.yaml` or file already there, and `--prefer claude|codex|copilot` settles an agent the hosts describe differently. A `.md` file without agent frontmatter, such as notes beside your agents, is skipped and listed. It follows a link only when where it leads stays inside the project or the folder you pointed at. An agent file or skill folder already in the project, outside the folders nodrail writes, is referenced with `from` where it is; `--copy` copies everything in instead. See [Bring your existing setup](import.md).
+
+### `eject` (preview)
+
+```
+nodrail eject reviewer
+nodrail eject --all
+```
+
+Writes an Agent read `from` a host file out in full: its fields in the resource file, its instructions in `<name>.md` beside it, and `from` taken away. What `apply` writes stays the same; run `nodrail policy lock` to review the change. `--force` writes over an instructions file already there with other text.
 
 ### `example` (preview)
 
@@ -123,7 +132,7 @@ nodrail plan ./project --runtime codex
 nodrail plan --json
 ```
 
-`plan` reads the [team's resources](playbooks.md#give-the-roles-to-your-agents-preview) and shows what `nodrail apply` would set up for the host `runtime` names. It only reads: it writes no file and installs nothing. It plans the project in this folder, or in the folder you name.
+`plan` reads the [team's resources](playbooks.md#give-the-roles-to-your-agents-preview) and shows what `nodrail apply` would set up for the host `runtime` names. It only reads: it writes no file and installs nothing. It plans the project in this folder, or in the folder you name. Each Agent read `from` a host file is shown resolved, with the sha256 of the file read; what such a file says that an Agent can't carry is a note, and `--strict` (on `plan` and `apply`) makes it a problem.
 
 One `nodrail.yaml` can set up several hosts with `runtimes: [claude-code, codex, copilot]`; then `--runtime` picks one, on `plan` and on `apply`. Without it, or with a host the file doesn't list, nothing is planned. Each host keeps its own record of what it wrote, so both can be set up in the same folder: a file both need, such as the effective policy, is shared, and a file one host no longer needs stays while the other uses it. For `runtime: claude-code` it plans:
 

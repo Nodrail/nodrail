@@ -36,4 +36,6 @@ export const options = {
   "dry-run": { type: "boolean" },
   force: { type: "boolean" },
   strict: { type: "boolean" },
+  copy: { type: "boolean" },
+  all: { type: "boolean" },
 } as const;

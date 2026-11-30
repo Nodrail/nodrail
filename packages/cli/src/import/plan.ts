@@ -1,6 +1,12 @@
 import { createHash } from "node:crypto";
-import { stringify } from "yaml";
-import { RESOURCE_API } from "@nodrail/sdk/yaml";
+import {
+  fromIntoFolder,
+  inPlace,
+  manifestText,
+  writeAgents,
+  type Merged,
+  type Write,
+} from "./resources.ts";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import type { Adopted } from "../setup/adopted.ts";
 import type { FoundSkill, Found } from "./discover.ts";
@@ -32,6 +38,8 @@ export type ImportPlan = {
   kept: string[];
   /** What stops the import: duplicates, conflicts, bad names. */
   problems: string[];
+  /** Markdown files that aren't agents, such as notes: `--strict` refuses any. */
+  skipped: string[];
   /** Notes on choices made, such as which host a field was taken from. */
   notes: string[];
   /**
@@ -46,6 +54,12 @@ export type ImportOptions = {
   /** Where instructions and skills are copied, from the project folder. */
   into: string;
   prefer: Runtime | null;
+  /**
+   * Copy every agent and skill into `into`, as import did before. Without
+   * it, an agent file or skill folder already in the project, outside the
+   * places nodrail writes, is referenced where it is: an Agent `from` it.
+   */
+  copy?: boolean;
 };
 
 const FIELDS: Field[] = [
@@ -268,90 +282,6 @@ function connectionsOf(
   return { connections, entries, whole };
 }
 
-/** Where a project path is, from a file in `into`. */
-const fromInto = (into: string, path: string) =>
-  `./${path.slice(into.length + 1)}`;
-
-const resource = (kind: string, name: string, spec: object) => ({
-  apiVersion: RESOURCE_API,
-  kind,
-  metadata: { name },
-  spec,
-});
-
-/** An Agent resource with only the fields it has. */
-const agentResource = (agent: FoundAgent, instructions: string) =>
-  resource("Agent", agent.name, {
-    ...(agent.description ? { description: agent.description } : {}),
-    instructions,
-    ...(agent.skills.length
-      ? { skills: agent.skills.map((name) => `./skills/${name}`) }
-      : {}),
-    ...(agent.model ? { model: agent.model } : {}),
-    ...(agent.effort ? { effort: agent.effort } : {}),
-    ...(agent.tools ? { tools: agent.tools } : {}),
-    ...(agent.disallowedTools
-      ? { disallowedTools: agent.disallowedTools }
-      : {}),
-  });
-
-type Merged = { agent: FoundAgent; copies: FoundAgent[] }[];
-
-type Write = (path: string, content: string | Buffer, why: string) => void;
-
-/** Each agent's instructions and the resources file, with its Team. */
-function writeAgents(
-  merged: Merged,
-  into: string,
-  write: Write,
-  plan: ImportPlan,
-) {
-  const resources: unknown[] = [];
-  for (const { agent, copies } of merged) {
-    const instructions = `${into}/${agent.name}.md`;
-    write(instructions, agent.body, `instructions of ${agent.name}`);
-    resources.push(agentResource(agent, fromInto(into, instructions)));
-    plan.agents.push({
-      name: agent.name,
-      from: copies.map((copy) => copy.from),
-    });
-    for (const copy of copies)
-      if (copy.place !== null)
-        plan.rewrites.push(
-          `${copy.place}: apply rewrites it from nodrail.yaml, with a header naming its source${agent.description ? "" : " and a description"}; ${copy.host === "claude-code" ? "its fields and instructions stay the same" : "the fields Nodrail carries stay the same"}. nodrail destroy puts your file back.`,
-        );
-  }
-  if (merged.length > 0)
-    resources.push(
-      resource("Team", "imported", {
-        members: merged.map(({ agent }) => agent.name),
-        handoffs: [],
-      }),
-    );
-  write(
-    `${into}/agents.yaml`,
-    `# Written by nodrail import. Yours to edit: plan and apply read it.\n${resources
-      .map((each) => stringify(each, { lineWidth: 0 }))
-      .join("---\n")}`,
-    "the Agents and their Team",
-  );
-}
-
-/** nodrail.yaml: the hosts found, the resources, the connections. */
-function manifestText(hosts: Runtime[], into: string, connections: object) {
-  const manifest = {
-    kind: "nodrail.project/v1",
-    ...(hosts.length === 1
-      ? { runtime: hosts[0] }
-      : hosts.length > 1
-        ? { runtimes: hosts }
-        : {}),
-    resources: `./${into}/agents.yaml`,
-    ...(Object.keys(connections).length ? { connections } : {}),
-  };
-  return `# Written by nodrail import. Add a policy with nodrail add, then run nodrail plan.\n${stringify(manifest, { lineWidth: 0 })}`;
-}
-
 /**
  * Each host file nodrail.yaml now describes, which apply may replace and
  * destroy puts back. Codex's config and Copilot's mcp.json are written
@@ -396,7 +326,8 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
     rewrites: [],
     kept: found.kept.map((kept) => `${kept.from}: ${kept.why}`),
     problems: [...found.unreadable],
-    notes: [],
+    skipped: [...found.skipped],
+    notes: [...found.notes],
     adoption: {
       adopted: { adopted: 1, files: {}, mcpServers: {} },
       places: [],
@@ -421,16 +352,22 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
       content: Buffer.isBuffer(content) ? content : Buffer.from(content),
       why,
     });
-  writeAgents(merged, into, write, plan);
-  for (const skill of skills) {
-    for (const file of skill.files)
-      write(
-        `${into}/skills/${skill.name}/${file.path}`,
-        file.content,
-        `skill ${skill.name}`,
-      );
+  const refs = new Map<string, string>();
+  for (const skill of skills)
+    if (inPlace(skill.real, options))
+      refs.set(skill.name, fromIntoFolder(into, skill.real!));
+    else {
+      refs.set(skill.name, `./skills/${skill.name}`);
+      for (const file of skill.files)
+        write(
+          `${into}/skills/${skill.name}/${file.path}`,
+          file.content,
+          `skill ${skill.name}`,
+        );
+    }
+  writeAgents(merged, { ...options, skills: refs }, write, plan);
+  for (const skill of skills)
     plan.skills.push({ name: skill.name, from: skill.from });
-  }
   write(
     "nodrail.yaml",
     manifestText(found.hosts, into, connections),

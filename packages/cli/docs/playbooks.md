@@ -302,14 +302,32 @@ spec:
     dev: builder
 ```
 
-| Kind            | What it declares                                                                                                                                                                                                                                      |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Agent`         | One agent: its name, `description`, `instructions` (a Markdown file), `skills` (folders with a `SKILL.md`), `model`, and its host-native limits `tools`, `disallowedTools` and `effort`. Paths start with `./` and are read from the resource's file. |
-| `Team`          | The agents that work together, the optional `entry` agent a session starts as, and the `handoffs`: who may start whom.                                                                                                                                |
-| `Policy`        | A rules file of your own, `spec: { source: ./policies/x.yaml }`. It does nothing until a binding names it.                                                                                                                                            |
-| `PolicyBinding` | Which agent plays each role a module or Policy names.                                                                                                                                                                                                 |
+| Kind            | What it declares                                                                                                                                                                                                                                                                                          |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent`         | One agent: its name, `description`, `instructions` (a Markdown file), `skills` (folders with a `SKILL.md`), `model`, and its host-native limits `tools`, `disallowedTools` and `effort`. Or `from`, a host agent file the rest is read from. Paths start with `./` and are read from the resource's file. |
+| `Team`          | The agents that work together, the optional `entry` agent a session starts as, and the `handoffs`: who may start whom.                                                                                                                                                                                    |
+| `Policy`        | A rules file of your own, `spec: { source: ./policies/x.yaml }`. It does nothing until a binding names it.                                                                                                                                                                                                |
+| `PolicyBinding` | Which agent plays each role a module or Policy names.                                                                                                                                                                                                                                                     |
 
 **Host-native limits.** `tools` lists the only tools the host offers the agent (`[Read, Grep, "Bash(git diff *)", mcp__docs__search]`), `disallowedTools` the ones it never offers, and `effort` how hard it thinks: `low`, `medium`, `high`, `xhigh` or `max`. They are written into each host's agent file where the host can say them: all three on Claude Code; `effort` (as `model_reasoning_effort`) on Codex; `tools` on Copilot, which takes Claude Code's tool names, writes an MCP tool as `server/tool`, and can't limit a tool to some uses, so it leaves out `Bash(git *)` and offers less, never more. Where a host can't say one, `plan` says so for that agent; nothing is dropped quietly. They limit what the host offers; they don't enforce. The policy hook still judges every call an agent makes, whatever its tools.
+
+**An Agent read `from` a host file (preview).** Keep editing an agent where it already lives, in its host's own format, and let Nodrail read it:
+
+```yaml
+kind: Agent
+metadata: { name: reviewer }
+spec:
+  from: { path: ../skills/agents/reviewer.md, format: claude-agent/v1 }
+  skills: [../skills/checklist] # each skill the file preloads, by its folder
+  effort: low # optional: a field set here wins over the file's
+```
+
+- **Formats.** `claude-agent/v1` is a Claude Code agent file: frontmatter `name`, `description`, `tools`, `disallowedTools`, `model`, `effort`, `skills`, then the instructions. `codex-agent/v1` is a Codex agent file: `name`, `description`, `developer_instructions`, `model`, `model_reasoning_effort`. `copilot-agent/v1` is a Copilot agent file: `name`, `description`, `tools` in Copilot's names, which become Claude Code's; Copilot's model names aren't carried.
+- **Resolved before anything else sees it.** `plan` reads the file each time into the canonical Agent; the engine, the policy, the console and receipts only see those fields. A field set in the Agent wins, and where it replaces a value the file sets, `plan` says which. A skill the file preloads must be among the Agent's `skills` folders.
+- **One way.** The file must be a regular file in the project, read through a link only when the link stays inside it, and never where nodrail writes: `.claude/agents`, `.codex/agents`, `.github/agents`, the skills folders, or any file `apply` recorded as its own. Point `from` at the file you edit.
+- **Pinned.** `plan` shows each resolved Agent with the sha256 of the file it read. The file is in the lock and the workspace revision like an instructions file, so an edit to it is a change `nodrail policy lock` reviews, and the next `apply` writes it out.
+- **Said, never dropped.** A field the file has that an Agent has no place for, such as `color`, is a note under its agent; `nodrail plan --strict` and `nodrail apply --strict` make it a problem. Reading is offline, and a file over 1 MB is refused.
+- **Eject.** `nodrail eject <agent>` (or `--all`) writes the Agent out in full, with its instructions in `<name>.md` beside the resource file, and takes `from` away. What `apply` writes stays the same.
 
 **A team without an `entry`.** Leave `entry` out and sessions start as your own, not as an agent: `apply` sets no `agent` in `.claude/settings.json` (and takes out one it set before), Codex's config starts no one and every member gets its own agent file, and Copilot starts with no `--agent`. The policy hook names that session `main`. It may start any member; members still start only those they hand off to, and the rest of the policy decides the session's other calls. A member can't be named `main` then.
 

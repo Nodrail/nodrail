@@ -1,5 +1,11 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  readlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { SETUP_PLACES } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
@@ -95,6 +101,7 @@ function importText(plan: ImportPlan, root: string) {
     ...list("Host files apply will rewrite", plan.rewrites, "~"),
     ...list("Kept as they are", plan.kept, "="),
     ...list("Can't carry over", plan.losses, "!"),
+    ...list("Skipped (not an agent)", plan.skipped, "-"),
     ...list("Notes", plan.notes, "·"),
     ...list("Stops the import", plan.problems, "✗"),
   ].join("\n");
@@ -133,7 +140,11 @@ export async function importSetup(command: Command) {
       mcp: values.mcp ?? [],
       user: values.user === true,
     }),
-    { into, prefer: values.prefer ? PREFER[values.prefer]! : null },
+    {
+      into,
+      prefer: values.prefer ? PREFER[values.prefer]! : null,
+      copy: values.copy === true,
+    },
   );
   const blocked = blockers(root, plan, values);
   command.print(
@@ -162,6 +173,10 @@ function blockers(root: string, plan: ImportPlan, values: Command["values"]) {
   if (values.strict && plan.losses.length > 0)
     blocked.push(
       `--strict: ${plan.losses.length} thing${plan.losses.length === 1 ? "" : "s"} can't be carried over (above).`,
+    );
+  if (values.strict && plan.skipped.length > 0)
+    blocked.push(
+      `--strict: ${plan.skipped.length} file${plan.skipped.length === 1 ? " isn't an agent" : "s aren't agents"} (above). Point import at the agent files alone.`,
     );
   const taken = overwrites(root, plan);
   if (taken.length > 0 && !values.force)
@@ -200,10 +215,14 @@ function writeImport(root: string, plan: ImportPlan) {
   const adopted = readAdopted(root);
   for (const place of plan.adoption.places) {
     const content = readFileSync(join(root, place));
+    const sha256 = createHash("sha256").update(content).digest("hex");
+    // A link is kept as a link: destroy puts it back, not a copy.
+    if (lstatSync(join(root, place)).isSymbolicLink()) {
+      adopted.files[place] = { sha256, link: readlinkSync(join(root, place)) };
+      continue;
+    }
     put(adoptedCopy(place), content);
-    adopted.files[place] = {
-      sha256: createHash("sha256").update(content).digest("hex"),
-    };
+    adopted.files[place] = { sha256 };
   }
   Object.assign(adopted.mcpServers, plan.adoption.adopted.mcpServers);
   if (

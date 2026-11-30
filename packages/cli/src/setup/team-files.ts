@@ -159,6 +159,7 @@ function protectList(
     ...launcher.args,
     ...members.flatMap((agent) => [
       ...(agent.instructions ? [agent.instructions] : []),
+      ...(agent.source ? [agent.source.path] : []),
       ...agent.skills,
     ]),
   ]);
@@ -168,11 +169,16 @@ ${[...paths].sort().join("\n")}
 `;
 }
 
-/** An agent's own instructions, or a line naming it when it has none. */
+/**
+ * An agent's own instructions: its instructions file, else those of the
+ * host file it is read from, else a line naming it.
+ */
 export function instructionsOf(root: string, agent: SetupAgent, team: string) {
   const body = agent.instructions
     ? readFileSync(join(root, agent.instructions), "utf8")
-    : `You are ${agent.name}, on team ${team}.\n`;
+    : agent.source && agent.source.body.trim() !== ""
+      ? agent.source.body
+      : `You are ${agent.name}, on team ${team}.\n`;
   return body.endsWith("\n") ? body : `${body}\n`;
 }
 
