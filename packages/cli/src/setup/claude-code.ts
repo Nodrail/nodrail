@@ -34,7 +34,8 @@ export const MIN_CLAUDE = "2.1.295";
 
 /** What nodrail sets in Claude Code's settings, next to anything else there. */
 export type DesiredSettings = {
-  agent: string;
+  /** The agent a session starts as, or null to leave the person's own. */
+  agent: string | null;
   hook: HookGroup;
   /** `.mcp.json` entries for the connections, by name. */
   mcpServers: Record<string, unknown>;
@@ -190,7 +191,8 @@ export type ClaudeSetup = {
 /**
  * What Claude Code needs to run the team: an agent file per member, the
  * skills they use, the effective policy, and settings that start the session
- * as the entry agent with the policy hook in front of every tool call. The
+ * as the entry agent, when the team names one, with the policy hook in
+ * front of every tool call. The
  * hook blocks when it can't run, so a missing `nodrail` stops calls rather
  * than letting them through.
  */
@@ -230,7 +232,7 @@ export function claudeCodeSetup(input: {
   const policy = input.setup.connect
     ? connectRead(input.setup, path)
     : evidenceRead(input, path);
-  const command = `${launchShell} ${HOOK_PREFIX.slice(8)}effective.yaml" --protect-list ${path(PROTECT_LIST)}${reads}${policy} --agent ${team.entry}`;
+  const command = `${launchShell} ${HOOK_PREFIX.slice(8)}effective.yaml" --protect-list ${path(PROTECT_LIST)}${reads}${policy}${team.entry !== null ? ` --agent ${team.entry}` : ""}`;
   // Claude Code starts a project server in the project folder; the runner
   // finds the file by its full path anyway.
   const mcpServers = mcpServerEntries(root, connections, { type: "stdio" });
@@ -309,6 +311,11 @@ function agentFile(
       agent.description ?? `The ${agent.name} agent of team ${team}.`,
   };
   if (agent.model) front.model = agent.model;
+  // Claude Code reads both tool lists as comma-separated names.
+  if (agent.tools) front.tools = agent.tools.join(", ");
+  if (agent.disallowedTools)
+    front.disallowedTools = agent.disallowedTools.join(", ");
+  if (agent.effort) front.effort = agent.effort;
   // Preloads each skill whole, so the agent has its procedure from the start.
   if (skills.length > 0) front.skills = skills;
   return `---

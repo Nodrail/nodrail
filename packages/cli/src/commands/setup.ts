@@ -418,7 +418,7 @@ async function finish(
           : []),
         needsCodexTrust
           ? `Codex won't run the policy yet: ${active.detail}. Then run ${again("plan")} to check.`
-          : `Run \`${[program, ...startArgs(reviewed)].join(" ")}\` in ${root === io.cwd ? "this folder" : root}: it starts as ${reviewed.entry}, behind the policy hook.`,
+          : `Run \`${[program, ...startArgs(reviewed)].join(" ")}\` in ${root === io.cwd ? "this folder" : root}: ${reviewed.entry !== null ? `it starts as ${reviewed.entry}` : "it starts as your own session"}, behind the policy hook.`,
       ].join("\n"),
   );
   if (reviewed.start && io.interactive && !values.json && !needsCodexTrust)
@@ -443,8 +443,8 @@ const PROGRAMS = {
 } as const;
 
 /** What starts the host as the entry agent: Copilot takes it on its command line. */
-const startArgs = (plan: SetupPlan) =>
-  plan.runtime === "copilot" ? ["--agent", plan.entry] : [];
+const startArgs = ({ runtime, entry }: SetupPlan) =>
+  runtime === "copilot" && entry ? ["--agent", entry] : [];
 
 /** Opens the host here, as the person would; its settings pick the agent. */
 function start([program, ...args]: string[], root: string, io: Command["io"]) {

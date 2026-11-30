@@ -1,0 +1,285 @@
+import { join } from "node:path";
+import { HOST_NAMES, type Runtime } from "../setup/state.ts";
+import { CliError } from "../io.ts";
+import {
+  claudeAgent,
+  codexAgent,
+  codexConfig,
+  copilotAgent,
+  jsonServers,
+  type FoundAgent,
+  type FoundServer,
+} from "./hosts.ts";
+import {
+  kindAt,
+  pointedFiles,
+  readSource,
+  showPath,
+  walk,
+  type SourceFile,
+} from "./sources.ts";
+
+/** A skill folder found, with its files by path inside it. */
+export type FoundSkill = {
+  name: string;
+  from: string;
+  /** Its folder in the project, when it was read from there. */
+  place: string | null;
+  files: { path: string; content: Buffer }[];
+};
+
+/** A host file read and left as it is, which hosts keep reading. */
+export type KeptFile = { from: string; why: string };
+
+export type Found = {
+  /** The hosts whose setup was found, in a stable order. */
+  hosts: Runtime[];
+  agents: FoundAgent[];
+  skills: FoundSkill[];
+  servers: FoundServer[];
+  kept: KeptFile[];
+  /** Files that can't be read as what they were taken for. */
+  unreadable: string[];
+  /** Codex's project config, when it holds more than MCP servers. */
+  codexConfigOther: { from: string; keys: string[] } | null;
+};
+
+export type ImportSources = {
+  root: string;
+  home: string;
+  env: Record<string, string | undefined>;
+  /** Folders or globs of agent files, besides the hosts' own places. */
+  agents: string[];
+  skills: string[];
+  mcp: string[];
+  /** Also the person's own user-level agents and skills. */
+  user: boolean;
+};
+
+/** Each host's project places, as the hosts document them. */
+const PROJECT = {
+  "claude-code": {
+    agents: ".claude/agents",
+    skills: ".claude/skills",
+    mcp: ".mcp.json",
+    kept: ["CLAUDE.md", ".claude/CLAUDE.md"],
+  },
+  codex: {
+    agents: ".codex/agents",
+    skills: ".agents/skills",
+    mcp: ".codex/config.toml",
+    kept: ["AGENTS.md", "AGENTS.override.md"],
+  },
+  copilot: {
+    agents: ".github/agents",
+    skills: ".github/skills",
+    mcp: ".github/mcp.json",
+    kept: [".github/copilot-instructions.md"],
+  },
+} as const;
+
+/** The project file apply writes an agent to, on its host. */
+export const agentPlace = (host: Runtime, name: string) =>
+  host === "claude-code"
+    ? `.claude/agents/${name}.md`
+    : host === "codex"
+      ? `.codex/agents/${name}.toml`
+      : `.github/agents/${name}.agent.md`;
+
+/** Which host's agent a file is, by its name. */
+function agentHost(path: string): Runtime | null {
+  if (path.endsWith(".agent.md")) return "copilot";
+  if (path.endsWith(".md")) return "claude-code";
+  if (path.endsWith(".toml")) return "codex";
+  return null;
+}
+
+const READERS = {
+  "claude-code": claudeAgent,
+  codex: codexAgent,
+  copilot: copilotAgent,
+} as const;
+
+const ORDER: Runtime[] = ["claude-code", "codex", "copilot"];
+
+const isInside = (full: string, root: string) =>
+  full === root || full.startsWith(`${root}/`) || full.startsWith(`${root}\\`);
+
+/** Whether a file in a host's agents folder is that host's agent. */
+const isAgentOf = (host: Runtime, file: string) =>
+  host === "copilot" ? file.endsWith(".md") : agentHost(file) === host;
+
+/** What one `nodrail import` has read so far; each file read once. */
+class Discovery {
+  readonly found: Found = {
+    hosts: [],
+    agents: [],
+    skills: [],
+    servers: [],
+    kept: [],
+    unreadable: [],
+    codexConfigOther: null,
+  };
+  private readonly seen = new Set<string>();
+
+  constructor(private readonly input: ImportSources) {}
+
+  shown = (full: string) => showPath(full, this.input.root, this.input.home);
+
+  host(name: Runtime) {
+    if (!this.found.hosts.includes(name)) this.found.hosts.push(name);
+  }
+
+  private once(full: string) {
+    if (this.seen.has(full)) return false;
+    this.seen.add(full);
+    return true;
+  }
+
+  agent(full: string, as: Runtime | null) {
+    const kind = as ?? agentHost(full);
+    if (kind === null || !this.once(full)) return;
+    const agent = READERS[kind](readSource(full, this.shown(full)));
+    if (typeof agent === "string") {
+      this.found.unreadable.push(agent);
+      return;
+    }
+    const rel = isInside(full, this.input.root) ? this.shown(full) : null;
+    const place = agentPlace(kind, agent.name);
+    agent.place = rel === place ? rel : null;
+    if (rel !== null && agent.place === null)
+      agent.losses.push(
+        `${rel}: apply writes ${place} for ${agent.name}; this file stays, so ${HOST_NAMES[kind]} would see both until you remove it`,
+      );
+    this.found.agents.push(agent);
+    this.host(kind);
+  }
+
+  skill(folder: string) {
+    if (!this.once(folder)) return;
+    this.found.skills.push({
+      name: folder.split(/[/\\]/).pop()!,
+      from: this.shown(folder),
+      place: isInside(folder, this.input.root) ? this.shown(folder) : null,
+      files: walk(folder).map((path) => ({
+        path,
+        content: readSource(join(folder, path), this.shown(join(folder, path)))
+          .content,
+      })),
+    });
+  }
+
+  /** A skill folder itself, or a folder of skill folders. */
+  skillsIn(folder: string) {
+    if (kindAt(join(folder, "SKILL.md")) === "file") return this.skill(folder);
+    for (const file of walk(folder))
+      if (/^[^/]+\/SKILL\.md$/.test(file))
+        this.skill(join(folder, file.split("/")[0]!));
+  }
+
+  servers(file: SourceFile, as: Runtime) {
+    if (file.full.endsWith(".toml")) {
+      const config = codexConfig(file);
+      if (typeof config === "string") return this.found.unreadable.push(config);
+      this.found.servers.push(...config.servers);
+      if (config.other.length > 0)
+        this.found.codexConfigOther = { from: file.shown, keys: config.other };
+      return;
+    }
+    const servers = jsonServers(as, file);
+    if (typeof servers === "string") this.found.unreadable.push(servers);
+    else this.found.servers.push(...servers);
+  }
+
+  /** One host's places in the project. */
+  project(name: Runtime) {
+    const places = PROJECT[name];
+    const root = this.input.root;
+    const agents = join(root, places.agents);
+    if (kindAt(agents) === "folder")
+      for (const file of walk(agents))
+        if (isAgentOf(name, file)) this.agent(join(agents, file), name);
+    if (kindAt(join(root, places.skills)) === "folder") {
+      this.skillsIn(join(root, places.skills));
+      this.host(name);
+    }
+    if (kindAt(join(root, places.mcp)) === "file") {
+      this.servers(readSource(join(root, places.mcp), places.mcp), name);
+      this.host(name);
+    }
+    for (const kept of places.kept)
+      if (kindAt(join(root, kept)) === "file") {
+        this.found.kept.push({
+          from: kept,
+          why: `${HOST_NAMES[name]} keeps reading it; Nodrail doesn't manage it`,
+        });
+        this.host(name);
+      }
+  }
+
+  /** The person's own agents and skills, read only, never their MCP configs. */
+  user() {
+    const { env, home } = this.input;
+    const codexHome = env.CODEX_HOME ?? join(home, ".codex");
+    const claudeHome = env.CLAUDE_CONFIG_DIR ?? join(home, ".claude");
+    const places: [Runtime, string, string][] = [
+      ["claude-code", join(claudeHome, "agents"), join(claudeHome, "skills")],
+      ["codex", join(codexHome, "agents"), join(home, ".agents/skills")],
+      ["copilot", join(home, ".copilot/agents"), join(home, ".copilot/skills")],
+    ];
+    for (const [host, agents, skills] of places) {
+      if (kindAt(agents) === "folder")
+        for (const file of walk(agents))
+          if (isAgentOf(host, file)) this.agent(join(agents, file), host);
+      if (kindAt(skills) === "folder") this.skillsIn(skills);
+    }
+  }
+
+  pointedAgents(path: string) {
+    const agents = pointedFiles(path, this.input.root).files.filter(
+      (file) => agentHost(file) !== null,
+    );
+    if (agents.length === 0)
+      throw new CliError(
+        `${path}: no agent files there (.md, .agent.md or .toml).`,
+      );
+    for (const file of agents) this.agent(file, null);
+  }
+
+  pointedSkills(path: string) {
+    const folders = new Set(
+      pointedFiles(path, this.input.root)
+        .files.filter((file) => /(^|[/\\])SKILL\.md$/.test(file))
+        .map((file) => file.replace(/[/\\]SKILL\.md$/, "")),
+    );
+    if (folders.size === 0)
+      throw new CliError(
+        `${path}: no skill there (a folder holding SKILL.md).`,
+      );
+    for (const folder of folders) this.skill(folder);
+  }
+
+  pointedServers(path: string) {
+    for (const file of pointedFiles(path, this.input.root).files)
+      this.servers(
+        readSource(file, this.shown(file)),
+        file.endsWith(".toml") ? "codex" : "claude-code",
+      );
+  }
+}
+
+/**
+ * Everything import reads: each host's places in the project, the person's
+ * own with --user, and every folder, glob or file it is pointed at.
+ */
+export function discover(input: ImportSources): Found {
+  const discovery = new Discovery(input);
+  for (const host of ORDER) discovery.project(host);
+  if (input.user) discovery.user();
+  for (const path of input.agents) discovery.pointedAgents(path);
+  for (const path of input.skills) discovery.pointedSkills(path);
+  for (const path of input.mcp) discovery.pointedServers(path);
+  const { found } = discovery;
+  found.hosts.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
+  return found;
+}

@@ -45,8 +45,10 @@ export {
   type Tested,
 } from "./project-manifest.ts";
 export {
+  AGENT_EFFORTS,
   RESOURCE_API,
   RESOURCE_KINDS,
+  SESSION_AGENT,
   type ProjectSetup,
   type ResourceKind,
   type SetupAgent,

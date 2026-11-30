@@ -36,6 +36,15 @@ export type Values = {
   reason?: string;
   "usage-telemetry"?: boolean;
   "no-usage-telemetry"?: boolean;
+  agents?: string[];
+  skills?: string[];
+  mcp?: string[];
+  into?: string;
+  user?: boolean;
+  prefer?: string;
+  "dry-run"?: boolean;
+  force?: boolean;
+  strict?: boolean;
 };
 
 /** What one command gets: its arguments, the terminal and the API. */

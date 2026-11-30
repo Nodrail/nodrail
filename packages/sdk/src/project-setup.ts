@@ -289,7 +289,13 @@ function declare(context: SetupContext, item: Resource, file: string) {
   if (taken)
     return context.problem(name, file, `A second ${item.kind} named ${name}`);
   if (item.kind === "Agent") declareAgent(context, item, file);
-  else if (item.kind === "Team") setup.teams.push({ name, file, ...item.spec });
+  else if (item.kind === "Team")
+    setup.teams.push({
+      name,
+      file,
+      ...item.spec,
+      entry: item.spec.entry ?? null,
+    });
   else if (item.kind === "Policy") {
     const source = inProject(context, file, item.spec.source);
     if (source === undefined)
@@ -307,6 +313,14 @@ function declare(context: SetupContext, item: Resource, file: string) {
     });
   }
 }
+
+/** The host-native limits an Agent asks for, null where it doesn't. */
+const hostLimits = (spec: Extract<Resource, { kind: "Agent" }>["spec"]) => ({
+  model: spec.model ?? null,
+  tools: spec.tools ?? null,
+  disallowedTools: spec.disallowedTools ?? null,
+  effort: spec.effort ?? null,
+});
 
 function declareAgent(
   context: SetupContext,
@@ -344,7 +358,7 @@ function declareAgent(
     description: spec.description ?? null,
     instructions,
     skills,
-    model: spec.model ?? null,
+    ...hostLimits(spec),
   });
 }
 

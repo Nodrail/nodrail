@@ -20,6 +20,7 @@ import {
 } from "../project/project.ts";
 import { codexSetup, MIN_CODEX } from "./codex.ts";
 import { copilotHookChecks, copilotSetup, MIN_COPILOT } from "./copilot.ts";
+import { hostLosses } from "./host-losses.ts";
 import { versionCheck } from "./tools.ts";
 
 export { atLeast, findOnPath } from "./tools.ts";
@@ -78,7 +79,8 @@ export type Check = {
 export type SetupPlan = {
   runtime: Runtime;
   team: string;
-  entry: string;
+  /** The agent a session starts as, or null when it is the person's own. */
+  entry: string | null;
   /** Whether nodrail.yaml asks to start the host once it is set up. */
   start: boolean;
   checks: Check[];
@@ -201,6 +203,7 @@ export function planSetup(input: SetupInput): SetupPlan {
     problems: [...host.problems, ...level5.problems],
     notes: [
       ...notesFor(input, setup, host.skipped),
+      ...hostLosses(runtime, setup),
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
       ...codexUsageNote(runtime, setup),
       ...stateNotes({ ...base, runtime }, reviewed.steps),

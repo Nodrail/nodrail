@@ -1,0 +1,615 @@
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
+import { parse as parseToml } from "smol-toml";
+import { checkDocumentedCommand } from "../src/cli.ts";
+import { fakeIo } from "./support/fake-io.ts";
+import {
+  codexTools,
+  copilotTools,
+  filesUnder,
+  planFor,
+  project,
+  windows,
+} from "./support/setup-project.ts";
+
+/**
+ * A real setup's shape, from scratch: five Claude Code agents with tools,
+ * effort, model and skills, a skills folder, an `.mcp.json`, and a
+ * CLAUDE.md that stays as it is.
+ */
+const agent = (front: string, body: string) => `---\n${front}\n---\n${body}`;
+export const CLAUDE_SETUP: Record<string, string> = {
+  ".claude/agents/reviewer.md": agent(
+    "name: reviewer\ndescription: Reviews a diff for bugs. Use after every change.\ntools: Read, Grep, Glob, Bash(git diff *)\nmodel: sonnet\neffort: high\nskills: [checklist]",
+    "You review diffs.\n\nBe brief.\n",
+  ),
+  ".claude/agents/writer.md": agent(
+    "name: writer\ndescription: Writes docs.\ntools:\n  - Read\n  - Write\n  - mcp__docs__search\neffort: low",
+    "You write docs from the code.\n",
+  ),
+  ".claude/agents/planner.md": agent(
+    "name: planner\ndescription: Plans work.\nmodel: opus\neffort: max\ndisallowedTools: Write, Edit",
+    "You plan.\n",
+  ),
+  ".claude/agents/tester.md": agent(
+    "name: tester\ndescription: Runs tests.\ntools: Bash, Read\neffort: medium\nskills: [checklist, test-style]",
+    "You run the tests and report.\n",
+  ),
+  ".claude/agents/scout.md": agent(
+    "name: scout\ndescription: Finds files.\ntools: Glob, Grep",
+    "You find things.",
+  ),
+  ".claude/skills/checklist/SKILL.md":
+    "---\nname: checklist\ndescription: The review checklist.\n---\nCheck each item.\n",
+  ".claude/skills/checklist/items.md": "- tests\n- docs\n",
+  ".claude/skills/test-style/SKILL.md":
+    "---\nname: test-style\ndescription: How tests are written.\n---\nOne behaviour per test.\n",
+  ".claude/skills/unused/SKILL.md":
+    "---\nname: unused\ndescription: Nobody preloads it.\n---\n",
+  ".mcp.json": `${JSON.stringify(
+    {
+      mcpServers: {
+        docs: { command: "docs-mcp", args: ["--root", "."] },
+        remote: { type: "http", url: "https://mcp.example.test" },
+      },
+    },
+    null,
+    2,
+  )}\n`,
+  "CLAUDE.md": "Project notes.\n",
+};
+
+/** A frontmatter file's fields and body. */
+function readAgent(text: string) {
+  const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text)!;
+  return { front: parse(match[1]!) as Record<string, unknown>, body: match[2] };
+}
+
+const tools = (value: unknown) =>
+  typeof value === "string"
+    ? value.split(",").map((each) => each.trim())
+    : value;
+
+describe("nodrail import, from Claude Code", () => {
+  test("imports every agent with its tools, effort, model and skills, and says what it can't carry", async () => {
+    const p = project(CLAUDE_SETUP);
+    const before = filesUnder(p.cwd);
+    const { code, out } = await p.run("import", "--yes");
+    expect(code).toBe(0);
+    expect(out).toContain("Found setup for Claude Code.");
+    for (const name of ["planner", "reviewer", "scout", "tester", "writer"])
+      expect(out).toMatch(
+        new RegExp(`\\+ ${name}\\s+from \\.claude/agents/${name}\\.md`),
+      );
+    expect(out).toContain("= CLAUDE.md: Claude Code keeps reading it");
+    expect(out).toContain(
+      "= .claude/skills/unused: no agent preloads this skill",
+    );
+    expect(out).toContain(
+      "! .mcp.json: server remote is a remote server; a Nodrail connection runs a local command, so it isn't carried",
+    );
+    // The host files are exactly as they were.
+    for (const [path, content] of Object.entries(before))
+      expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(true);
+    const documents = p
+      .read("agents/agents.yaml")
+      .split("\n---\n")
+      .map(
+        (doc) =>
+          parse(doc) as {
+            kind: string;
+            metadata: { name: string };
+            spec: Record<string, unknown>;
+          },
+      );
+    const reviewer = documents.find(
+      (doc) => doc.metadata.name === "reviewer",
+    )!.spec;
+    expect(reviewer).toEqual({
+      description: "Reviews a diff for bugs. Use after every change.",
+      instructions: "./reviewer.md",
+      skills: ["./skills/checklist"],
+      model: "sonnet",
+      effort: "high",
+      tools: ["Read", "Grep", "Glob", "Bash(git diff *)"],
+    });
+    expect(
+      documents.find((doc) => doc.metadata.name === "planner")!.spec,
+    ).toMatchObject({
+      disallowedTools: ["Write", "Edit"],
+      effort: "max",
+    });
+    const team = documents.find((doc) => doc.kind === "Team")!.spec;
+    expect(team).toEqual({
+      members: ["planner", "reviewer", "scout", "tester", "writer"],
+      handoffs: [],
+    });
+    expect(team).not.toHaveProperty("entry");
+    expect(p.read("agents/reviewer.md")).toBe(
+      "You review diffs.\n\nBe brief.\n",
+    );
+    expect(p.read("agents/skills/checklist/items.md")).toBe(
+      "- tests\n- docs\n",
+    );
+    const manifest = parse(p.read("nodrail.yaml")) as Record<string, any>;
+    expect(manifest.runtime).toBe("claude-code");
+    expect(manifest.connections.docs).toEqual({
+      command: "docs-mcp",
+      args: ["--root", "."],
+      operations: { search: {} },
+    });
+  });
+
+  test("plan right after import changes no host file but rewrites the agents it took over, and says why", async () => {
+    const p = project(CLAUDE_SETUP);
+    expect((await p.run("import", "--yes")).code).toBe(0);
+    expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+    const plan = planFor(p, "claude-code");
+    const steps = new Map(plan.steps.map((step) => [step.path, step]));
+    for (const name of ["planner", "reviewer", "scout", "tester", "writer"]) {
+      const step = steps.get(`.claude/agents/${name}.md`)!;
+      expect(step.action).toBe("update");
+      expect(step.why).toContain(
+        "replaces your imported file, which nodrail destroy puts back",
+      );
+    }
+    for (const path of [
+      ".claude/skills/checklist/SKILL.md",
+      ".claude/skills/checklist/items.md",
+      ".claude/skills/test-style/SKILL.md",
+    ])
+      expect(steps.get(path)?.action).toBe("keep");
+    expect(steps.get(".mcp.json")?.action).toBe("update");
+    expect(plan.steps.filter((step) => step.action === "conflict")).toEqual([]);
+    // The rewritten agents say the same: fields and instructions.
+    for (const name of ["planner", "reviewer", "scout", "tester", "writer"]) {
+      const was = readAgent(CLAUDE_SETUP[`.claude/agents/${name}.md`]!);
+      const now = readAgent(
+        plan.files
+          .find((file) => file.path === `.claude/agents/${name}.md`)!
+          .content.toString(),
+      );
+      expect(now.body).toBe(
+        was.body.endsWith("\n") ? was.body : `${was.body}\n`,
+      );
+      for (const key of Object.keys(was.front))
+        expect(
+          key === "tools" || key === "disallowedTools"
+            ? tools(now.front[key])
+            : now.front[key],
+          `${name}.${key}`,
+        ).toEqual(
+          key === "tools" || key === "disallowedTools"
+            ? tools(was.front[key])
+            : was.front[key],
+        );
+    }
+  });
+
+  test.skipIf(windows)(
+    "apply takes over the imported files; destroy puts every one back as it was",
+    async () => {
+      const files = { ...CLAUDE_SETUP };
+      delete files[".mcp.json"];
+      const writer = files[".claude/agents/writer.md"]!.replace(
+        "  - mcp__docs__search\n",
+        "",
+      );
+      files[".claude/agents/writer.md"] = writer;
+      const p = project(files);
+      const before = filesUnder(p.cwd);
+      expect((await p.run("import", "--yes")).code).toBe(0);
+      expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+      const applied = await p.run("apply", "--yes");
+      expect(applied.err).toBe("");
+      expect(applied.code).toBe(0);
+      const reviewer = readAgent(p.read(".claude/agents/reviewer.md"));
+      expect(reviewer.front).toMatchObject({
+        tools: "Read, Grep, Glob, Bash(git diff *)",
+        effort: "high",
+        model: "sonnet",
+        skills: ["checklist"],
+      });
+      const settings = JSON.parse(p.read(".claude/settings.json"));
+      expect(settings).not.toHaveProperty("agent");
+      expect((await p.run("destroy", "--yes")).code).toBe(0);
+      for (const [path, content] of Object.entries(before))
+        expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(
+          true,
+        );
+      expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+      expect(existsSync(join(p.cwd, ".nodrail/adopted"))).toBe(false);
+      expect(existsSync(join(p.cwd, ".claude/settings.json"))).toBe(false);
+    },
+  );
+
+  test("--dry-run, and no terminal without --yes, write nothing", async () => {
+    const p = project(CLAUDE_SETUP);
+    const dry = await p.run("import", "--dry-run");
+    expect(dry.code).toBe(0);
+    expect(dry.out).toContain("Dry run: nothing was written.");
+    const quiet = await p.run("import");
+    expect(quiet.code).toBe(0);
+    expect(quiet.out).toContain("run again with --yes");
+    expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+  });
+
+  test("asks at a terminal, and writes only on yes", async () => {
+    const p = project(CLAUDE_SETUP);
+    const no = fakeIo({
+      cwd: p.cwd,
+      home: p.home,
+      interactive: true,
+      answers: ["n"],
+    });
+    expect(await no.run("import")).toBe(0);
+    expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+    const yes = fakeIo({
+      cwd: p.cwd,
+      home: p.home,
+      interactive: true,
+      answers: ["y"],
+    });
+    expect(await yes.run("import")).toBe(0);
+    expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(true);
+  });
+
+  test("--strict refuses anything it can't carry; an existing nodrail.yaml needs --force", async () => {
+    const p = project(CLAUDE_SETUP);
+    const strict = await p.run("import", "--yes", "--strict");
+    expect(strict.code).toBe(1);
+    expect(strict.out).toContain("--strict:");
+    expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+    p.write("nodrail.yaml", "kind: nodrail.project/v1\n");
+    const taken = await p.run("import", "--yes");
+    expect(taken.code).toBe(1);
+    expect(taken.out).toContain(
+      "Already there, with other content: nodrail.yaml",
+    );
+    expect((await p.run("import", "--yes", "--force")).code).toBe(0);
+  });
+
+  test("a field it has no place for is named, never dropped quietly", async () => {
+    const p = project({
+      ".claude/agents/fancy.md": agent(
+        "name: fancy\ndescription: Has extras.\ncolor: blue\npermissionMode: plan\nmaxTurns: 3",
+        "Hi.\n",
+      ),
+    });
+    const { out } = await p.run("import", "--dry-run");
+    for (const key of ["color", "permissionMode", "maxTurns"])
+      expect(out).toContain(
+        `! .claude/agents/fancy.md: ${key} has no place in a Nodrail Agent`,
+      );
+  });
+
+  test("an MCP server no agent's tools name isn't carried, and says how to add it", async () => {
+    const p = project({
+      ".claude/agents/a.md": agent("name: a\ndescription: A.", "A.\n"),
+      ".mcp.json": JSON.stringify({
+        mcpServers: { db: { command: "db-mcp", env: { KEY: "sk-literal" } } },
+      }),
+    });
+    const { out } = await p.run("import", "--dry-run");
+    expect(out).toContain("server db isn't carried");
+    expect(out).toContain(
+      "KEY had a value written in; Nodrail never copies one",
+    );
+    expect(out).not.toContain("sk-literal");
+  });
+});
+
+describe("nodrail import, from anywhere it is pointed", () => {
+  const outside = () => mkdtempSync(join(tmpdir(), "nodrail-agents-"));
+
+  test("a folder outside the project: files are copied in, never referenced out", async () => {
+    const elsewhere = outside();
+    mkdirSync(join(elsewhere, "nested"));
+    writeFileSync(
+      join(elsewhere, "nested/helper.md"),
+      agent("name: helper\ndescription: Helps.", "Help.\n"),
+    );
+    const skills = outside();
+    mkdirSync(join(skills, "style"));
+    writeFileSync(
+      join(skills, "style/SKILL.md"),
+      "---\nname: style\ndescription: s\n---\n",
+    );
+    writeFileSync(
+      join(elsewhere, "nested/styled.md"),
+      agent("name: styled\ndescription: Styled.\nskills: [style]", "Style.\n"),
+    );
+    const p = project({});
+    const { code, out } = await p.run(
+      "import",
+      elsewhere,
+      "--skills",
+      skills,
+      "--into",
+      "team",
+      "--yes",
+    );
+    expect(code).toBe(0);
+    expect(out).toContain("+ helper");
+    expect(p.read("team/helper.md")).toBe("Help.\n");
+    expect(p.read("team/skills/style/SKILL.md")).toContain("name: style");
+    const resources = p.read("team/agents.yaml");
+    expect(resources).not.toContain(elsewhere);
+    expect(parse(p.read("nodrail.yaml")).resources).toBe("./team/agents.yaml");
+    expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+  });
+
+  test("a glob picks the files it matches", async () => {
+    const elsewhere = outside();
+    mkdirSync(join(elsewhere, "a/b"), { recursive: true });
+    writeFileSync(
+      join(elsewhere, "a/b/one.md"),
+      agent("name: one\ndescription: 1.", "1\n"),
+    );
+    writeFileSync(
+      join(elsewhere, "a/two.md"),
+      agent("name: two\ndescription: 2.", "2\n"),
+    );
+    writeFileSync(join(elsewhere, "a/notes.txt"), "not an agent");
+    const p = project({});
+    const { out } = await p.run(
+      "import",
+      "--agents",
+      `${elsewhere}/**/o*.md`,
+      "--dry-run",
+    );
+    expect(out).toContain("+ one");
+    expect(out).not.toContain("+ two");
+  });
+
+  test("two agents of one name from two sources stop it, naming both files", async () => {
+    const elsewhere = outside();
+    writeFileSync(
+      join(elsewhere, "reviewer.md"),
+      agent("name: reviewer\ndescription: Other.", "Other.\n"),
+    );
+    const p = project({
+      ".claude/agents/reviewer.md": CLAUDE_SETUP[".claude/agents/reviewer.md"]!,
+    });
+    const { code, out } = await p.run("import", elsewhere, "--yes");
+    expect(code).toBe(1);
+    expect(out).toContain(
+      `Two Claude Code agents are named reviewer: .claude/agents/reviewer.md and ${join(elsewhere, "reviewer.md")}`,
+    );
+    expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+  });
+
+  test.skipIf(windows)("a link is refused, never followed", async () => {
+    const secret = outside();
+    writeFileSync(
+      join(secret, "private.md"),
+      agent("name: private\ndescription: p", "secret\n"),
+    );
+    const elsewhere = outside();
+    symlinkSync(join(secret, "private.md"), join(elsewhere, "linked.md"));
+    const p = project({});
+    const { code, err } = await p.run("import", elsewhere, "--dry-run");
+    expect(code).toBe(1);
+    expect(err).toContain("is a link. nodrail import follows no links");
+    const linkedFolder = outside();
+    symlinkSync(secret, join(linkedFolder, "agents"));
+    const folder = await p.run(
+      "import",
+      join(linkedFolder, "agents"),
+      "--dry-run",
+    );
+    expect(folder.err).toContain("is a link");
+  });
+
+  test("--user reads the person's own agents and skills, and copies them in", async () => {
+    const p = project({});
+    const home = p.home;
+    mkdirSync(join(home, ".claude/agents"), { recursive: true });
+    writeFileSync(
+      join(home, ".claude/agents/mine.md"),
+      agent("name: mine\ndescription: Mine.\nskills: [habits]", "Mine.\n"),
+    );
+    mkdirSync(join(home, ".claude/skills/habits"), { recursive: true });
+    writeFileSync(
+      join(home, ".claude/skills/habits/SKILL.md"),
+      "---\nname: habits\ndescription: h\n---\n",
+    );
+    mkdirSync(join(home, ".codex/agents"), { recursive: true });
+    writeFileSync(
+      join(home, ".codex/agents/helper.toml"),
+      'name = "helper"\ndescription = "Helps."\ndeveloper_instructions = "Help."\n',
+    );
+    const without = await p.run("import", "--dry-run");
+    expect(without.out).not.toContain("mine");
+    const { code, out } = await p.run("import", "--user", "--yes");
+    expect(code).toBe(0);
+    expect(out).toContain("+ mine    from ~/.claude/agents/mine.md");
+    expect(out).toContain("+ helper  from ~/.codex/agents/helper.toml");
+    expect(p.read("agents/skills/habits/SKILL.md")).toContain("habits");
+    // The person's own files are read, never taken over.
+    expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+  });
+});
+
+/** The same team set up by hand on all three hosts, as a person would. */
+const ALL_HOSTS: Record<string, string> = {
+  ".claude/agents/reviewer.md": agent(
+    "name: reviewer\ndescription: Reviews diffs.\ntools: Read, Grep\nmodel: gpt-6\neffort: high",
+    "You review diffs.\n",
+  ),
+  ".codex/agents/reviewer.toml":
+    'name = "reviewer"\ndescription = "Reviews diffs."\ndeveloper_instructions = "You review diffs.\\n"\nmodel = "gpt-6"\nmodel_reasoning_effort = "high"\n',
+  ".github/agents/reviewer.agent.md": agent(
+    "name: reviewer\ndescription: Reviews diffs.\ntools: [Read, grep]",
+    "You review diffs.\n",
+  ),
+  ".codex/agents/fixer.toml":
+    'name = "fixer"\ndescription = "Fixes bugs."\ndeveloper_instructions = """\nYou fix bugs.\n"""\nsandbox_mode = "workspace-write"\n',
+  ".github/agents/fixer.agent.md": agent(
+    "name: fixer\ndescription: Fixes bugs.",
+    "You fix bugs.\n",
+  ),
+  "AGENTS.md": "Codex notes.\n",
+  ".github/copilot-instructions.md": "Copilot notes.\n",
+};
+
+describe("nodrail import, across hosts", () => {
+  test("the same agent on several hosts becomes one Agent; what each host can't say isn't a conflict", async () => {
+    const p = project(ALL_HOSTS);
+    const { code, out, err } = await p.run("import", "--yes");
+    expect(err).toBe("");
+    expect(code).toBe(0);
+    expect(out).toContain("Found setup for Claude Code, Codex, Copilot.");
+    expect(out).toContain(
+      "+ reviewer  from .claude/agents/reviewer.md, .codex/agents/reviewer.toml, .github/agents/reviewer.agent.md",
+    );
+    expect(out).toContain("= AGENTS.md: Codex keeps reading it");
+    expect(out).toContain(
+      "= .github/copilot-instructions.md: Copilot keeps reading it",
+    );
+    expect(out).toContain(
+      "! .codex/agents/fixer.toml: sandbox_mode has no place in a Nodrail Agent",
+    );
+    const spec = (name: string) =>
+      p
+        .read("agents/agents.yaml")
+        .split("\n---\n")
+        .map((doc) => parse(doc))
+        .find((doc) => doc.metadata.name === name).spec;
+    expect(spec("reviewer")).toMatchObject({
+      model: "gpt-6",
+      effort: "high",
+      tools: ["Read", "Grep"],
+    });
+    expect(parse(p.read("nodrail.yaml")).runtimes).toEqual([
+      "claude-code",
+      "codex",
+      "copilot",
+    ]);
+  });
+
+  test("a conflict shows both sources and stops, unless --prefer picks one", async () => {
+    const files = {
+      ...ALL_HOSTS,
+      ".codex/agents/reviewer.toml": ALL_HOSTS[
+        ".codex/agents/reviewer.toml"
+      ]!.replace('"high"', '"low"'),
+    };
+    const p = project(files);
+    const stopped = await p.run("import", "--yes");
+    expect(stopped.code).toBe(1);
+    expect(stopped.out).toContain(
+      "Agent reviewer differs between hosts in effort (.claude/agents/reviewer.md vs .codex/agents/reviewer.toml)",
+    );
+    const chosen = await p.run("import", "--yes", "--prefer", "codex");
+    expect(chosen.code).toBe(0);
+    expect(chosen.out).toContain(
+      "Agent reviewer: took effort from .codex/agents/reviewer.toml (--prefer codex)",
+    );
+  });
+
+  test.skipIf(windows)(
+    "plan on each host after import conflicts with no file, and rewrites only the agents it took over",
+    async () => {
+      const p = project(ALL_HOSTS, codexTools());
+      expect((await p.run("import", "--yes")).code).toBe(0);
+      expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+      const expected: Record<string, string[]> = {
+        "claude-code": [".claude/agents/reviewer.md"],
+        codex: [".codex/agents/reviewer.toml", ".codex/agents/fixer.toml"],
+        copilot: [
+          ".github/agents/reviewer.agent.md",
+          ".github/agents/fixer.agent.md",
+        ],
+      };
+      for (const [runtime, paths] of Object.entries(expected)) {
+        const plan = planFor(p, runtime);
+        expect(
+          plan.steps.filter((step) => step.action === "conflict"),
+          runtime,
+        ).toEqual([]);
+        for (const path of paths)
+          expect(
+            plan.steps.find((step) => step.path === path)?.action,
+            path,
+          ).toBe("update");
+      }
+      const codex = planFor(p, "codex");
+      const reviewer = parseToml(
+        codex.files
+          .find((file) => file.path === ".codex/agents/reviewer.toml")!
+          .content.toString(),
+      );
+      expect(reviewer).toMatchObject({
+        name: "reviewer",
+        model: "gpt-6",
+        model_reasoning_effort: "high",
+        developer_instructions: "You review diffs.\n",
+      });
+      expect(codex.notes).toContain(
+        "Agent reviewer: Codex can't limit an agent's tools, so tools isn't set there; the policy hook still judges every call.",
+      );
+      const copilot = planFor(p, "copilot");
+      const profile = copilot.files
+        .find((file) => file.path === ".github/agents/reviewer.agent.md")!
+        .content.toString();
+      expect(readAgent(profile).front.tools).toEqual(["Read", "Grep"]);
+      expect(copilot.notes).toEqual(
+        expect.arrayContaining([
+          "Agent reviewer: Copilot has no effort setting, so effort isn't set there; the policy hook still judges every call.",
+        ]),
+      );
+    },
+  );
+
+  test("a fixture project on Copilot alone runs plan with its own CLI", async () => {
+    const p = project(
+      {
+        ".github/agents/fixer.agent.md":
+          ALL_HOSTS[".github/agents/fixer.agent.md"]!,
+      },
+      copilotTools(),
+    );
+    expect((await p.run("import", "--yes")).code).toBe(0);
+    expect(parse(p.read("nodrail.yaml")).runtime).toBe("copilot");
+  });
+});
+
+describe("nodrail import's documented command lines", () => {
+  test("each one in the guide and the reference parses", () => {
+    const docs = ["docs/import.md", "docs/cli.md"].map((path) =>
+      readFileSync(new URL(`../${path}`, import.meta.url), "utf8"),
+    );
+    const lines = docs.flatMap((text) =>
+      [...text.matchAll(/^nodrail (import[^\n#]*)/gm)].map((match) =>
+        match[1]!.trim(),
+      ),
+    );
+    expect(lines.length).toBeGreaterThan(6);
+    for (const line of lines) {
+      const argv = [...line.matchAll(/"([^"]*)"|(\S+)/g)].map(
+        (word) => word[1] ?? word[2]!,
+      );
+      expect(() => checkDocumentedCommand(argv), line).not.toThrow();
+    }
+    expect(() =>
+      checkDocumentedCommand(["import", "--prefer", "gemini"]),
+    ).toThrow("--prefer is claude, codex or copilot.");
+    expect(() =>
+      checkDocumentedCommand(["import", "--into", ".claude/agents"]),
+    ).toThrow("hosts and nodrail write there");
+    expect(() => checkDocumentedCommand(["import", "--into", "../x"])).toThrow(
+      "--into is a folder in the project",
+    );
+  });
+});

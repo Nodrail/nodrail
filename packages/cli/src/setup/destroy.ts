@@ -8,7 +8,14 @@ import { journalWriter, onDisk, replayReviewed } from "../project/journal.ts";
 import { holdProject, type Place } from "../project/store.ts";
 import { claudeUndoSteps, type UndoStep } from "./claude-settings.ts";
 import type { Step } from "./plan.ts";
-import { removalStep } from "./steps.ts";
+import { readBytes, removalStep } from "./steps.ts";
+import {
+  ADOPTED_FILE,
+  adoptedCopy,
+  adoptedText,
+  readAdopted,
+  type Adopted,
+} from "./adopted.ts";
 import { CODEX_MARKETPLACE } from "./plugins.ts";
 import {
   applyUserUsage,
@@ -45,6 +52,8 @@ export type DestroyPlan = {
    * usage telemetry entries out, once no other project here relies on them.
    */
   user: { steps: UserUsageStep[]; registry: Registry | null };
+  /** Files `nodrail import` took over, put back from their copies. */
+  restore: string[];
 };
 
 export function planDestroy(input: {
@@ -72,12 +81,19 @@ export function planDestroy(input: {
   const staying = recorded.filter((host) => !hosts.includes(host));
   const steps: Step[] = [];
   const merged: Record<string, Record<string, unknown>> = {};
+  const adopted = readAdopted(root);
   for (const host of hosts)
-    hostSteps({ root, state: state!, host, staying }, steps, merged);
+    hostSteps({ root, state: state!, host, staying, adopted }, steps, merged);
   return {
     hosts,
     steps,
     merged,
+    restore: steps
+      .filter(
+        (step) =>
+          step.action === "update" && adopted.files[step.path] !== undefined,
+      )
+      .map((step) => step.path),
     notes: notesFor(input, state, hosts, staying),
     state,
     user: hosts.includes("claude-code")
@@ -88,7 +104,13 @@ export function planDestroy(input: {
 
 /** One host's files and shared settings, each path once. */
 function hostSteps(
-  at: { root: string; state: SetupState; host: Runtime; staying: Runtime[] },
+  at: {
+    root: string;
+    state: SetupState;
+    host: Runtime;
+    staying: Runtime[];
+    adopted: Adopted;
+  },
   steps: Step[],
   merged: Record<string, Record<string, unknown>>,
 ) {
@@ -110,13 +132,17 @@ const withoutValue = ({ path, action, why }: UndoStep): Step => ({
   why,
 });
 
-/** A file nodrail wrote: removed while it holds what was written. */
+/**
+ * A file nodrail wrote: removed while it holds what was written, or, when
+ * it replaced a file `nodrail import` took over, that file put back.
+ */
 function fileStep(
   {
     root,
     state,
     staying,
-  }: { root: string; state: SetupState; staying: Runtime[] },
+    adopted,
+  }: { root: string; state: SetupState; staying: Runtime[]; adopted: Adopted },
   path: string,
   hash: string,
 ): Step {
@@ -129,10 +155,22 @@ function fileStep(
       action: "keep",
       why: `kept for ${needed.map((host) => HOST_NAMES[host]).join(" and ")}`,
     };
-  return removalStep(root, path, hash, {
+  const step = removalStep(root, path, hash, {
     edited: "edited since nodrail wrote it: kept, yours now",
     removed: "written by nodrail",
   });
+  const copy = readBytes(root, adoptedCopy(path));
+  if (
+    step.action === "remove" &&
+    adopted.files[path] !== undefined &&
+    Buffer.isBuffer(copy)
+  )
+    return {
+      path,
+      action: "update",
+      why: "written by nodrail: your file from before import put back",
+    };
+  return step;
 }
 
 /** What stays, and what only the person can take out. */
@@ -207,7 +245,27 @@ const fingerprint = (plan: DestroyPlan) =>
     merged: plan.merged,
     state: plan.state,
     user: plan.user,
+    restore: plan.restore,
   });
+
+/**
+ * The import record without what was just put back: the files restored and,
+ * once Claude Code's setup is out, the `.mcp.json` entries; gone when empty.
+ */
+function putBackAdoption(
+  root: string,
+  plan: DestroyPlan,
+  change: (path: string, content: Buffer | null) => void,
+) {
+  if (onDisk(root, ADOPTED_FILE) === null) return;
+  const adopted = readAdopted(root);
+  for (const path of plan.restore) delete adopted.files[path];
+  if (plan.hosts.includes("claude-code")) adopted.mcpServers = {};
+  const empty =
+    Object.keys(adopted.files).length === 0 &&
+    Object.keys(adopted.mcpServers).length === 0;
+  change(ADOPTED_FILE, empty ? null : Buffer.from(adoptedText(adopted)));
+}
 
 /** The state once the hosts are out; null when none is left. */
 function nextState(plan: DestroyPlan): SetupState | null {
@@ -223,12 +281,18 @@ function journalFor(root: string, plan: DestroyPlan) {
   const { entries, contents, change } = journalWriter(root);
   for (const step of plan.steps) {
     if (step.action === "remove") change(step.path, null);
-    if (step.action === "update")
+    if (step.action === "update" && plan.restore.includes(step.path)) {
+      const copy = readBytes(root, adoptedCopy(step.path));
+      if (Buffer.isBuffer(copy)) change(step.path, copy);
+      change(adoptedCopy(step.path), null);
+    } else if (step.action === "update")
       change(
         step.path,
         Buffer.from(`${JSON.stringify(plan.merged[step.path], null, 2)}\n`),
       );
   }
+  if (plan.restore.length > 0 || plan.steps.some((s) => s.path === ".mcp.json"))
+    putBackAdoption(root, plan, change);
   const state = nextState(plan);
   if (state === null) {
     if (onDisk(root, STATE_FILE) !== null) change(STATE_FILE, null);
@@ -271,6 +335,8 @@ export function destroySetup(
   });
   for (const step of reviewed.steps)
     if (step.action === "remove") pruneFolders(place.root, dirname(step.path));
+  for (const path of reviewed.restore)
+    pruneFolders(place.root, dirname(adoptedCopy(path)));
   if (left.length > 0)
     throw new CliError(
       [

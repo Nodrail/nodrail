@@ -987,3 +987,84 @@ describe("connect: in nodrail.yaml", () => {
     expect(about(result)).toEqual([]);
   });
 });
+
+describe("an Agent's host limits", () => {
+  test("tools, disallowedTools and effort are read as written", () => {
+    const result = project(`resources: ./r.yaml\n`, {
+      "r.yaml": docs(
+        agent(
+          "reviewer",
+          "{ tools: [Read, Grep, 'Bash(git diff *)', mcp__docs__search], disallowedTools: [Write], effort: xhigh }",
+        ),
+        agent("plain"),
+      ),
+    });
+    expect(messages(result)).toEqual([]);
+    expect(result.setup.agents).toMatchObject([
+      {
+        name: "reviewer",
+        tools: ["Read", "Grep", "Bash(git diff *)", "mcp__docs__search"],
+        disallowedTools: ["Write"],
+        effort: "xhigh",
+      },
+      { name: "plain", tools: null, disallowedTools: null, effort: null },
+    ]);
+  });
+
+  test("an effort or tool name a host can't take is refused", () => {
+    const result = project(`resources: ./r.yaml\n`, {
+      "r.yaml": docs(
+        agent("a", "{ effort: extreme }"),
+        agent("b", "{ tools: ['Read; rm -rf'] }"),
+      ),
+    });
+    expect(result.problems.map((p) => p.message)).toEqual([
+      expect.stringContaining("effort"),
+      expect.stringContaining("A tool name"),
+    ]);
+  });
+});
+
+describe("a Team without an entry", () => {
+  const result = project(`runtime: claude-code\nresources: ./r.yaml\n`, {
+    "r.yaml": docs(
+      agent("editor"),
+      agent("publisher"),
+      team(
+        "t",
+        "{ members: [editor, publisher], handoffs: [{ from: editor, to: publisher }] }",
+      ),
+    ),
+  });
+  const compiled = { document: openedBy("[]\n", result) };
+  const start = (agent: string, to: string) =>
+    simulate({
+      document: compiled.document,
+      descriptor: toDescriptor(
+        describeToolCall("Agent", { subagent_type: to, prompt: "go" })!,
+        { agent },
+      ),
+      now: new Date("2026-11-18T00:00:00Z"),
+    }).outcome;
+
+  test("starts as the person's own session, which may start any member", () => {
+    expect(messages(result)).toEqual([]);
+    expect(result.setup.team).toMatchObject({ name: "t", entry: null });
+    expect(start("main", "editor")).toBe("allow");
+    expect(start("main", "publisher")).toBe("allow");
+  });
+
+  test("members still start only whom they hand off to", () => {
+    expect(start("editor", "publisher")).toBe("allow");
+    expect(start("publisher", "editor")).toBe("deny");
+  });
+
+  test("a member named main would be the session itself, so it is refused", () => {
+    const named = project(`resources: ./r.yaml\n`, {
+      "r.yaml": docs(agent("main"), team("t", "{ members: [main] }")),
+    });
+    expect(messages(named)).toEqual([
+      "Without an entry the session itself is main: rename the member main, or make it the entry",
+    ]);
+  });
+});
