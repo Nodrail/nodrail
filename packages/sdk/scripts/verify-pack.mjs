@@ -75,6 +75,21 @@ try {
     !JSON.stringify(manifest).includes("workspace:"),
     "workspace dependency",
   );
+  // The hooks run on every tool call: they never load the agent adapters'
+  // TOML reader, which only plan and import need.
+  const hooks = ["dist/nodrail-hook.mjs", "dist/nodrail-hook-contracts.mjs"];
+  run(
+    "tar",
+    ["-xzf", tarball, ...hooks.map((hook) => `package/${hook}`)],
+    folder,
+  );
+  for (const hook of hooks)
+    check(
+      !readFileSync(join(folder, "package", hook), "utf8").includes(
+        "smol-toml",
+      ),
+      `${hook} loads smol-toml`,
+    );
   check(manifest.license === "Apache-2.0", "licence");
   check(listing.includes("package/LICENSE"), "LICENSE missing");
   check(
