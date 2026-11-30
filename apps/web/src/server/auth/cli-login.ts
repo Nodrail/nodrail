@@ -16,6 +16,18 @@ export function cliOrigin(origin: string) {
   return origin;
 }
 
+/**
+ * Only this app's own page may confirm a login. Its Origin proves that; a
+ * browser that hides the Origin (`null`) still marks its own same-origin
+ * request with Sec-Fetch-Site, which no page can set. Anything else, such as a
+ * cross-site form or a client with no origin, is refused.
+ */
+export function approvalFromOwnPage(headers: Headers) {
+  const origin = headers.get("origin");
+  if (origin === appOrigin()) return true;
+  return origin === "null" && headers.get("sec-fetch-site") === "same-origin";
+}
+
 export async function startCliLogin(origin: string, challenge: string) {
   await asAuthenticator((manager) =>
     manager.query(
