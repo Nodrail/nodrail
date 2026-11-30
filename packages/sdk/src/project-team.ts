@@ -3,11 +3,12 @@ import { CODEX_COLLABORATION } from "./codex-actions.ts";
 import { exposureOf, type AgentConnections } from "./connections.ts";
 import { agentName } from "./names.ts";
 import { pluginsOf, type AgentPlugins } from "./plugins.ts";
-import type {
-  SetupAgent,
-  SetupConnection,
-  SetupPlugin,
-  SetupTeam,
+import {
+  SESSION_AGENT,
+  type SetupAgent,
+  type SetupConnection,
+  type SetupPlugin,
+  type SetupTeam,
 } from "./project-resources.ts";
 
 /**
@@ -57,6 +58,9 @@ const HOSTS = [
  * - each member may load, on Claude Code, the skills set up for it and the
  *   skills of the plugins it may use; a plugin it may not use is denied;
  * - no agent may change the setup's places, or run nodrail to change them.
+ * - without an entry, the session is the person's own (the hook names it
+ *   `main`): it may start any member, and the rest of the policy decides
+ *   its other calls.
  * Deny wins over allow, so another file can't widen either.
  */
 export function teamRules(
@@ -100,6 +104,7 @@ export function teamRules(
           effect: targets.has(to) ? "allow" : "deny",
         });
   }
+  items.push(...sessionStarts(team));
   // Run by an agent, nodrail could lock and apply a setup the agent changed.
   const commands = `${team.name}-nodrail-commands`;
   items.push(
@@ -132,6 +137,21 @@ export function teamRules(
 # each agent may use, and the setup kept out of every agent's reach. Written by nodrail from ${team.file}.
 ${stringify(items, { lineWidth: 0, flowCollectionPadding: false })}`;
 }
+
+/** Without an entry, the person's own session may start any member. */
+const sessionStarts = (team: SetupTeam) =>
+  team.entry !== null
+    ? []
+    : team.members.flatMap((to) =>
+        HOSTS.map((host) => ({
+          rule: `Team ${team.name}: the session may start ${to}${host.suffix}`,
+          agent: SESSION_AGENT,
+          tool: host.tool,
+          operation: "agent",
+          resource: { kind: "agent", match: "exact", value: to },
+          effect: "allow",
+        })),
+      );
 
 /**
  * Each member may load the skills its Agent lists: the host was given them

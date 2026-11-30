@@ -1,3 +1,4 @@
+import { readAdopted, type Adopted } from "./adopted.ts";
 import { recordAppliedHook } from "@nodrail/sdk/command-line";
 import { SETTINGS_FILE } from "./claude-code.ts";
 import type { Env } from "../config.ts";
@@ -45,7 +46,7 @@ function journalFor(root: string, plan: SetupPlan) {
         plan.files.find((file) => file.path === step.path)!.content,
       );
   }
-  const state = nextState(plan);
+  const state = nextState(plan, readAdopted(root));
   const text = Buffer.from(`${JSON.stringify(state, null, 2)}\n`);
   if (onDisk(root, STATE_FILE) !== sha256(text)) change(STATE_FILE, text);
   return { entries, contents };
@@ -78,7 +79,7 @@ const revisionOf = ({ revision }: SetupPlan) => {
   return Object.keys(known).length > 0 ? { revision: known } : {};
 };
 
-function nextState(plan: SetupPlan): SetupState {
+function nextState(plan: SetupPlan, adopted: Adopted): SetupState {
   const { runtime } = plan;
   // nodrail owns what it writes, and what it owned already, for this host or
   // the other: never a file that merely matched, which is the person's and
@@ -88,11 +89,14 @@ function nextState(plan: SetupPlan): SetupState {
       .filter((step) => step.action === "create" || step.action === "update")
       .map((step) => step.path),
   );
+  // A file `nodrail import` took over that already matches is nodrail's
+  // too: destroy puts the person's copy back.
   const owned = (path: string) =>
     written.has(path) ||
     (plan.steps.some((step) => step.path === path && step.action === "keep") &&
       (hostState(plan.state, runtime)?.files[path] !== undefined ||
-        otherOwners(plan.state, runtime, path).length > 0));
+        otherOwners(plan.state, runtime, path).length > 0 ||
+        adopted.files[path] !== undefined));
   const hashes = new Map(
     plan.files.map((file) => [file.path, sha256(file.content)]),
   );
@@ -102,7 +106,7 @@ function nextState(plan: SetupPlan): SetupState {
     settings:
       runtime === "claude-code"
         ? {
-            agent: plan.entry,
+            ...(plan.entry !== null ? { agent: plan.entry } : {}),
             mcpServers: plan.connections.map((each) => each.name),
             ...pluginNames(plan),
             ...usageSettings(plan),

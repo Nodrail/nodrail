@@ -133,7 +133,7 @@ export async function livePolicy(
             root,
             proposedLock && { lock: proposedLock, projectId },
           ),
-          entry_agent: plan.entry,
+          ...(plan.entry !== null ? { entry_agent: plan.entry } : {}),
           ...revisionBindings(plan.contracts, yaml),
         },
       },
@@ -344,7 +344,8 @@ function sameRevision(
   return (
     current?.revision === intended.revision &&
     current.policy_revision === intended.policy_revision &&
-    (!writer || current.entry_agent === intended.entry_agent)
+    (!writer ||
+      (current.entry_agent ?? null) === (intended.entry_agent ?? null))
   );
 }
 

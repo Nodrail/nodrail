@@ -31,6 +31,7 @@ import { add, parseAddArgs } from "./commands/project.ts";
 import { parseRulesArgs, rules } from "./commands/rules.ts";
 import { apply, plan, usageFlag } from "./commands/setup.ts";
 import { destroy } from "./commands/destroy.ts";
+import { checkImportArgs, importSetup } from "./commands/import.ts";
 import { status } from "./commands/status.ts";
 import { observe } from "./commands/observe.ts";
 import { otelHeaders } from "./commands/otel-headers.ts";
@@ -43,38 +44,9 @@ import { checkMcpCommand } from "./mcp/flags.ts";
 import { describeFailure, exitCodeOf, UsageError, type Io } from "./io.ts";
 
 import { VERSION } from "./version.ts";
+import { options } from "./options.ts";
 
 export { VERSION };
-
-const options = {
-  json: { type: "boolean" },
-  environment: { type: "string", short: "e" },
-  workspace: { type: "string" },
-  url: { type: "string" },
-  help: { type: "boolean", short: "h" },
-  version: { type: "boolean", short: "v" },
-  yes: { type: "boolean", short: "y" },
-  agent: { type: "string" },
-  runtime: { type: "string" },
-  "require-active": { type: "boolean" },
-  "replace-live": { type: "boolean" },
-  check: { type: "boolean" },
-  details: { type: "boolean" },
-  detach: { type: "boolean" },
-  names: { type: "boolean" },
-  q: { type: "string" },
-  outcome: { type: "string" },
-  kind: { type: "string" },
-  range: { type: "string" },
-  run: { type: "string" },
-  limit: { type: "string" },
-  cursor: { type: "string" },
-  days: { type: "string" },
-  "token-stdin": { type: "boolean" },
-  reason: { type: "string" },
-  "usage-telemetry": { type: "boolean" },
-  "no-usage-telemetry": { type: "boolean" },
-} as const;
 
 const global = ["json", "environment", "workspace", "url", "help", "version"];
 const listing = ["q", "agent", "outcome", "range", "limit", "cursor"];
@@ -191,6 +163,22 @@ const commands: Record<string, Entry> = {
       usageFlag(input.values);
     },
   },
+  import: {
+    run: importSetup,
+    options: [
+      "yes",
+      "agents",
+      "skills",
+      "mcp",
+      "into",
+      "user",
+      "prefer",
+      "dry-run",
+      "force",
+      "strict",
+    ],
+    validate: ({ values }) => checkImportArgs(values),
+  },
   example: {
     run: example,
     options: [],
@@ -289,6 +277,8 @@ Project policy (offline, no account; run where nodrail.yaml is)
   add <module | ./file>  Add a catalog module (@nodrail/…) or a rules file
   policy lock            Review the permission changes and record them
   policy export --frozen The locked policy as one rules file, or an error
+  import [<path>…]       Bring your agents, skills and MCP servers from Claude Code, Codex
+                         and Copilot into nodrail.yaml; shows what it can't carry (preview)
   example [name] [dir]   Copy an example project, such as support-desk (preview)
   connect <url>          Connect this project, sign in if needed, then plan
   plan [folder]          What \`nodrail apply\` would set up for the team (preview)

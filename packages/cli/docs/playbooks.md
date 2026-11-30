@@ -302,12 +302,16 @@ spec:
     dev: builder
 ```
 
-| Kind            | What it declares                                                                                                                                                                     |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Agent`         | One agent: its name, `description`, `instructions` (a Markdown file), `skills` (folders with a `SKILL.md`) and `model`. Paths start with `./` and are read from the resource's file. |
-| `Team`          | The agents that work together, the `entry` agent a session starts as, and the `handoffs`: who may start whom.                                                                        |
-| `Policy`        | A rules file of your own, `spec: { source: ./policies/x.yaml }`. It does nothing until a binding names it.                                                                           |
-| `PolicyBinding` | Which agent plays each role a module or Policy names.                                                                                                                                |
+| Kind            | What it declares                                                                                                                                                                                                                                      |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent`         | One agent: its name, `description`, `instructions` (a Markdown file), `skills` (folders with a `SKILL.md`), `model`, and its host-native limits `tools`, `disallowedTools` and `effort`. Paths start with `./` and are read from the resource's file. |
+| `Team`          | The agents that work together, the optional `entry` agent a session starts as, and the `handoffs`: who may start whom.                                                                                                                                |
+| `Policy`        | A rules file of your own, `spec: { source: ./policies/x.yaml }`. It does nothing until a binding names it.                                                                                                                                            |
+| `PolicyBinding` | Which agent plays each role a module or Policy names.                                                                                                                                                                                                 |
+
+**Host-native limits.** `tools` lists the only tools the host offers the agent (`[Read, Grep, "Bash(git diff *)", mcp__docs__search]`), `disallowedTools` the ones it never offers, and `effort` how hard it thinks: `low`, `medium`, `high`, `xhigh` or `max`. They are written into each host's agent file where the host can say them: all three on Claude Code; `effort` (as `model_reasoning_effort`) on Codex; `tools` on Copilot, which takes Claude Code's tool names, writes an MCP tool as `server/tool`, and can't limit a tool to some uses, so it leaves out `Bash(git *)` and offers less, never more. Where a host can't say one, `plan` says so for that agent; nothing is dropped quietly. They limit what the host offers; they don't enforce. The policy hook still judges every call an agent makes, whatever its tools.
+
+**A team without an `entry`.** Leave `entry` out and sessions start as your own, not as an agent: `apply` sets no `agent` in `.claude/settings.json` (and takes out one it set before), Codex's config starts no one and every member gets its own agent file, and Copilot starts with no `--agent`. The policy hook names that session `main`. It may start any member; members still start only those they hand off to, and the rest of the policy decides the session's other calls. A member can't be named `main` then.
 
 A binding renames the roles everywhere the policy names an agent: a rule's `agent`, a gate's `requires` and `since`, a budget's `step_agent`, and a `kind: agent` resource, such as which agents a role may start. The lock covers the resource files like any other, so a changed binding stops `export --frozen` until it is reviewed and locked again.
 

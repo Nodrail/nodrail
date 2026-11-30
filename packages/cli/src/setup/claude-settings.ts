@@ -1,3 +1,4 @@
+import { readAdopted, sameEntry } from "./adopted.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { folderHost } from "../project/host.ts";
@@ -70,9 +71,9 @@ function settingsStep(
     : [];
   const value: Record<string, unknown> = {
     ...current,
-    agent: want.agent,
     hooks: ourHooks(hooks, groups, want),
   };
+  setAgent(value, current, ours, want);
   const enabled = mergedNames(
     current.enabledMcpjsonServers,
     ours?.mcpServers ?? [],
@@ -99,8 +100,23 @@ function settingsStep(
   };
 }
 
+/**
+ * A session starts as the entry only when the team names one; an agent
+ * nodrail set before and no longer wants is taken out, anyone else's kept.
+ */
+function setAgent(
+  value: Record<string, unknown>,
+  current: Record<string, unknown>,
+  ours: HostState["settings"] | undefined,
+  want: DesiredSettings,
+) {
+  if (want.agent !== null) value.agent = want.agent;
+  else if (ours?.agent !== undefined && current.agent === ours.agent)
+    delete value.agent;
+}
+
 const settingsWhy = (want: DesiredSettings) =>
-  `start as ${want.agent}; the policy hook${
+  `${want.agent !== null ? `start as ${want.agent}` : "no start agent"}; the policy hook${
     want.telemetry && Object.keys(want.telemetry.projectEnv).length > 0
       ? "; this project's name on its agent usage telemetry"
       : ""
@@ -156,8 +172,13 @@ function mcpStep(
   const servers = {
     ...((current.mcpServers ?? {}) as Record<string, unknown>),
   };
+  const adopted = readAdopted(root).mcpServers;
   for (const name of names)
-    if (Object.hasOwn(servers, name) && !before.includes(name))
+    if (
+      Object.hasOwn(servers, name) &&
+      !before.includes(name) &&
+      !(Object.hasOwn(adopted, name) && sameEntry(servers[name], adopted[name]))
+    )
       return conflict(
         path,
         `${why}; a server named ${name} is there, not written by nodrail`,
@@ -238,6 +259,7 @@ function settingsRefusal(
   local: Record<string, unknown>,
 ) {
   if (
+    want.agent !== null &&
     current.agent !== undefined &&
     current.agent !== want.agent &&
     current.agent !== ours?.agent
@@ -308,7 +330,11 @@ export function claudeUndoSteps(
         const kept = {
           ...((value.mcpServers ?? {}) as Record<string, unknown>),
         };
-        for (const name of servers) delete kept[name];
+        // A server import took over goes back as it was.
+        const adopted = readAdopted(root).mcpServers;
+        for (const name of servers)
+          if (Object.hasOwn(adopted, name)) kept[name] = adopted[name];
+          else delete kept[name];
         if (Object.keys(kept).length > 0) value.mcpServers = kept;
         else delete value.mcpServers;
       },

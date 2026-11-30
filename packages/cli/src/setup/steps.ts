@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { folderHost } from "../project/host.ts";
 import { sha256 } from "../project/lockfile.ts";
+import { readAdopted } from "./adopted.ts";
 import type { DesiredFile } from "./claude-code.ts";
 import type { Step } from "./plan.ts";
 import {
@@ -58,11 +59,17 @@ export function fileStep(root: string, owner: Owner, file: DesiredFile): Step {
       (other) => other.hash === now,
     )?.hash;
   if (written === undefined)
-    return {
-      path,
-      action: "conflict",
-      why: `${why}; already there, not written by nodrail`,
-    };
+    return readAdopted(root).files[path]?.sha256 === now
+      ? {
+          path,
+          action: "update",
+          why: `${why}; replaces your imported file, which nodrail destroy puts back`,
+        }
+      : {
+          path,
+          action: "conflict",
+          why: `${why}; already there, not written by nodrail`,
+        };
   if (written !== now)
     return {
       path,

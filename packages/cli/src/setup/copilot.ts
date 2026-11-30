@@ -35,21 +35,83 @@ export const MIN_COPILOT = "1.0.114";
 /** Copilot's hook command, by full paths: it fails closed if nodrail can't run. */
 export function copilotHookCommand(
   root: string,
-  entry: string,
+  entry: string | null,
   setup: ProjectSetup,
 ) {
   const real = realpathSync(root);
   const path = (file: string) => quoted(join(real, file));
   const reads = hookReads(setup, path) + connectRead(setup, path);
-  return `${launchShell} policy hook ${quoted(join(real, EFFECTIVE_FILE))} --protect-list ${quoted(join(real, PROTECT_LIST))}${reads} --host copilot --agent ${entry}`;
+  return `${launchShell} policy hook ${quoted(join(real, EFFECTIVE_FILE))} --protect-list ${quoted(join(real, PROTECT_LIST))}${reads} --host copilot${entry !== null ? ` --agent ${entry}` : ""}`;
+}
+
+/**
+ * An agent's tools as Copilot names them. Copilot takes Claude Code's names
+ * as aliases (Read, Edit, Bash…) and an MCP tool as `server/tool`; it can't
+ * limit a tool to some of its uses, so `Bash(git *)` is left out, which
+ * offers the agent less, never more.
+ */
+export function copilotTools(tools: readonly string[]) {
+  const kept: string[] = [];
+  const dropped: string[] = [];
+  for (const tool of tools) {
+    const mcp = /^mcp__([^_].*?)(?:__(.+))?$/.exec(tool);
+    if (mcp) kept.push(`${mcp[1]}/${mcp[2] ?? "*"}`);
+    else if (/[()]/.test(tool)) dropped.push(tool);
+    else kept.push(tool);
+  }
+  return { kept, dropped };
+}
+
+/** What an agent asks of the host that Copilot can't do, for the plan. */
+export function copilotLosses(agents: readonly SetupAgent[]) {
+  const said = (agent: SetupAgent, text: string) =>
+    `Agent ${agent.name}: ${text}; the policy hook still judges every call.`;
+  return agents.flatMap((agent) => {
+    const dropped = agent.tools ? copilotTools(agent.tools).dropped : [];
+    return [
+      ...(dropped.length > 0
+        ? [
+            said(
+              agent,
+              `Copilot can't limit a tool to some uses, so ${dropped.join(", ")} ${dropped.length > 1 ? "aren't" : "isn't"} offered there`,
+            ),
+          ]
+        : []),
+      ...(agent.disallowedTools
+        ? [
+            said(
+              agent,
+              "Copilot can't hide tools, so disallowedTools isn't set there",
+            ),
+          ]
+        : []),
+      ...(agent.effort
+        ? [
+            said(
+              agent,
+              "Copilot has no effort setting, so effort isn't set there",
+            ),
+          ]
+        : []),
+      ...(agent.model
+        ? [
+            said(
+              agent,
+              "Copilot names models its own way, so model isn't set there",
+            ),
+          ]
+        : []),
+    ];
+  });
 }
 
 function agentFile(agent: SetupAgent, team: string, body: string) {
-  const front = {
+  const front: Record<string, unknown> = {
     name: agent.name,
     description:
       agent.description ?? `The ${agent.name} agent of team ${team}.`,
   };
+  if (agent.tools) front.tools = copilotTools(agent.tools).kept;
   return `---
 # Written by nodrail apply from ${agent.file}. Change that file, not this one.
 ${stringify(front, { lineWidth: 0 })}---
@@ -58,7 +120,7 @@ ${body}`;
 
 function hooksFile(
   root: string,
-  entry: string,
+  entry: string | null,
   setup: ProjectSetup,
   effective: string,
 ) {

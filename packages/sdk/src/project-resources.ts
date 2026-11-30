@@ -33,6 +33,16 @@ const yamlRef = localRef.refine((path) => /\.ya?ml$/.test(path), {
   message: "A .yaml file",
 });
 
+/** A host tool name, as the host spells it: Read, Bash, mcp__github__get_issue. */
+const toolName = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^[A-Za-z0-9_*().:/ -]+$/, "A tool name, like Read or Bash(git *)");
+
+/** How hard the agent thinks, as Claude Code names it. */
+export const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
 const agentSpec = z
   .object({
     /** When the host should hand work to it; hosts show it to the model. */
@@ -42,13 +52,25 @@ const agentSpec = z
     /** Folders that each hold a SKILL.md. */
     skills: z.array(localRef).max(20).default([]),
     model: z.string().min(1).max(100).optional(),
+    /**
+     * The only tools the host offers it, where the host can limit them.
+     * A host-native limit, not enforcement: the policy hook still judges
+     * every call it makes.
+     */
+    tools: z.array(toolName).max(100).optional(),
+    /** Tools the host never offers it, where the host can hide them. */
+    disallowedTools: z.array(toolName).max(100).optional(),
+    effort: z.enum(AGENT_EFFORTS).optional(),
   })
   .strict();
 
 const teamSpec = z
   .object({
-    /** The agent a session starts as. */
-    entry: resourceName,
+    /**
+     * The agent a session starts as. Without one the session is the person's
+     * own, and the members are only what it may start.
+     */
+    entry: resourceName.optional(),
     members: z.array(resourceName).min(1).max(50),
     /** Who may start whom. Nothing else may be started. */
     handoffs: z
@@ -94,6 +116,9 @@ export const RESOURCE_KINDS: readonly ResourceKind[] = [
   "PolicyBinding",
 ];
 
+/** Who the policy hook says a session is when the team names no entry. */
+export const SESSION_AGENT = "main";
+
 /** Where a resource was declared, for messages and for its relative paths. */
 type Declared = { name: string; file: string };
 
@@ -103,9 +128,14 @@ export type SetupAgent = Declared & {
   instructions: string | null;
   skills: string[];
   model: string | null;
+  /** The tools the host may offer it, or null for the host's own default. */
+  tools: string[] | null;
+  disallowedTools: string[] | null;
+  effort: (typeof AGENT_EFFORTS)[number] | null;
 };
 export type SetupTeam = Declared & {
-  entry: string;
+  /** The agent a session starts as, or null when the session is the person's. */
+  entry: string | null;
   members: string[];
   handoffs: { from: string; to: string }[];
 };
@@ -199,8 +229,12 @@ export function teamProblems(team: SetupTeam, agents: ReadonlySet<string>) {
     problems.push("Lists a member twice");
   for (const member of team.members)
     if (!agents.has(member)) problems.push(`No Agent named ${member}`);
-  if (!members.has(team.entry))
+  if (team.entry !== null && !members.has(team.entry))
     problems.push(`Its entry ${team.entry} isn't a member`);
+  if (team.entry === null && members.has(SESSION_AGENT))
+    problems.push(
+      `Without an entry the session itself is ${SESSION_AGENT}: rename the member ${SESSION_AGENT}, or make it the entry`,
+    );
   const seen = new Set<string>();
   for (const { from, to } of team.handoffs) {
     for (const end of [from, to])

@@ -281,18 +281,19 @@ The management API is documented at
 
 ## Documentation
 
-| Guide                                      |                                                                        |
-| ------------------------------------------ | ---------------------------------------------------------------------- |
-| [CLI reference](docs/cli.md)               | Every `nodrail` command, including `stop`, `resume` and `otel-headers` |
-| [Playbooks](docs/playbooks.md)             | `nodrail.yaml`, the catalog, the lock and connecting a control plane   |
-| [Agent usage telemetry](docs/telemetry.md) | The opt-in, what is written where, what is sent and what Nodrail keeps |
-| [Budgets](docs/budgets.md)                 | Numeric budgets and telemetry budgets                                  |
-| [Evidence](docs/evidence.md)               | CI results that gates read                                             |
-| [PR outcomes](docs/outcomes.md)            | `nodrail outcome submit` and cost per surviving PR                     |
-| [MCP server](docs/mcp.md)                  | `nodrail mcp`, its tools and which token to give it                    |
-| [Compatibility](docs/compatibility.md)     | What each host supports                                                |
-| [Contracts](docs/contracts.md)             | Declared receipts, briefs and inputs                                   |
-| [Connectors](docs/connectors.md)           | Nodrail's built-in tool connections                                    |
+| Guide                                       |                                                                           |
+| ------------------------------------------- | ------------------------------------------------------------------------- |
+| [CLI reference](docs/cli.md)                | Every `nodrail` command, including `stop`, `resume` and `otel-headers`    |
+| [Bring your existing setup](docs/import.md) | `nodrail import`: your agents, skills and MCP servers into `nodrail.yaml` |
+| [Playbooks](docs/playbooks.md)              | `nodrail.yaml`, the catalog, the lock and connecting a control plane      |
+| [Agent usage telemetry](docs/telemetry.md)  | The opt-in, what is written where, what is sent and what Nodrail keeps    |
+| [Budgets](docs/budgets.md)                  | Numeric budgets and telemetry budgets                                     |
+| [Evidence](docs/evidence.md)                | CI results that gates read                                                |
+| [PR outcomes](docs/outcomes.md)             | `nodrail outcome submit` and cost per surviving PR                        |
+| [MCP server](docs/mcp.md)                   | `nodrail mcp`, its tools and which token to give it                       |
+| [Compatibility](docs/compatibility.md)      | What each host supports                                                   |
+| [Contracts](docs/contracts.md)              | Declared receipts, briefs and inputs                                      |
+| [Connectors](docs/connectors.md)            | Nodrail's built-in tool connections                                       |
 
 ## License
 

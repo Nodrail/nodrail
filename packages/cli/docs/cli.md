@@ -95,6 +95,17 @@ A shell redirect empties the target file before `nodrail` runs. In CI, export to
 nodrail policy export --frozen > effective.yaml.tmp && mv effective.yaml.tmp effective.yaml
 ```
 
+### `import` (preview)
+
+```sh
+nodrail import
+nodrail import ~/team/agents --skills ~/team/skills --into agents
+nodrail import --agents "~/work/**/reviewer*.md" --mcp ./servers.json --dry-run
+nodrail import --user --prefer claude --yes
+```
+
+Brings the agents, skills and MCP servers you already have into `nodrail.yaml`: from Claude Code (`.claude/agents`, `.claude/skills`, `.mcp.json`), Codex (`.codex/agents`, `.agents/skills`, `[mcp_servers]` in `.codex/config.toml`) and Copilot (`.github/agents`, `.github/skills`, `.github/mcp.json`) in this folder, and from any folder, glob or file you point it at. `--user` also reads your own `~/.claude`, `~/.codex`, `~/.agents` and `~/.copilot` agents and skills. It shows what it would write and everything it can't carry, then asks; `--yes` doesn't ask, `--dry-run` only shows, and without a terminal it shows and writes nothing unless `--yes`. `--strict` stops when anything can't be carried, `--force` writes over a `nodrail.yaml` or file already there, and `--prefer claude|codex|copilot` settles an agent the hosts describe differently. It never follows a link. See [Bring your existing setup](import.md).
+
 ### `example` (preview)
 
 ```sh
@@ -116,13 +127,13 @@ nodrail plan --json
 
 One `nodrail.yaml` can set up several hosts with `runtimes: [claude-code, codex, copilot]`; then `--runtime` picks one, on `plan` and on `apply`. Without it, or with a host the file doesn't list, nothing is planned. Each host keeps its own record of what it wrote, so both can be set up in the same folder: a file both need, such as the effective policy, is shared, and a file one host no longer needs stays while the other uses it. For `runtime: claude-code` it plans:
 
-| File                       | What it holds                                                                                                                                                                       |
-| -------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.claude/agents/<name>.md` | Each team member: its description, model, skills to preload, and its instructions as the body                                                                                       |
-| `.claude/skills/<skill>/`  | Each member's skill folders, copied                                                                                                                                                 |
-| `.nodrail/effective.yaml`  | The locked policy, exactly what `policy export --frozen` prints                                                                                                                     |
-| `.nodrail/protected.txt`   | Every file the setup is made from, and every host's folders (`.claude`, `.codex`, `.agents`, `.nodrail`), which the hook keeps from agents                                          |
-| `.claude/settings.json`    | `"agent"` set to the team's entry agent, and a `PreToolUse` hook running `nodrail policy hook` on that policy with `onFailure: "block"`. Other settings and hooks stay as they are. |
+| File                       | What it holds                                                                                                                                                                                        |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.claude/agents/<name>.md` | Each team member: its description, model, tools, disallowed tools, effort, skills to preload, and its instructions as the body                                                                       |
+| `.claude/skills/<skill>/`  | Each member's skill folders, copied                                                                                                                                                                  |
+| `.nodrail/effective.yaml`  | The locked policy, exactly what `policy export --frozen` prints                                                                                                                                      |
+| `.nodrail/protected.txt`   | Every file the setup is made from, and every host's folders (`.claude`, `.codex`, `.agents`, `.nodrail`), which the hook keeps from agents                                                           |
+| `.claude/settings.json`    | `"agent"` set to the team's entry agent, when it has one, and a `PreToolUse` hook running `nodrail policy hook` on that policy with `onFailure: "block"`. Other settings and hooks stay as they are. |
 
 With [tool connections](playbooks.md#tool-connections-preview), it also plans `.nodrail/connections.json`, which the hook reads, and, for Claude Code, each connection in `.mcp.json` and in `enabledMcpjsonServers` in `.claude/settings.json`, next to your own servers; for Codex, in `[mcp_servers]` in `.codex/config.toml`. It shows each connection's command line and which secret it gets, checks that each secret is set, and starts nothing: `apply` starts each connection once to list its tools, only after you accept. With [telemetry](playbooks.md#telemetry-preview), it plans `.nodrail/telemetry.json`, passes it to both hosts' hooks, checks the header secrets, and says how sending went.
 
@@ -132,13 +143,13 @@ It also checks that the policy matches the lock, that `claude` 2.1.295 or later 
 
 For `runtime: codex` it plans:
 
-| File                                                | What it holds                                                                                                        |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------- |
-| `.codex/config.toml`                                | The entry agent's instructions as `developer_instructions`, and its model. The session you start is the entry agent. |
-| `.codex/agents/<name>.toml`                         | Each other member: name, description, instructions and model                                                         |
-| `.agents/skills/<skill>/`                           | Each member's skill folders, copied                                                                                  |
-| `.codex/hooks.json`                                 | A `PreToolUse` hook running `nodrail policy hook` on the policy                                                      |
-| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for Claude Code                                               |
+| File                                                | What it holds                                                                                                                                            |
+| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `.codex/config.toml`                                | The entry agent's instructions as `developer_instructions`, its model and effort. The session you start is the entry agent; without one, it is your own. |
+| `.codex/agents/<name>.toml`                         | Each other member (every member, without an entry): name, description, instructions, model and `model_reasoning_effort`                                  |
+| `.agents/skills/<skill>/`                           | Each member's skill folders, copied                                                                                                                      |
+| `.codex/hooks.json`                                 | A `PreToolUse` hook running `nodrail policy hook` on the policy                                                                                          |
+| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for Claude Code                                                                                   |
 
 nodrail owns these files whole: one that is already there and wasn't written by nodrail is `!`. The hook runs with `--host codex`. It checks for `codex` 0.169.0 or later.
 
@@ -151,13 +162,13 @@ Codex runs a project's config and hooks only after you trust them, and nodrail n
 
 For `runtime: copilot` (GitHub Copilot CLI) it plans:
 
-| File                                                | What it holds                                                                                                         |
-| --------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `.github/agents/<name>.agent.md`                    | Each member: name, description and instructions. Start the session as the entry agent with `copilot --agent <entry>`. |
-| `.github/skills/<skill>/`                           | Each member's skill folders, copied                                                                                   |
-| `.github/mcp.json`                                  | The connections, as MCP servers nodrail starts, when there are any                                                    |
-| `.github/hooks/nodrail.json`                        | A `preToolUse` hook running `nodrail policy hook --host copilot` on the policy, and the session-start observer        |
-| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for the other hosts                                            |
+| File                                                | What it holds                                                                                                                |
+| --------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `.github/agents/<name>.agent.md`                    | Each member: name, description, tools and instructions. Start the session as the entry agent with `copilot --agent <entry>`. |
+| `.github/skills/<skill>/`                           | Each member's skill folders, copied                                                                                          |
+| `.github/mcp.json`                                  | The connections, as MCP servers nodrail starts, when there are any                                                           |
+| `.github/hooks/nodrail.json`                        | A `preToolUse` hook running `nodrail policy hook --host copilot` on the policy, and the session-start observer               |
+| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for the other hosts                                                   |
 
 - **How calls are judged:** the hook reads each of Copilot's calls as the Claude Code call it is, so the same rules decide. `bash` is `Bash`, `view` is `Read`, `create` is `Write`, `edit` is `Edit`, `rg` is `Grep`, `task` is a subagent, and `<server>-<tool>` is the connection's tool. An `apply_patch` is judged once per file it names, and the first deny wins.
 - **No asking:** a review is a deny, because Copilot's hook can't ask.
@@ -411,8 +422,8 @@ Exit codes: `0` done, `1` failed, with the error's code and request ID, `2` the 
 
 ## Agent usage telemetry (preview)
 
-| Command                         | What it does                                                                                             |
-| ------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Command                           | What it does                                                                                             |
+| --------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `otel-headers [<project folder>]` | Prints `{"Authorization":"Bearer <credential>"}` for Claude Code's `otelHeadersHelper`, and nothing else |
 
 With your yes, `nodrail apply` sets this up for Claude Code in your own Claude Code user settings (`$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude/settings.json`), since Claude Code ignores telemetry switches in a repository's settings: its own metrics and events go to the Nodrail the project is connected to (or reports to), so runs show what they really cost. `apply` asks once at a terminal and remembers the answer; `--usage-telemetry` or `--no-usage-telemetry` answer for it, and without a terminal or a flag it skips. `plan` shows the change on its own line, outside the project. `destroy` takes the entries out once no other applied project on this machine relies on them.

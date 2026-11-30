@@ -50,7 +50,7 @@ const tomlString = (text: string) => JSON.stringify(text);
  */
 export function codexHookCommand(
   root: string,
-  entry: string,
+  entry: string | null,
   setup: Pick<ProjectSetup, "connections" | "telemetry"> &
     Partial<Pick<ProjectSetup, "plugins" | "connect">> = {
     connections: [],
@@ -67,7 +67,7 @@ export function codexHookCommand(
   const evidence = setup.connect
     ? connectRead(setup, path)
     : evidenceRead({ root, ...policyText }, path);
-  return `${launchShell} policy hook ${quoted(policy)} --protect-list ${quoted(list)}${reads}${evidence} --host codex --agent ${entry} || printf '%s' ${quoted(DENY)}`;
+  return `${launchShell} policy hook ${quoted(policy)} --protect-list ${quoted(list)}${reads}${evidence} --host codex${entry !== null ? ` --agent ${entry}` : ""} || printf '%s' ${quoted(DENY)}`;
 }
 
 /**
@@ -99,13 +99,18 @@ export function codexSetup(input: {
   const problems = [...parts.problems];
   if (process.platform === "win32")
     problems.push("Setting up Codex on Windows isn't supported yet.");
-  const entry = parts.members.find((agent) => agent.name === team.entry)!;
+  const entry =
+    parts.members.find((agent) => agent.name === team.entry) ?? null;
   files.push({
     path: CODEX_CONFIG,
     content: Buffer.from(
-      configFile(root, entry, parts.body(entry), input.setup),
+      configFile(
+        root,
+        entry && { agent: entry, body: parts.body(entry) },
+        input.setup,
+      ),
     ),
-    why: `start as ${entry.name}; agents on`,
+    why: entry ? `start as ${entry.name}; agents on` : "agents on",
   });
   for (const agent of parts.members)
     if (agent.name !== team.entry)
@@ -137,7 +142,7 @@ export function codexSetup(input: {
  */
 function hooksFile(
   root: string,
-  entry: string,
+  entry: string | null,
   setup: ProjectSetup,
   policy: { effective: string; env?: Env },
 ) {
@@ -166,21 +171,22 @@ const header = (from: string) =>
   `# Written by nodrail apply from ${from}. Change that file, not this one.\n`;
 
 /**
- * The project's Codex config: the session is the entry agent, and each
- * connection is an MCP server nodrail starts, with the names of its fromEnv
- * secrets passed through, never their values.
+ * The project's Codex config: the session is the entry agent, when the team
+ * names one, and each connection is an MCP server nodrail starts, with the
+ * names of its fromEnv secrets passed through, never their values.
  */
 function configFile(
   root: string,
-  entry: SetupAgent,
-  body: string,
+  entry: { agent: SetupAgent; body: string } | null,
   setup: ProjectSetup,
 ) {
-  const lines = [
-    header(entry.file).trimEnd(),
-    `developer_instructions = ${tomlString(body)}`,
-  ];
-  if (entry.model) lines.push(`model = ${tomlString(entry.model)}`);
+  const lines = entry
+    ? [
+        header(entry.agent.file).trimEnd(),
+        `developer_instructions = ${tomlString(entry.body)}`,
+        ...hostLimits(entry.agent),
+      ]
+    : [header("nodrail.yaml").trimEnd()];
   lines.push("", "[agents]", "enabled = true");
   const file = join(realpathSync(root), CONNECTIONS_FILE);
   for (const { name, spec } of setup.connections) {
@@ -204,8 +210,35 @@ function agentFile(agent: SetupAgent, team: string, body: string) {
     `description = ${tomlString(agent.description ?? `The ${agent.name} agent of team ${team}.`)}`,
     `developer_instructions = ${tomlString(body)}`,
   ];
-  if (agent.model) lines.push(`model = ${tomlString(agent.model)}`);
+  lines.push(...hostLimits(agent));
   return `${lines.join("\n")}\n`;
+}
+
+/**
+ * The agent's model and effort, as Codex config keys. Codex names the same
+ * effort levels (`model_reasoning_effort`); the model decides which it takes.
+ */
+function hostLimits(agent: SetupAgent) {
+  const lines: string[] = [];
+  if (agent.model) lines.push(`model = ${tomlString(agent.model)}`);
+  if (agent.effort)
+    lines.push(`model_reasoning_effort = ${tomlString(agent.effort)}`);
+  return lines;
+}
+
+/**
+ * What an agent asks of the host that Codex can't do, for the plan: Codex
+ * has no per-agent tool list, so its tools come from the session.
+ */
+export function codexLosses(agents: readonly SetupAgent[]) {
+  return agents.flatMap((agent) =>
+    (["tools", "disallowedTools"] as const)
+      .filter((field) => agent[field] !== null)
+      .map(
+        (field) =>
+          `Agent ${agent.name}: Codex can't limit an agent's tools, so ${field} isn't set there; the policy hook still judges every call.`,
+      ),
+  );
 }
 
 /** Whether Codex runs nodrail's hook here, and if not, what to do. */
@@ -226,7 +259,7 @@ export async function codexActivation(input: {
   root: string;
   codex: string;
   env: Env;
-  entry: string;
+  entry: string | null;
   setup: Pick<ProjectSetup, "connections" | "telemetry"> &
     Partial<Pick<ProjectSetup, "plugins" | "connect">>;
   /** The effective policy apply wrote, for the hook's `--evidence`. */

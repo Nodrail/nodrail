@@ -78,7 +78,7 @@ function detailedPlanText(
   const width = Math.max(0, ...plan.steps.map((step) => step.path.length));
   const lines = [
     connectedPlanHeading(plan, project) ??
-      `Plan for ${HOST_NAMES[plan.runtime]}: team ${plan.team}, starting as ${plan.entry}`,
+      `Plan for ${HOST_NAMES[plan.runtime]}: team ${plan.team}, ${plan.entry !== null ? `starting as ${plan.entry}` : "no start agent: sessions start as your own and may start any member"}`,
     ...revisionLine(plan),
     ...remotePlanLines(plan, true),
     "",
