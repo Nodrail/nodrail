@@ -43,6 +43,9 @@ execFileSync(
     "vercel@65.12.1",
     "build",
     "--prod",
+    // Bundle each function's dependencies into the output, so the upload
+    // machine needs only .vercel/output, not this workspace's node_modules.
+    "--standalone",
     "--output",
     join(root, ".vercel/output"),
   ],
