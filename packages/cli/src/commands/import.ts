@@ -95,6 +95,7 @@ function importText(plan: ImportPlan, root: string) {
     ...list("Host files apply will rewrite", plan.rewrites, "~"),
     ...list("Kept as they are", plan.kept, "="),
     ...list("Can't carry over", plan.losses, "!"),
+    ...list("Skipped (not an agent)", plan.skipped, "-"),
     ...list("Notes", plan.notes, "·"),
     ...list("Stops the import", plan.problems, "✗"),
   ].join("\n");
@@ -162,6 +163,10 @@ function blockers(root: string, plan: ImportPlan, values: Command["values"]) {
   if (values.strict && plan.losses.length > 0)
     blocked.push(
       `--strict: ${plan.losses.length} thing${plan.losses.length === 1 ? "" : "s"} can't be carried over (above).`,
+    );
+  if (values.strict && plan.skipped.length > 0)
+    blocked.push(
+      `--strict: ${plan.skipped.length} file${plan.skipped.length === 1 ? " isn't an agent" : "s aren't agents"} (above). Point import at the agent files alone.`,
     );
   const taken = overwrites(root, plan);
   if (taken.length > 0 && !values.force)

@@ -133,19 +133,34 @@ const fileName = (from: string) =>
     .replace(/(\.agent)?\.(md|toml)$/, "");
 
 /**
+ * A Markdown file that isn't an agent at all: no frontmatter, or one with
+ * neither a name nor a description, as notes kept beside agents have.
+ * import skips it and says so; `--strict` refuses it.
+ */
+export type NotAgent = { notAgent: string };
+
+export const isNotAgent = (value: unknown): value is NotAgent =>
+  typeof value === "object" && value !== null && "notAgent" in value;
+
+/**
  * A Markdown agent file's frontmatter and body, with each field it has no
- * place for named; or why it isn't an agent.
+ * place for named; why it can't be read; or that it isn't an agent.
  */
 function markdownAgent(file: SourceFile, known: readonly string[]) {
   const { fields, body } = frontmatter(file);
-  if (fields === null) return `${file.shown}: no frontmatter, so no agent`;
+  if (fields === null)
+    return { notAgent: `${file.shown}: no frontmatter` } satisfies NotAgent;
   if (fields === "invalid")
     return `${file.shown}: its frontmatter isn't valid YAML`;
+  if (fields.name == null && fields.description == null)
+    return {
+      notAgent: `${file.shown}: its frontmatter has neither a name nor a description`,
+    } satisfies NotAgent;
   return { fields, body, losses: unknownFields(fields, known, file.shown) };
 }
 
 /** A Claude Code agent file. */
-export function claudeAgent(file: SourceFile): FoundAgent | string {
+export function claudeAgent(file: SourceFile): FoundAgent | NotAgent | string {
   const read = markdownAgent(file, [
     "name",
     "description",
@@ -155,7 +170,7 @@ export function claudeAgent(file: SourceFile): FoundAgent | string {
     "effort",
     "skills",
   ]);
-  if (typeof read === "string") return read;
+  if (typeof read === "string" || isNotAgent(read)) return read;
   const { fields, body, losses } = read;
   const tools = toolList(fields.tools);
   const disallowed = toolList(fields.disallowedTools);
@@ -279,9 +294,9 @@ export function fromCopilotTools(tools: readonly string[], from: string) {
 }
 
 /** A Copilot custom agent file. */
-export function copilotAgent(file: SourceFile): FoundAgent | string {
+export function copilotAgent(file: SourceFile): FoundAgent | NotAgent | string {
   const read = markdownAgent(file, ["name", "description", "tools", "model"]);
-  if (typeof read === "string") return read;
+  if (typeof read === "string" || isNotAgent(read)) return read;
   const { fields, body, losses } = read;
   if (fields.model !== undefined)
     losses.push(

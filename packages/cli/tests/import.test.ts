@@ -3,9 +3,11 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readlinkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -389,27 +391,36 @@ describe("nodrail import, from anywhere it is pointed", () => {
     expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
   });
 
-  test.skipIf(windows)("a link is refused, never followed", async () => {
-    const secret = outside();
-    writeFileSync(
-      join(secret, "private.md"),
-      agent("name: private\ndescription: p", "secret\n"),
-    );
-    const elsewhere = outside();
-    symlinkSync(join(secret, "private.md"), join(elsewhere, "linked.md"));
-    const p = project({});
-    const { code, err } = await p.run("import", elsewhere, "--dry-run");
-    expect(code).toBe(1);
-    expect(err).toContain("is a link. nodrail import follows no links");
-    const linkedFolder = outside();
-    symlinkSync(secret, join(linkedFolder, "agents"));
-    const folder = await p.run(
-      "import",
-      join(linkedFolder, "agents"),
-      "--dry-run",
-    );
-    expect(folder.err).toContain("is a link");
-  });
+  test.skipIf(windows)(
+    "a link that leads outside the project or the pointed folder is refused, never followed",
+    async () => {
+      const secret = outside();
+      writeFileSync(
+        join(secret, "private.md"),
+        agent("name: private\ndescription: p", "secret\n"),
+      );
+      const elsewhere = outside();
+      symlinkSync(join(secret, "private.md"), join(elsewhere, "linked.md"));
+      const p = project({});
+      const { code, err } = await p.run("import", elsewhere, "--dry-run");
+      expect(code).toBe(1);
+      expect(err).toContain(
+        `${join(elsewhere, "linked.md")} is a link to ${join(secret, "private.md")}, which leads outside the project and the folder import was pointed at`,
+      );
+      expect(err).not.toContain("secret\n");
+      const linkedFolder = outside();
+      symlinkSync(secret, join(linkedFolder, "agents"));
+      const folder = await p.run(
+        "import",
+        join(linkedFolder, "agents"),
+        "--dry-run",
+      );
+      expect(folder.code).toBe(1);
+      expect(folder.err).toContain(
+        `${join(linkedFolder, "agents")} is a link to ${secret}, which leads outside the project`,
+      );
+    },
+  );
 
   test("--user reads the person's own agents and skills, and copies them in", async () => {
     const p = project({});
@@ -462,6 +473,238 @@ const ALL_HOSTS: Record<string, string> = {
   "AGENTS.md": "Codex notes.\n",
   ".github/copilot-instructions.md": "Copilot notes.\n",
 };
+
+/**
+ * A setup shaped like a real one: the agents live in skills/agents beside
+ * notes, an archive and a nested folder, and .claude/agents holds links to
+ * them; .claude/skills links to a skill kept in skills/.
+ */
+const LINKED_SETUP: Record<string, string> = {
+  "skills/agents/reviewer.md": agent(
+    "name: reviewer\ndescription: Reviews a diff.\ntools: Read, Grep\neffort: high\nskills: [checklist]",
+    "You review diffs.\n",
+  ),
+  "skills/agents/writer.md": agent(
+    "name: writer\ndescription: Writes docs.\nmodel: sonnet",
+    "You write docs.\n",
+  ),
+  "skills/agents/modes/checker.md": agent(
+    "name: checker\ndescription: Checks definitions.\ndisallowedTools: Write",
+    "You check.\n",
+  ),
+  "skills/agents/lessons.md": "# Lessons\n\nWhat we learned.\n",
+  "skills/agents/archive/old-notes.md":
+    "---\ntitle: Old notes\ntags: [archive]\n---\nOld.\n",
+  "skills/agents/refs/nested/glossary.md": "Terms.\n",
+  "skills/checklist/SKILL.md":
+    "---\nname: checklist\ndescription: The checklist.\n---\nCheck.\n",
+};
+
+const LINKS: [string, string][] = [
+  [".claude/agents/reviewer.md", "../../skills/agents/reviewer.md"],
+  [".claude/agents/writer.md", "../../skills/agents/writer.md"],
+  [".claude/agents/checker.md", "../../skills/agents/modes/checker.md"],
+  [".claude/skills/checklist", "../../skills/checklist"],
+];
+
+function linkedProject(links = true) {
+  const p = project(LINKED_SETUP);
+  if (links) {
+    mkdirSync(join(p.cwd, ".claude/agents"), { recursive: true });
+    mkdirSync(join(p.cwd, ".claude/skills"), { recursive: true });
+    for (const [path, target] of LINKS) symlinkSync(target, join(p.cwd, path));
+  }
+  return p;
+}
+
+const AGENTS = ["checker", "reviewer", "writer"];
+
+describe.skipIf(windows)("nodrail import, with links and notes", () => {
+  test("follows links inside the project: the agents come through, the links stay", async () => {
+    const p = linkedProject();
+    const before = filesUnder(p.cwd);
+    const { code, out } = await p.run("import", "--yes");
+    expect(code).toBe(0);
+    for (const name of AGENTS)
+      expect(out).toMatch(
+        new RegExp(`\\+ ${name}\\s+from \\.claude/agents/${name}\\.md`),
+      );
+    expect(out).toContain("+ checklist");
+    expect(out).toContain(
+      ".claude/agents/reviewer.md is reached through a link, to skills/agents/reviewer.md. apply never writes through a link",
+    );
+    expect(out).toContain(".claude/skills/checklist: reached through a link");
+    expect(out).not.toContain("Can't carry over");
+    expect(out).not.toContain("Skipped (not an agent)");
+    // The links are still links, and what they lead to is as it was.
+    for (const [path, target] of LINKS)
+      expect(readlinkSync(join(p.cwd, path))).toBe(target);
+    for (const [path, content] of Object.entries(before))
+      expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(true);
+    // Nothing was taken over: apply can't write through a link.
+    expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+    expect(p.read("agents/reviewer.md")).toBe("You review diffs.\n");
+  });
+
+  test("pointed at the mixed folder, it imports the same agents and lists the notes it skipped", async () => {
+    const linked = linkedProject();
+    expect((await linked.run("import", "--yes")).code).toBe(0);
+    const plain = linkedProject(false);
+    const { code, out } = await plain.run(
+      "import",
+      "skills/agents",
+      "--skills",
+      "skills/checklist",
+      "--yes",
+    );
+    expect(code).toBe(0);
+    expect(out).toContain("Skipped (not an agent)");
+    expect(out).toContain("- skills/agents/lessons.md: no frontmatter");
+    expect(out).toContain(
+      "- skills/agents/archive/old-notes.md: its frontmatter has neither a name nor a description",
+    );
+    expect(out).toContain("- skills/agents/refs/nested/glossary.md");
+    // Files the host doesn't read aren't seen twice by it.
+    expect(out).not.toContain("would see both");
+    expect(plain.read("agents/agents.yaml")).toBe(
+      linked.read("agents/agents.yaml"),
+    );
+    for (const name of AGENTS)
+      expect(plain.read(`agents/${name}.md`)).toBe(
+        linked.read(`agents/${name}.md`),
+      );
+    // With the links there too, each file is read once: no duplicates.
+    const both = linkedProject();
+    const again = await both.run("import", "skills/agents", "--dry-run");
+    expect(again.code).toBe(0);
+    expect(again.out).not.toContain("Two Claude Code agents");
+    expect(again.out).toContain(`Agents (${AGENTS.length})`);
+  });
+
+  test("--strict refuses files it skipped; a broken frontmatter stops it, naming the file", async () => {
+    const p = linkedProject(false);
+    const strict = await p.run("import", "skills/agents", "--strict", "--yes");
+    expect(strict.code).toBe(1);
+    expect(strict.out).toContain(
+      "--strict: 3 files aren't agents (above). Point import at the agent files alone.",
+    );
+    expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+    writeFileSync(
+      join(p.cwd, "skills/agents/broken.md"),
+      "---\nname: [broken\n---\nBody.\n",
+    );
+    const broken = await p.run("import", "skills/agents", "--yes");
+    expect(broken.code).toBe(1);
+    expect(broken.out).toContain(
+      "skills/agents/broken.md: its frontmatter isn't valid YAML",
+    );
+  });
+
+  test("refuses a link that leads out, round in a loop, or to something that isn't a file or folder", async () => {
+    const secret = mkdtempSync(join(tmpdir(), "nodrail-secret-"));
+    writeFileSync(
+      join(secret, "private.md"),
+      agent("name: private\ndescription: p", "secret\n"),
+    );
+    const cases: [string, (cwd: string) => void, string][] = [
+      [
+        "escape",
+        (cwd) =>
+          symlinkSync(
+            join(secret, "private.md"),
+            join(cwd, ".claude/agents/out.md"),
+          ),
+        `.claude/agents/out.md is a link to ${join(secret, "private.md")}, which leads outside the project.`,
+      ],
+      [
+        "loop",
+        (cwd) => {
+          symlinkSync("b.md", join(cwd, ".claude/agents/a.md"));
+          symlinkSync("a.md", join(cwd, ".claude/agents/b.md"));
+        },
+        ".claude/agents/a.md is a link to b.md, which leads round in a loop",
+      ],
+      [
+        "folder loop",
+        (cwd) => symlinkSync("..", join(cwd, ".claude/agents/up")),
+        "a folder already read: a link loop",
+      ],
+      [
+        "special file",
+        (cwd) => {
+          expect(spawnSync("mkfifo", [join(cwd, "skills/pipe")]).status).toBe(
+            0,
+          );
+          symlinkSync("../../skills/pipe", join(cwd, ".claude/agents/pipe.md"));
+        },
+        ".claude/agents/pipe.md is a link to ../../skills/pipe, which is neither a file nor a folder",
+      ],
+    ];
+    for (const [name, make, message] of cases) {
+      const p = linkedProject(false);
+      mkdirSync(join(p.cwd, ".claude/agents"), { recursive: true });
+      make(p.cwd);
+      const { code, err } = await p.run("import", "--dry-run");
+      expect(code, name).toBe(1);
+      expect(err, name).toContain(message);
+      expect(err, name).not.toContain("secret\n");
+    }
+  });
+
+  test("plan right after import keeps every link, rewrites nothing it can't, and the agents read the same", async () => {
+    const p = linkedProject();
+    expect((await p.run("import", "--yes")).code).toBe(0);
+    expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+    const plan = planFor(p, "claude-code");
+    const steps = new Map(plan.steps.map((step) => [step.path, step]));
+    for (const name of AGENTS) {
+      const step = steps.get(`.claude/agents/${name}.md`)!;
+      expect(step.action).toBe("conflict");
+      expect(step.why).toContain("the path goes through a link");
+    }
+    expect(steps.get(".claude/skills/checklist/SKILL.md")?.action).toBe(
+      "conflict",
+    );
+    // Nothing else of the person's is touched, and nothing under skills/.
+    expect(
+      plan.steps.filter(
+        (step) =>
+          step.path.startsWith("skills/") ||
+          (step.action === "conflict" &&
+            !step.why.includes("goes through a link")),
+      ),
+    ).toEqual([]);
+    for (const [path, target] of LINKS)
+      expect(readlinkSync(join(p.cwd, path))).toBe(target);
+    // What apply would write for each agent says what the linked file says.
+    for (const name of AGENTS) {
+      const source =
+        LINKED_SETUP[
+          name === "checker"
+            ? "skills/agents/modes/checker.md"
+            : `skills/agents/${name}.md`
+        ]!;
+      const was = readAgent(source);
+      const now = readAgent(
+        plan.files
+          .find((file) => file.path === `.claude/agents/${name}.md`)!
+          .content.toString(),
+      );
+      expect(now.body).toBe(was.body);
+      for (const key of Object.keys(was.front))
+        expect(
+          key === "tools" || key === "disallowedTools"
+            ? tools(now.front[key])
+            : now.front[key],
+          `${name}.${key}`,
+        ).toEqual(
+          key === "tools" || key === "disallowedTools"
+            ? tools(was.front[key])
+            : was.front[key],
+        );
+    }
+  });
+});
 
 describe("nodrail import, across hosts", () => {
   test("the same agent on several hosts becomes one Agent; what each host can't say isn't a conflict", async () => {

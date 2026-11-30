@@ -32,6 +32,8 @@ export type ImportPlan = {
   kept: string[];
   /** What stops the import: duplicates, conflicts, bad names. */
   problems: string[];
+  /** Markdown files that aren't agents, such as notes: `--strict` refuses any. */
+  skipped: string[];
   /** Notes on choices made, such as which host a field was taken from. */
   notes: string[];
   /**
@@ -396,7 +398,8 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
     rewrites: [],
     kept: found.kept.map((kept) => `${kept.from}: ${kept.why}`),
     problems: [...found.unreadable],
-    notes: [],
+    skipped: [...found.skipped],
+    notes: [...found.notes],
     adoption: {
       adopted: { adopted: 1, files: {}, mcpServers: {} },
       places: [],

@@ -28,7 +28,17 @@ nodrail import --skills ~/team/skills --mcp ./servers.json
 nodrail import --user                              # your own ~/.claude, ~/.codex, ~/.agents, ~/.copilot agents and skills
 ```
 
-`--agents`, `--skills` and `--mcp` can each be given more than once. A `.md` file is a Claude Code agent, a `.agent.md` file a Copilot one, and a `.toml` file a Codex one. It reads only what you point it at and follows no link: a link anywhere is refused, with its path. `--user` reads your agents and skills, never your MCP configs, which hold more than servers.
+`--agents`, `--skills` and `--mcp` can each be given more than once. A `.md` file is a Claude Code agent, a `.agent.md` file a Copilot one, and a `.toml` file a Codex one. It reads only what you point it at. `--user` reads your agents and skills, never your MCP configs, which hold more than servers.
+
+### Links
+
+A link is followed only when where it leads, its whole chain resolved, stays inside the project or inside the folder you pointed import at. So `.claude/agents/*.md` files that link to `skills/agents/` in the same project come through, each read once however it is reached. A link that leads anywhere else, round in a loop, or to something that isn't a file or folder stops the import, naming the link and where it leads. Nothing outside those folders is read.
+
+import still leaves every link as it is. `apply` never writes through a link, so `plan` lists each linked agent file, and the files of a linked skill folder, as `!` conflicts. When you want Nodrail to write them, remove the links; to keep editing the files they lead to, leave the links and run `nodrail import --force` again after you change one.
+
+### Notes beside your agents
+
+A `.md` file with no frontmatter, or with frontmatter that has neither a `name` nor a `description`, isn't an agent: notes, archives and references kept beside agents are skipped and listed under **Skipped (not an agent)**. `--strict` stops when any file is skipped, so point import at the agent files alone. Frontmatter that isn't valid YAML still stops the import, naming the file.
 
 ## What it writes
 
@@ -65,4 +75,4 @@ import changes none of your host files. It records the agent files, skills and `
 - `apply` writes them, and owns them from then on.
 - `destroy` puts each file and server entry back as it was before import, from its copy.
 
-A file apply would write elsewhere, such as an agent file whose name isn't its agent's name, stays where it is, and import says the host would see both until you remove it.
+A file in a host's own agents folder that apply would write elsewhere, such as an agent file whose name isn't its agent's name, stays where it is, and import says the host would see both until you remove it. A file outside the hosts' folders, such as one in `skills/agents/`, isn't read by any host, so it isn't listed.
