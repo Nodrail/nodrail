@@ -1,6 +1,6 @@
 {
   "name": "@nodrail/cli",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Nodrail, the open control plane for AI coding agents. One nodrail.yaml declares your agents, skills, connections and rules; nodrail plan and apply set them up on Claude Code, Codex and Copilot, and your Nodrail server (self-hosted or Cloud) records every run.",
   "keywords": [
     "ai",
