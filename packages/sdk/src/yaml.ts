@@ -46,9 +46,12 @@ export {
 } from "./project-manifest.ts";
 export {
   AGENT_EFFORTS,
+  AGENT_FORMATS,
   RESOURCE_API,
   RESOURCE_KINDS,
   SESSION_AGENT,
+  type AgentFormat,
+  type AgentSource,
   type ProjectSetup,
   type ResourceKind,
   type SetupAgent,
@@ -109,3 +112,14 @@ export type {
 export { DEFAULT_CONTROL_PLANE_URL } from "./connect-schema.ts";
 
 export { catalogRuleIds, catalogRuleMarker } from "./catalog-provenance.ts";
+export {
+  formatOfFile,
+  fromCopilotTools,
+  isNotAgent,
+  MAX_AGENT_BYTES,
+  readAgentSource,
+  type Effort,
+  type NotAgent,
+  type SourceAgent,
+} from "./agent-formats.ts";
+export { isWrittenPlace } from "./project-setup-paths.ts";

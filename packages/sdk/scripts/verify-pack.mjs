@@ -65,8 +65,10 @@ try {
   const shipped = Object.keys(manifest.dependencies ?? {})
     .sort()
     .join();
+  // smol-toml reads Codex agent files for the agent adapters; it has no
+  // dependencies of its own and is pinned exactly.
   check(
-    shipped === "canonicalize,yaml,zod",
+    shipped === "canonicalize,smol-toml,yaml,zod",
     `unexpected dependencies: ${shipped}`,
   );
   check(

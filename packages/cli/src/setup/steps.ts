@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { folderHost } from "../project/host.ts";
 import { sha256 } from "../project/lockfile.ts";
-import { readAdopted } from "./adopted.ts";
+import { adoptedLink, readAdopted } from "./adopted.ts";
 import type { DesiredFile } from "./claude-code.ts";
 import type { Step } from "./plan.ts";
 import {
@@ -38,6 +38,15 @@ export type Owner = { state: SetupState | null; runtime: Runtime };
 
 export function fileStep(root: string, owner: Owner, file: DesiredFile): Step {
   const { path, why } = file;
+  // A link `nodrail import` took over is replaced itself, never written
+  // through: destroy puts it back.
+  const link = adoptedLink(root, path, readAdopted(root));
+  if (link !== null)
+    return {
+      path,
+      action: "update",
+      why: `${why}; replaces your link to ${link} with this file, which nodrail destroy puts back as a link`,
+    };
   // Never through a link: it could lead to a file outside the project.
   if (folderHost(root).real(path) !== path)
     return {
@@ -113,4 +122,18 @@ export function removalStep(
   if (disk === "folder" || sha256(disk) !== hash)
     return { path, action: "conflict", why: why.edited };
   return { path, action: "remove", why: why.removed };
+}
+
+/** Each file the plan needs against the disk, then each it no longer needs. */
+export function planFileSteps(
+  root: string,
+  owner: { state: SetupState | null; runtime: Runtime },
+  files: DesiredFile[],
+) {
+  const steps = files.map((file) => fileStep(root, owner, file));
+  const previous = hostState(owner.state, owner.runtime)?.files ?? {};
+  for (const [path, hash] of Object.entries(previous))
+    if (!files.some((file) => file.path === path))
+      steps.push(goneStep(root, owner, path, hash));
+  return steps;
 }

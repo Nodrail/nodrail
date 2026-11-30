@@ -1,5 +1,5 @@
-import { realpathSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { dirname, join, relative, sep } from "node:path";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { CliError } from "../io.ts";
 import {
@@ -29,6 +29,8 @@ export type FoundSkill = {
   from: string;
   /** Its folder in the project, when it was read from there. */
   place: string | null;
+  /** Its real folder in the project, links followed, or null when outside. */
+  real: string | null;
   files: { path: string; content: Buffer }[];
 };
 
@@ -145,6 +147,22 @@ class Discovery {
     return realpathSync(full) !== join(this.real, rel);
   }
 
+  /** A path's real place in the project, `/`-separated; null when outside. */
+  private realIn(full: string) {
+    const inside = relative(this.real, realpathSync(full));
+    if (inside === "" || inside.startsWith("..") || inside.includes(`:${sep}`))
+      return null;
+    return inside.split(sep).join("/");
+  }
+
+  /** Whether only the last step is a link, the folders above it real. */
+  private lastIsLink(full: string, rel: string) {
+    return (
+      lstatSync(full).isSymbolicLink() &&
+      realpathSync(dirname(full)) === dirname(join(this.real, rel))
+    );
+  }
+
   shown = (full: string) => showPath(full, this.input.root, this.input.home);
 
   host(name: Runtime) {
@@ -159,6 +177,35 @@ class Discovery {
     return true;
   }
 
+  /**
+   * Where apply writes the agent, when it was read from there: a link
+   * itself is taken over, a file reached through a linked folder isn't.
+   */
+  private place(agent: FoundAgent, full: string, kind: Runtime) {
+    const rel = isInside(full, this.input.root) ? this.shown(full) : null;
+    const place = agentPlace(kind, agent.name);
+    agent.real = this.realIn(full);
+    agent.place = rel === place ? rel : null;
+    if (agent.place !== null && this.lastIsLink(full, agent.place))
+      // A link itself is taken over: apply replaces it, destroy puts it back.
+      this.found.notes.push(
+        `${place} is a link to ${agent.real}: apply replaces the link with the file it writes, and nodrail destroy puts the link back. Edit ${agent.real}, not ${place}`,
+      );
+    else if (agent.place !== null && this.linked(full, agent.place)) {
+      // apply never writes through a link: the file stays the person's.
+      agent.place = null;
+      this.found.notes.push(
+        `${place} is reached through a linked folder, to ${showPath(realpathSync(full), this.real, this.input.home)}. apply never writes through a link, so plan lists it as a conflict until you remove the link; ${agent.name} is imported from what it leads to`,
+      );
+    }
+    // Only a file the host itself reads beside apply's own is seen twice.
+    const hostFolder = `${PROJECT[kind].agents}/`;
+    if (rel !== null && rel !== place && rel.startsWith(hostFolder))
+      agent.losses.push(
+        `${rel}: apply writes ${place} for ${agent.name}; this file stays, so ${HOST_NAMES[kind]} would see both until you remove it`,
+      );
+  }
+
   agent(full: string, as: Runtime | null, roots: Roots = this.roots) {
     const kind = as ?? agentHost(full);
     if (kind === null || !this.once(full)) return;
@@ -171,22 +218,7 @@ class Discovery {
       this.found.skipped.push(agent.notAgent);
       return;
     }
-    const rel = isInside(full, this.input.root) ? this.shown(full) : null;
-    const place = agentPlace(kind, agent.name);
-    agent.place = rel === place ? rel : null;
-    if (agent.place !== null && this.linked(full, agent.place)) {
-      // apply never writes through a link: the file stays the person's.
-      agent.place = null;
-      this.found.notes.push(
-        `${place} is reached through a link, to ${showPath(realpathSync(full), this.real, this.input.home)}. apply never writes through a link, so plan lists it as a conflict until you remove the link; ${agent.name} is imported from what it leads to`,
-      );
-    }
-    // Only a file the host itself reads beside apply's own is seen twice.
-    const hostFolder = `${PROJECT[kind].agents}/`;
-    if (rel !== null && rel !== place && rel.startsWith(hostFolder))
-      agent.losses.push(
-        `${rel}: apply writes ${place} for ${agent.name}; this file stays, so ${HOST_NAMES[kind]} would see both until you remove it`,
-      );
+    this.place(agent, full, kind);
     this.found.agents.push(agent);
     this.host(kind);
   }
@@ -194,7 +226,13 @@ class Discovery {
   skill(folder: string, roots: Roots = this.roots) {
     if (!this.once(folder)) return;
     const files = walk(folder, roots);
-    let place = isInside(folder, this.input.root) ? this.shown(folder) : null;
+    // Only a host's own skills folder is one apply writes, and takes over.
+    const shown = isInside(folder, this.input.root) ? this.shown(folder) : null;
+    let place =
+      shown !== null &&
+      Object.values(PROJECT).some((host) => shown.startsWith(`${host.skills}/`))
+        ? shown
+        : null;
     if (
       place !== null &&
       (this.linked(folder, place) ||
@@ -211,6 +249,7 @@ class Discovery {
       name: folder.split(/[/\\]/).pop()!,
       from: this.shown(folder),
       place,
+      real: this.realIn(folder),
       files: files.map((path) => ({
         path,
         content: readSource(

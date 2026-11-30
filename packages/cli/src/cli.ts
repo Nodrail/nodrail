@@ -32,6 +32,7 @@ import { parseRulesArgs, rules } from "./commands/rules.ts";
 import { apply, plan, usageFlag } from "./commands/setup.ts";
 import { destroy } from "./commands/destroy.ts";
 import { checkImportArgs, importSetup } from "./commands/import.ts";
+import { checkEjectArgs, eject } from "./commands/eject.ts";
 import { status } from "./commands/status.ts";
 import { observe } from "./commands/observe.ts";
 import { otelHeaders } from "./commands/otel-headers.ts";
@@ -157,11 +158,17 @@ const commands: Record<string, Entry> = {
       "details",
       "usage-telemetry",
       "no-usage-telemetry",
+      "strict",
     ],
     validate: (input) => {
       projectFolder("plan")(input);
       usageFlag(input.values);
     },
+  },
+  eject: {
+    run: eject,
+    options: ["all", "force"],
+    validate: ({ args, values }) => checkEjectArgs(args, values),
   },
   import: {
     run: importSetup,
@@ -176,6 +183,7 @@ const commands: Record<string, Entry> = {
       "dry-run",
       "force",
       "strict",
+      "copy",
     ],
     validate: ({ values }) => checkImportArgs(values),
   },
@@ -205,6 +213,7 @@ const commands: Record<string, Entry> = {
       "details",
       "usage-telemetry",
       "no-usage-telemetry",
+      "strict",
     ],
     validate: (input) => {
       confirmable("apply")(input);
@@ -279,6 +288,7 @@ Project policy (offline, no account; run where nodrail.yaml is)
   policy export --frozen The locked policy as one rules file, or an error
   import [<path>…]       Bring your agents, skills and MCP servers from Claude Code, Codex
                          and Copilot into nodrail.yaml; shows what it can't carry (preview)
+  eject <agent> | --all  Write out an Agent read \`from\` a host file in full (preview)
   example [name] [dir]   Copy an example project, such as support-desk (preview)
   connect <url>          Connect this project, sign in if needed, then plan
   plan [folder]          What \`nodrail apply\` would set up for the team (preview)

@@ -159,6 +159,13 @@ function fileStep(
     edited: "edited since nodrail wrote it: kept, yours now",
     removed: "written by nodrail",
   });
+  const link = adopted.files[path]?.link;
+  if (step.action === "remove" && link !== undefined)
+    return {
+      path,
+      action: "update",
+      why: `written by nodrail: your link to ${link} put back`,
+    };
   const copy = readBytes(root, adoptedCopy(path));
   if (
     step.action === "remove" &&
@@ -278,10 +285,18 @@ function nextState(plan: DestroyPlan): SetupState | null {
 }
 
 function journalFor(root: string, plan: DestroyPlan) {
-  const { entries, contents, change } = journalWriter(root);
+  const { entries, contents, change, relink } = journalWriter(root);
+  const links = readAdopted(root).files;
   for (const step of plan.steps) {
     if (step.action === "remove") change(step.path, null);
-    if (step.action === "update" && plan.restore.includes(step.path)) {
+    const link = links[step.path]?.link;
+    if (
+      step.action === "update" &&
+      plan.restore.includes(step.path) &&
+      link !== undefined
+    )
+      relink(step.path, link);
+    else if (step.action === "update" && plan.restore.includes(step.path)) {
       const copy = readBytes(root, adoptedCopy(step.path));
       if (Buffer.isBuffer(copy)) change(step.path, copy);
       change(adoptedCopy(step.path), null);

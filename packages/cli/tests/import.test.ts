@@ -523,7 +523,7 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
   test("follows links inside the project: the agents come through, the links stay", async () => {
     const p = linkedProject();
     const before = filesUnder(p.cwd);
-    const { code, out } = await p.run("import", "--yes");
+    const { code, out } = await p.run("import", "--copy", "--yes");
     expect(code).toBe(0);
     for (const name of AGENTS)
       expect(out).toMatch(
@@ -531,7 +531,7 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
       );
     expect(out).toContain("+ checklist");
     expect(out).toContain(
-      ".claude/agents/reviewer.md is reached through a link, to skills/agents/reviewer.md. apply never writes through a link",
+      ".claude/agents/reviewer.md is a link to skills/agents/reviewer.md: apply replaces the link with the file it writes, and nodrail destroy puts the link back. Edit skills/agents/reviewer.md, not .claude/agents/reviewer.md",
     );
     expect(out).toContain(".claude/skills/checklist: reached through a link");
     expect(out).not.toContain("Can't carry over");
@@ -541,17 +541,27 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
       expect(readlinkSync(join(p.cwd, path))).toBe(target);
     for (const [path, content] of Object.entries(before))
       expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(true);
-    // Nothing was taken over: apply can't write through a link.
-    expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+    // Each agent link is taken over as a link; the linked skill folder,
+    // which apply would write through, isn't.
+    const adopted = JSON.parse(p.read(".nodrail/adopted.json")) as {
+      files: Record<string, { link?: string }>;
+    };
+    expect(adopted.files[".claude/agents/reviewer.md"]?.link).toBe(
+      "../../skills/agents/reviewer.md",
+    );
+    expect(Object.keys(adopted.files).sort()).toEqual(
+      AGENTS.map((name) => `.claude/agents/${name}.md`),
+    );
     expect(p.read("agents/reviewer.md")).toBe("You review diffs.\n");
   });
 
   test("pointed at the mixed folder, it imports the same agents and lists the notes it skipped", async () => {
     const linked = linkedProject();
-    expect((await linked.run("import", "--yes")).code).toBe(0);
+    expect((await linked.run("import", "--copy", "--yes")).code).toBe(0);
     const plain = linkedProject(false);
     const { code, out } = await plain.run(
       "import",
+      "--copy",
       "skills/agents",
       "--skills",
       "skills/checklist",
@@ -651,16 +661,18 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
     }
   });
 
-  test("plan right after import keeps every link, rewrites nothing it can't, and the agents read the same", async () => {
+  test("plan right after import replaces each agent link, never writes through the linked skill folder, and the agents read the same", async () => {
     const p = linkedProject();
-    expect((await p.run("import", "--yes")).code).toBe(0);
+    expect((await p.run("import", "--copy", "--yes")).code).toBe(0);
     expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
     const plan = planFor(p, "claude-code");
     const steps = new Map(plan.steps.map((step) => [step.path, step]));
     for (const name of AGENTS) {
       const step = steps.get(`.claude/agents/${name}.md`)!;
-      expect(step.action).toBe("conflict");
-      expect(step.why).toContain("the path goes through a link");
+      expect(step.action).toBe("update");
+      expect(step.why).toContain(
+        "with this file, which nodrail destroy puts back as a link",
+      );
     }
     expect(steps.get(".claude/skills/checklist/SKILL.md")?.action).toBe(
       "conflict",

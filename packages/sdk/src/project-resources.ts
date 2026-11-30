@@ -43,8 +43,31 @@ const toolName = z
 /** How hard the agent thinks, as Claude Code names it. */
 export const AGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
 
+/** The host agent file formats an Agent can be read `from`. */
+export const AGENT_FORMATS = [
+  "claude-agent/v1",
+  "codex-agent/v1",
+  "copilot-agent/v1",
+] as const;
+export type AgentFormat = (typeof AGENT_FORMATS)[number];
+
+/**
+ * A host agent file in the project the Agent is read from, one way: plan
+ * reads it each time, and fields set here win over the file's.
+ */
+const agentFrom = z
+  .object({
+    path: localRef,
+    format: z.enum(AGENT_FORMATS, {
+      error: () => `One of ${AGENT_FORMATS.join(", ")}`,
+    }),
+  })
+  .strict();
+
 const agentSpec = z
   .object({
+    /** A host agent file to read the rest from; fields set here win. */
+    from: agentFrom.optional(),
     /** When the host should hand work to it; hosts show it to the model. */
     description: z.string().min(1).max(1000).optional(),
     /** Its own instructions, the body of the host's agent file. */
@@ -122,7 +145,24 @@ export const SESSION_AGENT = "main";
 /** Where a resource was declared, for messages and for its relative paths. */
 type Declared = { name: string; file: string };
 
+/** Where an Agent's fields were read from, and what reading said. */
+export type AgentSource = {
+  /** The file, as a project path with in-project links followed. */
+  path: string;
+  format: AgentFormat;
+  /** Its instructions, used when the Agent names no instructions file. */
+  body: string;
+  /** Fields the format has and the Agent has no place for. */
+  unknown: string[];
+  /** Values that can't be carried as written. */
+  issues: string[];
+  /** Fields nodrail.yaml sets that replace the file's own value. */
+  overrides: string[];
+};
+
 export type SetupAgent = Declared & {
+  /** The host agent file it is read from, or null when it is all here. */
+  source: AgentSource | null;
   description: string | null;
   /** Project paths, resolved from the resource file. */
   instructions: string | null;
