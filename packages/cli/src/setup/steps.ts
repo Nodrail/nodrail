@@ -4,6 +4,7 @@ import { folderHost } from "../project/host.ts";
 import { sha256 } from "../project/lockfile.ts";
 import {
   adoptedLink,
+  leadsOut,
   linkWrite,
   readAdopted,
   wroteThrough,
@@ -175,9 +176,10 @@ export function removalStep(
 }
 
 /**
- * Taking out a file nodrail wrote through an adopted link: the content the
- * file it leads to had before put back from its copy, the link kept. Null
- * when nodrail didn't write through a link at `path`.
+ * Taking out a file nodrail wrote through an adopted link, or kept there
+ * as it was: the content the file it leads to had before put back from its
+ * copy, the link kept, and never removed. Null when `path` isn't an
+ * adopted link leading outside the project.
  */
 export function restoreThrough(
   root: string,
@@ -188,8 +190,7 @@ export function restoreThrough(
   const adopted = readAdopted(root);
   const link = adoptedLink(root, path, adopted);
   const real = adopted.files[path]?.real;
-  if (link === null || real === undefined || !wroteThrough(root, path))
-    return null;
+  if (link === null || !leadsOut(real)) return null;
   const how = linkWrite(root, path, adopted, "write-through");
   if (!("through" in how))
     return {
@@ -202,12 +203,14 @@ export function restoreThrough(
     return {
       path,
       action: "conflict",
-      why: `${why}, but ${real} was edited since nodrail wrote through your link: kept, yours now`,
+      why: `${why}, but ${real} was edited since nodrail wrote through your link: kept, yours now, with its copy from before in .nodrail/adopted`,
     };
   return {
     path,
     action: "update",
-    why: `${why}: the content ${real} had before apply put back; your link stays`,
+    why: wroteThrough(root, path)
+      ? `${why}: the content ${real} had before apply put back; your link stays`
+      : `${why}: your link and ${real} stay as they are, and nodrail lets go of them`,
     through: how.through,
   };
 }

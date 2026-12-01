@@ -1,10 +1,12 @@
 import {
+  accessSync,
+  constants,
   lstatSync,
   readFileSync,
   readlinkSync,
   realpathSync,
-  statSync,
 } from "node:fs";
+import { regularFile } from "../import/sources.ts";
 import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { CliError } from "../io.ts";
@@ -24,12 +26,16 @@ const sha256 = z.string().regex(/^[0-9a-f]{64}$/);
 
 const adoptedShape = z
   .object({
-    adopted: z.literal(1),
+    /**
+     * 1, or 2 once any file is a link leading outside the project, which
+     * a nodrail that knows only 1 must not take for one inside it.
+     */
+    adopted: z.union([z.literal(1), z.literal(2)]),
     /**
      * Each host file taken over, by project path: its hash then, and, when
      * it was a link, the link's target as written, which destroy puts back,
-     * and the real path it led to from the project's real folder: the only
-     * file apply may write through it.
+     * and, when it leads outside the project, the real path it led to from
+     * the project's real folder: the only file apply may write through it.
      */
     files: z
       .record(
@@ -72,6 +78,11 @@ export function readAdopted(root: string): Adopted {
   } catch {
     value = undefined;
   }
+  const version = (value as { adopted?: unknown } | undefined)?.adopted;
+  if (typeof version === "number" && version > ADOPTED_VERSION)
+    throw new CliError(
+      `${ADOPTED_FILE} was written by a newer nodrail (version ${version}). Upgrade nodrail to use it.`,
+    );
   const parsed = adoptedShape.safeParse(value);
   if (!parsed.success)
     throw new CliError(
@@ -94,8 +105,19 @@ function sortKeys(value: unknown): unknown {
   );
 }
 
+/** The newest `.nodrail/adopted.json` this nodrail reads. */
+const ADOPTED_VERSION = 2;
+
+/** The record as written: version 2 only when a link leads out. */
 export const adoptedText = (adopted: Adopted) =>
-  `${JSON.stringify(adopted, null, 2)}\n`;
+  `${JSON.stringify(
+    {
+      ...adopted,
+      adopted: Object.values(adopted.files).some((file) => file.real) ? 2 : 1,
+    },
+    null,
+    2,
+  )}\n`;
 
 /**
  * The target of a link `nodrail import` took over at `path`, while it is
@@ -163,10 +185,18 @@ export function linkWrite(
     return {
       conflict: `your link now leads to ${now}, not to ${real} as when imported; nodrail writes through it only to that file. Point the link back, or import again with --force to take it over`,
     };
-  if (!statSync(join(root, path)).isFile() || extname(now) !== extname(path))
+  const file = realpathSync(join(root, path));
+  if (!regularFile(file) || extname(now) !== extname(path))
     return {
-      conflict: `your link leads to ${real}, which isn't a ${extname(path) || "plain"} file`,
+      conflict: `your link leads to ${real}, which isn't a regular ${extname(path) || "plain"} file`,
     };
+  try {
+    accessSync(file, constants.W_OK);
+  } catch {
+    return {
+      conflict: `${real}, where your link leads, isn't writable by you, so nodrail can't write through the link`,
+    };
+  }
   return { through: real };
 }
 

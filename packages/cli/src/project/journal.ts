@@ -1,15 +1,19 @@
 import {
-  chmodSync,
+  closeSync,
+  constants,
+  existsSync,
+  fsyncSync,
   lstatSync,
   mkdirSync,
   readFileSync,
+  openSync,
   readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { CliError } from "../io.ts";
@@ -40,8 +44,8 @@ export type JournalEntry = {
   outside?: true;
   /**
    * The bytes go through the link at `path` to this file, from the
-   * project's real folder: `links: write-through`. Written only while the
-   * link still leads there; hashes are that file's.
+   * project's real folder: `links: write-through`. Written in place, only
+   * while the link still leads there; hashes are that file's.
    */
   through?: string;
 };
@@ -170,24 +174,39 @@ function folderFor(root: string, path: string) {
   }
 }
 
+/** Where a write through a link is marked begun, beside its bytes. */
+const begun = (folder: string, index: number) =>
+  join(folder, "setup", `${index}.begun`);
+
 /**
- * Writes through the link at `path` to the file recorded, beside it and
- * renamed over it, keeping its mode; never anywhere else.
+ * Writes through the link at `path` to the file recorded, in place, so the
+ * file keeps its inode, links, owner and permissions; never anywhere else.
+ * The link and the file's content are checked again just before, and the
+ * write is marked begun first: a stop partway is finished by a replay.
  */
 function putThrough(
   root: string,
-  path: string,
-  through: string,
+  entry: JournalEntry & { through: string },
   bytes: Buffer,
+  marker: string,
 ) {
-  folderFor(root, path);
-  const file = throughFile(root, path, through);
+  folderFor(root, entry.path);
+  const file = throughFile(root, entry.path, entry.through);
   if (file === null) return false;
-  const temporary = `${file}.${process.pid}.nodrail-tmp`;
-  rmSync(temporary, { force: true });
-  writeFileSync(temporary, bytes, { flag: "wx", flush: true });
-  chmodSync(temporary, statSync(file).mode & 0o7777);
-  renameSync(temporary, file);
+  const now = sha256(readFileSync(file));
+  if (now !== entry.before && !existsSync(marker)) return false;
+  writeFileSync(marker, "", { flush: true });
+  const handle = openSync(
+    file,
+    constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0),
+  );
+  try {
+    for (let at = 0; at < bytes.length;)
+      at += writeSync(handle, bytes, at, bytes.length - at);
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
+  }
   return true;
 }
 
@@ -229,7 +248,12 @@ export function replayJournal(root: string, folder: string) {
           ? onDisk(root, entry.path)
           : linkState(root, entry.path);
     if (now === entry.after) return;
-    if (now !== entry.before) {
+    // A write through a link that stopped partway is finished.
+    const resumed =
+      entry.through !== undefined &&
+      now !== "link:changed" &&
+      existsSync(begun(folder, index));
+    if (now !== entry.before && !resumed) {
       left.push(entry.path);
       return;
     }
@@ -245,7 +269,14 @@ export function replayJournal(root: string, folder: string) {
         return;
       }
       if (entry.through === undefined) put(root, entry.path, bytes);
-      else if (!putThrough(root, entry.path, entry.through, bytes))
+      else if (
+        !putThrough(
+          root,
+          { ...entry, through: entry.through },
+          bytes,
+          begun(folder, index),
+        )
+      )
         left.push(entry.path);
     }
   });

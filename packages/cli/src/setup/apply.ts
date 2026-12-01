@@ -1,5 +1,7 @@
 import {
+  ADOPTED_FILE,
   adoptedCopy,
+  adoptedText,
   readAdopted,
   wroteThrough,
   type Adopted,
@@ -41,6 +43,7 @@ const same = (a: SetupPlan, b: SetupPlan) => fingerprint(a) === fingerprint(b);
 function journalFor(root: string, plan: SetupPlan) {
   const { entries, contents, change, changeThrough } = journalWriter(root);
   const adopted = readAdopted(root);
+  const released: string[] = [];
   for (const step of plan.steps) {
     if (step.action === "remove") change(step.path, null);
     if (step.action !== "create" && step.action !== "update") continue;
@@ -51,6 +54,7 @@ function journalFor(root: string, plan: SetupPlan) {
         { path, through },
         { plan, adopted, change, changeThrough },
       );
+      if (!plan.files.some((file) => file.path === path)) released.push(path);
       continue;
     }
     const value = plan.merged[step.path];
@@ -62,10 +66,30 @@ function journalFor(root: string, plan: SetupPlan) {
         plan.files.find((file) => file.path === step.path)!.content,
       );
   }
+  if (released.length > 0) letGo(adopted, released, change);
   const state = nextState(plan, readAdopted(root));
   const text = Buffer.from(`${JSON.stringify(state, null, 2)}\n`);
   if (onDisk(root, STATE_FILE) !== sha256(text)) change(STATE_FILE, text);
   return { entries, contents };
+}
+
+/**
+ * The import record without the links no longer needed, which stay as they
+ * are; gone when nothing is left in it.
+ */
+function letGo(
+  adopted: Adopted,
+  paths: string[],
+  change: (path: string, bytes: Buffer | null) => void,
+) {
+  const files = Object.fromEntries(
+    Object.entries(adopted.files).filter(([path]) => !paths.includes(path)),
+  );
+  const left = { ...adopted, files };
+  const empty =
+    Object.keys(files).length === 0 &&
+    Object.keys(adopted.mcpServers).length === 0;
+  change(ADOPTED_FILE, empty ? null : Buffer.from(adoptedText(left)));
 }
 
 /**

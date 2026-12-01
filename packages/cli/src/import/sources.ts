@@ -6,28 +6,36 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { CliError } from "../io.ts";
 
 /**
  * Reading what `nodrail import` is pointed at, and nothing beside it. A
  * link is followed only when its real path, the whole chain resolved,
- * stays inside a root being read: the project, or the folder import was
- * pointed at; with `--follow-links`, wherever it leads, read only. A link
- * that leads out, round in a loop, nowhere, or to anything but a file or
- * folder is skipped, naming the link and where it leads. Every file is
- * bounded in count and size.
+ * stays inside a root being read: the project, the folder import was
+ * pointed at, or, with `--follow-links`, an agent file a host's own agents
+ * folder links to. A link that leads anywhere else, round in a loop,
+ * nowhere, or to anything but a regular file or folder is refused, naming
+ * the link and where it leads. Every file is bounded in count and size.
  */
 
+/** Why a file is left out. */
+type Reason = "outside" | "big" | "unreadable";
+
 /**
- * A file import leaves out, and why: a link it doesn't follow, or a file
- * over 1 MB. Where it is found inside a folder, only that file is skipped
- * and listed; one named on the command line stops the import.
+ * A file import leaves out, and why: a link it doesn't follow, a file that
+ * isn't a regular file, or one over 1 MB. Met inside a folder being
+ * walked, only that file is left out and listed; met at a path named on
+ * the command line, or at a file read whole such as `.mcp.json`, it stops
+ * the import.
  */
 export class Skipped extends CliError {
   constructor(
     readonly full: string,
     private readonly say: (show: (path: string) => string) => string,
+    readonly reason: Reason = "unreadable",
+    /** For a link that leads out to a regular file: that file's real path. */
+    readonly real: string | null = null,
   ) {
     super(say((path) => path));
   }
@@ -35,6 +43,16 @@ export class Skipped extends CliError {
   /** Why, with each path shown as the person sees it. */
   shown(show: (path: string) => string) {
     return this.say(show);
+  }
+
+  /** The same, with what to do about it said after. */
+  hinted(hint: string) {
+    return new Skipped(
+      this.full,
+      (show) => `${this.say(show)}. ${hint}`,
+      this.reason,
+      this.real,
+    );
   }
 }
 
@@ -87,8 +105,19 @@ export function showPath(full: string, root: string, home: string) {
 const targetOf = (target: string, show: (path: string) => string) =>
   isAbsolute(target) ? show(target) : target;
 
-/** The root of the file system a real path is on: every path is inside. */
-export const anywhere = (real: string) => parse(real).root;
+/** System folders whose files aren't contents: never read. */
+const SYSTEM = ["/proc", "/sys", "/dev"];
+
+/** Whether a real path is a regular file with contents to read. */
+export function regularFile(real: string) {
+  if (sep === "/" && SYSTEM.some((dir) => real.startsWith(`${dir}/`)))
+    return false;
+  try {
+    return statSync(real).isFile();
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Where a link leads, its whole chain resolved, when that stays inside the
@@ -113,18 +142,21 @@ function followLink(full: string, roots: Roots) {
     throw error;
   }
   if (!within(real, roots))
-    throw link(
-      `leads outside the project${roots.length > 1 ? " and the folder import was pointed at" : ""}. To read it where it leads, run nodrail import --follow-links`,
+    throw new Skipped(
+      full,
+      (show) =>
+        `${show(full)} is a link to ${targetOf(target, show)}, which leads outside the project${roots.length > 1 ? " and the folder import was pointed at; nodrail import reads only inside them" : "; nodrail import reads only inside it"}`,
+      "outside",
+      regularFile(real) ? real : null,
     );
-  const stat = statSync(real);
-  if (stat.isDirectory()) return "folder" as const;
-  if (stat.isFile()) return "file" as const;
-  throw link("is neither a file nor a folder");
+  if (statSync(real).isDirectory()) return "folder" as const;
+  if (regularFile(real)) return "file" as const;
+  throw link("is neither a regular file nor a folder");
 }
 
 /**
  * What is at a path, following a link only into the roots: null when
- * nothing is there, or something other than a file or folder.
+ * nothing is there. Anything but a regular file or folder is skipped.
  */
 export function kindAt(full: string, roots: Roots): "file" | "folder" | null {
   let stat;
@@ -137,8 +169,11 @@ export function kindAt(full: string, roots: Roots): "file" | "folder" | null {
   }
   if (stat.isSymbolicLink()) return followLink(full, roots);
   if (stat.isDirectory()) return "folder";
-  if (stat.isFile()) return "file";
-  return null;
+  if (stat.isFile() && regularFile(full)) return "file";
+  throw new Skipped(
+    full,
+    (show) => `${show(full)} is neither a regular file nor a folder`,
+  );
 }
 
 /** One file's bytes, bounded, read from where its links lead. */
@@ -154,6 +189,7 @@ export function readSource(
     throw new Skipped(
       full,
       (show) => `${show(full)} is over 1 MB, more than an agent or skill file`,
+      "big",
     );
   return { full, shown, content: readFileSync(real) };
 }

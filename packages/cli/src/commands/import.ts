@@ -16,6 +16,7 @@ import {
   adoptedCopy,
   adoptedText,
   fromProject,
+  leadsOut,
   readAdopted,
 } from "../setup/adopted.ts";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
@@ -103,6 +104,7 @@ function importText(plan: ImportPlan, root: string) {
     ...list("Host files apply will rewrite", plan.rewrites, "~"),
     ...list("Kept as they are", plan.kept, "="),
     ...list("Can't carry over", plan.losses, "!"),
+    ...list("Read from outside the project", plan.outside, "<"),
     ...list("Skipped", plan.skipped, "-"),
     ...list("Notes", plan.notes, "·"),
     ...list("Stops the import", plan.problems, "✗"),
@@ -222,10 +224,12 @@ function writeImport(root: string, plan: ImportPlan) {
     // A link is kept as a link: destroy puts it back, not a copy. Where it
     // leads now is the only file apply may ever write through it.
     if (lstatSync(join(root, place)).isSymbolicLink()) {
+      const real = fromProject(root, realpathSync(join(root, place)));
       adopted.files[place] = {
         sha256,
         link: readlinkSync(join(root, place)),
-        real: fromProject(root, realpathSync(join(root, place))),
+        // Only a link out may ever be written through: where it led.
+        ...(leadsOut(real) ? { real } : {}),
       };
       continue;
     }
