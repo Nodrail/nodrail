@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.13.1
+
+### Patch Changes
+
+- 5dc366b: `simulate` checks a policy's rules once per call instead of twice. The document's own version already checked them, so the call costs about a third less.
+
 ## 0.13.0
 
 ### Minor Changes
