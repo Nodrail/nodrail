@@ -1,5 +1,11 @@
-import { lstatSync, readFileSync, readlinkSync, realpathSync } from "node:fs";
-import { dirname, join } from "node:path";
+import {
+  lstatSync,
+  readFileSync,
+  readlinkSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
+import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { CliError } from "../io.ts";
 
@@ -20,14 +26,20 @@ const adoptedShape = z
   .object({
     adopted: z.literal(1),
     /**
-     * Each host file taken over, by project path: its hash then, and the
-     * link's target when it was a link, which destroy puts back.
+     * Each host file taken over, by project path: its hash then, and, when
+     * it was a link, the link's target as written, which destroy puts back,
+     * and the real path it led to from the project's real folder: the only
+     * file apply may write through it.
      */
     files: z
       .record(
         z.string(),
         z
-          .object({ sha256, link: z.string().min(1).max(4096).optional() })
+          .object({
+            sha256,
+            link: z.string().min(1).max(4096).optional(),
+            real: z.string().min(1).max(4096).optional(),
+          })
           .strict(),
       )
       .default({}),
@@ -107,4 +119,65 @@ export function adoptedLink(root: string, path: string, adopted: Adopted) {
     return null;
   }
   return target;
+}
+
+/** A real path from the project's real folder, `/`-separated. */
+export const fromProject = (root: string, real: string) =>
+  relative(realpathSync(root), real).split(sep).join("/");
+
+/** Whether a path from the project's real folder leads out of it. */
+export const leadsOut = (real: string | undefined) =>
+  real !== undefined &&
+  (real === ".." || real.startsWith("../") || isAbsolute(real));
+
+/**
+ * How apply writes a host file at an adopted link, under `links:`. `replace`
+ * puts nodrail's file where the link is. With `write-through`, apply writes
+ * through the link to the file it led to at import (`through`, from the
+ * project's real folder), only while it still leads there and that file is
+ * outside the project, of the link's own kind. A link inside the project is
+ * replaced: what it leads to may be a file nodrail.yaml reads. Anything else
+ * is a conflict, said whole.
+ */
+export function linkWrite(
+  root: string,
+  path: string,
+  adopted: Adopted,
+  links: "replace" | "write-through",
+): { replace: true } | { through: string } | { conflict: string } {
+  const real = adopted.files[path]?.real;
+  if (real === undefined || !leadsOut(real)) return { replace: true };
+  if (links === "replace")
+    return wroteThrough(root, path)
+      ? {
+          conflict: `nodrail wrote through your link to ${real}, and replacing the link would leave that file as nodrail wrote it. Keep links: write-through, or run nodrail destroy first`,
+        }
+      : { replace: true };
+  let now: string;
+  try {
+    now = fromProject(root, realpathSync(join(root, path)));
+  } catch {
+    return { conflict: `your link to ${real} leads where nothing is now` };
+  }
+  if (now !== real)
+    return {
+      conflict: `your link now leads to ${now}, not to ${real} as when imported; nodrail writes through it only to that file. Point the link back, or import again with --force to take it over`,
+    };
+  if (!statSync(join(root, path)).isFile() || extname(now) !== extname(path))
+    return {
+      conflict: `your link leads to ${real}, which isn't a ${extname(path) || "plain"} file`,
+    };
+  return { through: real };
+}
+
+/**
+ * Whether apply wrote through the link at `path`: it keeps the copy of the
+ * file the link leads to, as it was before, only then.
+ */
+export function wroteThrough(root: string, path: string) {
+  try {
+    return lstatSync(join(root, adoptedCopy(path))).isFile();
+  } catch {
+    return false;
+  }
 }

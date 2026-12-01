@@ -6,17 +6,50 @@ import {
   realpathSync,
   statSync,
 } from "node:fs";
-import { isAbsolute, join, relative, resolve, sep } from "node:path";
+import { isAbsolute, join, parse, relative, resolve, sep } from "node:path";
 import { CliError } from "../io.ts";
 
 /**
  * Reading what `nodrail import` is pointed at, and nothing beside it. A
  * link is followed only when its real path, the whole chain resolved,
  * stays inside a root being read: the project, or the folder import was
- * pointed at. A link that leads out, round in a loop, or to anything but
- * a file or folder is refused, naming the link and where it leads. Every
- * file is bounded in count and size.
+ * pointed at; with `--follow-links`, wherever it leads, read only. A link
+ * that leads out, round in a loop, nowhere, or to anything but a file or
+ * folder is skipped, naming the link and where it leads. Every file is
+ * bounded in count and size.
  */
+
+/**
+ * A file import leaves out, and why: a link it doesn't follow, or a file
+ * over 1 MB. Where it is found inside a folder, only that file is skipped
+ * and listed; one named on the command line stops the import.
+ */
+export class Skipped extends CliError {
+  constructor(
+    readonly full: string,
+    private readonly say: (show: (path: string) => string) => string,
+  ) {
+    super(say((path) => path));
+  }
+
+  /** Why, with each path shown as the person sees it. */
+  shown(show: (path: string) => string) {
+    return this.say(show);
+  }
+}
+
+/** Calls `read`, handing a skipped file to `skip`, which answers instead. */
+export function skipping<T>(
+  read: () => T,
+  skip: ((skipped: Skipped) => T) | undefined,
+): T {
+  try {
+    return read();
+  } catch (error) {
+    if (skip && error instanceof Skipped) return skip(error);
+    throw error;
+  }
+}
 
 /** The real paths links may lead into. */
 export type Roots = readonly string[];
@@ -50,37 +83,43 @@ export function showPath(full: string, root: string, home: string) {
   return full;
 }
 
+/** A link's target as written, shown from the project when absolute. */
+const targetOf = (target: string, show: (path: string) => string) =>
+  isAbsolute(target) ? show(target) : target;
+
+/** The root of the file system a real path is on: every path is inside. */
+export const anywhere = (real: string) => parse(real).root;
+
 /**
  * Where a link leads, its whole chain resolved, when that stays inside the
- * roots; else why it is refused.
+ * roots; else why it is skipped.
  */
 function followLink(full: string, roots: Roots) {
   const target = readlinkSync(full);
+  const link = (which: string) =>
+    new Skipped(
+      full,
+      (show) =>
+        `${show(full)} is a link to ${targetOf(target, show)}, which ${which}`,
+    );
   let real: string;
   try {
     real = realpathSync(full);
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ELOOP")
-      throw new CliError(
-        `${full} is a link to ${target}, which leads round in a loop. nodrail import stops.`,
-      );
+    if (code === "ELOOP") throw link("leads round in a loop");
     if (code === "ENOENT" || code === "ENOTDIR")
-      throw new CliError(
-        `${full} is a link to ${target}, where nothing is. Fix or remove the link.`,
-      );
+      throw link("leads where nothing is. Fix or remove the link");
     throw error;
   }
   if (!within(real, roots))
-    throw new CliError(
-      `${full} is a link to ${target}, which leads outside the project${roots.length > 1 ? " and the folder import was pointed at" : ""}. nodrail import follows a link only inside them: point it at the real folder or file.`,
+    throw link(
+      `leads outside the project${roots.length > 1 ? " and the folder import was pointed at" : ""}. To read it where it leads, run nodrail import --follow-links`,
     );
   const stat = statSync(real);
   if (stat.isDirectory()) return "folder" as const;
   if (stat.isFile()) return "file" as const;
-  throw new CliError(
-    `${full} is a link to ${target}, which is neither a file nor a folder. nodrail import stops.`,
-  );
+  throw link("is neither a file nor a folder");
 }
 
 /**
@@ -110,34 +149,44 @@ export function readSource(
 ): SourceFile {
   if (kindAt(full, roots) !== "file")
     throw new CliError(`${shown} isn't a file.`);
-  const content = readFileSync(realpathSync(full));
-  if (content.length > MAX_BYTES)
-    throw new CliError(
-      `${shown} is over 1 MB; nodrail import skips nothing quietly, so it stops.`,
+  const real = realpathSync(full);
+  if (statSync(real).size > MAX_BYTES)
+    throw new Skipped(
+      full,
+      (show) => `${show(full)} is over 1 MB, more than an agent or skill file`,
     );
-  return { full, shown, content };
+  return { full, shown, content: readFileSync(real) };
 }
 
 /**
  * Every file under a folder, by path relative to it. A link inside is
- * followed only into the roots, and a folder reached twice is a loop.
+ * followed only into the roots, and a folder reached twice is a loop. With
+ * `skip`, a link it doesn't follow is handed to it and the walk goes on.
  */
-export function walk(folder: string, roots: Roots): string[] {
+export function walk(
+  folder: string,
+  roots: Roots,
+  skip?: (skipped: Skipped) => void,
+): string[] {
   const found: string[] = [];
   const folders = new Set<string>();
   const visit = (relativePath: string) => {
     const full = relativePath ? join(folder, relativePath) : folder;
     const real = realpathSync(full);
     if (folders.has(real))
-      throw new CliError(
-        `${full} leads back to ${real}, a folder already read: a link loop. nodrail import stops.`,
+      throw new Skipped(
+        full,
+        (show) =>
+          `${show(full)} leads back to ${show(real)}, a folder already read: a link loop`,
       );
     folders.add(real);
     for (const entry of readdirSync(full).sort()) {
       const inside = relativePath ? `${relativePath}/${entry}` : entry;
-      const kind = kindAt(join(folder, inside), roots);
-      if (kind === "folder") visit(inside);
-      else if (kind === "file") found.push(inside);
+      skipping(() => {
+        const kind = kindAt(join(folder, inside), roots);
+        if (kind === "folder") visit(inside);
+        else if (kind === "file") found.push(inside);
+      }, skip);
       if (found.length > MAX_FILES)
         throw new CliError(
           `${folder} holds over ${MAX_FILES} files. Point nodrail import at a smaller folder.`,
@@ -176,10 +225,15 @@ function globPattern(glob: string) {
  * The files a pointed path names: the file itself, every file in a
  * folder, or each file a glob matches under its fixed leading folders.
  * Relative paths are from `cwd`. What it names is a root of its own; a
- * link named itself is followed only into `roots`. Returns the roots its
- * files may be read from.
+ * link named itself is followed only into `roots`, and stops the import
+ * otherwise. Returns the roots its files may be read from.
  */
-export function pointedFiles(path: string, cwd: string, roots: Roots) {
+export function pointedFiles(
+  path: string,
+  cwd: string,
+  roots: Roots,
+  skip?: (skipped: Skipped) => void,
+) {
   const parts = path.split(/[/\\]/);
   const first = parts.findIndex((part) => GLOB.test(part));
   if (first < 0) {
@@ -191,7 +245,7 @@ export function pointedFiles(path: string, cwd: string, roots: Roots) {
     const inside = [...roots, realpathSync(full)];
     return {
       base: full,
-      files: walk(full, inside).map((file) => join(full, file)),
+      files: walk(full, inside, skip).map((file) => join(full, file)),
       roots: inside,
     };
   }
@@ -200,9 +254,14 @@ export function pointedFiles(path: string, cwd: string, roots: Roots) {
     throw new CliError(`${path}: ${base} isn't a folder.`);
   const pattern = globPattern(parts.slice(first).join("/"));
   const inside = [...roots, realpathSync(base)];
+  // Only what the glob names is said to be skipped, not all beside it.
+  const named = (skipped: Skipped) => {
+    if (pattern.test(relative(base, skipped.full).split(sep).join("/")))
+      skip?.(skipped);
+  };
   return {
     base,
-    files: walk(base, inside)
+    files: walk(base, inside, skip && named)
       .filter((file) => pattern.test(file))
       .map((file) => join(base, file)),
     roots: inside,

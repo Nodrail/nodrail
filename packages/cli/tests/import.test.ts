@@ -1,15 +1,18 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readlinkSync,
+  renameSync,
+  rmSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join, relative } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
@@ -392,7 +395,7 @@ describe("nodrail import, from anywhere it is pointed", () => {
   });
 
   test.skipIf(windows)(
-    "a link that leads outside the project or the pointed folder is refused, never followed",
+    "a link that leads outside the project or the pointed folder is skipped, never read, unless --follow-links",
     async () => {
       const secret = outside();
       writeFileSync(
@@ -402,12 +405,23 @@ describe("nodrail import, from anywhere it is pointed", () => {
       const elsewhere = outside();
       symlinkSync(join(secret, "private.md"), join(elsewhere, "linked.md"));
       const p = project({});
-      const { code, err } = await p.run("import", elsewhere, "--dry-run");
+      const { code, out, err } = await p.run("import", elsewhere, "--dry-run");
       expect(code).toBe(1);
-      expect(err).toContain(
-        `${join(elsewhere, "linked.md")} is a link to ${join(secret, "private.md")}, which leads outside the project and the folder import was pointed at`,
+      expect(out).toContain(
+        `- ${join(elsewhere, "linked.md")} is a link to ${join(secret, "private.md")}, which leads outside the project and the folder import was pointed at. To read it where it leads, run nodrail import --follow-links`,
       );
-      expect(err).not.toContain("secret\n");
+      expect(out).toContain("No agents found to import.");
+      expect(`${out}${err}`).not.toContain("secret\n");
+      const followed = await p.run(
+        "import",
+        elsewhere,
+        "--follow-links",
+        "--dry-run",
+      );
+      expect(followed.code).toBe(0);
+      expect(followed.out).toMatch(
+        new RegExp(`\\+ private\\s+from ${join(elsewhere, "linked.md")}`),
+      );
       const linkedFolder = outside();
       symlinkSync(secret, join(linkedFolder, "agents"));
       const folder = await p.run(
@@ -416,8 +430,9 @@ describe("nodrail import, from anywhere it is pointed", () => {
         "--dry-run",
       );
       expect(folder.code).toBe(1);
+      // Named itself, a link that leads out stops the import.
       expect(folder.err).toContain(
-        `${join(linkedFolder, "agents")} is a link to ${secret}, which leads outside the project`,
+        `${join(linkedFolder, "agents")} is a link to ${secret}, which leads outside the project. To read it where it leads, run nodrail import --follow-links`,
       );
     },
   );
@@ -535,7 +550,7 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
     );
     expect(out).toContain(".claude/skills/checklist: reached through a link");
     expect(out).not.toContain("Can't carry over");
-    expect(out).not.toContain("Skipped (not an agent)");
+    expect(out).not.toContain("Skipped");
     // The links are still links, and what they lead to is as it was.
     for (const [path, target] of LINKS)
       expect(readlinkSync(join(p.cwd, path))).toBe(target);
@@ -568,7 +583,7 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
       "--yes",
     );
     expect(code).toBe(0);
-    expect(out).toContain("Skipped (not an agent)");
+    expect(out).toContain("Skipped");
     expect(out).toContain("- skills/agents/lessons.md: no frontmatter");
     expect(out).toContain(
       "- skills/agents/archive/old-notes.md: its frontmatter has neither a name nor a description",
@@ -591,12 +606,12 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
     expect(again.out).toContain(`Agents (${AGENTS.length})`);
   });
 
-  test("--strict refuses files it skipped; a broken frontmatter stops it, naming the file", async () => {
+  test("--strict refuses files it skipped; a broken agent frontmatter stops it, naming the file; a note's is skipped", async () => {
     const p = linkedProject(false);
     const strict = await p.run("import", "skills/agents", "--strict", "--yes");
     expect(strict.code).toBe(1);
     expect(strict.out).toContain(
-      "--strict: 3 files aren't agents (above). Point import at the agent files alone.",
+      "--strict: 3 files were skipped (above). Point import at the agent files alone.",
     );
     expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
     writeFileSync(
@@ -608,9 +623,36 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
     expect(broken.out).toContain(
       "skills/agents/broken.md: its frontmatter isn't valid YAML",
     );
+    // Unreadable frontmatter that names no agent, and a file over 1 MB,
+    // are listed and skipped: only --strict stops on them.
+    const notes = linkedProject(false);
+    writeFileSync(
+      join(notes.cwd, "skills/agents/draft.md"),
+      "---\ntitle: [draft\n---\nNotes.\n",
+    );
+    writeFileSync(
+      join(notes.cwd, "skills/agents/huge.md"),
+      agent("name: huge\ndescription: h", "x".repeat(1_000_001)),
+    );
+    const skipped = await notes.run("import", "skills/agents", "--dry-run");
+    expect(skipped.code).toBe(0);
+    expect(skipped.out).toContain(
+      "- skills/agents/draft.md: its frontmatter can't be read, and has no name or description",
+    );
+    expect(skipped.out).toContain(
+      "- skills/agents/huge.md is over 1 MB, more than an agent or skill file",
+    );
+    const strictNotes = await notes.run(
+      "import",
+      "skills/agents",
+      "--strict",
+      "--dry-run",
+    );
+    expect(strictNotes.code).toBe(1);
+    expect(strictNotes.out).toContain("--strict: 5 files were skipped (above)");
   });
 
-  test("refuses a link that leads out, round in a loop, or to something that isn't a file or folder", async () => {
+  test("skips a link that leads out, round in a loop, nowhere, or to something that isn't a file or folder, and goes on", async () => {
     const secret = mkdtempSync(join(tmpdir(), "nodrail-secret-"));
     writeFileSync(
       join(secret, "private.md"),
@@ -624,7 +666,7 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
             join(secret, "private.md"),
             join(cwd, ".claude/agents/out.md"),
           ),
-        `.claude/agents/out.md is a link to ${join(secret, "private.md")}, which leads outside the project.`,
+        `.claude/agents/out.md is a link to ${join(secret, "private.md")}, which leads outside the project. To read it where it leads, run nodrail import --follow-links`,
       ],
       [
         "loop",
@@ -635,9 +677,14 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
         ".claude/agents/a.md is a link to b.md, which leads round in a loop",
       ],
       [
+        "dangling",
+        (cwd) => symlinkSync("missing.md", join(cwd, ".claude/agents/gone.md")),
+        ".claude/agents/gone.md is a link to missing.md, which leads where nothing is. Fix or remove the link",
+      ],
+      [
         "folder loop",
         (cwd) => symlinkSync("..", join(cwd, ".claude/agents/up")),
-        "a folder already read: a link loop",
+        ".claude/agents/up/agents leads back to .claude/agents, a folder already read: a link loop",
       ],
       [
         "special file",
@@ -653,11 +700,18 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
     for (const [name, make, message] of cases) {
       const p = linkedProject(false);
       mkdirSync(join(p.cwd, ".claude/agents"), { recursive: true });
+      writeFileSync(
+        join(p.cwd, ".claude/agents/lead.md"),
+        agent("name: lead\ndescription: Leads.", "You lead.\n"),
+      );
       make(p.cwd);
-      const { code, err } = await p.run("import", "--dry-run");
-      expect(code, name).toBe(1);
-      expect(err, name).toContain(message);
-      expect(err, name).not.toContain("secret\n");
+      const { code, out, err } = await p.run("import", "--dry-run");
+      expect(code, name).toBe(0);
+      expect(out, name).toContain(`- ${message}`);
+      expect(out, name).toMatch(/\+ lead\s+from \.claude\/agents\/lead\.md/);
+      expect(`${out}${err}`, name).not.toContain("secret\n");
+      const strict = await p.run("import", "--strict", "--dry-run");
+      expect(strict.code, name).toBe(1);
     }
   });
 
@@ -717,6 +771,269 @@ describe.skipIf(windows)("nodrail import, with links and notes", () => {
     }
   });
 });
+
+/**
+ * An adopter's layout: `.claude/agents/*.md` are links into agents kept in
+ * a sibling folder outside the project, beside a plain agent, a note with
+ * no frontmatter and one whose frontmatter isn't valid YAML.
+ */
+const SHARED: Record<string, string> = {
+  "agents/dev.md": agent(
+    "name: dev\ndescription: Builds the change.\ntools: Read, Edit, Bash",
+    "You build.\n",
+  ),
+  "agents/qa.md": agent(
+    "name: qa\ndescription: Tests the change.\ntools: Read, Bash",
+    "You test.\n",
+  ),
+};
+const LINKED = ["dev", "qa"];
+
+function siblingProject() {
+  const shared = mkdtempSync(join(tmpdir(), "nodrail-shared-"));
+  for (const [path, text] of Object.entries(SHARED)) {
+    mkdirSync(dirname(join(shared, path)), { recursive: true });
+    writeFileSync(join(shared, path), text);
+  }
+  const p = project({
+    ".claude/agents/lead.md": agent(
+      "name: lead\ndescription: Leads.",
+      "You lead.\n",
+    ),
+    ".claude/agents/NOTES.md": "# Notes\n\nHow we work.\n",
+    ".claude/agents/draft.md": "---\ntitle: [draft\n---\nNot yet.\n",
+  });
+  const links: Record<string, string> = {};
+  for (const name of LINKED) {
+    const path = `.claude/agents/${name}.md`;
+    links[path] = relative(
+      join(p.cwd, ".claude/agents"),
+      join(shared, `agents/${name}.md`),
+    );
+    symlinkSync(links[path], join(p.cwd, path));
+  }
+  /** Each shared file as it is now. */
+  const sharedNow = () =>
+    Object.fromEntries(
+      Object.keys(SHARED).map((path) => [
+        path,
+        readFileSync(join(shared, path), "utf8"),
+      ]),
+    );
+  const linksNow = () =>
+    Object.fromEntries(
+      Object.keys(links).map((path) => [path, readlinkSync(join(p.cwd, path))]),
+    );
+  return { p, shared, links, sharedNow, linksNow };
+}
+
+/** Imports the sibling project, following links, and adds a policy. */
+async function adopted(writeThrough: boolean) {
+  const sibling = siblingProject();
+  const { p } = sibling;
+  expect((await p.run("import", "--follow-links", "--yes")).code).toBe(0);
+  expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+  if (writeThrough) {
+    setLinks(p, "write-through");
+    expect((await p.run("policy", "lock")).code).toBe(0);
+  }
+  return sibling;
+}
+
+/** nodrail.yaml with `links:` set, or taken out. */
+function setLinks(p: ReturnType<typeof project>, links: string | null) {
+  const manifest = p.read("nodrail.yaml").replace(/^links: .*\n/m, "");
+  writeFileSync(
+    join(p.cwd, "nodrail.yaml"),
+    links === null ? manifest : `${manifest}links: ${links}\n`,
+  );
+}
+
+describe.skipIf(windows)(
+  "nodrail import and apply, with agents linked from a sibling folder",
+  () => {
+    test("without --follow-links, each link out is skipped with a hint, and the rest comes through", async () => {
+      const { p, links } = siblingProject();
+      const { code, out } = await p.run("import", "--dry-run");
+      expect(code).toBe(0);
+      expect(out).toMatch(/\+ lead\s+from \.claude\/agents\/lead\.md/);
+      for (const [path, target] of Object.entries(links))
+        expect(out).toContain(
+          `- ${path} is a link to ${target}, which leads outside the project. To read it where it leads, run nodrail import --follow-links`,
+        );
+      expect(out).toContain("- .claude/agents/NOTES.md: no frontmatter");
+      expect(out).toContain(
+        "- .claude/agents/draft.md: its frontmatter can't be read, and has no name or description",
+      );
+      expect(out).not.toContain("You build.");
+      const strict = await p.run("import", "--strict", "--dry-run");
+      expect(strict.code).toBe(1);
+      expect(strict.out).toContain("--strict: 4 files were skipped (above)");
+    });
+
+    test("--follow-links reads each where it leads, read only, and takes the links over", async () => {
+      const { p, links, sharedNow, linksNow } = siblingProject();
+      const { code, out } = await p.run("import", "--follow-links", "--yes");
+      expect(code).toBe(0);
+      for (const name of [...LINKED, "lead"])
+        expect(out).toMatch(
+          new RegExp(`\\+ ${name}\\s+from \\.claude/agents/${name}\\.md`),
+        );
+      expect(out).toMatch(
+        /\.claude\/agents\/dev\.md is a link to \S+\/agents\/dev\.md, outside the project, read only: apply replaces the link/,
+      );
+      expect(out).toContain("- .claude/agents/NOTES.md: no frontmatter");
+      expect(out).not.toContain("--follow-links");
+      // Copied in; the links and what they lead to are as they were.
+      expect(p.read("agents/dev.md")).toBe("You build.\n");
+      expect(sharedNow()).toEqual(SHARED);
+      expect(linksNow()).toEqual(links);
+      const record = JSON.parse(p.read(".nodrail/adopted.json")) as {
+        files: Record<string, { link?: string; real?: string }>;
+      };
+      for (const name of LINKED)
+        expect(record.files[`.claude/agents/${name}.md`]).toMatchObject({
+          link: links[`.claude/agents/${name}.md`],
+          real: expect.stringMatching(
+            new RegExp(`^\\.\\./nodrail-shared-[^/]+/agents/${name}\\.md$`),
+          ),
+        });
+    });
+
+    test("by default apply replaces each link, and destroy puts the link back", async () => {
+      const { p, links, sharedNow, linksNow } = await adopted(false);
+      const lead = p.read(".claude/agents/lead.md");
+      const applied = await p.run("apply", "--yes");
+      expect(applied.err).toBe("");
+      expect(applied.code).toBe(0);
+      for (const name of LINKED) {
+        const path = join(p.cwd, `.claude/agents/${name}.md`);
+        expect(lstatSync(path).isSymbolicLink()).toBe(false);
+        expect(readAgent(readFileSync(path, "utf8")).front.name).toBe(name);
+      }
+      expect(sharedNow()).toEqual(SHARED);
+      expect((await p.run("destroy", "--yes")).code).toBe(0);
+      expect(linksNow()).toEqual(links);
+      expect(sharedNow()).toEqual(SHARED);
+      expect(p.read(".claude/agents/lead.md")).toBe(lead);
+      expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+    });
+
+    test("links: write-through writes through each link to its file; destroy puts that file's content back and keeps the links", async () => {
+      const { p, links, shared, sharedNow, linksNow } = await adopted(true);
+      const plan = planFor(p, "claude-code");
+      for (const name of LINKED) {
+        const step = plan.steps.find(
+          (each) => each.path === `.claude/agents/${name}.md`,
+        )!;
+        expect(step.action).toBe("update");
+        expect(step.through).toMatch(/^\.\.\/nodrail-shared-/);
+        expect(step.why).toContain(
+          `writes through your link to ${step.through}, whose content nodrail destroy puts back`,
+        );
+      }
+      const applied = await p.run("apply", "--yes");
+      expect(applied.err).toBe("");
+      expect(applied.code).toBe(0);
+      expect(linksNow()).toEqual(links);
+      for (const name of LINKED) {
+        const written = plan.files.find(
+          (file) => file.path === `.claude/agents/${name}.md`,
+        )!.content;
+        expect(readFileSync(join(shared, `agents/${name}.md`))).toEqual(
+          written,
+        );
+        expect(p.read(`.nodrail/adopted/.claude/agents/${name}.md`)).toBe(
+          SHARED[`agents/${name}.md`],
+        );
+      }
+      const written = sharedNow();
+      // Again: nothing to change, and the copies stay as they were.
+      const again = planFor(p, "claude-code");
+      expect(
+        again.steps.find((step) => step.path === ".claude/agents/dev.md")
+          ?.action,
+      ).toBe("keep");
+      expect((await p.run("apply", "--yes")).code).toBe(0);
+      expect(sharedNow()).toEqual(written);
+      // Replacing the links now would leave their files as nodrail wrote
+      // them: a conflict, until write-through is back.
+      setLinks(p, null);
+      expect(
+        planFor(p, "claude-code").steps.find(
+          (step) => step.path === ".claude/agents/dev.md",
+        ),
+      ).toMatchObject({
+        action: "conflict",
+        why: expect.stringContaining("nodrail wrote through your link"),
+      });
+      setLinks(p, "write-through");
+      const destroyed = await p.run("destroy", "--yes");
+      expect(destroyed.err).toBe("");
+      expect(destroyed.code).toBe(0);
+      expect(destroyed.out).toContain("put back; your link stays");
+      expect(sharedNow()).toEqual(SHARED);
+      expect(linksNow()).toEqual(links);
+      expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+      expect(existsSync(join(p.cwd, ".nodrail/adopted"))).toBe(false);
+    });
+
+    test("an agent that leaves the team gets its file's content back, and its link stays", async () => {
+      const { p, links, shared, sharedNow, linksNow } = await adopted(true);
+      expect((await p.run("apply", "--yes")).code).toBe(0);
+      const resources = p
+        .read("agents/agents.yaml")
+        .split("---\n")
+        .filter((doc) => !doc.includes("name: qa\n"))
+        .join("---\n")
+        .replace("    - qa\n", "");
+      writeFileSync(join(p.cwd, "agents/agents.yaml"), resources);
+      expect((await p.run("policy", "lock")).code).toBe(0);
+      expect(
+        planFor(p, "claude-code").steps.find(
+          (step) => step.path === ".claude/agents/qa.md",
+        ),
+      ).toMatchObject({
+        action: "update",
+        why: expect.stringContaining("no longer needed: the content"),
+      });
+      const applied = await p.run("apply", "--yes");
+      expect(applied.err).toBe("");
+      expect(readFileSync(join(shared, "agents/qa.md"), "utf8")).toBe(
+        SHARED["agents/qa.md"],
+      );
+      expect(
+        existsSync(join(p.cwd, ".nodrail/adopted/.claude/agents/qa.md")),
+      ).toBe(false);
+      expect(linksNow()).toEqual(links);
+      expect((await p.run("destroy", "--yes")).code).toBe(0);
+      expect(sharedNow()).toEqual(SHARED);
+      expect(linksNow()).toEqual(links);
+    });
+
+    test("write-through never writes where a link leads since import", async () => {
+      const { p, shared, sharedNow } = await adopted(true);
+      // The link reads the same, but now leads to another folder's file.
+      const other = mkdtempSync(join(tmpdir(), "nodrail-other-"));
+      writeFileSync(join(other, "dev.md"), "mine\n");
+      writeFileSync(join(other, "qa.md"), "mine too\n");
+      renameSync(join(shared, "agents"), join(shared, "agents-before"));
+      symlinkSync(other, join(shared, "agents"));
+      const plan = planFor(p, "claude-code");
+      expect(
+        plan.steps.find((step) => step.path === ".claude/agents/dev.md"),
+      ).toMatchObject({
+        action: "conflict",
+        why: expect.stringContaining("your link now leads to"),
+      });
+      expect((await p.run("apply", "--yes")).code).toBe(1);
+      expect(readFileSync(join(other, "dev.md"), "utf8")).toBe("mine\n");
+      rmSync(join(shared, "agents"));
+      renameSync(join(shared, "agents-before"), join(shared, "agents"));
+      expect(sharedNow()).toEqual(SHARED);
+    });
+  },
+);
 
 describe("nodrail import, across hosts", () => {
   test("the same agent on several hosts becomes one Agent; what each host can't say isn't a conflict", async () => {

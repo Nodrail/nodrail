@@ -37,5 +37,6 @@ export const options = {
   force: { type: "boolean" },
   strict: { type: "boolean" },
   copy: { type: "boolean" },
+  "follow-links": { type: "boolean" },
   all: { type: "boolean" },
 } as const;

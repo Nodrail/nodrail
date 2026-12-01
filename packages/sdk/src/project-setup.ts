@@ -59,15 +59,21 @@ export function readSetup(
   chooseTeam(context, manifest.team, path);
   readConnections(context, manifest, path);
   readPlugins(context, manifest, path);
+  readSettings(setup, manifest);
+  return checkBindings(context);
+}
+
+/** What nodrail.yaml says outright, each with its default. */
+function readSettings(setup: ProjectSetup, manifest: ProjectManifest) {
   setup.telemetry = manifest.telemetry ?? null;
   setup.id = manifest.id ?? null;
   setup.tested = manifest.tested ?? null;
   setup.connect = manifest.connect ?? null;
+  setup.links = manifest.links ?? "replace";
   setup.observe = {
     names: manifest.observe?.names ?? false,
     sessionStart: manifest.observe?.sessionStart ?? true,
   };
-  return checkBindings(context);
 }
 
 /** `runtime: x`, or `runtimes: [x, y]` for one file both hosts apply. */

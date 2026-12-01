@@ -46,6 +46,7 @@ export type Values = {
   force?: boolean;
   strict?: boolean;
   copy?: boolean;
+  "follow-links"?: boolean;
   all?: boolean;
 };
 

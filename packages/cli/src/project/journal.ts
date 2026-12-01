@@ -1,10 +1,13 @@
 import {
+  chmodSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
@@ -29,9 +32,18 @@ export type JournalEntry = {
   /**
    * A link to put back instead of bytes, by its target as written: what
    * `nodrail import` took over, restored by destroy. It must lead inside
-   * the project. `after` is then `link:<target>`.
+   * the project, unless `outside` says import read it leading out. `after`
+   * is then `link:<target>`.
    */
   link?: string;
+  /** The link leads outside the project, as `nodrail import` found it. */
+  outside?: true;
+  /**
+   * The bytes go through the link at `path` to this file, from the
+   * project's real folder: `links: write-through`. Written only while the
+   * link still leads there; hashes are that file's.
+   */
+  through?: string;
 };
 
 /** What is at a path, for a link entry: the link itself, else the bytes. */
@@ -43,6 +55,27 @@ function linkState(root: string, path: string) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   return onDisk(root, path);
+}
+
+/**
+ * The file a write-through entry writes: where the link at its path leads,
+ * while that is still the file recorded. Null otherwise.
+ */
+function throughFile(root: string, path: string, through: string) {
+  try {
+    if (!lstatSync(join(root, path)).isSymbolicLink()) return null;
+    const file = resolve(realpathSync(root), through);
+    return realpathSync(join(root, path)) === file ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What is at a path, for a write-through entry: the bytes it leads to. */
+function throughState(root: string, path: string, through: string) {
+  return throughFile(root, path, through) === null
+    ? "link:changed"
+    : onDisk(root, path);
 }
 
 /** Whether a link put at `path` would lead inside the project. */
@@ -137,6 +170,27 @@ function folderFor(root: string, path: string) {
   }
 }
 
+/**
+ * Writes through the link at `path` to the file recorded, beside it and
+ * renamed over it, keeping its mode; never anywhere else.
+ */
+function putThrough(
+  root: string,
+  path: string,
+  through: string,
+  bytes: Buffer,
+) {
+  folderFor(root, path);
+  const file = throughFile(root, path, through);
+  if (file === null) return false;
+  const temporary = `${file}.${process.pid}.nodrail-tmp`;
+  rmSync(temporary, { force: true });
+  writeFileSync(temporary, bytes, { flag: "wx", flush: true });
+  chmodSync(temporary, statSync(file).mode & 0o7777);
+  renameSync(temporary, file);
+  return true;
+}
+
 function put(root: string, path: string, bytes: Buffer) {
   folderFor(root, path);
   const target = join(root, path);
@@ -169,16 +223,18 @@ export function replayJournal(root: string, folder: string) {
   const left: string[] = [];
   entries.forEach((entry, index) => {
     const now =
-      entry.link === undefined
-        ? onDisk(root, entry.path)
-        : linkState(root, entry.path);
+      entry.through !== undefined
+        ? throughState(root, entry.path, entry.through)
+        : entry.link === undefined
+          ? onDisk(root, entry.path)
+          : linkState(root, entry.path);
     if (now === entry.after) return;
     if (now !== entry.before) {
       left.push(entry.path);
       return;
     }
     if (entry.link !== undefined) {
-      if (linkInside(root, entry.path, entry.link))
+      if (entry.outside || linkInside(root, entry.path, entry.link))
         putLink(root, entry.path, entry.link);
       else left.push(entry.path);
     } else if (entry.after === null) remove(root, entry.path);
@@ -188,7 +244,9 @@ export function replayJournal(root: string, folder: string) {
         left.push(entry.path);
         return;
       }
-      put(root, entry.path, bytes);
+      if (entry.through === undefined) put(root, entry.path, bytes);
+      else if (!putThrough(root, entry.path, entry.through, bytes))
+        left.push(entry.path);
     }
   });
   return left;
@@ -209,15 +267,29 @@ export function journalWriter(root: string) {
       after: bytes ? sha256(bytes) : null,
     });
   };
-  /** Puts back a link `nodrail import` took over, where nodrail's file is. */
-  const relink = (path: string, target: string) =>
+  /**
+   * Puts back a link `nodrail import` took over, where nodrail's file is;
+   * `outside` when import found it leading out of the project.
+   */
+  const relink = (path: string, target: string, outside = false) =>
     entries.push({
       path,
       before: onDisk(root, path),
       after: `link:${target}`,
       link: target,
+      ...(outside ? { outside: true as const } : {}),
     });
-  return { entries, contents, change, relink };
+  /** Writes through the adopted link at `path` to `through`, and only there. */
+  const changeThrough = (path: string, through: string, bytes: Buffer) => {
+    contents.set(path, bytes);
+    entries.push({
+      path,
+      before: onDisk(root, path),
+      after: sha256(bytes),
+      through,
+    });
+  };
+  return { entries, contents, change, relink, changeThrough };
 }
 
 /**
