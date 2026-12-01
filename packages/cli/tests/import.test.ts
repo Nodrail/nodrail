@@ -456,7 +456,7 @@ describe("nodrail import, from anywhere it is pointed", () => {
       const { code, out, err } = await p.run("import", elsewhere, "--dry-run");
       expect(code).toBe(1);
       expect(out).toContain(
-        `- ${join(elsewhere, "linked.md")} is a link to ${join(secret, "private.md")}, which leads outside the project and the folder import was pointed at; nodrail import reads only inside them`,
+        `- ${join(elsewhere, "linked.md")} is a link to ${linkForm(join(secret, "private.md"))}, which leads outside the project and the folder import was pointed at; nodrail import reads only inside them`,
       );
       expect(out).not.toContain("--follow-links");
       expect(out).toContain("No agents found to import.");
@@ -480,7 +480,7 @@ describe("nodrail import, from anywhere it is pointed", () => {
       expect(folder.code).toBe(1);
       // Named itself, a link that leads out stops the import.
       expect(folder.err).toContain(
-        `${join(linkedFolder, "agents")} is a link to ${secret}, which leads outside the project; nodrail import reads only inside it`,
+        `${join(linkedFolder, "agents")} is a link to ${linkForm(secret)}, which leads outside the project; nodrail import reads only inside it`,
       );
     },
   );
@@ -714,7 +714,7 @@ describe.skipIf(!canLink)("nodrail import, with links and notes", () => {
             join(secret, "private.md"),
             join(cwd, ".claude/agents/out.md"),
           ),
-        `.claude/agents/out.md is a link to ${join(secret, "private.md")}, which leads outside the project; nodrail import reads only inside it. To read it where it leads, run nodrail import --follow-links`,
+        `.claude/agents/out.md is a link to ${linkForm(join(secret, "private.md"))}, which leads outside the project; nodrail import reads only inside it. To read it where it leads, run nodrail import --follow-links`,
       ],
       [
         "loop",
@@ -1257,7 +1257,7 @@ describe.skipIf(!canLink)("nodrail import, with skills that link out", () => {
     const { code, out } = await p.run("import", "--follow-links", "--yes");
     expect(code).toBe(0);
     expect(out).toContain(
-      `- .claude/skills/helper/notes.txt is a link to ${join(secret, "secret.env")}, which leads outside the project; nodrail import reads only inside it. A skill's files are read only from where the skill is, also with --follow-links`,
+      `- .claude/skills/helper/notes.txt is a link to ${linkForm(join(secret, "secret.env"))}, which leads outside the project; nodrail import reads only inside it. A skill's files are read only from where the skill is, also with --follow-links`,
     );
     expect(out.split(".claude/skills/helper/notes.txt is a link").length).toBe(
       2,
