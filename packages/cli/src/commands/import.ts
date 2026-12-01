@@ -3,7 +3,6 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
@@ -22,6 +21,7 @@ import {
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { readBytes } from "../setup/steps.ts";
 import { discover } from "../import/discover.ts";
+import { linkText } from "../import/sources.ts";
 import { importPlan, type ImportPlan } from "../import/plan.ts";
 
 const PREFER: Record<string, Runtime> = {
@@ -227,7 +227,7 @@ function writeImport(root: string, plan: ImportPlan) {
       const real = fromProject(root, realpathSync(join(root, place)));
       adopted.files[place] = {
         sha256,
-        link: readlinkSync(join(root, place)),
+        link: linkText(join(root, place)),
         // Only a link out may ever be written through: where it led.
         ...(leadsOut(real) ? { real } : {}),
       };

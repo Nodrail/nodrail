@@ -1,5 +1,8 @@
 import {
+  closeSync,
+  fstatSync,
   lstatSync,
+  openSync,
   readdirSync,
   readFileSync,
   readlinkSync,
@@ -101,6 +104,16 @@ export function showPath(full: string, root: string, home: string) {
   return full;
 }
 
+/**
+ * A link's target in one form on every system: `/`-separated. Windows
+ * keeps and reads back `\\`, which elsewhere is a character of a name.
+ */
+export const linkForm = (target: string) =>
+  sep === "\\" ? target.replaceAll("\\", "/") : target;
+
+/** The target of the link at a path, in that one form. */
+export const linkText = (full: string) => linkForm(readlinkSync(full));
+
 /** A link's target as written, shown from the project when absolute. */
 const targetOf = (target: string, show: (path: string) => string) =>
   isAbsolute(target) ? show(target) : target;
@@ -134,7 +147,7 @@ const pointed = (roots: Roots) =>
  * roots; else why it is skipped.
  */
 function followLink(full: string, roots: Roots) {
-  const target = readlinkSync(full);
+  const target = linkText(full);
   const link = (which: string) =>
     new Skipped(
       full,
@@ -194,14 +207,26 @@ export function readSource(
 ): SourceFile {
   if (kindAt(full, roots) !== "file")
     throw new CliError(`${shown} isn't a file.`);
-  const real = realpathSync(full);
-  if (statSync(real).size > MAX_BYTES)
-    throw new Skipped(
-      full,
-      (show) => `${show(full)} is over 1 MB, more than an agent or skill file`,
-      "big",
-    );
-  return { full, shown, content: readFileSync(real) };
+  // Opened once: what is checked is what is read.
+  const handle = openSync(realpathSync(full), "r");
+  try {
+    const stat = fstatSync(handle);
+    if (!stat.isFile())
+      throw new Skipped(
+        full,
+        (show) => `${show(full)} is neither a regular file nor a folder`,
+      );
+    if (stat.size > MAX_BYTES)
+      throw new Skipped(
+        full,
+        (show) =>
+          `${show(full)} is over 1 MB, more than an agent or skill file`,
+        "big",
+      );
+    return { full, shown, content: readFileSync(handle) };
+  } finally {
+    closeSync(handle);
+  }
 }
 
 /**

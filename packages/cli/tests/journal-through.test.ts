@@ -1,22 +1,24 @@
 import {
+  closeSync,
+  fstatSync,
   mkdtempSync,
+  openSync,
   readdirSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { describe, expect, test } from "vitest";
 import {
   journalWriter,
   replayJournal,
   stageJournal,
 } from "../src/project/journal.ts";
+import { linkText } from "../src/import/sources.ts";
 import { fromProject } from "../src/setup/adopted.ts";
 
 /** Whether this machine lets a test make links (Windows may not). */
@@ -30,6 +32,16 @@ const canLink = (() => {
     return false;
   }
 })();
+
+/** A file's inode and text, read through one handle. */
+function opened(path: string) {
+  const handle = openSync(path, "r");
+  try {
+    return { ino: fstatSync(handle).ino, text: readFileSync(handle, "utf8") };
+  } finally {
+    closeSync(handle);
+  }
+}
 
 /** A project whose a.md links to a file in a folder beside it. */
 function linked(text: string) {
@@ -53,12 +65,14 @@ function linked(text: string) {
 describe.skipIf(!canLink)("a journal that writes through a link", () => {
   test("writes the file in place, keeps the link, and leaves nothing beside it", () => {
     const { root, shared, file, staged } = linked("before\n");
-    const inode = statSync(file).ino;
+    const { ino } = opened(file);
     const folder = staged("after\n");
     expect(replayJournal(root, folder)).toEqual([]);
-    expect(readFileSync(file, "utf8")).toBe("after\n");
-    expect(statSync(file).ino).toBe(inode);
-    expect(readlinkSync(join(root, "a.md"))).toBe(relative(root, file));
+    // In place: the same file, never one renamed over it.
+    expect(opened(file)).toEqual({ ino, text: "after\n" });
+    expect(linkText(join(root, "a.md"))).toBe(
+      relative(root, file).split(sep).join("/"),
+    );
     expect(readdirSync(shared)).toEqual(["a.md"]);
     // Replayed again, it is already done.
     expect(replayJournal(root, folder)).toEqual([]);

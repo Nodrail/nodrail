@@ -1,20 +1,21 @@
 import {
   chmodSync,
+  closeSync,
+  fstatSync,
+  openSync,
   existsSync,
-  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   readlinkSync,
   renameSync,
   rmSync,
-  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { dirname, join, relative } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 
 /** Writes to fail, by text they hold, as a full disk would. */
@@ -41,6 +42,7 @@ import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { checkDocumentedCommand } from "../src/cli.ts";
 import { readAdopted } from "../src/setup/adopted.ts";
+import { linkForm, linkText } from "../src/import/sources.ts";
 import { fakeIo } from "./support/fake-io.ts";
 import {
   codexTools,
@@ -102,6 +104,16 @@ export const CLAUDE_SETUP: Record<string, string> = {
 function readAgent(text: string) {
   const match = /^---\n([\s\S]*?)\n---\n([\s\S]*)$/.exec(text)!;
   return { front: parse(match[1]!) as Record<string, unknown>, body: match[2] };
+}
+
+/** A file's inode and text, read through one handle. */
+function opened(path: string) {
+  const handle = openSync(path, "r");
+  try {
+    return { ino: fstatSync(handle).ino, text: readFileSync(handle, "utf8") };
+  } finally {
+    closeSync(handle);
+  }
 }
 
 /** Whether this machine lets a test make links (Windows may not). */
@@ -589,7 +601,7 @@ describe.skipIf(!canLink)("nodrail import, with links and notes", () => {
     expect(out).not.toContain("Skipped");
     // The links are still links, and what they lead to is as it was.
     for (const [path, target] of LINKS)
-      expect(readlinkSync(join(p.cwd, path))).toBe(target);
+      expect(linkText(join(p.cwd, path))).toBe(target);
     for (const [path, content] of Object.entries(before))
       expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(true);
     // Each agent link is taken over as a link; the linked skill folder,
@@ -806,7 +818,7 @@ describe.skipIf(!canLink)("nodrail import, with links and notes", () => {
       ),
     ).toEqual([]);
     for (const [path, target] of LINKS)
-      expect(readlinkSync(join(p.cwd, path))).toBe(target);
+      expect(linkText(join(p.cwd, path))).toBe(target);
     // What apply would write for each agent says what the linked file says.
     for (const name of AGENTS) {
       const source =
@@ -871,10 +883,13 @@ function siblingProject() {
   const links: Record<string, string> = {};
   for (const name of LINKED) {
     const path = `.claude/agents/${name}.md`;
+    // As every system reads it back: `/`-separated.
     links[path] = relative(
       join(p.cwd, ".claude/agents"),
       join(shared, `agents/${name}.md`),
-    );
+    )
+      .split(sep)
+      .join("/");
     symlinkSync(links[path], join(p.cwd, path));
   }
   /** Each shared file as it is now. */
@@ -887,7 +902,7 @@ function siblingProject() {
     );
   const linksNow = () =>
     Object.fromEntries(
-      Object.keys(links).map((path) => [path, readlinkSync(join(p.cwd, path))]),
+      Object.keys(links).map((path) => [path, linkText(join(p.cwd, path))]),
     );
   return { p, shared, links, sharedNow, linksNow };
 }
@@ -1031,8 +1046,8 @@ describe.skipIf(!canLink)(
       expect(applied.code).toBe(0);
       for (const name of LINKED) {
         const path = join(p.cwd, `.claude/agents/${name}.md`);
-        expect(lstatSync(path).isSymbolicLink()).toBe(false);
-        expect(readAgent(readFileSync(path, "utf8")).front.name).toBe(name);
+        expect(() => readlinkSync(path)).toThrow();
+        expect(opened(path).text).toContain(`name: ${name}\n`);
       }
       expect(sharedNow()).toEqual(SHARED);
       expect((await p.run("destroy", "--yes")).code).toBe(0);
@@ -1160,15 +1175,15 @@ describe.skipIf(!canLink)(
     test("destroy keeps a file edited after apply wrote through its link, with its copy", async () => {
       const { p, links, shared, linksNow } = await adopted(true);
       expect((await p.run("apply", "--yes")).code).toBe(0);
-      const inode = statSync(join(shared, "agents/dev.md")).ino;
+      const { ino } = opened(join(shared, "agents/dev.md"));
       writeFileSync(join(shared, "agents/dev.md"), "edited by me\n");
       const destroyed = await p.run("destroy", "--yes");
       expect(destroyed.out).toContain("was edited since nodrail wrote through");
-      expect(readFileSync(join(shared, "agents/dev.md"), "utf8")).toBe(
-        "edited by me\n",
-      );
       // Written in place: the same file, never one renamed over it.
-      expect(statSync(join(shared, "agents/dev.md")).ino).toBe(inode);
+      expect(opened(join(shared, "agents/dev.md"))).toEqual({
+        ino,
+        text: "edited by me\n",
+      });
       expect(p.read(".nodrail/adopted/.claude/agents/dev.md")).toBe(
         SHARED["agents/dev.md"],
       );
@@ -1267,6 +1282,28 @@ describe.skipIf(!canLink)("nodrail import, with skills that link out", () => {
     );
     expect((await p.run("import", "--strict", "--dry-run")).code).toBe(1);
   });
+});
+
+describe("a link's target, in one form", () => {
+  test("`\\` is a separator only where the system makes it one", () => {
+    expect(linkForm("../../skills/a.md")).toBe("../../skills/a.md");
+    expect(linkForm("..\\..\\skills\\a.md")).toBe(
+      sep === "\\" ? "../../skills/a.md" : "..\\..\\skills\\a.md",
+    );
+  });
+
+  test.skipIf(!canLink)(
+    "a link made either way reads back `/`-separated",
+    () => {
+      const folder = mkdtempSync(join(tmpdir(), "nodrail-link-"));
+      mkdirSync(join(folder, "skills"));
+      writeFileSync(join(folder, "skills/a.md"), "a");
+      symlinkSync(join("skills", "a.md"), join(folder, "native.md"));
+      symlinkSync("skills/a.md", join(folder, "slashed.md"));
+      expect(linkText(join(folder, "native.md"))).toBe("skills/a.md");
+      expect(linkText(join(folder, "slashed.md"))).toBe("skills/a.md");
+    },
+  );
 });
 
 describe("nodrail import's record", () => {

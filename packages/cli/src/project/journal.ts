@@ -2,21 +2,24 @@ import {
   closeSync,
   constants,
   existsSync,
+  fstatSync,
   fsyncSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   readFileSync,
   openSync,
-  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
   writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { CliError } from "../io.ts";
+import { linkForm, linkText } from "../import/sources.ts";
 import { adoptedCopy } from "../setup/adopted.ts";
 import { sha256 } from "./lockfile.ts";
 
@@ -55,7 +58,7 @@ export type JournalEntry = {
 function linkState(root: string, path: string) {
   try {
     if (lstatSync(join(root, path)).isSymbolicLink())
-      return `link:${readlinkSync(join(root, path))}`;
+      return `link:${linkText(join(root, path))}`;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
@@ -214,16 +217,32 @@ function putThrough(
   folderFor(root, entry.path);
   const file = throughFile(root, entry.path, entry.through);
   if (file === null) return false;
-  const now = sha256(readFileSync(file));
-  if (now !== entry.before && !existsSync(marker)) return false;
-  writeFileSync(marker, "", { flush: true });
+  // Opened once, never through a link where the system can refuse one;
+  // what is checked below is the file written.
   const handle = openSync(
     file,
-    constants.O_WRONLY | constants.O_TRUNC | (constants.O_NOFOLLOW ?? 0),
+    constants.O_NOFOLLOW === undefined
+      ? "r+"
+      : constants.O_RDWR | constants.O_NOFOLLOW,
   );
   try {
+    const opened = fstatSync(handle);
+    // Still the file the link leads to, as opened (Windows can't refuse a
+    // link at open, so this is its check).
+    const again = throughFile(root, entry.path, entry.through);
+    if (
+      !opened.isFile() ||
+      again !== file ||
+      statSync(again).ino !== opened.ino ||
+      statSync(again).dev !== opened.dev
+    )
+      return false;
+    const now = sha256(readFileSync(handle));
+    if (now !== entry.before && !existsSync(marker)) return false;
+    writeFileSync(marker, "", { flush: true });
+    ftruncateSync(handle, 0);
     for (let at = 0; at < bytes.length;)
-      at += writeSync(handle, bytes, at, bytes.length - at);
+      at += writeSync(handle, bytes, at, bytes.length - at, at);
     fsyncSync(handle);
   } finally {
     closeSync(handle);
@@ -327,7 +346,7 @@ export function journalWriter(root: string) {
     entries.push({
       path,
       before: onDisk(root, path),
-      after: `link:${target}`,
+      after: `link:${linkForm(target)}`,
       link: target,
       ...(outside ? { outside: true as const } : {}),
     });

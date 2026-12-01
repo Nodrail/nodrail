@@ -169,7 +169,7 @@ class Discovery {
     const real = realpathSync(full);
     if (this.realIn(full) !== null) return;
     const shown = this.shown(full);
-    const where = this.shown(real);
+    const where = this.where(real);
     const line = shown === where ? shown : `${shown}, from ${where}`;
     if (!this.found.outside.includes(line)) this.found.outside.push(line);
   }
@@ -222,6 +222,13 @@ class Discovery {
     );
   }
 
+  /** A real path outside, from home or the project; whole on another drive. */
+  private where(real: string) {
+    const [shown, from] = [this.shown(real), relative(this.real, real)];
+    if (!isAbsolute(shown) || isAbsolute(from)) return shown;
+    return from.split(sep).join("/");
+  }
+
   /** How a path is shown: from the project as given, or as its real path. */
   shown = (full: string) => {
     const shown = showPath(full, this.input.root, this.input.home);
@@ -255,7 +262,7 @@ class Discovery {
       // A link itself is taken over: apply replaces it, destroy puts it back.
       this.found.notes.push(
         agent.real === null
-          ? `${place} is a link to ${this.shown(realpathSync(full))}, outside the project, read with --follow-links: apply replaces the link with the file it writes, and nodrail destroy puts the link back. With links: write-through in nodrail.yaml, apply writes through the link to that file instead, and destroy puts its content back`
+          ? `${place} is a link to ${this.where(realpathSync(full))}, outside the project, read with --follow-links: apply replaces the link with the file it writes, and nodrail destroy puts the link back. With links: write-through in nodrail.yaml, apply writes through the link to that file instead, and destroy puts its content back`
           : `${place} is a link to ${agent.real}: apply replaces the link with the file it writes, and nodrail destroy puts the link back. Edit ${agent.real}, not ${place}`,
       );
     else if (agent.place !== null && this.linked(full, agent.place)) {

@@ -3,10 +3,9 @@ import {
   constants,
   lstatSync,
   readFileSync,
-  readlinkSync,
   realpathSync,
 } from "node:fs";
-import { regularFile } from "../import/sources.ts";
+import { linkForm, linkText, regularFile } from "../import/sources.ts";
 import { dirname, extname, isAbsolute, join, relative, sep } from "node:path";
 import { z } from "zod";
 import { CliError } from "../io.ts";
@@ -129,7 +128,7 @@ export function adoptedLink(root: string, path: string, adopted: Adopted) {
   if (target === undefined) return null;
   try {
     if (!lstatSync(join(root, path)).isSymbolicLink()) return null;
-    if (readlinkSync(join(root, path)) !== target) return null;
+    if (linkText(join(root, path)) !== linkForm(target)) return null;
     const parent = dirname(path);
     const base = realpathSync(root);
     if (
