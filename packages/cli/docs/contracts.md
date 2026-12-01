@@ -171,6 +171,8 @@ An invalid, missing or (on Codex) unobservable brief denies the dispatch, and in
 
 With receipts, gates or budgets, `apply` runs the same hook when a subagent starts and stops: `SubagentStart` and `SubagentStop` in `.claude/settings.json`, `subagentStart` and `subagentStop` in `.github/hooks/nodrail.json`. The step finishes with the receipt that ends the agent's final message, read against its contract: only a **valid** one counts for a gate, and a gate's `where:` is checked on its values. An invalid or missing receipt leaves the gate unmet. Codex has no such hooks from nodrail yet: a gate that waits for a receipt stays closed there.
 
+**Receipt text stays on the machine.** The ledger keeps each receipt whole; `nodrail runs receipts` lists it. A connected project's hook sends the reading, never the block: a string or list of strings leaves only when its property says `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped (500 characters a field, 2 KB a receipt). A `where` on unshared text is met locally, never on the control plane. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share).
+
 Gate requirements may use contract fields (`where`) in a rule file that asks for `required_engine_version: 4` itself. Declare contracts once: a rule file with its own `contracts` entry, in a project whose `nodrail.yaml` declares contracts, is refused.
 
 ## The receipt section in agent files

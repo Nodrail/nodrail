@@ -1,7 +1,7 @@
 import { homedir } from "node:os";
 import { NodrailApi } from "../api.ts";
 import { heldBackToken, resolveToken, resolveUrl } from "../config.ts";
-import { createServer } from "./server.ts";
+import { createLocalServer, createServer } from "./server.ts";
 import { readFlags } from "./flags.ts";
 
 export const HELP = `nodrail mcp — Nodrail for MCP clients, over stdio
@@ -12,6 +12,9 @@ Reads Activity, runs, measured spend, live runs, PR outcomes, Insights and
 rules with a personal token (NODRAIL_TOKEN, else the one saved by
 \`nodrail login\`). NODRAIL_URL or --url for self-hosting; --environment
 <slug> for an environment other than the workspace's default.
+
+Without a token it serves only what reads this machine: list_receipts,
+from the run ledger of the folder it starts in.
 
   --allow-publish     Offer publish_rules, if the token can publish rules
   --client-confirms   Publish even when the client can't ask the
@@ -26,15 +29,28 @@ type Env = Record<string, string | undefined>;
 export async function serverFor(
   argv: string[],
   env: Env,
-  options: { home?: string; fetch?: typeof fetch } = {},
+  options: {
+    home?: string;
+    fetch?: typeof fetch;
+    cwd?: string;
+    /** Where to say the server runs on this machine only. */
+    note?: (text: string) => void;
+  } = {},
 ) {
   const flags = readFlags(argv);
   const url = resolveUrl(env, flags.url);
   const token = await resolveToken(env, options.home ?? homedir(), url);
-  if (!token)
-    throw new Error(
-      `No Nodrail token. Set NODRAIL_TOKEN to a personal token (ndp_…), or run \`nodrail login\`.${heldBackToken(env, url)}`,
+  const local = { cwd: options.cwd ?? process.cwd(), env };
+  if (!token) {
+    if (flags["allow-publish"])
+      throw new Error(
+        `--allow-publish needs a Nodrail token. Set NODRAIL_TOKEN to a personal token (ndp_…), or run \`nodrail login\`.${heldBackToken(env, url)}`,
+      );
+    options.note?.(
+      `No Nodrail token: serving this machine's run ledger only (list_receipts). Set NODRAIL_TOKEN or run \`nodrail login\` for the rest.${heldBackToken(env, url)}`,
     );
+    return createLocalServer(local);
+  }
   const api = new NodrailApi({
     token,
     url,
@@ -47,5 +63,6 @@ export async function serverFor(
     me,
     allowPublish: flags["allow-publish"],
     clientConfirms: flags["client-confirms"],
+    local,
   });
 }

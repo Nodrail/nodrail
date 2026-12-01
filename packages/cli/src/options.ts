@@ -23,6 +23,8 @@ export const options = {
   limit: { type: "string" },
   cursor: { type: "string" },
   days: { type: "string" },
+  verdict: { type: "string" },
+  since: { type: "string" },
   "token-stdin": { type: "boolean" },
   reason: { type: "string" },
   "usage-telemetry": { type: "boolean" },

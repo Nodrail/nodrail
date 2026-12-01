@@ -27,9 +27,9 @@ import {
   type Observed,
 } from "./hook-telemetry.ts";
 import { callerCandidate } from "./hook-caller.ts";
-import { receiptText } from "./hook-runs.ts";
 import { decisionDenial, denialRule } from "./host-denial.ts";
 import { parseEvent, type StepReport } from "./local-hook.ts";
+import { stepItem } from "./decision-steps.ts";
 import type { RunEvent } from "./runs.ts";
 import { limitsOf, type PolicyDocument } from "./policies.ts";
 import {
@@ -63,32 +63,6 @@ export type QueuedInventory = {
 };
 export type Queued =
   QueuedDecision | QueuedOutcome | QueuedStep | QueuedInventory;
-
-function stepItem(
-  run: string,
-  event: RunEvent,
-  policyDigest: string | null,
-  details?: StepReport,
-) {
-  if (event.type !== "step.started" && event.type !== "step.finished")
-    return null;
-  const item = {
-    run: { key: run },
-    agent: event.agent,
-    ...(policyDigest ? { policy_digest: policyDigest } : {}),
-    step: { id: event.step, agent: event.agent },
-  };
-  if (event.type === "step.started") return { ...item, event: "started" };
-  const text = details?.message
-    ? receiptText(details.message, event.agent)
-    : null;
-  return {
-    ...item,
-    event: "finished",
-    via: details?.via,
-    ...(text ? { receipt: { text } } : {}),
-  };
-}
 
 const MAX_REASON = 1000;
 
@@ -302,6 +276,11 @@ type SinkInput = HookReporting & {
   verified?: VerifiedReport;
   tool?: OutcomeTool;
   includeArguments?: boolean;
+  /**
+   * The project shares receipt text marked `share: cloud`
+   * (`connect.receipt_text: cloud`). Without it no free text is sent.
+   */
+  shareText?: boolean;
 };
 
 export function decisionSink(input: SinkInput): DecisionSink | null {
@@ -329,6 +308,11 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
     input.policyDigest === undefined
       ? policyRevision(input.paths ?? [])
       : input.policyDigest;
+  const stepInput = {
+    policyDigest,
+    document: input.document,
+    shareText: input.shareText === true,
+  };
   const queue = (entry: Queued) => {
     try {
       const queued = enqueue(folder, entry);
@@ -361,7 +345,7 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
       if (item) queue({ type: "decision", item });
     },
     step: (run, event, details) => {
-      const item = stepItem(run, event, policyDigest, details);
+      const item = stepItem(run, event, stepInput, details);
       if (item) queue({ type: "step", item });
     },
     outcome: (stdin) => queueOutcome(stdin, input, folder, queue),

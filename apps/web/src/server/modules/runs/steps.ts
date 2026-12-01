@@ -11,9 +11,11 @@ import { AppError, parseInput, type RuntimeContext } from "@/server/db/context";
 import { consumeStep } from "@/server/modules/billing/metering";
 import {
   keepReceiptEvent,
+  keptReading,
   readDeclaredReceipt,
   receiptRecord,
   sameReading,
+  sharesText,
   usable,
   type Capture,
 } from "@/server/modules/contracts/runtime-receipts";
@@ -23,6 +25,7 @@ import {
   requirePolicyOwnership,
 } from "@/server/modules/runtime/policy-revision";
 import { touch } from "@/server/modules/runtime/touch";
+import { SHARED_ONLY } from "./receipts";
 import {
   liveRunPolicy,
   liveRunPolicyIn,
@@ -155,14 +158,24 @@ type Read = {
     findings: string[];
     usage: { tokens?: number; usd?: number };
     contract?: ReceiptRecord;
+    /** The contract's value holds only shared text: lists may show it. */
+    text?: typeof SHARED_ONLY;
   };
   declared: { contract: ReceiptContract; reading: ReceiptReading } | null;
 };
 
+/** A fixed receipt: the block read by the fixed parser, or the caller's reading. */
+function fixedReading(sent: Receipt | undefined) {
+  if (!sent || "checked" in sent) return null;
+  return "text" in sent ? parseReceipt(sent.text) : sent;
+}
+
 /**
- * A hook sends the block as written; it is read here. An agent with a
- * declared receipt contract in the live policy is read against it by the
- * engine's reader; any other by the fixed parser, as before.
+ * A hook sends the block as written, or a declared receipt it checked; it
+ * is read here. An agent with a declared receipt contract in the live
+ * policy is read against it by the engine's reader, and only what
+ * `keptReading` leaves is kept; any other by the fixed parser, as before,
+ * keeping its verdict, findings and usage, never its notes.
  */
 function readReceipt(
   sent: Receipt | undefined,
@@ -171,7 +184,11 @@ function readReceipt(
   via: Capture,
 ): Read {
   if (contract) {
-    const reading = readDeclaredReceipt(sent, contract, agent);
+    const reading = keptReading(
+      readDeclaredReceipt(sent, contract, agent),
+      contract,
+      sharesText(sent),
+    );
     const valid = reading.state === "valid";
     return {
       verdict: valid ? reading.verdict : null,
@@ -179,11 +196,12 @@ function readReceipt(
         findings: [],
         usage: valid ? reading.usage : {},
         contract: receiptRecord(reading, contract, via),
+        text: SHARED_ONLY,
       },
       declared: { contract, reading },
     };
   }
-  const read = sent && "text" in sent ? parseReceipt(sent.text) : sent;
+  const read = fixedReading(sent);
   return {
     verdict: read?.verdict ?? null,
     receipt: { findings: read?.findings ?? [], usage: read?.usage ?? {} },

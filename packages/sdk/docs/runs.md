@@ -133,6 +133,28 @@ findings: [flaky-test]
 
 Only the end of the message is read (the last 16 KB), and a block longer than 8 KB, fences included, is no receipt; the control plane takes the same 8 KB. `verdict` and each finding are lowercased, spaces become `_`, and they must be short words: up to 32 characters of `a-z`, `0-9`, `_` and `-`, starting with a letter or digit. A finding that isn't one is dropped; a verdict that isn't one leaves the step with no verdict. `tokens` and `usd` are optional numbers. A receipt followed by more text is treated as a quote and ignored, and so is any `agent` field: who ran comes from what the integration saw dispatched, not from what the agent wrote. Read one with `parseReceipt()` from `@nodrail/sdk/receipts`.
 
+A receipt may also say why, and what to do differently next time, in the agent's own words:
+
+```nodrail-receipt
+verdict: fail
+findings: [flaky-test]
+reason: two tests time out on CI but pass locally
+lesson: run the slow suite before handing back
+```
+
+`reason` and `lesson` are text (at most 2,000 characters each; anything else is ignored and never costs the verdict). The local run ledger keeps them with the step, and `nodrail runs receipts` lists them. They never leave the machine.
+
+### What leaves the machine
+
+Receipt text is local first. When a connected hook (`connect: { decide: cloud }`) reports a finished step, it reads the receipt here and sends that reading, never the block as written:
+
+| Receipt | Sent | Kept here only |
+| --- | --- | --- |
+| Fixed (`nodrail-receipt` with no contract) | `verdict`, `findings`, `tokens`, `usd` | `reason`, `lesson`, every other key, the text around the block |
+| Declared contract | The reading's state and contract digest; issues by declared path and code; for a valid receipt its value without classified values and without free text | Every string and list of strings, unless the contract marks it `share: cloud` **and** the project sets `connect.receipt_text: cloud` |
+
+Shared text is redacted with the redactor decision reports use (tokens, keys, credentials in URLs and headers become `[redacted]`), then capped at 500 characters a field and 2 KB a receipt; text past the cap is cut with `…`. The control plane applies the same rule again before it keeps anything, so a hook that sends more still has it dropped. The exception is the `@nodrail/sdk/hooks` Cloud hook (and hooks older than this release): there the control plane decides, so the hook sends the receipt block as written (at most 8 KB) and the control plane reads it to judge it; it keeps none of its free text, shared or not. Telemetry spans never carried receipt text and still don't. See [Free text: local first](contracts.md#free-text-local-first-share) for `share`.
+
 In Claude Code, tell each subagent to end with a receipt in its definition. For a subagent defined in `.claude/agents/qa.md`, add this at the end of the file:
 
 ````markdown

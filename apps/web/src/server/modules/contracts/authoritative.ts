@@ -12,6 +12,7 @@ import {
 } from "@/contracts/v1/contract-events";
 import { resolvedShape } from "@/contracts/v1/resolved-shape";
 import {
+  beyondWithheld,
   projectShape,
   projectValue,
   validateValue,
@@ -137,9 +138,12 @@ export function keptFrom(reading: ServerReading, projection: Projection): Kept {
     };
   const valid = reading.state === "valid";
   const projected = valid ? projectValue(projection, reading.value) : {};
+  // Free text a receipt keeps local is left out of its value, and shared
+  // text is shortened: neither makes the projection malformed.
   const fits =
     JSON.stringify(projected).length <= MAX_EVENT_PAYLOAD_BYTES &&
-    validateValue(projection.shape, projected).length === 0;
+    beyondWithheld(projection.shape, validateValue(projection.shape, projected))
+      .length === 0;
   const payload = fits ? projected : {};
   const verdict = valid ? payload[verdictName(projection) ?? ""] : undefined;
   const issues =

@@ -9,8 +9,9 @@ import { agentName } from "../names.ts";
 import { headerValue } from "./receipt-values.ts";
 import { headerMatcher, readHeaderBlock } from "./receipt-header.ts";
 import type { CompiledContracts } from "./compile.ts";
+import { beyondWithheld, cloudValue, isDeclaredPath } from "./share.ts";
 import type { ResolvedShape } from "./types.ts";
-import { findingsCount, validateValue } from "./validate.ts";
+import { findingsCount, validateValue, type ValueIssue } from "./validate.ts";
 
 export type HeaderOptions = {
   /** Such as `RECEIPT {agent}`. */
@@ -218,23 +219,128 @@ export function readContractReceipt(
       ? header(message, contract, dispatched)
       : fenced(message, contract, dispatched);
   if ("done" in read) return read.done;
-  const { value } = read;
-  const issues = validateValue(contract.shape, value);
+  return checkedValue(
+    contract,
+    read.value,
+    validateValue(contract.shape, read.value),
+  );
+}
+
+/** A value and its validation issues as a reading: valid only with none. */
+function checkedValue(
+  contract: ReceiptContract,
+  value: Record<string, unknown>,
+  issues: ValueIssue[],
+): ReceiptReading {
   if (issues.length)
     return rejected(
       contract,
       issues.map((issue) => `${issue.path}: ${issue.message}`).join("; "),
       issues.map(({ path, code }) => ({ path, code })),
     );
-  const verdict = verdictOf(contract.shape, value);
   return {
     state: "valid",
     format: contract.format,
     value,
-    verdict: verdict as string,
+    verdict: verdictOf(contract.shape, value) as string,
     findings: findingsCount(contract.shape, value),
     usage: usageOf(contract.shape, value),
   };
+}
+
+/**
+ * A receipt the hook read against its contract, as it leaves the machine:
+ * the reading's state, the issues by declared path, and for a valid one
+ * only what `cloudValue` keeps. The control plane checks that value again
+ * (`readCheckedReceipt`) and derives the verdict from it.
+ */
+export type CheckedReceipt = {
+  contract: string;
+  state: ReceiptReading["state"];
+  value: Record<string, unknown> | null;
+  issues: ReceiptIssue[];
+};
+
+/** At most this many issues travel, as the control plane keeps them. */
+const SENT_ISSUES = 20;
+
+/**
+ * What the hook sends for a step its contract read: never the block as
+ * written. `text`: the project opted in to sharing text marked
+ * `share: cloud`. An issue's path is sent only when the contract declares
+ * it, since an undeclared key is the agent's words.
+ */
+export function checkedReceipt(
+  reading: {
+    contract: string;
+    state: ReceiptReading["state"];
+    value: Record<string, unknown> | null;
+    issues: ReceiptIssue[];
+  },
+  shape: ResolvedShape,
+  text: boolean,
+): CheckedReceipt {
+  const valid = reading.state === "valid" && reading.value !== null;
+  return {
+    contract: reading.contract,
+    state: reading.state,
+    value: valid ? cloudValue(shape, reading.value!, text) : null,
+    issues: valid
+      ? []
+      : reading.issues.slice(0, SENT_ISSUES).map(({ path, code }) => ({
+          path: isDeclaredPath(shape, path) ? path : "(value)",
+          code: /^[a-z][a-z0-9-]{0,39}$/.test(code) ? code : "other",
+        })),
+  };
+}
+
+/**
+ * A checked receipt as the control plane reads it, against the contract it
+ * pinned: a valid one is validated again, apart from the free text and
+ * classified values that may have been held back or shortened, and its
+ * verdict, findings and usage come from that value. An invalid or missing
+ * one stays so, with its issues.
+ */
+export function readCheckedReceipt(
+  sent: CheckedReceipt,
+  contract: ReceiptContract,
+): ReceiptReading {
+  if (sent.contract !== contract.contract)
+    return rejected(
+      contract,
+      "the hook read the receipt with another revision of the contract",
+      [{ path: "(value)", code: "contract" }],
+    );
+  if (sent.state !== "valid") {
+    const issues = sent.issues.length
+      ? sent.issues
+      : [
+          {
+            path: "(value)",
+            code: sent.state === "missing" ? "not-final" : "other",
+          },
+        ];
+    return {
+      state: sent.state,
+      format: contract.format,
+      reason:
+        sent.state === "missing"
+          ? "no receipt ended the step's final message"
+          : `the hook found the receipt invalid (${issues
+              .map((issue) => `${issue.path}: ${issue.code}`)
+              .join(", ")})`,
+      issues,
+    };
+  }
+  if (!isRecord(sent.value))
+    return rejected(contract, "a valid receipt carries its value", [
+      { path: "(value)", code: "type" },
+    ]);
+  return checkedValue(
+    contract,
+    sent.value,
+    beyondWithheld(contract.shape, validateValue(contract.shape, sent.value)),
+  );
 }
 
 /** Each agent's receipt contract in a compiled workspace, by agent name. */

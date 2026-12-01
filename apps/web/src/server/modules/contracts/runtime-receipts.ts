@@ -13,7 +13,10 @@ import {
 import { CLOUD_SOURCE_LABEL } from "@/contracts/v1/reporting";
 import {
   CONTRACT_DIALECT,
+  cloudValue,
+  readCheckedReceipt,
   readContractReceipt,
+  type CheckedReceipt,
   type ReceiptContract,
   type ReceiptReading,
   type ResolvedProperty,
@@ -33,15 +36,20 @@ import {
  * by the server with the agent's receipt contract from the live policy, by
  * the engine's own reader, so the gate that checks it and the hook that
  * sent it agree. What the run keeps is the record the engine's gates read,
- * minus classified values; what views keep is an authoritative event with
- * only the projection.
+ * minus classified values and minus free text the contract doesn't share
+ * (`cloudValue`); what views keep is an authoritative event with only the
+ * projection of that.
  */
 
 /** Where the runtime captured the final message. */
 export type Capture = ReceiptRecord["via"];
 
-/** What a hook sent: the block as written, a reading of its own, or nothing. */
-export type SentReceipt = { text: string } | object | undefined;
+/**
+ * What a hook sent: the block as written, a declared receipt it checked,
+ * a reading of its own, or nothing.
+ */
+export type SentReceipt =
+  { text: string } | { checked: CheckedReceipt } | object | undefined;
 
 const NO_MESSAGE: ReceiptReading = {
   state: "missing",
@@ -52,8 +60,9 @@ const NO_MESSAGE: ReceiptReading = {
 
 /**
  * The receipt read against the contract, for the agent the runtime saw
- * dispatched. Only the block as written can be checked: a hook's own
- * reading of a declared receipt is refused, never trusted.
+ * dispatched: the block as written, or the value a hook checked, which is
+ * validated again here. Any other reading of a hook's own is refused,
+ * never trusted.
  */
 export function readDeclaredReceipt(
   sent: SentReceipt,
@@ -62,6 +71,7 @@ export function readDeclaredReceipt(
 ): ReceiptReading {
   if (!sent) return NO_MESSAGE;
   if ("text" in sent) return readContractReceipt(sent.text, contract, agent);
+  if ("checked" in sent) return readCheckedReceipt(sent.checked, contract);
   return {
     state: "invalid",
     format: contract.format,
@@ -101,9 +111,35 @@ const projectionOf = (contract: ReceiptContract) =>
 const disclosed = disclosedIssuePath;
 
 /**
+ * Whether the hook's project shares receipt text: only a checked receipt
+ * can say so, since only a hook that read the contract sends one, and it
+ * leaves out the text the project keeps local. A block as written shares
+ * none: Cloud reads it to judge it, and keeps no free text from it.
+ */
+export const sharesText = (sent: SentReceipt) =>
+  typeof sent === "object" && "checked" in sent;
+
+/**
+ * A reading as Cloud keeps it: a valid value without classified values and
+ * without free text the contract doesn't mark `share: cloud`, or any free
+ * text at all when the hook didn't share it (`cloudValue`). Whatever the
+ * hook sent, nothing else is kept.
+ */
+export function keptReading(
+  reading: ReceiptReading,
+  contract: ReceiptContract,
+  text: boolean,
+): ReceiptReading {
+  return reading.state === "valid"
+    ? { ...reading, value: cloudValue(contract.shape, reading.value, text) }
+    : reading;
+}
+
+/**
  * The record a finished step keeps: the engine's `ReceiptRecord`, its
- * value without classified properties (a gate's `where` on one stays
- * unmet in Cloud), its issues with only declared paths.
+ * value as `keptReading` leaves it (a gate's `where` on a classified or
+ * unshared text value stays unmet in Cloud), its issues with only declared
+ * paths.
  */
 export function receiptRecord(
   reading: ReceiptReading,
@@ -117,9 +153,7 @@ export function receiptRecord(
     contract: contract.contract,
     state: reading.state,
     via,
-    value: valid
-      ? unclassified(contract.shape.properties, reading.value)
-      : null,
+    value: valid ? reading.value : null,
     findings: valid ? reading.findings : null,
     issues: valid
       ? []

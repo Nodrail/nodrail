@@ -6,7 +6,6 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
-  readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
@@ -29,6 +28,7 @@ import type { Observed } from "../src/hook-telemetry";
 import { compilePolicies } from "../src/yaml";
 import { enqueue, readStatus } from "../src/telemetry";
 import { cli, homeAt, self } from "./run-cli.ts";
+import { queued } from "./support/queue.ts";
 
 const env = {
   NODRAIL_CREDENTIAL: "ndr_000000000000_secret",
@@ -106,16 +106,6 @@ const allowedWrite = (
   },
   decision,
 });
-
-const queued = (folder: string) =>
-  readdirSync(folder)
-    .filter((name) => name === "spool.jsonl" || name.startsWith("batch-"))
-    .flatMap((name) =>
-      readFileSync(join(folder, name), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map((line) => JSON.parse(line)),
-    );
 
 describe("what the hook queues", () => {
   test("a call's key is the same at its decision and its outcome", () => {
@@ -406,7 +396,7 @@ describe("what the hook queues", () => {
     }
   });
 
-  test("sends a recorded step and its receipt before the decisions that follow", async () => {
+  test("sends a recorded step and its receipt's reading before the decisions that follow", async () => {
     const { file, dir } = project();
     const folder = folderFor(dir, file);
     mkdirSync(folder, { recursive: true });
@@ -420,7 +410,8 @@ describe("what the hook queues", () => {
       warn: () => undefined,
       home: dir,
     })!;
-    const receipt = "RECEIPT qa\nresult: PASS";
+    const receipt =
+      "```nodrail-receipt\nverdict: pass\nreason: the API key sk-live-secret\n```";
     sink.step(
       "run-1",
       {
@@ -428,9 +419,10 @@ describe("what the hook queues", () => {
         step: "s1",
         agent: "qa",
         at: new Date().toISOString(),
-        verdict: null,
+        verdict: "pass",
         findings: [],
-        usage: {},
+        usage: { tokens: 12 },
+        reason: "the API key sk-live-secret",
       },
       { message: `Internal notes\n\n${receipt}`, via: "stop" },
     );
@@ -452,8 +444,11 @@ describe("what the hook queues", () => {
       agent: "qa",
       event: "finished",
       via: "stop",
-      receipt: { text: receipt },
+      // The reading, never the block: its notes stay in the local ledger.
+      receipt: { verdict: "pass", findings: [], usage: { tokens: 12 } },
     });
+    expect(JSON.stringify(plane.seen)).not.toContain("sk-live-secret");
+    expect(JSON.stringify(plane.seen)).not.toContain("Internal notes");
   });
 
   test("a report file that can't be read turns reporting off, not the hook", async () => {

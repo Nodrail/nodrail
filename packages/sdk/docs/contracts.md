@@ -87,7 +87,7 @@ A property's type comes from `type`, or from the key that implies it: `values` i
 | `list`                | `of`, `min`, `max`   | Items of one type; `max` defaults to 50, the ceiling. A list of lists is refused: use a list of objects. |
 | object (`properties`) | `properties`         | Named properties, each declared the same way.                                                            |
 
-Every property may also set `optional: true` (properties are required otherwise), `for:` (instruction text, at most 500 characters), `role:`, `report:` and `classification:`. A list's `of` item can't set `optional`, `role`, `report` or `classification`: set them on the list. `unit` (`usd_cents`, `ms`, `tokens`…) goes on numbers only; equal units are the only compatible ones.
+Every property may also set `optional: true` (properties are required otherwise), `for:` (instruction text, at most 500 characters), `role:`, `report:`, `classification:` and, on free text, `share:` (see [Free text: local first](#free-text-local-first-share)). A list's `of` item can't set `optional`, `role`, `report`, `classification` or `share`: set them on the list. `unit` (`usd_cents`, `ms`, `tokens`…) goes on numbers only; equal units are the only compatible ones.
 
 Any key not listed here is an error. There is no pattern, regex, expression or untyped escape hatch.
 
@@ -613,7 +613,7 @@ Parsing a declaration is not enforcing it, so every place a contract can be writ
 
 A digest is `sha256:` and the hex SHA-256 of `nodrail:<domain>:v1`, a newline, and the RFC 8785 (JCS) canonical JSON of what it pins. Domains: `shape`, `projection`, `binding`, `workspace`, `value`. Display prefixes are never identity.
 
-- **Shape (contract) digest**: the resolved shape, `extends` merged, with every field explicit: `type` (`enum`, `object` and `list` included), `optional`, `for` (null when absent), `report` (null when unstated), `classification`, `role`, and the type's bounds with defaults filled in (`min: 0, max: 1000` for strings, `min: 0, max: 50` for lists, `null` for unset number and date bounds, `unit`). The shape's name and parent are not part of it: the same content has the same digest.
+- **Shape (contract) digest**: the resolved shape, `extends` merged, with every field explicit: `type` (`enum`, `object` and `list` included), `optional`, `for` (null when absent), `report` (null when unstated), `classification`, `role`, `share` (present only as `share: cloud`, so a contract written before `share` keeps its digest), and the type's bounds with defaults filled in (`min: 0, max: 1000` for strings, `min: 0, max: 50` for lists, `null` for unset number and date bounds, `unit`). The shape's name and parent are not part of it: the same content has the same digest.
 - **Projection digest**: the projected shape and its withheld paths.
 - **Binding digest**: surface, binding name, shape and projection digests, and the attachment's options (format, producers, writers…).
 - **Workspace digest**: dialect, every shape's contract and projection digests, binding digests, each Agent's resolved receipt and brief, and every compiled consumer reference.
@@ -661,6 +661,36 @@ A required property left out by the projection does not make the projected recor
 
 The same projection applies to run events, schema descriptions, examples, errors, previews, notifications, exports, charts and the API.
 
+### Free text: local first (`share`)
+
+A receipt's free text, a `string` property or a `list` of strings, is the agent's own words, and it stays on the machine. The local ledger keeps the whole value; `nodrail runs receipts` and the MCP `list_receipts` tool read it there. Text leaves only when both say so:
+
+- the contract marks the property `share: cloud` (`share: local` is the default, and writing it changes nothing, digest included), and
+- the project opts in with `connect.receipt_text: cloud` in `nodrail.yaml` (`local` is the default).
+
+```yaml contracts
+nodrail.yaml:
+  shapes:
+    review-result:
+      properties:
+        verdict: { values: [ship, fix-first], role: verdict }
+        summary: { type: string, max: 1000, share: cloud }
+        notes: { type: list, of: { type: string }, optional: true }
+  receipts:
+    reviewer: { shape: review-result }
+  connect:
+    decide: cloud
+    workspace: acme
+    environment: production
+    receipt_text: cloud
+```
+
+Here `summary` is sent and `notes` never is. Shared text is redacted with the redactor decision reports use, then capped: 500 characters a field and 2 KB of text a receipt, in the order the value holds it; a cut string ends in `…`, and text past the receipt's cap is left out. `share: cloud` goes on free text only (`share-type`) and never on or under a classified property (`share-classified`). Enums, numbers, dates and booleans are not free text: they leave as before.
+
+`share` and `report` answer different questions. `report: true` puts a property in the projection that views, insights and notifications read; `share: cloud` lets its text leave the machine at all. A reported string that isn't shared is withheld from records and events like any other unshared text. A gate's `where` on unshared text is met by the local hook, which reads the whole value, and never on the control plane, which doesn't have it (as with a classified value).
+
+The connected hook reads the receipt here and sends the reading: the state, the contract digest, issues by declared path and code, and for a valid receipt only what may leave. The control plane validates that value again against the pinned contract (free text and classified values apart, since they may be withheld or shortened), derives the verdict, findings count and usage from it, and drops any text that isn't shared before keeping anything. A receipt block sent as written, by the `@nodrail/sdk/hooks` Cloud hook or an older hook, is read there to judge it, and none of its free text is kept.
+
 ### Tokens and roles
 
 | Operation                                                 | Token scope                                                | Server roles                                            |
@@ -683,7 +713,7 @@ States stay distinct: **valid**, **invalid** (no usable verdict, never recovered
 
 Value issue codes: `required`, `unknown`, `type`, `enum`, `too-short`, `too-long`, `too-few`, `too-many`, `below`, `above`, `duplicate`, and `size` (path `(value)`: an input, brief or result over its byte limit).
 
-Compile issue codes: `grammar`, `unknown-shape`, `extends-chain`, `depth`, `property-count`, `role-placement`, `role-count`, `role-required`, `role-unsupported`, `report-classified`, `reserved-name`, `header-nesting`, `unknown-reference`, `binding-conflict`, `kind-value`, `inventory-shape`, `value`, `path`, `path-type`, `path-through-list`, `not-reported`, `verdict-value`, `authority`, `subject`, `unit`, `engine-level`, `collision`, `lock-mismatch`, `case-failed`. Every issue is an error; there are no warnings.
+Compile issue codes: `grammar`, `unknown-shape`, `extends-chain`, `depth`, `property-count`, `role-placement`, `role-count`, `role-required`, `role-unsupported`, `report-classified`, `share-type`, `share-classified`, `reserved-name`, `header-nesting`, `unknown-reference`, `binding-conflict`, `kind-value`, `inventory-shape`, `value`, `path`, `path-type`, `path-through-list`, `not-reported`, `verdict-value`, `authority`, `subject`, `unit`, `engine-level`, `collision`, `lock-mismatch`, `case-failed`. Every issue is an error; there are no warnings.
 
 ## Limits
 

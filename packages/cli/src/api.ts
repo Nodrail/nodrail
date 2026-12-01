@@ -328,6 +328,13 @@ export class NodrailApi {
     return this.call<Run & { timeline: unknown[] }>("GET", `/runs/${enc(id)}`);
   }
 
+  /** Finished steps' receipts as Cloud kept them: never unshared text. */
+  receipts(query: Query = {}) {
+    return this.call<Page<Record<string, unknown>>>("GET", "/runs/receipts", {
+      query,
+    });
+  }
+
   /** A run's whole page but its timeline: usage, budgets, guards, stop, live, overlaps, PR. */
   runOverview(id: string) {
     return this.call<Run & Record<string, unknown>>(

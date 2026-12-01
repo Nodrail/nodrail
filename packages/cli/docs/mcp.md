@@ -72,7 +72,10 @@ Most clients take the same `mcpServers` entry:
 ```
 
 Without `NODRAIL_TOKEN`, the server uses the token saved by
-`nodrail login`. Set
+`nodrail login`. With neither, it starts anyway with only the tools that
+read this machine (`list_receipts`, from the run ledger of the folder it
+starts in) and says so on stderr: nothing is sent anywhere. `--allow-publish`
+still needs a token. Set
 `NODRAIL_URL` for a self-hosted Nodrail: `NODRAIL_TOKEN` is only sent to that
 address (or to Nodrail Cloud), never to a different `--url`, and tokens only
 travel over https, except to `localhost`. Add
@@ -113,6 +116,7 @@ Always available:
 | `list_active_runs`     | Runs with a live session now, idle or not, conflicts and a merge order     |
 | `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost     |
 | `get_dashboard`        | The overview's figures (see below)                                         |
+| `list_receipts`        | Finished steps' receipts, newest first (see below); also without a token   |
 
 `get_run_overview` takes the run's `id` (a UUID, as `list_runs` and
 `get_dashboard` give it) and answers the run's summary with its measured `usage` by
@@ -128,6 +132,18 @@ and tokens are what the agents' own telemetry measured, about a minute
 behind; USD is a decimal string. These tools only read: a stop shows as the
 `stop` field, and stopping, resuming or pausing stays with a person in the
 console.
+
+`list_receipts` takes `agent`, `verdict` (`none` for steps that ended without
+one), `since` (`30m`, `24h`, `7d`), `limit` (1 to 100) and `source`.
+`source: local` reads this machine's run ledger: each receipt's verdict,
+findings and usage, a fixed receipt's `reason` and `lesson`, and a declared
+receipt's whole value, all of which stay on the machine. `source: cloud` reads
+`GET /api/v1/runs/receipts`: the control plane keeps no free text but what a
+contract marks `share: cloud` and the project shares
+(`connect.receipt_text: cloud`), redacted and capped (see
+[receipt text](../../sdk/docs/contracts.md#free-text-local-first-share)). With
+a token the default is `cloud`; without one only `local` answers. An agent
+scorecard tool is to join it, local and Cloud alike.
 
 Only when the token can publish rules:
 
@@ -146,6 +162,7 @@ Only with `--allow-publish` and a token that can publish:
 | --------------- | ----------------------------------------------------- |
 | `publish_rules` | Publishes a file exactly as `preview_rules` showed it |
 
-Fields named `parameters` and `details` hold what agents sent. The tools say
+Fields named `parameters` and `details`, and a receipt's `reason`, `lesson`,
+`value` and `issues`, hold what agents sent. The tools say
 so, but an assistant can still be misled by text an agent wrote: that is one
 more reason the publishing tool stays off by default.

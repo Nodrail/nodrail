@@ -7,14 +7,9 @@ import {
   requireArg,
   showWhoami,
 } from "./commands/auth.ts";
-import {
-  activity,
-  insights,
-  parseInsightDays,
-  run,
-  runs,
-} from "./commands/read.ts";
+import { activity, insights, parseInsightDays, run } from "./commands/read.ts";
 import { legacyConnect, parseLegacyConnectArgs } from "./commands/connect.ts";
+import { runsEntry } from "./commands/receipts.ts";
 import {
   connectProject,
   connectionTarget,
@@ -124,7 +119,7 @@ const commands: Record<string, Entry> = {
     options: [...listing, "kind", "run"],
     validate: noArgs,
   },
-  runs: { run: runs, options: listing, validate: noArgs },
+  runs: runsEntry(listing),
   run: {
     run,
     options: [],
@@ -276,6 +271,7 @@ Usage: nodrail <command> [options]
   whoami                 The person, workspace, role and scopes behind the token
   activity               Events; --q --agent --outcome --kind --range --run
   runs                   Runs; --q --agent --outcome --range
+  runs receipts          This machine's receipts, reason and lesson included; --agent --verdict --since --limit
   run <id>               One run and its timeline
   insights               Decision and rule numbers; --days 7|30|90
   rules pull [file]      The rules file (to stdout without a file)

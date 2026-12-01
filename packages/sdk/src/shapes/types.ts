@@ -15,6 +15,13 @@ type Common = {
   report: boolean | null;
   classification: Classification | null;
   role: Role | null;
+  /**
+   * Free text (a string, or a list of strings) marked to be sent to the
+   * control plane when the project opts in. Absent means local: a property
+   * that says nothing, or says `share: local`, resolves without it, so every
+   * contract written before `share` keeps its digest.
+   */
+  share?: "cloud";
 };
 
 export type ResolvedProperty = Common &

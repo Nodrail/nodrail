@@ -1,5 +1,6 @@
 import { isPlainJson, type JsonValue } from "@nodrail/sdk/protocol";
 import { runContext, runEvent } from "@nodrail/sdk";
+import { checkedReceiptInput } from "./shapes-engine";
 import { z } from "zod";
 import { resourceScope, ruleInput } from "./policies";
 
@@ -53,10 +54,14 @@ export const storedSubject = (subject: string | null | undefined) =>
 /** Longest receipt block a hook may send for the server to read. */
 export const MAX_RECEIPT_TEXT = 8192;
 
-/** What a finished step reported: read by the caller, or sent as the block. */
+/**
+ * What a finished step reported: read by the caller, sent as the block, or
+ * a declared receipt the hook checked, with only what may leave the machine.
+ */
 const receiptInput = z.union([
   runEvent.options[1].pick({ verdict: true, findings: true, usage: true }),
   z.object({ text: z.string().max(MAX_RECEIPT_TEXT) }).strict(),
+  z.object({ checked: checkedReceiptInput }).strict(),
 ]);
 
 export const runtimeAgent = z

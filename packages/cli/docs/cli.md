@@ -399,6 +399,7 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 | `whoami`                               | The person, workspace, role and scopes behind the token                                           |
 | `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                               |
 | `runs`                                 | Runs; `--q`, `--agent`, `--outcome`, `--range`                                                    |
+| `runs receipts`                        | Receipts this machine's run ledger kept; no token needed (see [Receipts](#receipts))              |
 | `run <id>`                             | One run and its timeline                                                                          |
 | `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                               |
 | `rules pull [file]`                    | The rules file, to stdout without a file                                                          |
@@ -460,6 +461,25 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 - The hook checks the stop before the rules, so not even an allow rule passes it. The agent is told `Nodrail: run <key> was stopped (person): <reason>. A person can resume it in the console or with nodrail resume.`
 - A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
 - In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing. The one exception: when a loop guard stopped the run and the control plane refused the stop (a control plane without the route yet, a token without the scope), the console never saw it and the ledger alone holds it, so `nodrail resume` lifts it there.
+
+## Receipts
+
+`nodrail runs receipts` lists the receipts the local run ledger kept, newest first. It reads this machine only, so it needs no login or connection, and it shows what stays here: a receipt's verdict, findings and usage, a fixed receipt's `reason` and `lesson`, a declared receipt's state, issues and text.
+
+```sh
+nodrail runs receipts --agent qa --verdict fail --since 7d
+nodrail runs receipts --verdict none --limit 20 --json
+```
+
+| Option                 | Meaning                                                            |
+| ---------------------- | ------------------------------------------------------------------ |
+| `--agent <name>`       | One agent's receipts, by any spelling of its name                  |
+| `--verdict <word>`     | One verdict; `none` for steps that ended without one               |
+| `--since <span\|date>` | A span back from now (`30m`, `24h`, `7d`) or a date (`2026-11-01`) |
+| `--limit <n>`          | At most this many, from 1 to 1000; 50 by default                   |
+| `--json`               | Each receipt in full, as the MCP `list_receipts` tool answers it   |
+
+Nothing here leaves the machine. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and value without free text; text goes only where the contract marks it `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped at 500 characters a field and 2 KB a receipt. `reason` and `lesson` never go. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share). The control plane lists what it kept at `GET /api/v1/runs/receipts`, with the same filters.
 
 ## PR outcomes (preview)
 

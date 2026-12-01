@@ -33,12 +33,6 @@ const usage = z
   })
   .strict();
 
-/**
- * A receipt read against the agent's declared contract (engine version 4).
- * The full value stays in the local ledger; what leaves the machine is the
- * state, the contract digest and the findings count. Issues name a path and
- * a code, never a value.
- */
 /** Issues name a path and a code, never a value. */
 export const issueList = z
   .array(
@@ -62,6 +56,14 @@ const receiptRecord = z
 export type ReceiptRecord = z.infer<typeof receiptRecord>;
 
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
+
+/**
+ * At most this many characters of a fixed receipt's `reason` or `lesson`:
+ * the agent's own words, kept in the local ledger only.
+ */
+export const MAX_RECEIPT_NOTE = 2000;
+const note = z.string().min(1).max(MAX_RECEIPT_NOTE);
+
 /** `host:<the host's id for the call>`, stable across a host's re-deliveries. */
 const budgetKey = z.string().regex(/^[a-z][a-z0-9-]{0,31}:[\x21-\x7e]{1,200}$/);
 /** Whole minor units; a total that could overflow is never trusted. */
@@ -156,6 +158,9 @@ export const runEvent = z.discriminatedUnion("type", [
       findings: z.array(verdict).max(50),
       usage,
       receipt: receiptRecord.optional(),
+      /** A fixed receipt's notes: local only, never sent anywhere. */
+      reason: note.optional(),
+      lesson: note.optional(),
       /** The revision the work was at when the step finished, when a gate needs it. */
       subject: z.string().max(200).nullable().optional(),
     })

@@ -32,6 +32,8 @@ export type Values = {
   limit?: string;
   cursor?: string;
   days?: string;
+  verdict?: string;
+  since?: string;
   "token-stdin"?: boolean;
   reason?: string;
   "usage-telemetry"?: boolean;

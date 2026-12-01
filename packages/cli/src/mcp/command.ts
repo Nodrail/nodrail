@@ -14,7 +14,9 @@ export async function mcp(argv: string[]): Promise<number> {
     if (flags.version) process.stderr.write(`${VERSION}\n`);
     else if (flags.help) process.stderr.write(`${HELP}\n`);
     else {
-      const server = await serverFor(argv, process.env);
+      const server = await serverFor(argv, process.env, {
+        note: (text) => process.stderr.write(`nodrail mcp: ${text}\n`),
+      });
       await server.connect(new StdioServerTransport());
     }
     return 0;
