@@ -20,11 +20,13 @@ import { usdDecimal, usdUnits } from "@/lib/usd";
  *
  * Cache writes are priced at the longest retention listed (OpenAI's 12h,
  * Anthropic's 1h write), since the telemetry doesn't say which applied: an
- * estimate errs high rather than letting a budget run over. A model whose
- * write price isn't listed has no estimate for a request that wrote to the
- * cache. OpenAI prices a prompt of 272K tokens or more ("Long") apart, and
- * those prices aren't published in a form read here, so OpenAI rates stop
- * below it and a longer prompt has no estimate.
+ * estimate errs high rather than letting a budget run over. An OpenAI model
+ * listed with a 30m write price only is priced at that one, a lower bound
+ * when the write was for longer; a model with no write price listed has no
+ * estimate for a request that wrote to the cache. The models OpenAI lists
+ * by context length ("<272K context length": gpt-5.5, gpt-5.4) are priced
+ * below 272K prompt tokens only: their longer prompts have prices of their
+ * own, not read here, so no estimate.
  *
  * A model that isn't here, or a token type or tier its price doesn't name,
  * gets no estimate: its cost stays unknown (null), never zero.
@@ -32,7 +34,8 @@ import { usdDecimal, usdUnits } from "@/lib/usd";
  * Sources, read on PRICES_AS_OF:
  * - OpenAI: https://developers.openai.com/api/docs/pricing, "Flagship
  *   models", Short context: the Standard, Flex and Fast tabs' "All models"
- *   tables (input, cached input, output) and the flagship tables' 12h write.
+ *   tables (input, cached input, 30m write, output) and the flagship
+ *   tables' 12h write.
  * - Anthropic: https://docs.claude.com/en/docs/about-claude/pricing (model
  *   pricing): base input, 1h cache writes, cache hits and output. Model ids
  *   from https://docs.claude.com/en/docs/about-claude/models/overview and
@@ -62,21 +65,22 @@ type Price = readonly Rates[];
 /** "Short" context: a prompt under 272K tokens. */
 const UNDER_272K = 271_999;
 
-/** OpenAI rates: input, cached input, output, and the 12h write if listed. */
+/**
+ * OpenAI rates: input, cached input, output, and the cache write if listed:
+ * the 12h write, else the 30m one.
+ */
 const openai = (
   input: string,
   cacheRead: string,
   output: string,
   cacheCreation?: string,
 ): Price => [
-  {
-    input,
-    cacheRead,
-    output,
-    ...(cacheCreation ? { cacheCreation } : {}),
-    maxPromptTokens: UNDER_272K,
-  },
+  { input, cacheRead, output, ...(cacheCreation ? { cacheCreation } : {}) },
 ];
+
+/** Rates the page lists for a prompt under 272K tokens only. */
+const short = (price: Price): Price =>
+  price.map((rates) => ({ ...rates, maxPromptTokens: UNDER_272K }));
 
 const claude = (
   input: string,
@@ -96,14 +100,14 @@ const OPENAI: Readonly<Record<Tier, Readonly<Record<string, Price>>>> = {
     "gpt-6.2-sol": openai("2", "0.1", "10", "5"),
     "gpt-6-astra": openai("10", "1", "50", "25"),
     "gpt-6.1-sol": openai("2", "0.1", "10", "5"),
-    "gpt-6.1-terra": openai("1", "0.05", "5"),
-    "gpt-6-luna": openai("0.1", "0.01", "0.5"),
-    "gpt-6-sol": openai("2", "0.2", "10"),
-    "gpt-5.6-sol": openai("4", "0.4", "20"),
-    "gpt-5.6-terra": openai("2", "0.2", "12"),
-    "gpt-5.6-luna": openai("0.2", "0.02", "1.2"),
-    "gpt-5.5": openai("5", "0.5", "30"),
-    "gpt-5.4": openai("2.5", "0.25", "15"),
+    "gpt-6.1-terra": openai("1", "0.05", "5", "1.25"),
+    "gpt-6-luna": openai("0.1", "0.01", "0.5", "0.125"),
+    "gpt-6-sol": openai("2", "0.2", "10", "2.5"),
+    "gpt-5.6-sol": openai("4", "0.4", "20", "5"),
+    "gpt-5.6-terra": openai("2", "0.2", "12", "2.5"),
+    "gpt-5.6-luna": openai("0.2", "0.02", "1.2", "0.25"),
+    "gpt-5.5": short(openai("5", "0.5", "30")),
+    "gpt-5.4": short(openai("2.5", "0.25", "15")),
     "gpt-5.4-mini": openai("0.75", "0.075", "4.5"),
     "gpt-5.2": openai("1.75", "0.175", "14"),
     "gpt-5.1": openai("1.25", "0.125", "10"),
@@ -115,12 +119,12 @@ const OPENAI: Readonly<Record<Tier, Readonly<Record<string, Price>>>> = {
     "gpt-6.1-sol": openai("1", "0.05", "5", "2.5"),
     "gpt-6.1-terra": openai("0.5", "0.025", "2.5", "1.25"),
     "gpt-6-luna": openai("0.05", "0.005", "0.25", "0.125"),
-    "gpt-6-sol": openai("1", "0.1", "5"),
-    "gpt-5.6-sol": openai("2", "0.2", "10"),
-    "gpt-5.6-terra": openai("1", "0.1", "6"),
-    "gpt-5.6-luna": openai("0.1", "0.01", "0.6"),
-    "gpt-5.5": openai("2.5", "0.25", "15"),
-    "gpt-5.4": openai("1.25", "0.13", "7.5"),
+    "gpt-6-sol": openai("1", "0.1", "5", "1.25"),
+    "gpt-5.6-sol": openai("2", "0.2", "10", "2.5"),
+    "gpt-5.6-terra": openai("1", "0.1", "6", "1.25"),
+    "gpt-5.6-luna": openai("0.1", "0.01", "0.6", "0.125"),
+    "gpt-5.5": short(openai("2.5", "0.25", "15")),
+    "gpt-5.4": short(openai("1.25", "0.13", "7.5")),
     "gpt-5.4-mini": openai("0.375", "0.0375", "2.25"),
     "gpt-5.2": openai("0.875", "0.0875", "7"),
     "gpt-5.1": openai("0.625", "0.0625", "5"),
@@ -132,14 +136,14 @@ const OPENAI: Readonly<Record<Tier, Readonly<Record<string, Price>>>> = {
     "gpt-6.2-sol": openai("4", "0.2", "20", "10"),
     "gpt-6-astra": openai("20", "2", "100", "50"),
     "gpt-6.1-sol": openai("4", "0.2", "20", "10"),
-    "gpt-6.1-terra": openai("2", "0.1", "10"),
-    "gpt-6-luna": openai("0.2", "0.02", "1"),
-    "gpt-6-sol": openai("4", "0.4", "20"),
-    "gpt-5.6-sol": openai("8", "0.8", "40"),
-    "gpt-5.6-terra": openai("4", "0.4", "24"),
-    "gpt-5.6-luna": openai("0.4", "0.04", "2.4"),
-    "gpt-5.5": openai("12.5", "1.25", "75"),
-    "gpt-5.4": openai("5", "0.5", "30"),
+    "gpt-6.1-terra": openai("2", "0.1", "10", "2.5"),
+    "gpt-6-luna": openai("0.2", "0.02", "1", "0.25"),
+    "gpt-6-sol": openai("4", "0.4", "20", "5"),
+    "gpt-5.6-sol": openai("8", "0.8", "40", "10"),
+    "gpt-5.6-terra": openai("4", "0.4", "24", "5"),
+    "gpt-5.6-luna": openai("0.4", "0.04", "2.4", "0.5"),
+    "gpt-5.5": short(openai("12.5", "1.25", "75")),
+    "gpt-5.4": short(openai("5", "0.5", "30")),
     "gpt-5.4-mini": openai("1.5", "0.15", "9"),
     "gpt-5.2": openai("3.5", "0.35", "28"),
     "gpt-5.1": openai("2.5", "0.25", "20"),

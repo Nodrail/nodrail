@@ -682,12 +682,14 @@ describe.skipIf(windows)("Codex", () => {
                 },
                 ...(steps === undefined
                   ? []
-                  : ["subagentStart", "subagentStop"].map((eventName) => ({
-                      source: "project",
-                      eventName,
-                      command: codexStepCommand(p.cwd, "lead", p.plan()),
-                      trustStatus: steps,
-                    }))),
+                  : ["subagentStart", "userPromptSubmit", "subagentStop"].map(
+                      (eventName) => ({
+                        source: "project",
+                        eventName,
+                        command: codexStepCommand(p.cwd, "lead", p.plan()),
+                        trustStatus: steps,
+                      }),
+                    )),
               ],
         ),
       );
@@ -713,7 +715,7 @@ describe.skipIf(windows)("Codex", () => {
     const p = await codexProject(false, GATED);
     const { hooks } = hooksOf(p.plan());
     const step = codexStepCommand(p.cwd, "lead", p.plan());
-    for (const event of ["SubagentStart", "SubagentStop"])
+    for (const event of ["SubagentStart", "UserPromptSubmit", "SubagentStop"])
       expect(hooks[event]).toEqual([
         { hooks: [{ type: "command", command: step }] },
       ]);
@@ -727,11 +729,11 @@ describe.skipIf(windows)("Codex", () => {
   test.each([
     [
       undefined,
-      "tool calls are judged, but not its subagentStart and subagentStop hooks",
+      "tool calls are judged, but not its subagentStart, userPromptSubmit and subagentStop hooks",
     ],
     [
       "untrusted",
-      "tool calls are judged, but not its subagentStart and subagentStop hooks",
+      "tool calls are judged, but not its subagentStart, userPromptSubmit and subagentStop hooks",
     ],
   ])(
     "until Codex trusts the step hooks (%s), gates waiting for receipts stay shut",
@@ -777,7 +779,7 @@ describe.skipIf(windows)("Codex", () => {
     ).toEqual({
       state: "inactive",
       detail:
-        "Codex runs nodrail's policy hook here, so tool calls are judged, but not its subagentStop hook: no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust it",
+        "Codex runs nodrail's policy hook here, so tool calls are judged, but not its subagentStop hook: steps go unrecorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust it",
     });
     // A step hook listed with another command is not nodrail's.
     expect(

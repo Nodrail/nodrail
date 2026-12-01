@@ -616,8 +616,10 @@ The Codex hook sends the run the same way. Codex (0.169 or later) runs
 the child's thread id and the type it was spawned as, and names that agent on
 each of its calls; the hook records them as steps with the receipt block the
 child's final message ends with, as on Claude Code. Codex runs `SubagentStop`
-at the end of each of the child's turns: a later turn finishes a new step,
-so the latest turn decides. Codex runs each hook only once the person
+at the end of each of the child's turns: the local hook makes a later turn
+a step of its own, so the latest turn decides (see docs/runs.md); with this
+plugin and Cloud the first turn's receipt is kept for now, so give gates
+`since:`. Codex runs each hook only once the person
 trusts it in `/hooks`; until the step hooks are trusted, no step is recorded
 and a gate waiting for one stays unmet, so the call is denied.
 

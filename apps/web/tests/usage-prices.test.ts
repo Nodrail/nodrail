@@ -58,9 +58,14 @@ describe("list prices", () => {
     expect(
       estimateCost("gpt-6.2-sol", { cacheCreation: "1000" }, "priority"),
     ).toBe("0.01");
-    // gpt-6-sol lists no 12h write: a request that wrote has no estimate.
-    expect(estimateCost("gpt-6-sol", { cacheCreation: "10" })).toBeNull();
-    expect(estimateCost("gpt-6-sol", { cacheCreation: "0" })).toBe("0");
+    // gpt-6-sol lists a 30m write only, $2.50: that one, a lower bound.
+    expect(estimateCost("gpt-6-sol", { cacheCreation: "1000" })).toBe("0.0025");
+    expect(
+      estimateCost("gpt-6-sol", { cacheCreation: "1000" }, "priority"),
+    ).toBe("0.005");
+    // gpt-5.4-mini lists no write price: a request that wrote has none.
+    expect(estimateCost("gpt-5.4-mini", { cacheCreation: "10" })).toBeNull();
+    expect(estimateCost("gpt-5.4-mini", { cacheCreation: "0" })).toBe("0");
   });
 
   test("rates by prompt size: the tier the whole prompt falls in", () => {
@@ -68,16 +73,18 @@ describe("list prices", () => {
       estimateCost("claude-haiku-5-5", { input: String(input) });
     expect(at(100_000)).toBe("0.01");
     expect(at(100_001)).toBe("0.0500005");
-    // OpenAI's rates are for prompts under 272K tokens; longer ones have
-    // prices of their own that aren't read here.
+    // Models listed by context length are priced under 272K tokens only;
+    // longer prompts have prices of their own that aren't read here.
     expect(estimateCost("gpt-5.5", { input: "271999" })).toBe("1.359995");
     expect(
       estimateCost("gpt-5.5", { input: "200000", cacheRead: "72000" }),
     ).toBeNull();
     expect(estimateCost("gpt-6-sol", { input: "271999" })).toBe("0.543998");
+    expect(estimateCost("gpt-5.4", { input: "272000" })).toBeNull();
+    // Others have one price, whatever the prompt.
     expect(
       estimateCost("gpt-6.2-astra", { input: "1", cacheRead: "271999" }),
-    ).toBeNull();
+    ).toBe("0.1088076");
   });
 
   test("an unknown model, or a rate the model has none for, is no estimate", () => {

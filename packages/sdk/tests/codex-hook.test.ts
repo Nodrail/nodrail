@@ -6,7 +6,8 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { codexStepEvent, TURN_STEPS } from "../src/codex-hook.ts";
+import { codexStepEvent } from "../src/codex-hook.ts";
+import { TURN } from "../src/codex-turns.ts";
 import { hostEvent } from "../src/hook-host-event.ts";
 import { cli } from "./run-cli.ts";
 import { hookAnswer, ledgerEvents } from "./support/hook-answers.ts";
@@ -43,6 +44,35 @@ const RULES = `
   otherwise: deny
 `;
 
+/** Handing a child more work, allowed. */
+const HAND_ON = `
+- rule: Hand agents more work on Codex
+  tool: codex
+  operation: send_input
+  resource: { kind: tool, match: any }
+  effect: allow
+`;
+
+/** A review that must come after the last build, as a gate's since says. */
+const SINCE_RULES = `
+- required_engine_version: 3
+- list: builders
+  items: [dev]
+- rule: Start agents on Codex
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+${HAND_ON}- gate: Reviewed after the last build
+  id: reviewed
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: exact, value: shipper }
+  requires:
+    - { agent: reviewer, verdict: pass, since: { list: builders } }
+  otherwise: deny
+`;
+
 const CONTRACT_RULES = `
 - required_engine_version: 4
 - contracts:
@@ -52,7 +82,7 @@ const CONTRACT_RULES = `
           verdict: { values: [ship, fix-first], role: verdict }
     receipts:
       reviewer: { shape: review }
-- rule: Start agents on Codex
+${HAND_ON}- rule: Start agents on Codex
   tool: codex
   operation: agent
   resource: { kind: agent, match: any }
@@ -97,6 +127,17 @@ function session(repo: string, file: string) {
         tool_response: undefined,
       }),
     start: (agent: Child) => send("subagent-start", child(agent)),
+    // The child's own prompt: a turn starting.
+    turn: (agent: Child) => send("user-prompt-submit", child(agent)),
+    // The parent handing a child more work, naming it as it likes.
+    hand: (target: string) =>
+      send("spawn-agent-post-tool-use", {
+        hook_event_name: "PreToolUse",
+        tool_name: "send_input",
+        tool_use_id: `call_send_${++calls}`,
+        tool_input: { target, message: "check the fix too" },
+        tool_response: undefined,
+      }),
     stop: (agent: Child, message: string | null) =>
       send("subagent-stop", {
         ...child(agent),
@@ -148,7 +189,7 @@ describe("codexStepEvent", () => {
       agent_id: stop.agent_id,
       agent_type: "reviewer",
       last_assistant_message: stop.last_assistant_message,
-      [TURN_STEPS]: true,
+      [TURN]: "stop",
     });
     const none = read(
       codexStepEvent(JSON.stringify(fixture("subagent-stop-no-message"))),
@@ -365,7 +406,9 @@ describe(
     ])("a re-tasked reviewer: %s", async (_, verdicts) => {
       const { s, ledger, reviewer } = gated(CONTRACT_RULES);
       await s.start(reviewer);
-      for (const verdict of verdicts) {
+      for (const [turn, verdict] of verdicts.entries()) {
+        // send_input gives it another turn, which starts with its prompt.
+        if (turn > 0) await s.turn(reviewer);
         await s.stop(reviewer, receipt(verdict));
         expect(await shipping(s)).toBe(verdict === "ship" ? "allow" : "deny");
       }
@@ -384,3 +427,121 @@ describe(
     });
   },
 );
+
+describe("a re-tasked Codex child's turns", { timeout: 30_000 }, () => {
+  /** The reviewer's first turn passed, opening the gate. */
+  async function reviewed() {
+    const rig = gated(SINCE_RULES);
+    await rig.s.start(rig.reviewer);
+    await rig.s.stop(rig.reviewer, receipt("pass"));
+    expect(await shipping(rig.s)).toBe("allow");
+    const dev = { id: "d1", type: "dev" };
+    // A builder's whole step: work a later review must come after.
+    const build = async () => {
+      await rig.s.start(dev);
+      await rig.s.stop(dev, "Built it.");
+    };
+    return { ...rig, build };
+  }
+
+  test("work between turns, with the later turn's start unseen: shut", async () => {
+    const { s, ledger, reviewer, build } = await reviewed();
+    await build();
+    // An inter-agent message started the turn: no hook said so.
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+    // Its finish is kept, with no start: it meets no gate.
+    expect(steps(ledger).slice(-2)).toEqual([
+      expect.objectContaining({ type: "step.finished", step: "d1" }),
+      expect.objectContaining({ type: "step.finished", step: "r1#2" }),
+    ]);
+  });
+
+  test("a turn its own prompt started, after the work: met", async () => {
+    const { s, reviewer, build } = await reviewed();
+    await build();
+    await s.turn(reviewer);
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("allow");
+  });
+
+  test("work during a turn its own prompt started: shut", async () => {
+    const { s, reviewer, build } = await reviewed();
+    await s.turn(reviewer);
+    await build();
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("the parent handing it work by thread id starts its turn", async () => {
+    const { s, ledger, reviewer, build } = await reviewed();
+    await build();
+    expect(hookAnswer((await s.hand("r1")).stdout).permissionDecision).toBe(
+      "allow",
+    );
+    // Its prompt as the turn starts changes nothing: the turn is open.
+    await s.turn(reviewer);
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("allow");
+    expect(
+      steps(ledger)
+        .filter((event) => String(event.step).startsWith("r1"))
+        .map((event) => [event.type, event.step]),
+    ).toEqual([
+      ["step.started", "r1"],
+      ["step.finished", "r1"],
+      ["step.started", "r1#2"],
+      ["step.finished", "r1#2"],
+    ]);
+  });
+
+  test("handing work by nickname starts nothing: the turn's start stays unseen", async () => {
+    const { s, reviewer, build } = await reviewed();
+    await build();
+    await s.hand("Ada");
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("a later turn with nothing in between counts from the stop", async () => {
+    const { s, reviewer } = gated(SINCE_RULES);
+    await s.start(reviewer);
+    await s.stop(reviewer, receipt("fail"));
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("allow");
+  });
+
+  test("a child never seen to start opens no gate, however many turns", async () => {
+    const { s, ledger, reviewer } = gated(CONTRACT_RULES);
+    await s.turn(reviewer);
+    await s.stop(reviewer, receipt("ship"));
+    await s.stop(reviewer, receipt("ship"));
+    expect(await shipping(s)).toBe("deny");
+    expect(steps(ledger).map((event) => event.type)).not.toContain(
+      "step.started",
+    );
+  });
+
+  test("the root's own prompt is no turn: it stays a heartbeat", () => {
+    const root = JSON.stringify({
+      ...fixture("user-prompt-submit"),
+      agent_id: undefined,
+      agent_type: undefined,
+    });
+    expect(codexStepEvent(root)).toBeNull();
+    expect(hostEvent(root, "codex", {}).step).toBe(root);
+    const child = read(
+      codexStepEvent(JSON.stringify(fixture("user-prompt-submit"))),
+    );
+    expect(child).toEqual({
+      hook_event_name: "SubagentStart",
+      session_id: fixture("user-prompt-submit").session_id,
+      cwd: "/work/app",
+      agent_id: "019a7e2d-0b11-7c33-a1f0-77e2d5c4b3a2",
+      agent_type: "reviewer",
+      [TURN]: "start",
+    });
+    // The prompt itself never leaves the adapter.
+    expect(JSON.stringify(child)).not.toContain("Check the fix");
+  });
+});

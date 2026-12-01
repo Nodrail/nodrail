@@ -5,7 +5,8 @@ import { existsSync } from "node:fs";
 import { deny, nonEmptyText, type HookResult } from "./actions.ts";
 import { earlierDelivery, settle } from "./budget-ledger.ts";
 import { HANDBACK_TOOL } from "./hook-runs.ts";
-import { laterTurn } from "./codex-hook.ts";
+import { codexTurn, handedTurn } from "./codex-turns.ts";
+import { reported, startStep } from "./run-report.ts";
 import {
   ledgerDirectory,
   readRun,
@@ -19,7 +20,6 @@ import {
   judgeToolCall,
   parseEvent,
   type LocalHookOptions,
-  type StepReport,
 } from "./local-hook.ts";
 import { hasContracts } from "./policies.ts";
 import { tokensOf } from "./outcome-readings.ts";
@@ -63,21 +63,6 @@ export function runPlacement(
 export const stepOf = (event: Event, options?: LocalHookOptions): Step | null =>
   resolveHookCaller(event, options?.agent ?? "unnamed", options?.caller).step ??
   null;
-
-/** Reporting is told after the ledger has the event; it never blocks. */
-function reported(
-  options: Pick<LocalHookOptions, "report">,
-  run: string,
-  entry: RunEvent,
-  step?: StepReport,
-) {
-  try {
-    if (step) options.report?.(run, entry, step);
-    else options.report?.(run, entry);
-  } catch {
-    // Telemetry never changes a decision.
-  }
-}
 
 /**
  * The stop event's final message. Without contracts, as it always was read.
@@ -138,18 +123,11 @@ function recordStep(
   try {
     withRunLock(place.directory, run, () => {
       let step = first;
-      const turn = laterTurn(event, first, readRun(place.directory, run));
+      const turn = codexTurn(event, first, readRun(place.directory, run));
       if (turn) {
-        // The turn began after the step that finished: it starts here.
-        const started = {
-          type: "step.started",
-          step: turn.id,
-          agent: turn.agent,
-          at: options.now.toISOString(),
-        } as const;
-        record(place.directory, run, started);
-        reported(options, run, started);
-        step = turn;
+        if (turn.start) startStep(turn.step, options, { ...place, run });
+        if (!turn.finish) return;
+        step = turn.step;
       }
       const entry = stepEntry(event, step, { ...place, run }, options);
       if (!entry) return;
@@ -414,11 +392,17 @@ function decideInRun(
     const here = { ...place, run };
     return isHandback(event, options)
       ? handback(stdin, event, options, here)
-      : withRunLock(
-          directory,
-          run,
-          () => decideAndRecord(stdin, event, options, here).result,
-        );
+      : withRunLock(directory, run, () => {
+          const decided = decideAndRecord(stdin, event, options, here);
+          // A Codex parent handing a child more work starts its next turn.
+          if (decided.wentAhead && options.host === "codex")
+            startStep(
+              handedTurn(event, readRun(directory, run)),
+              options,
+              here,
+            );
+          return decided.result;
+        });
   } catch (error) {
     // The history couldn't be read, or another hook held the run too long.
     return deny(`Nodrail: ${String(error)} So this action is blocked.`);

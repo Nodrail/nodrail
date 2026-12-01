@@ -20,8 +20,9 @@ import { telemetryBudgetsOf } from "./policies.ts";
  * SessionStart, a prompt, a notice, a stop or SessionEnd: a heartbeat for
  * the session, never a decision.
  */
-export function sessionEvent({ stdin, copilot }: HostEvent) {
-  if (copilot || !isSessionHeartbeat(stdin)) return null;
+export function sessionEvent({ stdin, copilot, step }: HostEvent) {
+  // A Codex child's prompt is its turn starting: a step, not a heartbeat.
+  if (copilot || !isSessionHeartbeat(step ?? stdin)) return null;
   return {
     stdin,
     start: parseEvent(stdin)?.hook_event_name === "SessionStart",

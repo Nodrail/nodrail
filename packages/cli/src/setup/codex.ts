@@ -155,8 +155,8 @@ export function codexSetup(input: {
 /**
  * `.codex/hooks.json`: the policy hook, the observation at session start,
  * with numeric budgets the same hook on PostToolUse to settle them, and
- * with gates, budgets or receipt contracts the same hook on SubagentStart
- * and SubagentStop to record the run's steps.
+ * with gates, budgets or receipt contracts the same hook on SubagentStart,
+ * UserPromptSubmit and SubagentStop to record the run's steps and turns.
  * Codex has no PostToolUseFailure: a failed call's reservation stays
  * unknown, and counted, until the person reconciles it, and a `failures`
  * loop guard never trips there (its PostToolUse doesn't say a call
@@ -178,9 +178,14 @@ function hooksFile(
       ? { PostToolUse: [{ matcher: ".*", hooks: command(hook) }] }
       : {}),
     // A child spawn_agent started, starting and ending each turn: the steps
-    // whose receipts gates wait for.
+    // whose receipts gates wait for. A child's own prompt starts a later
+    // turn; the root's is a heartbeat, never refused.
     ...(cloud || usesRuns(policy.effective)
-      ? { SubagentStart: [{ hooks: step }], SubagentStop: [{ hooks: step }] }
+      ? {
+          SubagentStart: [{ hooks: step }],
+          UserPromptSubmit: [{ hooks: step }],
+          SubagentStop: [{ hooks: step }],
+        }
       : {}),
     // Codex asks the person to trust it once, in /hooks.
     ...(setup.observe.sessionStart
@@ -320,6 +325,7 @@ export async function codexHooks(
 /** The events `.codex/hooks.json` records steps on, as Codex lists them. */
 const STEP_EVENTS = {
   SubagentStart: "subagentStart",
+  UserPromptSubmit: "userPromptSubmit",
   SubagentStop: "subagentStop",
 };
 
@@ -334,6 +340,12 @@ export function codexStepHooks(root: string): StepHook[] {
 }
 
 export type StepHook = { eventName: string; command: string };
+
+/** "a", "a and b", "a, b and c". */
+const namesOf = (names: string[]) =>
+  names.length < 2
+    ? names.join("")
+    : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 
 /**
  * Whether Codex runs this hook command here, from what it listed, and the
@@ -359,7 +371,7 @@ export function hookActivation(
     if (waiting.length > 0)
       return {
         state: "inactive",
-        detail: `Codex runs nodrail's policy hook here, so tool calls are judged, but not its ${waiting.join(" and ")} ${waiting.length === 1 ? "hook" : "hooks"}: no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
+        detail: `Codex runs nodrail's policy hook here, so tool calls are judged, but not its ${namesOf(waiting)} ${waiting.length === 1 ? "hook" : "hooks"}: steps go unrecorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
       };
     return { state: "verified", detail: "Codex runs nodrail's hook here" };
   }

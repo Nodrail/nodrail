@@ -39,15 +39,21 @@ export class UsageCostSource9999997000000 implements MigrationInterface {
           TO CURRENT_USER USING (true) WITH CHECK (true);
       `),
     );
-    await fillInBatches(
-      runner,
-      table,
-      "cost_source = 'unpriced'",
-      "source = 'codex.sse_event' AND tokens IS NOT NULL AND cost_source = 'reported'",
-    );
+    try {
+      await fillInBatches(
+        runner,
+        table,
+        "cost_source = 'unpriced'",
+        "source = 'codex.sse_event' AND tokens IS NOT NULL AND cost_source = 'reported'",
+      );
+    } finally {
+      // Lifted for the backfill only, whatever became of it.
+      await briefly(runner, () =>
+        runner.query(`DROP POLICY IF EXISTS cost_source_backfill ON ${table}`),
+      );
+    }
     await briefly(runner, () =>
       runner.query(`
-        DROP POLICY cost_source_backfill ON ${table};
         ALTER TABLE ${table} ADD CONSTRAINT usage_points_cost_source
           CHECK ("cost_source" IN ('reported', 'estimated', 'unpriced') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" <> 'unpriced' OR "tokens" IS NOT NULL))
           NOT VALID;

@@ -31,11 +31,12 @@ const STEP_TIMEOUT_SECONDS = 30;
  * the shell, file edits, MCP tools, and starting or handing work to another
  * agent, so a gate can hold them. Codex names an agent tool from a
  * namespace with the namespace in front (`collaborationsend_message`,
- * `multi_agent_v1send_input`), except `spawn_agent` (Codex 0.172.0,
- * core/src/tools/registry.rs and hook_names.rs).
+ * `multi_agent_v1send_input`, or a custom one), except `spawn_agent`
+ * (Codex 0.172.0, core/src/tools/registry.rs and hook_names.rs), so those
+ * match by how the name ends.
  */
 export const codexGovernedTools =
-  "^(Bash|apply_patch|mcp__.*|(collaboration|multi_agent_v1)?(spawn_agent|send_input|send_message|followup_task|resume_agent))$";
+  "^(Bash|apply_patch|mcp__.*)$|(spawn_agent|send_input|send_message|followup_task|resume_agent)$";
 
 /**
  * Slightly longer than the hook's own deadline for Nodrail's answer, so the

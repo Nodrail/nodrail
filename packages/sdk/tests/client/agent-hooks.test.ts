@@ -336,6 +336,8 @@ describe("the hook declarations", () => {
     "resume_agent",
     "collaborationsend_message",
     "collaborationfollowup_task",
+    // A custom multi-agent namespace.
+    "teamsend_input",
   ])("Codex governs %s", (tool) => expect(codex.test(tool)).toBe(true));
 
   test.each([
@@ -344,18 +346,26 @@ describe("the hook declarations", () => {
     "wait_agent",
     "collaborationlist_agents",
     "spawn_agents",
-    "xspawn_agent",
+    "spawn_agent_status",
   ])("Codex leaves %s alone", (tool) => expect(codex.test(tool)).toBe(false));
 
   test.each([
     ["spawn_agent", "agent"],
     ["multi_agent_v1send_input", "send_input"],
     ["collaborationfollowup_task", "followup_task"],
+    ["teamsend_input", "send_input"],
+    ["team_v3spawn_agent", "agent"],
   ])("Codex's %s is judged as codex %s", (tool, operation) =>
     expect(
       describeToolCall(tool, { agent_type: "reviewer", message: "go" }),
     ).toMatchObject({ tool: "codex", operation }),
   );
+
+  test("a connection's tool is never read as a Codex agent call", () => {
+    expect(
+      describeToolCall("mcp__crm__send_message", { text: "hi" }),
+    ).toMatchObject({ tool: "crm" });
+  });
 
   test("Codex's matcher avoids what its regex engine lacks", () => {
     expect(codexGovernedTools).not.toMatch(/\(\?[!=<]/);
