@@ -8,6 +8,7 @@ import {
   globMatches,
   locksFor,
   pathLockReason,
+  runLimit,
   runLimitReason,
 } from "../src/coordination-rules.ts";
 import {
@@ -112,6 +113,76 @@ describe("run limits and path locks in rule files", () => {
     expect(result.ok && runLimitsOf(result.document)).toEqual([
       { id: "one", name: "One", max: 1, across: "project" },
     ]);
+  });
+
+  test("a run limit across an issue keeps mode: warn and require_issue; their defaults are left out", () => {
+    const result = compile(`${LEVEL}- run_limit: Solo
+  max_active_runs: 1
+  across: issue
+  mode: warn
+  require_issue: true
+- run_limit: Deny by default
+  max_active_runs: 2
+  across: issue
+  mode: deny
+  require_issue: false
+- run_limit: Watched
+  max_active_runs: 9
+  across: environment
+  mode: warn
+`);
+    expect(result.ok && runLimitsOf(result.document)).toEqual([
+      {
+        id: "solo",
+        name: "Solo",
+        max: 1,
+        across: "issue",
+        mode: "warn",
+        require_issue: true,
+      },
+      {
+        id: "deny-by-default",
+        name: "Deny by default",
+        max: 2,
+        across: "issue",
+      },
+      {
+        id: "watched",
+        name: "Watched",
+        max: 9,
+        across: "environment",
+        mode: "warn",
+      },
+    ]);
+    if (result.ok)
+      expect(policyDocument.safeParse(result.document).success).toBe(true);
+  });
+
+  test("a document's run limit requires an issue only across an issue", () => {
+    const limit = { id: "a", name: "A", max: 1, require_issue: true };
+    expect(runLimit.safeParse({ ...limit, across: "issue" }).success).toBe(
+      true,
+    );
+    expect(runLimit.safeParse({ ...limit, across: "project" }).success).toBe(
+      false,
+    );
+    expect(
+      runLimit.safeParse({ ...limit, across: "issue", mode: "deny" }).success,
+    ).toBe(false);
+  });
+
+  test.each([
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  require_issue: true\n`,
+      'Run limit "R": require_issue is for a limit across: issue, which counts runs per issue.',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: repo\n`,
+      "across",
+    ],
+    [`${LEVEL}- run_limit: R\n  max_active_runs: 1\n  mode: block\n`, "mode"],
+  ])("refuses %j", (text, message) => {
+    expect(issues(text).join("\n")).toContain(message);
   });
 
   test.each([
@@ -244,6 +315,35 @@ describe("matching path globs", () => {
     expect(
       runLimitReason({ id: "r", max: 1, active: 1, across: "environment" }),
     ).toContain("1 of 1 runs are active in environment");
+    expect(
+      runLimitReason({
+        id: "r",
+        max: 2,
+        active: 3,
+        across: "project",
+        mode: "warn",
+      }),
+    ).toBe(
+      "Nodrail: warning: run limit r: 3 of 2 runs are active in project. This call goes ahead: the limit only warns.",
+    );
+    // Per issue: the live run, its age and its lease; or none known.
+    expect(
+      runLimitReason({
+        id: "solo",
+        max: 2,
+        active: 2,
+        across: "issue",
+        issue: "ENG-1",
+        holder: { run: null, idle_seconds: 30, expires_in_seconds: 0 },
+      }),
+    ).toBe(
+      "Nodrail: run limit solo: issue ENG-1 already has 2 of 2 live sessions: another run was last active less than a minute ago. Stop that run or end its session; else its lease runs out 1 min from now if it stays quiet. Then retry.",
+    );
+    expect(
+      runLimitReason({ id: "solo", max: 1, active: 1, across: "issue" }),
+    ).toBe(
+      "Nodrail: run limit solo: issue (unknown) already has 1 of 1 live session. Stop that run or end its session; else its lease runs out once it stays quiet. Then retry.",
+    );
     expect(pathLockReason({ id: "db", holder: null })).toContain(
       "held by another active run",
     );

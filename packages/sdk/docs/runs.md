@@ -295,6 +295,8 @@ An issue key is a letter, then letters, digits, `_`, `.` or `-`, ending in a let
 
 The first key is pinned in the run's ledger (a `run.issue` event), so the run doesn't change issue halfway. A key read from the branch stands until one is declared: the first declared key replaces it once, even when it is the same key, so it stands as declared. A declared key stands for the rest of the run; a different one declared later is recorded as ignored (`nodrail-policy runs show` says so), and the hook warns. To work on another issue, start another run (`NODRAIL_RUN`). The branch is read at most once per hook call, and once a run's branch names no issue with the project's pattern it isn't read again for that run, until the pattern changes or the run starts again (its ledger file removed). No branch at all (a detached HEAD, a rebase) is read again on the next call. Runs keep a ledger when the rules have gates, budgets or contracts, or when the folder is connected; rules with neither have no runs, and no issue.
 
+To keep one session at a time on an issue, a [run limit `across: issue`](rules.md#run-limits-and-path-locks) refuses (or, with `mode: warn`, warns) a second session on the same issue, with or without a control plane, naming the run that holds it and how to free it.
+
 `runs:` in `nodrail.yaml` sets the project's own pattern, or turns issue keys off; `nodrail apply` writes it to `.nodrail/runs.json` and passes it to the hook with `--runs`:
 
 ```yaml fragment

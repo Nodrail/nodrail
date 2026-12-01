@@ -157,11 +157,23 @@ function takeLock(lock: string) {
  */
 export function withRunLock<T>(directory: string, run: string, work: () => T) {
   mkdirSync(directory, { recursive: true });
-  const lock = `${runFile(directory, run)}.lock`;
+  return withFileLock(
+    `${runFile(directory, run)}.lock`,
+    `Run "${run}" is busy`,
+    work,
+  );
+}
+
+/**
+ * Runs `work` while this hook alone holds the lock file (made with O_EXCL,
+ * taken back from a hook that died holding it). Throws, saying `busy`,
+ * when it stays held. The lock's folder must exist.
+ */
+export function withFileLock<T>(lock: string, busy: string, work: () => T) {
   const deadline = Date.now() + LOCK_WAIT_MS;
   while (!takeLock(lock)) {
     if (Date.now() > deadline)
-      throw new Error(`Run "${run}" is busy: another hook holds ${lock}.`);
+      throw new Error(`${busy}: another hook holds ${lock}.`);
     pause(10 + Math.floor(Math.random() * 20));
   }
   try {

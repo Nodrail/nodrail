@@ -14,6 +14,7 @@ import {
 import { join } from "node:path";
 import { z } from "zod";
 import { patchHeaders, type HookResult } from "./actions.ts";
+import type { HookConnection } from "./hook-connection.ts";
 import type { HostEvent } from "./hook-host-event.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
@@ -23,7 +24,7 @@ import {
 import type { RemoteConfig } from "./evidence-remote.ts";
 import { parseEvent } from "./local-hook.ts";
 import { fullPath, relativePath } from "./paths.ts";
-import { pathLocksOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
+import { pathLocksOf, type PolicyDocument } from "./policies.ts";
 import {
   git,
   nodrailDirectory,
@@ -139,6 +140,12 @@ const unavailable =
 /** Where the touches go, when the hook is connected. */
 export type TouchTarget = RemoteConfig | null | undefined;
 
+/** Where a change's touches go: a project connected to decide in the control plane. */
+export const touchTarget = (
+  settings: HookConnection | null,
+  evidence: TouchTarget,
+): TouchTarget => (settings?.decide === "cloud" ? evidence : null);
+
 /** What coordination says about a call the rules allow. */
 export type Coordination = {
   /** The call is denied: no connection to enforce with, or no answer. */
@@ -148,21 +155,6 @@ export type Coordination = {
   /** The lock that is held. */
   lock?: string;
 };
-
-/**
- * A run limit without a control plane: every call it covers is denied,
- * whatever the rules say, as no run can be counted. Asked before the rules.
- */
-export function runLimitGate(
-  stdin: string,
-  input: { document: PolicyDocument; connected: boolean },
-): string | undefined {
-  if (input.connected || !runLimitsOf(input.document).length) return undefined;
-  const event = parseEvent(stdin);
-  return event?.hook_event_name === "PreToolUse"
-    ? `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`
-    : undefined;
-}
 
 /**
  * What a file change would tell the control plane, worked out here with
