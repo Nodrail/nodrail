@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { z } from "zod";
 import {
   idempotencyKey,
+  issueKey,
   policyDigest,
   runtimeAgent,
 } from "@/contracts/v1/runtime";
@@ -75,9 +76,10 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
 });
 
 /**
- * The run and session a call belongs to, and the hook event it is a
- * heartbeat for: so measured usage joins the run, its stop is told, and the
- * session is kept among the active runs.
+ * The run and session a call belongs to, the hook event it is a heartbeat
+ * for, and the issue the run works on: so measured usage joins the run and
+ * its issue, its stop is told, and the session is kept among the active
+ * runs. An issue key that isn't one is refused, never cut.
  */
 function readPlace(query: URLSearchParams) {
   return {
@@ -90,13 +92,14 @@ function readPlace(query: URLSearchParams) {
       z.enum(heartbeatEvents).optional(),
       query.get("event") ?? undefined,
     ),
+    issue: parseInput(issueKey.optional(), query.get("issue") ?? undefined),
   };
 }
 
 /** What the answer says of the call's run: its stop, and its run limit. */
 async function runAnswer(
   context: RuntimeContext,
-  { run, session, event }: ReturnType<typeof readPlace>,
+  { run, session, event, issue }: ReturnType<typeof readPlace>,
   pinned: {
     call: string | undefined;
     digest: string | null;
@@ -105,12 +108,12 @@ async function runAnswer(
   },
 ) {
   const { call, ...admission } = pinned;
-  if (run && session) await noteSession(context, { run, session });
+  if (run && session) await noteSession(context, { run, session, issue });
   const stopped = run === undefined ? undefined : await runStop(context, run);
   // A stopped run, like a paused agent, is denied anyway: it takes no slot.
   const coordinated = await coordinateRun(
     context,
-    run && session ? { run, session, event, call } : null,
+    run && session ? { run, session, event, call, issue } : null,
     { ...admission, refused: admission.refused || !!stopped },
   );
   return {

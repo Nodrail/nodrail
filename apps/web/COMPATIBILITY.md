@@ -31,3 +31,12 @@ reason. A guard's stop the server refuses stays on the machine, where
 run or a full run limit, so neither holds until the server is upgraded, and
 usage telemetry exports are refused, so runs show no measured cost. Upgrade
 the server, and run its migrations, before applying a policy that uses level 6.
+
+## Issue keys
+
+A connected hook from this revision sends the run's issue key (`ENG-123`)
+as `issue` with the run of each decision and step, and as `issue` in each
+access check. An older server refuses decisions and steps with a field it
+doesn't know, so their runs go unrecorded there; it ignores the access
+check's `issue`. Upgrade the server, and run its migrations
+(`RunIssueKey`), before updating hooks.

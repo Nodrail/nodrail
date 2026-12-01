@@ -31,11 +31,11 @@ export function registerRoadmapTools(
     "get_spend",
     {
       description:
-        "Measured spend in the environment over the last 24 hours, 7, 30 or 90 days, by model, person, project or Nodrail agent, the most expensive first. A person who doesn't see the whole workspace sees only their own." +
+        "Measured spend in the environment over the last 24 hours, 7, 30 or 90 days, by model, person, project, Nodrail agent or issue (the issue key each run declared or its branch names, such as ENG-123), the most expensive first. A person who doesn't see the whole workspace sees only their own." +
         MEASURED,
       inputSchema: {
         range: z.enum(["24h", "7d", "30d", "90d"]).optional(),
-        by: z.enum(["model", "person", "project", "agent"]).optional(),
+        by: z.enum(["model", "person", "project", "agent", "issue"]).optional(),
       },
       annotations: readOnly,
     },
@@ -55,7 +55,7 @@ export function registerRoadmapTools(
     "list_pr_outcomes",
     {
       description:
-        "Pull requests merged in the last 7, 30 or 90 days, as CI computed them with git: merged unmodified, reverted, churned lines, whether it survived, and its run's measured cost." +
+        "Pull requests merged in the last 7, 30 or 90 days, as CI computed them with git: the issue its branch names, merged unmodified, reverted, churned lines, whether it survived, and its run's measured cost." +
         MEASURED,
       inputSchema: { range: z.enum(["7d", "30d", "90d"]).optional() },
       annotations: readOnly,

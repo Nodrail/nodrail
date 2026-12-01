@@ -5,6 +5,13 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
+import {
+  DEFAULT_ISSUE_PATTERN,
+  MAX_ISSUE_KEY,
+  issueFromBranch,
+  issueKeyOf,
+  type Issue,
+} from "./issue-key.ts";
 
 export type Environment = Record<string, string | undefined>;
 
@@ -158,4 +165,48 @@ export function runKey(
     () => computeKey(cwd, sessionId),
     pin,
   );
+}
+
+/** Why a declared issue key is left out: it isn't one. */
+export const badIssue = (where: string) =>
+  `Nodrail: ${where} isn't an issue key (a letter, then letters, digits, _, . or -, at most ${MAX_ISSUE_KEY} characters), so it is ignored.`;
+
+/**
+ * NODRAIL_ISSUE as an issue key; `invalid` when it is set and isn't one,
+ * which is ignored with a warning, never cut or fixed.
+ */
+export function namedIssue(
+  env: Environment,
+): { issue: string } | { invalid: true } | null {
+  const named = env.NODRAIL_ISSUE?.trim();
+  if (!named) return null;
+  const issue = issueKeyOf(named);
+  return issue ? { issue } : { invalid: true };
+}
+
+/**
+ * The issue a call's run works on, as far as this call can tell:
+ * NODRAIL_ISSUE when it is an issue key; else `brief`, the `issue` a
+ * dispatch's declared brief gives; else the issue key the current branch
+ * holds by `pattern` (nodrail.yaml's `runs.issue_pattern`, else
+ * DEFAULT_ISSUE_PATTERN). Null with none. The ledger pins a run's first one
+ * (see pinIssue), so this is asked only until it has.
+ */
+export function issueKey(
+  cwd: string,
+  env: Environment = process.env,
+  {
+    brief = null,
+    pattern = null,
+  }: { brief?: unknown; pattern?: string | null } = {},
+): Issue | null {
+  const named = namedIssue(env);
+  if (named && "issue" in named) return { issue: named.issue, source: "env" };
+  const declared = issueKeyOf(brief);
+  if (declared) return { issue: declared, source: "brief" };
+  const branch = git(cwd, ["branch", "--show-current"]);
+  const found = branch
+    ? issueFromBranch(branch, pattern ?? DEFAULT_ISSUE_PATTERN)
+    : null;
+  return found ? { issue: found, source: "branch" } : null;
 }

@@ -1,7 +1,7 @@
 import { nonEmptyText } from "./actions.ts";
 import type { ConnectionCalls } from "./connections.ts";
 import type { HookRun } from "./hook-command.ts";
-import { readConnections } from "./hook-files.ts";
+import { readConnections, readRunSettings } from "./hook-files.ts";
 import { parseEvent } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import {
@@ -15,6 +15,8 @@ export type Guards = {
   setup: ReturnType<typeof setupGuard> | null;
   connections: ConnectionCalls | null;
   data: ReturnType<typeof dataGuard> | null;
+  /** nodrail.yaml's `runs.issue_pattern`, from `--runs`; null for the default. */
+  issuePattern: string | null;
 };
 
 function unmatchedProblem(value: string | undefined) {
@@ -35,6 +37,7 @@ export function hookGuards(
     setup: values.connect ? connectedSetup(values.connect, home) : null,
     connections: null,
     data: null,
+    issuePattern: null,
   };
   let error = unmatchedProblem(values.unmatched);
   const report = (message: string, cause: unknown) => {
@@ -57,6 +60,12 @@ export function hookGuards(
     }
   } catch (cause) {
     report("can't read the connections", cause);
+  }
+  try {
+    if (values.runs)
+      guards.issuePattern = readRunSettings(values.runs).issuePattern;
+  } catch (cause) {
+    report("can't read the run settings", cause);
   }
   try {
     if (guards.setup) {

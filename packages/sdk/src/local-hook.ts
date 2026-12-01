@@ -28,6 +28,7 @@ import {
 } from "./rules-guard.ts";
 import { shellReadAction } from "./shell-reads.ts";
 import { simulate, type SimulationResult } from "./simulator.ts";
+import { pinnedIssue } from "./run-issue.ts";
 
 export type Identity = { agent?: string; installation?: string };
 
@@ -101,8 +102,23 @@ export type LocalHookOptions = Identity & {
   host?: "claude-code" | "codex";
   /** Told of every judged call, as it was judged; can't change the result. */
   observe?: ((observed: Observed) => void) | null;
-  /** Told of every run event recorded; can't change the result. */
-  report?: ((run: string, event: RunEvent, step?: StepReport) => void) | null;
+  /**
+   * Told of every run event recorded, with the run's issue key; can't
+   * change the result.
+   */
+  report?:
+    | ((
+        run: string,
+        event: RunEvent,
+        step?: StepReport,
+        issue?: string | null,
+      ) => void)
+    | null;
+  /**
+   * What reads a run's issue key from its branch name: nodrail.yaml's
+   * `runs.issue_pattern`, else DEFAULT_ISSUE_PATTERN.
+   */
+  issuePattern?: string | null;
 };
 
 /** The same caller goes to policy evaluation, runs and observers. */
@@ -133,6 +149,11 @@ export type Judged = {
   refusal?: string;
   /** What refused it before the rules, when that is known: see HostDenial. */
   denial?: HostDenial;
+  /**
+   * The `issue` a dispatch's declared brief gave, as given, when it gave
+   * one: the run's issue key, once checked (see pinIssue).
+   */
+  briefIssue?: unknown;
 };
 
 const refused = (
@@ -265,6 +286,10 @@ function handbackDefault(
     : decision;
 }
 
+/** The issue its ledger pinned the run to, if any. */
+const runIssue = (run: LocalHookOptions["run"]) =>
+  run ? (pinnedIssue(run.events)?.issue ?? null) : null;
+
 /**
  * Decides a Claude Code PreToolUse event from local rules, with no server.
  * A call is allowed or denied with its reason; nothing ever waits for a person.
@@ -281,6 +306,7 @@ export function judgeToolCall(
       event: event as Record<string, unknown> | null,
       agent: callerOf(event ?? {}, options).agent ?? null,
       run: options.pausedRun ?? options.run?.run ?? null,
+      issue: runIssue(options.run),
       ...(options.admission ? { admission: options.admission } : {}),
       ...(options.pausedAgents ? { pausedAgents: options.pausedAgents } : {}),
       step: options.run?.step?.id ?? null,
@@ -346,6 +372,11 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const caller = callerOf(event, options);
   // What loop guards compare: the call as its action entry will record it.
   const recorded = { input: callDigest(action), agent: caller.agent };
+  const brief = values?.brief as Record<string, unknown> | null | undefined;
+  const briefIssue =
+    brief && typeof brief === "object" && Object.hasOwn(brief, "issue")
+      ? { briefIssue: brief.issue }
+      : {};
   const judge = (view: ActionDescriptor) =>
     handbackDefault(
       view,
@@ -372,7 +403,12 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
     { view: action, decision: judge(action) },
   );
   const subject = `${view.tool} ${view.operation} on ${view.resource.id}`;
-  const judged = (result: HookResult) => ({ result, action, decision });
+  const judged = (result: HookResult) => ({
+    result,
+    action,
+    decision,
+    ...briefIssue,
+  });
   switch (decision.outcome) {
     case "allow":
       // Silence defers to Claude Code's permissions: a rule can only narrow them.

@@ -10,6 +10,7 @@ import {
   type PolicyGate,
   type Requirement,
 } from "./policies.ts";
+import { runIssueEvent } from "./run-issue.ts";
 
 const stepId = z.string().min(1).max(200);
 const at = z.iso.datetime({ offset: true });
@@ -229,6 +230,8 @@ export const runEvent = z.discriminatedUnion("type", [
       by: z.enum(["person", "control_plane"]),
     })
     .strict(),
+  /** The issue the run works on (`ENG-123`): see run-issue.ts. */
+  runIssueEvent,
   /**
    * A call a connector mediated, as it recorded it, placed in the run like
    * an action: at the call's time, under the step and agent that made it
@@ -303,15 +306,20 @@ export const runEvent = z.discriminatedUnion("type", [
 ]);
 export type RunEvent = z.infer<typeof runEvent>;
 
-/** The run's own events, stopped and resumed, which belong to no agent or step. */
+/**
+ * The run's own events, stopped and resumed and its issue, which belong to
+ * no agent or step.
+ */
 export type RunStateEvent = Extract<
   RunEvent,
-  { type: "run.stopped" | "run.resumed" }
+  { type: "run.stopped" | "run.resumed" | "run.issue" }
 >;
 /** Everything an agent did in the run: every event but the run's own. */
 export type AgentEvent = Exclude<RunEvent, RunStateEvent>;
 export const isAgentEvent = (event: RunEvent): event is AgentEvent =>
-  event.type !== "run.stopped" && event.type !== "run.resumed";
+  event.type !== "run.stopped" &&
+  event.type !== "run.resumed" &&
+  event.type !== "run.issue";
 
 /** The run an action belongs to, in recorded order, and the step taking it. */
 export const runContext = z

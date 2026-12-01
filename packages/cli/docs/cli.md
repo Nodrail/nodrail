@@ -398,7 +398,7 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 | `logout`                               | Forgets the saved token                                                                           |
 | `whoami`                               | The person, workspace, role and scopes behind the token                                           |
 | `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                               |
-| `runs`                                 | Runs; `--q`, `--agent`, `--outcome`, `--range`                                                    |
+| `runs`                                 | Runs, each with its issue; `--q`, `--agent`, `--outcome`, `--range`, `--issue ENG-123`            |
 | `run <id>`                             | One run and its timeline                                                                          |
 | `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                               |
 | `rules pull [file]`                    | The rules file, to stdout without a file                                                          |
@@ -467,4 +467,4 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `outcome submit` | From a GitHub Actions job on the default branch: what happened to each merged PR, as counts, sent with the job's OIDC token |
 
-Git computes, in the job, whether each PR merged unmodified, whether it was reverted, the lines it added and removed, and how many of its added lines changed again within `--churn-days` (7) of the merge. The control plane puts them next to the measured cost of the run that worked on the PR's branch: cost per merged PR and per surviving PR, by agent, person, repo and model. A person runs this in CI, never an agent. See [PR outcomes](outcomes.md) and the example workflow [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml).
+Git computes, in the job, whether each PR merged unmodified, whether it was reverted, the lines it added and removed, and how many of its added lines changed again within `--churn-days` (7) of the merge. The control plane puts them next to the measured cost of the run that worked on the PR's branch: cost per merged PR and per surviving PR, by agent, person, repo, model and issue (the issue key the branch names, such as `ENG-123`; see [issue keys](../../sdk/docs/runs.md#issue-keys)). A person runs this in CI, never an agent. See [PR outcomes](outcomes.md) and the example workflow [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml).

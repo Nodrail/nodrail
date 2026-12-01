@@ -44,6 +44,7 @@ export async function runs(command: Command) {
       "agent",
       "outcome",
       "range",
+      "issue",
       "limit",
       "cursor",
     ]),

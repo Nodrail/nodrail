@@ -53,6 +53,7 @@ const outcomeRow = z.object({
   repository: z.string(),
   pr_number: z.number(),
   head_branch: z.string(),
+  issue_key: z.string().nullable(),
   merged_at: z.date(),
   merged_unmodified: z.boolean(),
   reverted: z.boolean(),
@@ -63,7 +64,7 @@ const outcomeRow = z.object({
 });
 type OutcomeRow = z.infer<typeof outcomeRow>;
 
-const COLUMNS = `o.id, o.repository, o.pr_number, o.head_branch, o.merged_at,
+const COLUMNS = `o.id, o.repository, o.pr_number, o.head_branch, o.issue_key, o.merged_at,
   o.merged_unmodified, o.reverted, o.churned_lines, o.lines_added, o.run_key,
   o.run_ref`;
 
@@ -77,6 +78,7 @@ const toDto = (row: OutcomeRow, costUsd: string | null): PrOutcomeDto => {
     repository: row.repository,
     prNumber: row.pr_number,
     headBranch: row.head_branch,
+    issueKey: row.issue_key,
     mergedAt: row.merged_at.toISOString(),
     mergedUnmodified: row.merged_unmodified,
     ...facts,
@@ -272,7 +274,7 @@ const NO_RUNS = { runs: 0, mergeRate: null };
 
 /**
  * `GET /insights/outcomes`: per agent, person, project ("repo" in the
- * console) or model, the runs its measured usage worked on in the window
+ * console), model or issue, the runs its measured usage worked on in the window
  * and the share of them that merged a PR, the PRs merged in the window
  * that its measured usage worked on, how many were merged unmodified,
  * reverted or survived, the churn rate, and cost per merged and per
@@ -305,7 +307,10 @@ export async function outcomeInsights(
   );
   const all: PrOutcomeDto[] = [];
   for (const row of rows) {
-    const byKey = costs.get(row.id) ?? new Map([[UNMEASURED_KEY, null]]);
+    // By issue, a PR no usage was measured for still counts under its own.
+    const unmeasured =
+      by === "issue" && row.issue_key ? row.issue_key : UNMEASURED_KEY;
+    const byKey = costs.get(row.id) ?? new Map([[unmeasured, null]]);
     for (const [key, cost] of byKey)
       prs.set(key, [...(prs.get(key) ?? []), toDto(row, cost)]);
     all.push(

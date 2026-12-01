@@ -19,6 +19,9 @@ export {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
+export { issueKey } from "./run-key.ts";
+export { currentIssue } from "./ledger.ts";
+export { pinIssue, pinnedIssue, type RunIssue } from "./run-issue.ts";
 export {
   covers,
   earlierDelivery,

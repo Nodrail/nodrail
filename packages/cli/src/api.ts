@@ -78,6 +78,8 @@ export type ActivityEvent = {
 export type Run = {
   id: string;
   key: string;
+  /** The issue it works on (`ENG-123`); null with none. */
+  issue_key?: string | null;
   agent_key: string | null;
   status: string;
   steps: number;

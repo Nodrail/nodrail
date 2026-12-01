@@ -38,6 +38,8 @@ export type HookRun = {
     unmatched?: string;
     "protect-list"?: string;
     connections?: string;
+    /** `{ issue_pattern }`: how a run's issue key is read from its branch. */
+    runs?: string;
     telemetry?: string;
     /** `{ url, credential }`: record each decision and outcome in Nodrail. */
     report?: string;

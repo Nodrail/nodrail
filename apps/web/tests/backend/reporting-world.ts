@@ -132,6 +132,22 @@ export async function postJson(
   return { status: response.status, json: (await response.json()) as any };
 }
 
+/** A GET of a route at `url` with a bearer token, answered as JSON. */
+export async function getJson(
+  route: (
+    request: NextRequest,
+    segment: { params: Promise<object> },
+  ) => Promise<Response>,
+  url: string,
+  token: string,
+) {
+  const response = await route(
+    new NextRequest(url, { headers: { authorization: `Bearer ${token}` } }),
+    { params: Promise.resolve({}) },
+  );
+  return { status: response.status, json: (await response.json()) as any };
+}
+
 export const json = (bytes: Uint8Array) =>
   JSON.parse(new TextDecoder().decode(bytes)) as Record<string, any>;
 

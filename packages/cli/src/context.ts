@@ -29,6 +29,7 @@ export type Values = {
   kind?: string;
   range?: string;
   run?: string;
+  issue?: string;
   limit?: string;
   cursor?: string;
   days?: string;

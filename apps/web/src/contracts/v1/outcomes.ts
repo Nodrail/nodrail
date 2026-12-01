@@ -159,6 +159,7 @@ export const OUTCOME_BREAKDOWNS = [
   "person",
   "project",
   "model",
+  "issue",
 ] as const;
 export type OutcomeBreakdown = (typeof OUTCOME_BREAKDOWNS)[number];
 
@@ -167,6 +168,8 @@ export type PrOutcomeDto = {
   repository: string;
   prNumber: number;
   headBranch: string;
+  /** The issue its head branch names (default pattern); null with none. */
+  issueKey: string | null;
   mergedAt: string;
   mergedUnmodified: boolean;
   reverted: boolean;

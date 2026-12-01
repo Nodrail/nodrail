@@ -236,6 +236,8 @@ export type ProjectSetup = {
   observe: { names: boolean; sessionStart: boolean };
   /** The Nodrail this project is connected to, or null when none. */
   connect: Connect | null;
+  /** nodrail.yaml's `runs.issue_pattern`, or null for the default. */
+  issuePattern: string | null;
   /** The resource files, in the order they were read. */
   files: string[];
 };
@@ -258,6 +260,7 @@ export const emptySetup = (): ProjectSetup => ({
   tested: null,
   observe: { names: false, sessionStart: true },
   connect: null,
+  issuePattern: null,
   files: [],
 });
 

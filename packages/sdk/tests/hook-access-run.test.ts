@@ -1,6 +1,9 @@
 // The access check names the call's run so the control plane can say it is
 // stopped. A run key that can't be computed is not "no run": asked without
 // it, a stopped run's calls would go ahead, so the call is blocked instead.
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { accessChecks } from "../src/hook-access.ts";
 import type { HookConnection } from "../src/hook-connection.ts";
@@ -64,5 +67,40 @@ describe("the call's run in the access check", () => {
     vi.mocked(runKeys.runKey).mockImplementationOnce(() => "acme/feature");
     expect(await check(send)(stdin)).toEqual({ caller: "worker" });
     expect(asked).toEqual([null, "acme/feature"]);
+  });
+
+  test("the run's issue key goes along, so the control plane counts by issue", async () => {
+    const asked: (string | null)[] = [];
+    const send: typeof fetch = async (url, init) => {
+      asked.push(new URL(new Request(url, init).url).searchParams.get("issue"));
+      return Response.json({
+        agent: "worker",
+        paused: false,
+        workspace: cloud.workspace,
+        environment: cloud.environment,
+        project_id: null,
+      });
+    };
+    const ledger = mkdtempSync(join(tmpdir(), "nodrail-access-issue-"));
+    const ask = (env: Record<string, string>) =>
+      accessChecks(
+        {
+          url: cloud.url,
+          token: "fixture",
+          workspaceRevision: cloud.workspace_revision,
+          fetch: send,
+        },
+        cloud,
+        "entry",
+        { env: { NODRAIL_LEDGER: ledger, ...env } },
+      )(stdin);
+    vi.mocked(runKeys.runKey).mockImplementation(() => "acme/feature");
+    try {
+      await ask({ NODRAIL_ISSUE: "ENG-5" });
+      await ask({ NODRAIL_ISSUE: "not an issue" });
+    } finally {
+      vi.mocked(runKeys.runKey).mockRestore();
+    }
+    expect(asked).toEqual(["ENG-5", null]);
   });
 });

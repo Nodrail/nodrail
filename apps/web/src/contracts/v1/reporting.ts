@@ -1,3 +1,4 @@
+import { ISSUE_KEY } from "@nodrail/sdk";
 import { z } from "zod";
 import type { ContractEventDto } from "./contract-events";
 import type { PrOutcomeDto } from "./outcomes";
@@ -40,6 +41,12 @@ const source = {
   "nodrail.agent": label(200).optional(),
 };
 
+/**
+ * The run's issue key, as declared or read from its branch: an identifier,
+ * so it arrives as it is, checked as strictly as the hook checks it.
+ */
+const issueAttribute = z.string().regex(ISSUE_KEY).optional();
+
 /** The run's hashed key and the step, when the rules keep a ledger. */
 const inRun = {
   "nodrail.run": z
@@ -47,6 +54,7 @@ const inRun = {
     .regex(/^[0-9a-f]{32}$/)
     .optional(),
   "nodrail.step": label(200).optional(),
+  "nodrail.issue": issueAttribute,
 };
 
 /** A `nodrail.decision` span: what the local hook told its host. */
@@ -112,6 +120,7 @@ export const runEventAttributes = z.object({
   ...source,
   "nodrail.run": z.string().regex(/^[0-9a-f]{32}$/),
   "nodrail.step": label(200).optional(),
+  "nodrail.issue": issueAttribute,
   "nodrail.agent": label(200),
   "nodrail.run.event": z.enum([
     "step.started",

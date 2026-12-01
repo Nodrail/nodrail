@@ -38,7 +38,7 @@ import {
   revertMigrationsThrough,
   withScratchDatabase,
 } from "../support/local-stack";
-import { postJson } from "./reporting-world";
+import { getJson, postJson } from "./reporting-world";
 import { ENV, dispatch, publish } from "./runs-world";
 import {
   addMember,
@@ -1108,15 +1108,8 @@ describe("settings, reads and the sweep", () => {
       event: "PreToolUse",
     });
     const reader = await readerToken(w);
-    const list = async (query: string) => {
-      const response = await activeRoute(
-        new NextRequest(`${origin}/api/v1/runs/active?${query}`, {
-          headers: { authorization: `Bearer ${reader}` },
-        }),
-        { params: Promise.resolve({}) },
-      );
-      return { status: response.status, json: await response.json() };
-    };
+    const list = (query: string) =>
+      getJson(activeRoute, `${origin}/api/v1/runs/active?${query}`, reader);
     const all = await list(`environment=${ENV}`);
     expect(all.status).toBe(200);
     expect(all.json.runs).toHaveLength(1);

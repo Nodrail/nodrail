@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { accountableFiles } from "./accountable.ts";
 import { connectionsFile, telemetrySettings } from "./connections.ts";
+import { runSettings } from "./run-settings.ts";
 import { launcher } from "./launcher.ts";
 import type { Env } from "../config.ts";
 import type { CompiledContracts } from "../contracts/engine.ts";
@@ -97,6 +98,8 @@ export function teamFiles(input: {
   );
   const connections = connectionsFile(input.setup, input.contracts ?? null);
   if (connections) files.push(connections);
+  const runs = runSettings(input.setup);
+  if (runs) files.push(runs);
   const telemetry = telemetrySettings(root, input.setup);
   if (telemetry) files.push(telemetry);
   files.push(...accountableFiles(input));

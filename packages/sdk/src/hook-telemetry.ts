@@ -27,12 +27,19 @@ export type Observed = {
   /** The run's ledger key and the step, when the rules keep a ledger. */
   run?: string | null;
   step?: string | null;
+  /** The run's issue key, when its ledger pinned one. */
+  issue?: string | null;
 };
 
 /** What the hook tells telemetry: each decision, and each run event. */
 export type Reporter = {
   observe: (observed: Observed) => void;
-  report: (run: string, event: RunEvent, session?: string | null) => void;
+  report: (
+    run: string,
+    event: RunEvent,
+    session?: string | null,
+    issue?: string | null,
+  ) => void;
 };
 
 const now = () => BigInt(Date.now()) * 1_000_000n;
@@ -117,7 +124,7 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
   };
   return {
     observe: (observed) => {
-      const { judged, event, agent, run, step } = observed;
+      const { judged, event, agent, run, step, issue } = observed;
       queue(
         decisionSpan({
           event,
@@ -132,12 +139,15 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
           machine,
           run: run ? runRef(run) : null,
           step: step ?? null,
+          issue: run ? (issue ?? null) : null,
           started,
           ended: now(),
         }),
       );
     },
-    report: (run, event, session) =>
-      queue(runEventSpan({ run, event, host: input.host, machine, session })),
+    report: (run, event, session, issue) =>
+      queue(
+        runEventSpan({ run, event, host: input.host, machine, session, issue }),
+      ),
   };
 }

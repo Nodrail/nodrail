@@ -79,9 +79,9 @@ export function reporterOf(
   );
   const report: LocalHookOptions["report"] =
     reporter || sink
-      ? (run, event, step) => {
-          reporter?.report(run, event, session);
-          sink?.step(run, event, step);
+      ? (run, event, step, issue) => {
+          reporter?.report(run, event, session, issue);
+          sink?.step(run, event, step, issue);
         }
       : null;
   return {

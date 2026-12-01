@@ -16,6 +16,7 @@ const outcome = (overrides: Partial<PrOutcomeDto> = {}): PrOutcomeDto => ({
   repository: "acme/shop",
   prNumber: 42,
   headBranch: "feat/login",
+  issueKey: null,
   mergedAt: "2026-11-20T10:00:00.000Z",
   mergedUnmodified: true,
   reverted: false,
@@ -95,7 +96,7 @@ const NO_TOTALS: OutcomeTotalsDto = {
   costPerSurvivingUsd: null,
 };
 
-/** The four breakdowns, each with the same totals (as the server answers). */
+/** The five breakdowns, each with the same totals (as the server answers). */
 const insights = (
   rows: OutcomeInsightsDto["rows"],
   totals: OutcomeTotalsDto = rows[0] ?? NO_TOTALS,
@@ -107,6 +108,11 @@ const insights = (
     person: { by: "person", rows: [], ...each },
     project: { by: "project", rows, ...each },
     model: { by: "model", rows, ...each },
+    issue: {
+      by: "issue",
+      rows: rows.map((row) => ({ ...row, key: "ENG-7", label: "ENG-7" })),
+      ...each,
+    },
   };
 };
 
@@ -150,11 +156,11 @@ describe("outcome insight", () => {
     });
     expect(within(section).getByText(/over the last 30 days/)).toBeVisible();
     // Two merged, one unmodified, one reverted: in the figures and in each
-    // of the three tables with rows. $1.00 over two merged, and over the
+    // of the four tables with rows. $1.00 over two merged, and over the
     // one survivor (both are settled).
-    expect(within(section).getAllByText("1 of 2 (50 %)")).toHaveLength(8);
-    expect(within(section).getAllByText("$0.50")).toHaveLength(4);
-    expect(within(section).getAllByText("$1.00")).toHaveLength(4);
+    expect(within(section).getAllByText("1 of 2 (50 %)")).toHaveLength(10);
+    expect(within(section).getAllByText("$0.50")).toHaveLength(5);
+    expect(within(section).getAllByText("$1.00")).toHaveLength(5);
     const recent = within(section).getByRole("table", {
       name: "Recent merged pull requests",
     });
@@ -163,10 +169,14 @@ describe("outcome insight", () => {
     expect(
       within(section).getByRole("table", { name: "PR outcomes by agent" }),
     ).toBeVisible();
+    expect(
+      within(section).getByRole("table", { name: "PR outcomes by issue" }),
+    ).toBeVisible();
+    expect(within(section).getByText("ENG-7")).toBeVisible();
     // 24 of 160 added lines in the figure, and each row's own rate.
-    expect(within(section).getAllByText("15 %")).toHaveLength(4);
+    expect(within(section).getAllByText("15 %")).toHaveLength(5);
     // Two of four runs merged a PR: in the figure and in each table.
-    expect(within(section).getAllByText("50 %")).toHaveLength(4);
+    expect(within(section).getAllByText("50 %")).toHaveLength(5);
     expect(
       within(section).getByText("Of 4 runs with measured usage"),
     ).toBeVisible();

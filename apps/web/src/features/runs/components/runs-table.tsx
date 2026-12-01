@@ -1,4 +1,6 @@
+import Link from "next/link";
 import type { Tone } from "@/components/app/tones";
+import { activityHref, clearedQuery } from "@/features/activity/filters";
 import { StatusBadge } from "@/components/app/status-badge";
 import type { RunStatus, RunSummaryDto } from "@/contracts/v1/runs";
 import { plural } from "@/lib/text";
@@ -66,6 +68,27 @@ function VerdictsCell({ run }: { run: RunSummaryDto }) {
   );
 }
 
+/** The issue the run works on, linking to every run on it. */
+function IssueCell({ run, base }: { run: RunSummaryDto; base: string }) {
+  if (!run.issueKey) return <td data-blank>—</td>;
+  return (
+    <td>
+      <Link
+        data-slot="run-issue"
+        className="underline-offset-4 hover:underline"
+        href={issueRunsHref(base, run.issueKey)}
+        aria-label={`Runs on issue ${run.issueKey}`}
+      >
+        <code>{run.issueKey}</code>
+      </Link>
+    </td>
+  );
+}
+
+/** Activity's runs on one issue. */
+export const issueRunsHref = (base: string, issue: string) =>
+  activityHref(`${base}/activity`, { ...clearedQuery, issue }, "runs");
+
 /** Actions a gate or budget denied so far. */
 function HeldCell({ run }: { run: RunSummaryDto }) {
   return <td>{run.held ? plural(run.held, "action") : "None"}</td>;
@@ -123,6 +146,7 @@ export function RunsTable({
       <thead>
         <tr>
           <th scope="col">Run</th>
+          <th scope="col">Issue</th>
           <th scope="col">Agents and steps</th>
           <th scope="col">Verdicts</th>
           <th scope="col">Stopped actions</th>
@@ -141,6 +165,7 @@ export function RunsTable({
               </DataTitleLink>
               <small>{run.agentKey ?? run.installationName}</small>
             </td>
+            <IssueCell run={run} base={base} />
             <StepsCell run={run} />
             <VerdictsCell run={run} />
             <HeldCell run={run} />

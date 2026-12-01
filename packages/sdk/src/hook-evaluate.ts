@@ -163,7 +163,11 @@ export async function evaluateHook(
 /** The access check of each call, which also beats for its session. */
 function hookAccess(
   run: HookRun,
-  input: { env: Environment; settings: HookConnection | null },
+  input: {
+    env: Environment;
+    settings: HookConnection | null;
+    guards: Guards;
+  },
   evidence: HookPolicy["evidence"] | undefined,
   host: string,
 ) {
@@ -171,6 +175,7 @@ function hookAccess(
     host,
     env: input.env,
     runLimited: runLimitsOf(run.document).length > 0,
+    issuePattern: input.guards.issuePattern,
   });
 }
 

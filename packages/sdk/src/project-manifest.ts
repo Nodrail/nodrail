@@ -3,6 +3,7 @@ import { agentConnectionsField, connectionsField } from "./connections.ts";
 import { agentPluginsField, pluginsField } from "./plugins.ts";
 import { connectField } from "./connect-schema.ts";
 import { telemetryField } from "./telemetry-schema.ts";
+import { issuePatternProblem } from "./issue-key.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -93,6 +94,23 @@ export const observeField = z
   })
   .strict();
 
+/**
+ * How runs are read: `issue_pattern`, the regular expression that finds a
+ * run's issue key in its branch name (DEFAULT_ISSUE_PATTERN without it).
+ * Its first group is the key when it has one.
+ */
+export const runsField = z
+  .object({
+    issue_pattern: z
+      .string()
+      .superRefine((pattern, context) => {
+        const problem = issuePatternProblem(pattern);
+        if (problem) context.addIssue({ code: "custom", message: problem });
+      })
+      .optional(),
+  })
+  .strict();
+
 /** What nodrail.yaml alone may say: the setup `plan` and `apply` make. */
 export const setupFields = {
   /**
@@ -126,6 +144,8 @@ export const setupFields = {
   observe: observeField.optional(),
   /** The Nodrail this project is connected to, and who decides. */
   connect: connectField.optional(),
+  /** How runs are read: the pattern that finds an issue key in a branch. */
+  runs: runsField.optional(),
 };
 
 /** nodrail.yaml, or a local manifest it imports. */

@@ -21,6 +21,7 @@ import { commandForDisplay } from "../format.ts";
 import { askServer } from "./json-lines.ts";
 import type { DesiredFile } from "./team-files.ts";
 import { basename, join, resolve } from "node:path";
+import { RUNS_FILE } from "./run-settings.ts";
 
 /**
  * Where apply writes the declared connections: what the hook reads to judge
@@ -81,13 +82,15 @@ export function telemetryNote(
 }
 
 /**
- * The hook's flags for the setup's connections and telemetry, if any.
+ * The hook's flags for the setup's connections, run settings and
+ * telemetry, if any.
  */
 export function hookReads(setup: ProjectSetup, path: (file: string) => string) {
   return [
     ...(setup.connections.length > 0 || pluginServers(setup)
       ? [`--connections ${path(CONNECTIONS_FILE)}`]
       : []),
+    ...(setup.issuePattern ? [`--runs ${path(RUNS_FILE)}`] : []),
     ...(setup.telemetry?.traces ? [`--telemetry ${path(TELEMETRY_FILE)}`] : []),
   ]
     .map((flag) => ` ${flag}`)

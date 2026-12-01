@@ -24,16 +24,15 @@ import { hasContracts } from "./policies.ts";
 import { tokensOf } from "./outcome-readings.ts";
 import { resolveHookCaller } from "./hook-caller.ts";
 import {
-  actionEntry,
   callKey,
-  guardStop,
-  reserve,
+  recordCall,
   resultEntry,
   type OutcomeOptions,
 } from "./run-calls.ts";
 import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { stopDenial } from "./host-denial.ts";
 import { type RunEvent } from "./runs.ts";
+import { issueBeforeCall, issueOf, issueOfDispatch } from "./hook-issue.ts";
 import {
   finishedBefore,
   finishedEvent,
@@ -43,7 +42,13 @@ import {
 
 const quiet: HookResult = { exitCode: 0, stdout: "", stderr: "" };
 
-type Where = { directory: string; run: string | null; cwd: string };
+type Where = {
+  directory: string;
+  run: string | null;
+  cwd: string;
+  /** Where NODRAIL_ISSUE is read, as the run key's NODRAIL_RUN is. */
+  env: Environment;
+};
 type Event = Record<string, unknown>;
 
 export function runPlacement(
@@ -56,6 +61,7 @@ export function runPlacement(
     directory: ledgerDirectory(cwd, env),
     run: runKey(cwd, nonEmptyText(event.session_id), env, { pin }),
     cwd,
+    env,
   };
 }
 
@@ -63,16 +69,20 @@ export const stepOf = (event: Event, options?: LocalHookOptions): Step | null =>
   resolveHookCaller(event, options?.agent ?? "unnamed", options?.caller).step ??
   null;
 
-/** Reporting is told after the ledger has the event; it never blocks. */
+/**
+ * Reporting is told after the ledger has the event, with the run's issue;
+ * it never blocks. The issue itself rides on every event, so its own
+ * events, and a key ignored in favour of the pinned one, stay here.
+ */
 function reported(
   options: Pick<LocalHookOptions, "report">,
   run: string,
   entry: RunEvent,
-  step?: StepReport,
+  { step, issue }: { step?: StepReport; issue: string | null },
 ) {
+  if (entry.type === "run.issue") return;
   try {
-    if (step) options.report?.(run, entry, step);
-    else options.report?.(run, entry);
+    options.report?.(run, entry, step, issue);
   } catch {
     // Telemetry never changes a decision.
   }
@@ -140,8 +150,8 @@ function recordStep(
       if (!entry) return;
       record(place.directory, run, entry);
       reported(options, run, entry, {
-        message: stopMessage(event, options),
-        via: "stop",
+        step: { message: stopMessage(event, options), via: "stop" },
+        issue: issueOf(readRun(place.directory, run)),
       });
     });
     return quiet;
@@ -194,21 +204,29 @@ function stoppedRun(
   return pending;
 }
 
+/** A call whose history or record failed: blocked, as it can't be counted. */
+const blocked = (error: unknown): Decided => ({
+  result: deny(`Nodrail: ${String(error)} So this action is blocked.`),
+  wentAhead: false,
+});
+
 /**
  * A tool call, decided with the run's history, then recorded in it, while no
  * other hook works on the run: two calls at once can't both pass a budget's
- * last slot, nor be decided without seeing each other.
+ * last slot, nor be decided without seeing each other. The run's issue is
+ * pinned first, so the decision carries it.
  */
 function decideAndRecord(
   stdin: string,
   event: Event,
   options: LocalHookOptions,
-  { directory, run, cwd }: Where & { run: string },
+  place: Where & { run: string },
 ): Decided {
+  const { directory, run, cwd } = place;
   const step = stepOf(event, options);
   const key = callKey(event, options);
-  const events = readRun(directory, run);
-  const stopped = stoppedRun(events, options, { directory, run });
+  const history = readRun(directory, run);
+  const stopped = stoppedRun(history, options, { directory, run });
   if (stopped)
     return {
       result: judgeToolCall(stdin, {
@@ -221,57 +239,48 @@ function decideAndRecord(
     };
   // A host that delivers the same call again gets the decision it got the
   // first time, judged on the history then, and nothing is counted twice.
-  const earlier = key ? earlierDelivery(events, key) : -1;
-  const history = earlier >= 0 ? events.slice(0, earlier) : events;
-  const context = { run, step, events: history };
-  const { result, action, decision } = judgeInRun(stdin, options, context, cwd);
-  if (!action || !decision) return { result, wentAhead: false };
-  const ahead = wentAhead(decision.outcome, options.unmatched);
-  if (earlier >= 0) return { result, wentAhead: false };
-  try {
-    const entry = actionEntry(event, options, {
-      key,
-      step,
-      action,
-      decision,
-      ahead,
-    });
-    record(directory, run, entry);
-    reported(options, run, entry);
-    const stop = guardStop(decision, options);
-    if (stop) {
-      record(directory, run, stop);
-      reported(options, run, stop);
-      options.guardStopped?.({
-        run,
-        guard: stop.guard!,
-        reason: stop.reason,
-        directory,
-      });
-    }
-    // Reserved in the same lock as the decision: no other call can take the
-    // slot in between.
-    if (ahead)
-      for (const reservation of reserve(event, options, {
-        key,
-        decision,
-        action,
-        step: entry.step,
-        agent: entry.agent,
-      })) {
-        record(directory, run, reservation);
-        reported(options, run, reservation);
-      }
-  } catch (error) {
-    // Unrecorded, the call would not count against a budget.
+  const earlier = key ? earlierDelivery(history, key) : -1;
+  if (earlier >= 0) {
+    const then = { run, step, events: history.slice(0, earlier) };
     return {
-      result: deny(`Nodrail: ${String(error)} So this action is blocked.`),
+      result: judgeInRun(stdin, options, then, cwd).result,
       wentAhead: false,
     };
   }
+  let pinned;
+  try {
+    pinned = issueBeforeCall(place, history, options);
+  } catch (error) {
+    return blocked(error);
+  }
+  const judged = judgeInRun(
+    stdin,
+    options,
+    { run, step, events: pinned.events },
+    cwd,
+  );
+  const { result, action, decision } = judged;
+  if (!action || !decision) return { result, wentAhead: false };
+  const ahead = wentAhead(decision.outcome, options.unmatched);
+  let notes = pinned.notes;
+  try {
+    // The brief of a dispatch that goes ahead names its issue.
+    const briefed = ahead
+      ? issueOfDispatch(place, pinned.events, judged, options)
+      : pinned;
+    if (briefed !== pinned) notes += briefed.notes;
+    const issue = issueOf(briefed.events);
+    recordCall(event, options, place, {
+      call: { key, step, action, decision, ahead },
+      tell: (entry) => reported(options, run, entry, { issue }),
+    });
+  } catch (error) {
+    // Unrecorded, the call would not count against a budget.
+    return blocked(error);
+  }
   const warnings = decision.warnings.map((text) => `Nodrail: ${text}\n`);
   return {
-    result: { ...result, stderr: result.stderr + warnings.join("") },
+    result: { ...result, stderr: result.stderr + warnings.join("") + notes },
     wentAhead: ahead,
   };
 }
@@ -316,7 +325,10 @@ function handback(
     const decided = decideAndRecord(stdin, event, options, place);
     if (entry && decided.wentAhead) {
       record(place.directory, place.run, entry);
-      reported(options, place.run, entry, { message, via: "handback" });
+      reported(options, place.run, entry, {
+        step: { message, via: "handback" },
+        issue: issueOf(readRun(place.directory, place.run)),
+      });
     }
     return decided.result;
   });
@@ -366,9 +378,10 @@ function settleCall(event: Event, options: OutcomeOptions, place: Where) {
           path: "tokens",
           amount: failed ? null : tokensOf(event),
         });
+      const issue = issueOf(events);
       for (const entry of entries) {
         record(place.directory, run, entry);
-        reported(options, run, entry);
+        reported(options, run, entry, { issue });
       }
     });
     return quiet;

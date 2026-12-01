@@ -18,6 +18,14 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import { runEvent, type RunEvent } from "./runs.ts";
+import type { Issue } from "./issue-key.ts";
+import {
+  issueKey,
+  ledgerDirectory,
+  namedIssue,
+  type Environment,
+} from "./run-key.ts";
+import { pinnedIssue } from "./run-issue.ts";
 
 export { ledgerDirectory, runKey, type Environment } from "./run-key.ts";
 
@@ -191,4 +199,28 @@ export function readRuns(directory: string) {
         .map((item) => item.event);
       return [{ run, events }];
     });
+}
+
+/**
+ * The issue a call's run works on now, as the call will find it pinned: the
+ * one its ledger pinned when it was declared; else NODRAIL_ISSUE; else the
+ * ledger's, read from the branch; else the branch's. Null with none.
+ */
+export function currentIssue(
+  cwd: string,
+  run: string,
+  env: Environment,
+  pattern: string | null = null,
+): Issue | null {
+  let pinned: Issue | null = null;
+  try {
+    pinned = pinnedIssue(readRun(ledgerDirectory(cwd, env), run));
+  } catch {
+    // Unreadable here; the run's own call refuses it with the reason.
+  }
+  if (pinned && pinned.source !== "branch") return pinned;
+  const named = namedIssue(env);
+  if (named && "issue" in named) return { issue: named.issue, source: "env" };
+  // Once pinned, the branch isn't read again: the session keeps its run.
+  return pinned ?? issueKey(cwd, env, { pattern });
 }
