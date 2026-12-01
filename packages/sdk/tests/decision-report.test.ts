@@ -207,7 +207,8 @@ describe("what the hook queues", () => {
       agent: "dev",
       run: "feat/a",
       step: "dev-1",
-      issue: "ENG-7",
+      // Connected, the issue goes even when reports may not carry it.
+      issue: { issue: "ENG-7", shared: false },
     };
     const item = decisionItem(observed, {
       host: "claude-code",

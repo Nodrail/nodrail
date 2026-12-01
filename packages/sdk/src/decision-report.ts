@@ -260,7 +260,7 @@ export function decisionItem(
     ...(denial ? { denial } : {}),
     decided_at: (input.now ?? new Date()).toISOString(),
     policy_digest: input.policyDigest,
-    ...(run ? { run: decisionRun(run, step, agent, issue) } : {}),
+    ...(run ? { run: decisionRun(run, step, agent, issue?.issue) } : {}),
   };
 }
 

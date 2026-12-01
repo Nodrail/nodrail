@@ -28,7 +28,7 @@ import {
 } from "./rules-guard.ts";
 import { shellReadAction } from "./shell-reads.ts";
 import { simulate, type SimulationResult } from "./simulator.ts";
-import { reportedIssue } from "./hook-issue.ts";
+import { reportedIssue, type IssueReport } from "./hook-issue.ts";
 
 export type Identity = { agent?: string; installation?: string };
 
@@ -111,7 +111,7 @@ export type LocalHookOptions = Identity & {
         run: string,
         event: RunEvent,
         step?: StepReport,
-        issue?: string | null,
+        issue?: IssueReport | null,
       ) => void)
     | null;
   /**

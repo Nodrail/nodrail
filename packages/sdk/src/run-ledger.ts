@@ -20,11 +20,7 @@ export {
   type Environment,
 } from "./ledger.ts";
 export { issueKey } from "./run-key.ts";
-export {
-  currentIssue,
-  sharedIssue,
-  type IssueSettings,
-} from "./hook-issue.ts";
+export { currentIssue, sharedIssue, type IssueSettings } from "./hook-issue.ts";
 export { pinIssue, pinnedIssue, type RunIssue } from "./run-issue.ts";
 export {
   covers,

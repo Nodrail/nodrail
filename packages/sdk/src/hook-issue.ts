@@ -1,15 +1,18 @@
 // What a call records of its run's issue key, in the run's lock: before it
 // is judged, the issue NODRAIL_ISSUE or the branch names; after, the one a
-// dispatch's declared brief gives, when the dispatch goes ahead. And what
-// of it leaves the machine: a declared key, or one the project's own
-// pattern read; a key the default pattern read stays here.
-import { closeSync, existsSync, openSync } from "node:fs";
-import { issueKeyOf, type Issue } from "./issue-key.ts";
+// dispatch's declared brief gives, when the dispatch goes ahead. And where
+// it goes: to a connected control plane always (it has the run's raw key,
+// which names the branch, anyway); in reports, only a declared key or one
+// the project's own pattern read.
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { DEFAULT_ISSUE_PATTERN, issueKeyOf, type Issue } from "./issue-key.ts";
 import { readRun, record, runFile } from "./ledger.ts";
 import type { Judged, LocalHookOptions } from "./local-hook.ts";
 import { ignoredIssue, pinIssue, pinnedIssue } from "./run-issue.ts";
 import {
   badIssue,
+  currentBranch,
   issueKey,
   ledgerDirectory,
   namedIssue,
@@ -35,21 +38,45 @@ type Recorded = { events: RunEvent[]; notes: string };
 
 /**
  * Marks kept next to a run's file, so a hook doesn't ask again what an
- * earlier one found: that the branch names no issue (`no-branch-issue`),
- * and that NODRAIL_ISSUE was already said not to be one (`bad-env-issue`).
+ * earlier one found: that the branch, as read with this pattern, names no
+ * issue (`no-branch-issue`, holding the pattern's digest), and that
+ * NODRAIL_ISSUE was already said not to be one (`bad-env-issue`). A mark
+ * outlives neither its run's file (a new run with the same key starts
+ * clean) nor, for the branch, the pattern it was read with.
  */
 type Mark = "no-branch-issue" | "bad-env-issue";
-const markFile = (place: Pick<IssuePlace, "directory" | "run">, mark: Mark) =>
+type Marked = Pick<IssuePlace, "directory" | "run">;
+const markFile = (place: Marked, mark: Mark) =>
   `${runFile(place.directory, place.run)}.${mark}`;
-const marked = (place: Pick<IssuePlace, "directory" | "run">, mark: Mark) =>
-  existsSync(markFile(place, mark));
-function setMark(place: Pick<IssuePlace, "directory" | "run">, mark: Mark) {
+
+function marked(place: Marked, mark: Mark, content: string) {
+  const file = markFile(place, mark);
+  if (!existsSync(file)) return false;
+  if (!existsSync(runFile(place.directory, place.run))) {
+    rmSync(file, { force: true });
+    return false;
+  }
   try {
-    closeSync(openSync(markFile(place, mark), "a"));
+    return readFileSync(file, "utf8") === content;
+  } catch {
+    return false;
+  }
+}
+
+function setMark(place: Marked, mark: Mark, content: string) {
+  try {
+    writeFileSync(markFile(place, mark), content);
   } catch {
     // Unmarked, the next call only asks again.
   }
 }
+
+/** What a `no-branch-issue` mark holds: the pattern the branch was read with. */
+const patternMark = (pattern: string | null | undefined) =>
+  createHash("sha256")
+    .update(pattern ?? DEFAULT_ISSUE_PATTERN)
+    .digest("hex")
+    .slice(0, 32);
 
 function pinned(
   place: IssuePlace,
@@ -71,8 +98,8 @@ function pinned(
 function namedOnce(place: IssuePlace) {
   const named = namedIssue(place.env);
   if (!named || "issue" in named) return { named, warning: "" };
-  if (marked(place, "bad-env-issue")) return { named, warning: "" };
-  setMark(place, "bad-env-issue");
+  if (marked(place, "bad-env-issue", "1")) return { named, warning: "" };
+  setMark(place, "bad-env-issue", "1");
   return { named, warning: `${badIssue("NODRAIL_ISSUE")}\n` };
 }
 
@@ -90,12 +117,19 @@ export function issueBeforeCall(
   if (options.issuesOff) return { events, notes: "" };
   const { named, warning } = namedOnce(place);
   const declared = named && "issue" in named;
-  if (!declared && (pinnedIssue(events) || marked(place, "no-branch-issue")))
+  const pattern = patternMark(options.issuePattern);
+  if (
+    !declared &&
+    (pinnedIssue(events) || marked(place, "no-branch-issue", pattern))
+  )
     return { events, notes: warning };
   const issue = issueKey(place.cwd, place.env, {
     pattern: options.issuePattern,
   });
-  if (!issue) setMark(place, "no-branch-issue");
+  // Only a branch read that named none: no branch at all (a detached HEAD,
+  // a rebase, git failing) may name one later.
+  if (!issue && currentBranch(place.cwd))
+    setMark(place, "no-branch-issue", pattern);
   const done = pinned(place, events, issue, options.now.toISOString());
   return { ...done, notes: warning + done.notes };
 }
@@ -124,22 +158,35 @@ export function issueOfDispatch(
 }
 
 /**
- * The issue that may leave the machine: a declared one, or one the
- * project's own pattern read from the branch. One the default pattern read
- * is the run's here only, as the branch name is.
+ * The run's issue as it is told on: its key, and whether it may go in
+ * reports (OTLP spans, which name the run only by its hash): a declared
+ * key, or one the project's own pattern read. A connected control plane
+ * is told the key either way; with `runs.issues: false`, none.
  */
-export function sharedIssue(issue: Issue | null, settings: IssueSettings) {
+export type IssueReport = { issue: string; shared: boolean };
+
+export function issueReport(
+  issue: Issue | null,
+  settings: IssueSettings,
+): IssueReport | null {
   if (!issue || settings.issuesOff) return null;
-  return issue.source !== "branch" || settings.issuePattern
-    ? issue.issue
-    : null;
+  return {
+    issue: issue.issue,
+    shared: issue.source !== "branch" || Boolean(settings.issuePattern),
+  };
 }
 
-/** The run's issue as reports carry it, from its pinned events. */
+/** The issue that may go in reports, or null: see issueReport. */
+export const sharedIssue = (issue: Issue | null, settings: IssueSettings) => {
+  const told = issueReport(issue, settings);
+  return told?.shared ? told.issue : null;
+};
+
+/** The run's issue as its pinned events tell it on. */
 export const reportedIssue = (
   events: readonly RunEvent[],
   settings: IssueSettings,
-) => sharedIssue(pinnedIssue(events), settings);
+) => issueReport(pinnedIssue(events), settings);
 
 /**
  * The issue a call's run works on now, as the call will find it pinned: the
@@ -165,7 +212,8 @@ export function currentIssue(
   const named = namedIssue(env);
   if (named && "issue" in named) return { issue: named.issue, source: "env" };
   // Once pinned, the branch isn't read again: the session keeps its run.
-  if (pinnedNow || marked({ directory, run }, "no-branch-issue"))
+  const pattern = patternMark(settings.issuePattern);
+  if (pinnedNow || marked({ directory, run }, "no-branch-issue", pattern))
     return pinnedNow;
   return issueKey(cwd, env, { pattern: settings.issuePattern ?? null });
 }

@@ -98,7 +98,8 @@ describe("the call's run in the access check", () => {
     try {
       await ask({ NODRAIL_ISSUE: "ENG-5" });
       await ask({ NODRAIL_ISSUE: "not an issue" });
-      // Read from the branch: sent only with the project's own pattern.
+      // Read from the branch: the control plane has the run's raw key, which
+      // names the branch, so it is told the issue whatever the pattern.
       vi.mocked(runKeys.issueKey).mockImplementation(() => ({
         issue: "ENG-6",
         source: "branch",
@@ -111,6 +112,6 @@ describe("the call's run in the access check", () => {
       vi.mocked(runKeys.runKey).mockRestore();
       vi.mocked(runKeys.issueKey).mockRestore();
     }
-    expect(asked).toEqual(["ENG-5", null, null, "ENG-6", null]);
+    expect(asked).toEqual(["ENG-5", null, "ENG-6", "ENG-6", null]);
   });
 });

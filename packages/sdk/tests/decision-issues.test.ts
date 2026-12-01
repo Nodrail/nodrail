@@ -95,7 +95,7 @@ function setup() {
       event: { session_id: "s", tool_use_id: `t${next}` },
       agent: "dev",
       run: "acme/feat/ENG-7",
-      issue: "ENG-7",
+      issue: { issue: "ENG-7", shared: false },
     });
   };
   return { file, folder, work };

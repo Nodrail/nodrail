@@ -13,7 +13,7 @@ import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
 import { parseEvent } from "./local-hook.ts";
 import { runKey, type Environment } from "./run-key.ts";
-import { currentIssue, sharedIssue, type IssueSettings } from "./hook-issue.ts";
+import { currentIssue, type IssueSettings } from "./hook-issue.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
@@ -139,8 +139,9 @@ function runOf(
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const run = runKey(cwd, session, env, { pin: false });
   if (!run) return {};
-  // Only an issue that may leave the machine: see sharedIssue.
-  const issue = sharedIssue(currentIssue(cwd, run, env, issues), issues);
+  // The control plane has the run's raw key, which names the branch: it is
+  // told the issue whatever it was read from, unless issue keys are off.
+  const issue = currentIssue(cwd, run, env, issues)?.issue;
   const named = issue ? { run, issue } : { run };
   if (!session) return named;
   const name = event.hook_event_name;

@@ -36,6 +36,7 @@ import {
   issueBeforeCall,
   issueOfDispatch,
   reportedIssue,
+  type IssueReport,
 } from "./hook-issue.ts";
 import {
   finishedBefore,
@@ -82,7 +83,7 @@ function reported(
   options: Pick<LocalHookOptions, "report">,
   run: string,
   entry: RunEvent,
-  { step, issue }: { step?: StepReport; issue: string | null },
+  { step, issue }: { step?: StepReport; issue: IssueReport | null },
 ) {
   if (entry.type === "run.issue") return;
   try {

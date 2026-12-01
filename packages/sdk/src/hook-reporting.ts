@@ -80,8 +80,16 @@ export function reporterOf(
   const report: LocalHookOptions["report"] =
     reporter || sink
       ? (run, event, step, issue) => {
-          reporter?.report(run, event, session, issue);
-          sink?.step(run, event, step, issue);
+          // Reports name the run by its hash: a key read from the branch
+          // with the default pattern stays out of them. The control plane
+          // has the run's raw key, so it is told the issue either way.
+          reporter?.report(
+            run,
+            event,
+            session,
+            issue?.shared ? issue.issue : null,
+          );
+          sink?.step(run, event, step, issue?.issue ?? null);
         }
       : null;
   return {

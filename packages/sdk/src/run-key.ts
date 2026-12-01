@@ -186,7 +186,7 @@ export function namedIssue(
 
 /** The branch each folder is on, read once per hook process. */
 const branches = new Map<string, string>();
-function currentBranch(cwd: string) {
+export function currentBranch(cwd: string) {
   let branch = branches.get(cwd);
   if (branch === undefined) {
     branch = git(cwd, ["branch", "--show-current"]);

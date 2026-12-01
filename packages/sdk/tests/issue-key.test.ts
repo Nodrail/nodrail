@@ -3,7 +3,13 @@
 // it doesn't change mid-run. End to end through `nodrail-policy hook` in a
 // scratch git repository, with the ledger where it really goes.
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -23,7 +29,9 @@ import type { RunEvent } from "../src/runs.ts";
 import { runEvent } from "../src/runs.ts";
 import { runsCommand } from "../src/runs-cli.ts";
 import { runHook } from "../src/run-hook.ts";
-import { sharedIssue } from "../src/hook-issue.ts";
+import { issueBeforeCall, sharedIssue } from "../src/hook-issue.ts";
+import { reporterOf } from "../src/hook-reporting.ts";
+import { spoolFolder } from "../src/telemetry.ts";
 import { compilePolicies } from "../src/yaml";
 import { cli } from "./run-cli.ts";
 
@@ -430,7 +438,149 @@ describe("what leaves the machine", { timeout: 60_000 }, () => {
       );
       return issues;
     };
-    expect(told(null, "a")).toEqual([null]);
-    expect(told("[A-Z]+-\\d+", "b")).toEqual(["ENG-5"]);
+    // The hook tells the key on, saying whether reports may carry it.
+    expect(told(null, "a")).toEqual([{ issue: "ENG-5", shared: false }]);
+    expect(told("[A-Z]+-\\d+", "b")).toEqual([
+      { issue: "ENG-5", shared: true },
+    ]);
+  });
+
+  test("reports carry a default-pattern key never; a connected control plane always", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "nodrail-issue-report-"));
+    const telemetry = join(dir, "telemetry.json");
+    writeFileSync(
+      telemetry,
+      JSON.stringify({
+        project: "p",
+        traces: {
+          endpoint: "http://127.0.0.1:9/v1/traces",
+          protocol: "otlp-http/json",
+          headers: {},
+        },
+      }),
+    );
+    const spans: unknown[] = [];
+    const steps: unknown[] = [];
+    const { report } = reporterOf(
+      {
+        values: { telemetry },
+        document: { version: 1, rules: [] },
+        now: new Date(),
+        paths: [],
+      },
+      {
+        readStdin: async () => "",
+        write: () => {},
+        writeError: () => {},
+        home: dir,
+      },
+      {
+        destination: null as never,
+        observe: () => {},
+        outcome: () => {},
+        step: (_run, _event, _details, issue) => steps.push(issue),
+        remember: () => () => {},
+        cancel: () => {},
+      },
+    );
+    const event = {
+      type: "step.started" as const,
+      step: "s",
+      agent: "qa",
+      at: new Date().toISOString(),
+    };
+    report!("r", event, undefined, { issue: "ENG-5", shared: false });
+    report!("r", event, undefined, { issue: "ENG-6", shared: true });
+    for (const line of readFileSync(
+      join(spoolFolder(dir, telemetry), "spool.jsonl"),
+      "utf8",
+    )
+      .split("\n")
+      .filter(Boolean))
+      spans.push(
+        (JSON.parse(line) as { attributes: Record<string, string> }).attributes[
+          "nodrail.issue"
+        ],
+      );
+    expect(spans).toEqual([undefined, "ENG-6"]);
+    expect(steps).toEqual(["ENG-5", "ENG-6"]);
+  });
+});
+
+describe("what a run remembers of its branch", () => {
+  const now = new Date("2026-12-01T10:00:00Z");
+  function place(branch: string | null) {
+    const repo = repository(branch ?? "main");
+    if (branch === null) {
+      const git = (...args: string[]) => spawnSync("git", args, { cwd: repo });
+      git(
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@t",
+        "commit",
+        "-q",
+        "--allow-empty",
+        "-m",
+        "x",
+      );
+      git("checkout", "-q", "--detach");
+    }
+    const directory = mkdtempSync(join(tmpdir(), "nodrail-issue-ledger-"));
+    return { directory, run: "r", cwd: repo, env: {} };
+  }
+  const mark = (p: { directory: string; run: string }) =>
+    `${runFile(p.directory, p.run)}.no-branch-issue`;
+  /** The run's file, as a recorded call leaves it. */
+  const started = (p: { directory: string; run: string }) =>
+    writeFileSync(runFile(p.directory, p.run), "");
+
+  test("no branch at all (a detached HEAD) marks nothing: a branch may name one later", () => {
+    const p = place(null);
+    expect(issueBeforeCall(p, [], { now }).events).toEqual([]);
+    expect(existsSync(mark(p))).toBe(false);
+  });
+
+  test("a branch that names none is marked with its pattern; another pattern reads it again", () => {
+    const p = place("feat/gh-12-x");
+    expect(issueBeforeCall(p, [], { now }).events).toEqual([]);
+    expect(existsSync(mark(p))).toBe(true);
+    started(p);
+    expect(issueBeforeCall(p, [], { now }).events).toEqual([]);
+    expect(
+      currentIssue(p.cwd, p.run, { NODRAIL_LEDGER: p.directory }),
+    ).toBeNull();
+    // The project's pattern changed: the mark doesn't hold for it.
+    const read = issueBeforeCall(p, [], { now, issuePattern: "gh-\\d+" });
+    expect(read.events).toMatchObject([{ issue: "gh-12", source: "branch" }]);
+  });
+
+  test("a mark doesn't outlive its run's file: a new run with the same key starts clean", () => {
+    const p = place("feat/no-issue");
+    issueBeforeCall(p, [], { now });
+    started(p);
+    expect(existsSync(mark(p))).toBe(true);
+    rmSync(runFile(p.directory, p.run));
+    // Asked again with no run file: the mark is gone, the branch read again.
+    issueBeforeCall(p, [], { now });
+    expect(existsSync(mark(p))).toBe(true);
+    rmSync(runFile(p.directory, p.run), { force: true });
+    expect(
+      currentIssue(p.cwd, p.run, { NODRAIL_LEDGER: p.directory }),
+    ).toBeNull();
+    expect(existsSync(mark(p))).toBe(false);
+  });
+
+  test("a NODRAIL_ISSUE warning is said again in a new run with the same key", () => {
+    const p = { ...place("feat/no-issue"), env: { NODRAIL_ISSUE: "not one" } };
+    expect(issueBeforeCall(p, [], { now }).notes).toContain(
+      "isn't an issue key",
+    );
+    started(p);
+    expect(issueBeforeCall(p, [], { now }).notes).toBe("");
+    rmSync(runFile(p.directory, p.run));
+    expect(issueBeforeCall(p, [], { now }).notes).toContain(
+      "isn't an issue key",
+    );
   });
 });

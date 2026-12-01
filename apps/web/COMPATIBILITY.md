@@ -35,7 +35,7 @@ the server, and run its migrations, before applying a policy that uses level 6.
 ## Issue keys
 
 A connected hook from this revision sends the run's issue key (`ENG-123`),
-when it may leave the machine, as `issue` with the run of each decision and
+unless `runs.issues: false`, as `issue` with the run of each decision and
 step, and as `issue` in each access check.
 
 - An older server refuses a decision or step with a field it doesn't know
