@@ -174,6 +174,16 @@ class Discovery {
     if (!this.found.outside.includes(line)) this.found.outside.push(line);
   }
 
+  /** A file in a skill left out, listed once, saying links out stay out. */
+  private readonly skillSkip = (skipped: Skipped) =>
+    this.skip(
+      skipped.reason === "outside"
+        ? skipped.hinted(
+            "A skill's files are read only from where the skill is, also with --follow-links",
+          )
+        : skipped,
+    );
+
   /** A file left out, listed once with why. */
   private readonly skip = (skipped: Skipped) => {
     const line = skipped.shown(this.shown);
@@ -285,15 +295,7 @@ class Discovery {
   skill(folder: string, roots: Roots = this.roots) {
     if (!this.once(folder)) return;
     const losses: string[] = [];
-    const skip = (skipped: Skipped) =>
-      this.skip(
-        skipped.reason === "outside"
-          ? skipped.hinted(
-              "A skill's files are read only from where the skill is, also with --follow-links",
-            )
-          : skipped,
-      );
-    const files = walk(folder, roots, skip).flatMap((path) => {
+    const files = walk(folder, roots, this.skillSkip).flatMap((path) => {
       const full = join(folder, path);
       const source = skipping(
         () => this.source(full, roots),
@@ -360,7 +362,7 @@ class Discovery {
   skillsIn(folder: string, roots: Roots = this.roots) {
     if (this.kind(join(folder, "SKILL.md"), roots) === "file")
       return this.skill(folder, roots);
-    for (const file of walk(folder, roots, this.skip))
+    for (const file of walk(folder, roots, this.skillSkip))
       if (/^[^/]+\/SKILL\.md$/.test(file))
         this.skill(join(folder, file.split("/")[0]!), roots);
   }

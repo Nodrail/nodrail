@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { CliError } from "../io.ts";
+import { adoptedCopy } from "../setup/adopted.ts";
 import { sha256 } from "./lockfile.ts";
 
 /**
@@ -174,6 +175,26 @@ function folderFor(root: string, path: string) {
   }
 }
 
+/**
+ * `putThrough`, saying what to do when the write fails partway: the file
+ * outside the project may then be half written. The journal is kept, so
+ * the next nodrail finishes it; the content from before is in its copy.
+ */
+function writeThrough(
+  root: string,
+  entry: JournalEntry & { through: string },
+  bytes: Buffer,
+  marker: string,
+) {
+  try {
+    return putThrough(root, entry, bytes, marker);
+  } catch (error) {
+    throw new CliError(
+      `Writing ${entry.through} through your link ${entry.path} failed partway (${(error as Error).message}), so it may be half written. Fix the cause and run nodrail apply again: it finishes the write. The file's content from before import is in ${adoptedCopy(entry.path)}.`,
+    );
+  }
+}
+
 /** Where a write through a link is marked begun, beside its bytes. */
 const begun = (folder: string, index: number) =>
   join(folder, "setup", `${index}.begun`);
@@ -270,7 +291,7 @@ export function replayJournal(root: string, folder: string) {
       }
       if (entry.through === undefined) put(root, entry.path, bytes);
       else if (
-        !putThrough(
+        !writeThrough(
           root,
           { ...entry, through: entry.through },
           bytes,

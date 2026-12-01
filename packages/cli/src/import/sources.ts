@@ -119,6 +119,16 @@ export function regularFile(real: string) {
   }
 }
 
+/** Whether import reads a folder besides the project: one it was pointed at. */
+const pointed = (roots: Roots) =>
+  roots.slice(1).some((root) => {
+    try {
+      return statSync(root).isDirectory();
+    } catch {
+      return false;
+    }
+  });
+
 /**
  * Where a link leads, its whole chain resolved, when that stays inside the
  * roots; else why it is skipped.
@@ -145,7 +155,7 @@ function followLink(full: string, roots: Roots) {
     throw new Skipped(
       full,
       (show) =>
-        `${show(full)} is a link to ${targetOf(target, show)}, which leads outside the project${roots.length > 1 ? " and the folder import was pointed at; nodrail import reads only inside them" : "; nodrail import reads only inside it"}`,
+        `${show(full)} is a link to ${targetOf(target, show)}, which leads outside the project${pointed(roots) ? " and the folder import was pointed at; nodrail import reads only inside them" : "; nodrail import reads only inside it"}`,
       "outside",
       regularFile(real) ? real : null,
     );

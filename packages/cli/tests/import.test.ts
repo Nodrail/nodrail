@@ -15,7 +15,28 @@ import {
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
+
+/** Writes to fail, by text they hold, as a full disk would. */
+const failing = vi.hoisted(() => ({ write: null as string | null, times: 0 }));
+vi.mock("node:fs", async (importOriginal) => {
+  const fs = await importOriginal<typeof import("node:fs")>();
+  const writeSync = ((fd: number, buffer: Buffer, ...rest: number[]) => {
+    if (
+      failing.times > 0 &&
+      failing.write !== null &&
+      Buffer.isBuffer(buffer) &&
+      buffer.toString().includes(failing.write)
+    ) {
+      failing.times -= 1;
+      throw Object.assign(new Error("ENOSPC: no space left on device, write"), {
+        code: "ENOSPC",
+      });
+    }
+    return fs.writeSync(fd, buffer, ...rest);
+  }) as typeof fs.writeSync;
+  return { ...fs, default: { ...fs, writeSync }, writeSync };
+});
 import { parse } from "yaml";
 import { parse as parseToml } from "smol-toml";
 import { checkDocumentedCommand } from "../src/cli.ts";
@@ -963,6 +984,45 @@ describe.skipIf(!canLink)(
         });
     });
 
+    test.skipIf(windows)(
+      "beside followed agent links, a link to a device is skipped, saying only the project is read",
+      async () => {
+        const { p } = siblingProject();
+        symlinkSync("/dev/null", join(p.cwd, ".claude/agents/null.md"));
+        const { out } = await p.run("import", "--follow-links", "--dry-run");
+        expect(out).toContain(
+          "- .claude/agents/null.md is a link to /dev/null, which leads outside the project; nodrail import reads only inside it\n",
+        );
+        expect(out).not.toContain("pointed at");
+      },
+    );
+
+    test("a write through a link that fails partway is finished by the next run, and destroy puts the original back", async () => {
+      const { p, shared, links, sharedNow, linksNow } = await adopted(true);
+      // The write fails, and so does finishing it before the run ends.
+      Object.assign(failing, { write: "You build.", times: 2 });
+      const failed = await p.run("apply", "--yes");
+      expect(failed.code).toBe(1);
+      expect(failed.err).toContain("failed partway");
+      expect(failed.err).toContain(
+        "The file's content from before import is in .nodrail/adopted/.claude/agents/dev.md",
+      );
+      // Truncated, then the write failed: half written until the next run.
+      expect(readFileSync(join(shared, "agents/dev.md"), "utf8")).toBe("");
+      expect(p.read(".nodrail/adopted/.claude/agents/dev.md")).toBe(
+        SHARED["agents/dev.md"],
+      );
+      const again = await p.run("apply", "--yes");
+      expect(again.err).toBe("");
+      expect(again.code).toBe(0);
+      expect(
+        readAgent(readFileSync(join(shared, "agents/dev.md"), "utf8")).body,
+      ).toBe("You build.\n");
+      expect((await p.run("destroy", "--yes")).code).toBe(0);
+      expect(sharedNow()).toEqual(SHARED);
+      expect(linksNow()).toEqual(links);
+    });
+
     test("by default apply replaces each link, and destroy puts the link back", async () => {
       const { p, links, sharedNow, linksNow } = await adopted(false);
       const lead = p.read(".claude/agents/lead.md");
@@ -1183,6 +1243,9 @@ describe.skipIf(!canLink)("nodrail import, with skills that link out", () => {
     expect(code).toBe(0);
     expect(out).toContain(
       `- .claude/skills/helper/notes.txt is a link to ${join(secret, "secret.env")}, which leads outside the project; nodrail import reads only inside it. A skill's files are read only from where the skill is, also with --follow-links`,
+    );
+    expect(out.split(".claude/skills/helper/notes.txt is a link").length).toBe(
+      2,
     );
     expect(out).not.toContain("Read from outside the project");
     expect(out).not.toContain("planted");

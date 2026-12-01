@@ -100,12 +100,10 @@ function recover(place: Place, folder: string) {
     // An apply's journal: finish it if it was marked ready, else drop it.
     // Its last entry is the setup state, so a stop partway leaves files the
     // next plan sees as already right or as not nodrail's, never as owned.
-    // The folder goes even if finishing fails, so the project isn't held.
-    try {
-      replayJournal(place.root, folder);
-    } finally {
-      rmSync(folder, { recursive: true, force: true });
-    }
+    // When finishing fails, it is kept, so the next nodrail finishes it: a
+    // file written through a link may be half written until then.
+    replayJournal(place.root, folder);
+    rmSync(folder, { recursive: true, force: true });
     return;
   }
   const files = staged(folder);
