@@ -3,13 +3,17 @@
 // stop event and on a hand-back, read against their contract, and gates
 // that need verdicts, `where`, recorded freshness and the revision.
 import { spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { compilePolicies, renderPolicies } from "../src/yaml";
 import { guardHook, hookIsStep } from "../src/hook-guard";
 import { cli } from "./run-cli.ts";
-import { hookAnswer, scratchRepo } from "./support/hook-answers.ts";
+import {
+  hookAnswer,
+  ledgerEvents,
+  scratchRepo,
+} from "./support/hook-answers.ts";
 
 const CONTRACTS = `
 - required_engine_version: 4
@@ -120,21 +124,10 @@ const qa = (result: string) =>
 const answer = hookAnswer;
 
 /** Every step.finished the ledger holds, in order. */
-function finishes(repo: string) {
-  const folder = join(repo, ".git", "nodrail", "runs");
-  return readdirSync(folder)
-    .filter((name) => name.endsWith(".jsonl"))
-    .flatMap((name) =>
-      readFileSync(join(folder, name), "utf8")
-        .split("\n")
-        .filter(Boolean)
-        .map(
-          (line) =>
-            (JSON.parse(line) as { event: Record<string, unknown> }).event,
-        ),
-    )
-    .filter((event) => event.type === "step.finished");
-}
+const finishes = (repo: string) =>
+  ledgerEvents(join(repo, ".git", "nodrail", "runs")).filter(
+    (event) => event.type === "step.finished",
+  );
 
 async function finished(
   s: ReturnType<typeof session>,

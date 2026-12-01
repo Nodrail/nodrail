@@ -20,7 +20,7 @@ import {
 import type { Env } from "../config.ts";
 import { isObserveHook } from "./claude-code.ts";
 import { TELEMETRY_FILE } from "./connections.ts";
-import { codexHooks, hookActivation } from "./codex.ts";
+import { codexHooks, codexStepHooks, hookActivation } from "./codex.ts";
 import { copilotActivation, COPILOT_HOOKS } from "./copilot.ts";
 import { copilotUnmanaged } from "./copilot-inventory.ts";
 import {
@@ -137,7 +137,7 @@ async function hostStatus(
             detail:
               ".codex/hooks.json no longer holds nodrail's hook; run nodrail apply",
           }
-        : hookActivation(listed, ours);
+        : hookActivation(listed, ours, codexStepHooks(root));
   const observe = listed?.find(
     (hook) =>
       hook.source === "project" &&

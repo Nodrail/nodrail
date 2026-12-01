@@ -361,6 +361,14 @@ describe("the hook declarations", () => {
     expect(hooks.SubagentStop[0]?.hooks[0]).toMatchObject({ command: "x" });
   });
 
+  test("Codex records the steps of the agents it spawns", () => {
+    const hooks = codexHooks("x");
+    for (const event of [hooks.SubagentStart, hooks.SubagentStop])
+      expect(event).toEqual([
+        { hooks: [{ type: "command", command: "x", timeout: 30 }] },
+      ]);
+  });
+
   test("Claude Code blocks if the check itself fails", () => {
     expect(
       claudeCodeHooks({ command: "x" }).PreToolUse[0]?.hooks[0],

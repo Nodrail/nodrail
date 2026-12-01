@@ -1,7 +1,12 @@
-import { launcher, launchShell, shellArg as quoted } from "./launcher.ts";
+import {
+  launcher,
+  launcherTail,
+  launchShell,
+  shellArg as quoted,
+} from "./launcher.ts";
 import { connectRead } from "./connect.ts";
 import { evidenceRead } from "./accountable.ts";
-import { observeCommand, usesLimits } from "./claude-code.ts";
+import { observeCommand, usesLimits, usesRuns } from "./claude-code.ts";
 import { realpathSync } from "node:fs";
 import { codexMarketplace, codexPluginLines } from "./plugins.ts";
 import { join } from "node:path";
@@ -15,6 +20,7 @@ import {
   runnerArgs,
 } from "./connections.ts";
 import type { Activation } from "./status.ts";
+import { hooksIn, json } from "./hook-settings.ts";
 import { askServer } from "./json-lines.ts";
 import {
   byPath,
@@ -45,10 +51,10 @@ const tomlString = (text: string) => JSON.stringify(text);
 /**
  * Codex's hook command. Codex runs hooks in the session's folder and lets a
  * call through when a hook fails, whatever its exit code; only a deny
- * answer blocks. So the policy is named by its full path, and when nodrail
- * can't run at all, the shell answers deny in its place.
+ * answer blocks. So the policy is named by its full path; a tool call's
+ * command adds the deny for when nodrail can't run at all.
  */
-export function codexHookCommand(
+function codexCommand(
   root: string,
   entry: string | null,
   setup: Pick<ProjectSetup, "connections" | "telemetry"> &
@@ -67,8 +73,22 @@ export function codexHookCommand(
   const evidence = setup.connect
     ? connectRead(setup, path)
     : evidenceRead({ root, ...policyText }, path);
-  return `${launchShell} policy hook ${quoted(policy)} --protect-list ${quoted(list)}${reads}${evidence} --host codex${entry !== null ? ` --agent ${entry}` : ""} || printf '%s' ${quoted(DENY)}`;
+  return `${launchShell} policy hook ${quoted(policy)} --protect-list ${quoted(list)}${reads}${evidence} --host codex${entry !== null ? ` --agent ${entry}` : ""}`;
 }
+
+/**
+ * Codex's hook command for a tool call: when nodrail can't run at all, the
+ * shell answers deny in its place.
+ */
+export const codexHookCommand = (...args: Parameters<typeof codexCommand>) =>
+  `${codexCommand(...args)} || printf '%s' ${quoted(DENY)}`;
+
+/**
+ * Codex's hook command for a subagent starting and stopping: the same hook
+ * without the deny, which isn't an answer Codex reads there. A step that
+ * can't be recorded has no receipt, so a gate waiting for it stays shut.
+ */
+export const codexStepCommand = codexCommand;
 
 /**
  * What Codex needs to run the team: the entry agent's instructions in the
@@ -134,7 +154,9 @@ export function codexSetup(input: {
 
 /**
  * `.codex/hooks.json`: the policy hook, the observation at session start,
- * and, with numeric budgets, the same hook on PostToolUse to settle them.
+ * with numeric budgets the same hook on PostToolUse to settle them, and
+ * with gates, budgets or receipt contracts the same hook on SubagentStart
+ * and SubagentStop to record the run's steps.
  * Codex has no PostToolUseFailure: a failed call's reservation stays
  * unknown, and counted, until the person reconciles it, and a `failures`
  * loop guard never trips there (its PostToolUse doesn't say a call
@@ -148,10 +170,17 @@ function hooksFile(
 ) {
   const command = (line: string) => [{ type: "command", command: line }];
   const hook = codexHookCommand(root, entry, setup, policy);
+  const cloud = setup.connect?.decide === "cloud";
+  const step = command(codexStepCommand(root, entry, setup, policy));
   const hooks = {
     PreToolUse: [{ matcher: ".*", hooks: command(hook) }],
-    ...(setup.connect?.decide === "cloud" || usesLimits(policy.effective)
+    ...(cloud || usesLimits(policy.effective)
       ? { PostToolUse: [{ matcher: ".*", hooks: command(hook) }] }
+      : {}),
+    // A child spawn_agent started, starting and ending each turn: the steps
+    // whose receipts gates wait for.
+    ...(cloud || usesRuns(policy.effective)
+      ? { SubagentStart: [{ hooks: step }], SubagentStop: [{ hooks: step }] }
       : {}),
     // Codex asks the person to trust it once, in /hooks.
     ...(setup.observe.sessionStart
@@ -272,7 +301,7 @@ export async function codexActivation(input: {
   const hooks = await codexHooks(input.codex, input.root, input.env);
   return typeof hooks === "string"
     ? { state: "unknown", detail: hooks }
-    : hookActivation(hooks, command);
+    : hookActivation(hooks, command, codexStepHooks(input.root));
 }
 
 /** The hooks Codex would run here, from every source, or why it couldn't say. */
@@ -288,14 +317,52 @@ export async function codexHooks(
   }
 }
 
-/** Whether Codex runs this hook command here, from what it listed. */
-export function hookActivation(hooks: HookInfo[], command: string): Activation {
-  const project = hooks.filter((hook) => hook.source === "project");
-  const ours = project.find(
-    (hook) => hook.eventName === "preToolUse" && hook.command === command,
+/** The events `.codex/hooks.json` records steps on, as Codex lists them. */
+const STEP_EVENTS = {
+  SubagentStart: "subagentStart",
+  SubagentStop: "subagentStop",
+};
+
+/** The step hooks `.codex/hooks.json` holds: each event and its command. */
+export function codexStepHooks(root: string): StepHook[] {
+  return hooksIn(json(join(root, CODEX_HOOKS))).flatMap(({ event, command }) =>
+    Object.hasOwn(STEP_EVENTS, event) &&
+    launcherTail(command).startsWith("policy hook ")
+      ? [{ eventName: STEP_EVENTS[event as keyof typeof STEP_EVENTS], command }]
+      : [],
   );
-  if (ours?.trustStatus === "trusted")
+}
+
+export type StepHook = { eventName: string; command: string };
+
+/**
+ * Whether Codex runs this hook command here, from what it listed, and the
+ * step hooks `.codex/hooks.json` holds: each is trusted on its own, and
+ * without them a gate that waits for a receipt never opens.
+ */
+export function hookActivation(
+  hooks: HookInfo[],
+  command: string,
+  steps: readonly StepHook[] = [],
+): Activation {
+  const project = hooks.filter((hook) => hook.source === "project");
+  const listed = (event: string, line: string) =>
+    project.find((hook) => hook.eventName === event && hook.command === line);
+  const ours = listed("preToolUse", command);
+  if (ours?.trustStatus === "trusted") {
+    const waiting = steps
+      .filter(
+        (step) =>
+          listed(step.eventName, step.command)?.trustStatus !== "trusted",
+      )
+      .map((step) => step.eventName);
+    if (waiting.length > 0)
+      return {
+        state: "inactive",
+        detail: `nodrail's ${waiting.join(" and ")} ${waiting.length === 1 ? "hook isn't" : "hooks aren't"} trusted, so no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
+      };
     return { state: "verified", detail: "Codex runs nodrail's hook here" };
+  }
   if (ours)
     return {
       state: "inactive",

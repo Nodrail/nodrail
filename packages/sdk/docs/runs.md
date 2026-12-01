@@ -170,11 +170,11 @@ Gates and budgets don't depend on the model or its provider: Nodrail sees tool c
 | Claude Code, local hook (`nodrail-policy hook`) | Automatic | Automatic, from subagents | Yes | Yes |
 | Claude Code, Nodrail plugin (control plane) | Automatic | Automatic, from subagents | Yes | Yes |
 | TypeScript SDK (`@nodrail/sdk`), with any framework: OpenAI Agents, Vercel AI SDK, LangChain, MCP, your own loop | `run` option or `NODRAIL_RUN` | Wrap each agent's work in `nodrail.step()` | Yes | Yes |
-| Codex plugin | Automatic | None: Codex doesn't say which subagent makes a call | No | Only for steps recorded another way |
+| Codex, local hook or Nodrail plugin | Automatic | Automatic, from the agents `spawn_agent` starts, once their hooks are trusted in `/hooks` | Yes | Yes |
 | [Host API](https://nodrail.com/docs/runtime-api) (any language) | `run` on each intent | `POST /api/v1/runtime/steps` | Yes | Yes |
 | This engine as a library | Pass `run` to `simulate()` | You keep the history, with `change` on actions | Yes | Yes |
 
-On the control plane, a run belongs to the installation that reports it: another installation using the same key gets a run of its own, and can't record steps in yours. With Codex, gates on commands (`git push`) and per-run budgets work, because every call is the main agent's. Changes count as work in every integration: the local hook and `nodrail-policy test` record them, and the control plane works them out from each action it decides.
+On the control plane, a run belongs to the installation that reports it: another installation using the same key gets a run of its own, and can't record steps in yours. With Codex (0.169 or later), each agent `spawn_agent` starts is a step: Codex runs `SubagentStart` as it starts and `SubagentStop` at the end of each of its turns, with the child's thread id and the type it was spawned as, and names it on each of its calls. Its receipt is read from the turn's final message; without a contract a later turn's finish replaces an earlier one, with one the first counts. Codex's own internal agents (reviews, memory) are no steps. Changes count as work in every integration: the local hook and `nodrail-policy test` record them, and the control plane works them out from each action it decides.
 
 ## Claude Code
 

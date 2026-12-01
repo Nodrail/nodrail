@@ -3,6 +3,7 @@ import {
   type TokenCountsDto,
   type TokenType,
 } from "@/contracts/v1/usage";
+import { usdUnits } from "@/lib/usd";
 
 /** How each token type reads on a page. */
 export const tokenTypeLabels: Record<TokenType, string> = {
@@ -36,14 +37,39 @@ export function usdLabel(usd: string | null): string | null {
   return `$${value.toFixed(2)}`;
 }
 
-/** "$0.05 · 37.6K tokens"; "None" when nothing was measured. */
-export function usageLabel(usage: {
+export type MeasuredCost = {
   costUsd: string | null;
-  tokens: TokenCountsDto;
-}) {
+  /** Of costUsd, what was estimated at list prices; null when none was. */
+  estimatedCostUsd: string | null;
+};
+
+/**
+ * A measured cost, said as estimated when any of it was: "$1.80", "$1.80
+ * (estimated)" when all of it was, "$1.80 (incl. $0.40 estimated)" when
+ * part was; null when nothing measured a cost.
+ */
+export function costLabel(measured: MeasuredCost) {
+  const { costUsd, estimatedCostUsd } = measured;
+  const cost = usdLabel(costUsd);
+  if (cost === null || estimatedCostUsd === null) return cost;
+  if (usdUnits(estimatedCostUsd) === usdUnits(costUsd!))
+    return `${cost} (estimated)`;
+  const note = estimatedNote(measured);
+  return note ? `${cost} (${note})` : cost;
+}
+
+/** "incl. $0.40 estimated", or null when none of the cost was estimated. */
+export function estimatedNote({ estimatedCostUsd }: MeasuredCost) {
+  if (estimatedCostUsd === null || usdUnits(estimatedCostUsd) === 0n)
+    return null;
+  return `incl. ${usdLabel(estimatedCostUsd)} estimated`;
+}
+
+/** "$0.05 · 37.6K tokens"; "None" when nothing was measured. */
+export function usageLabel(usage: MeasuredCost & { tokens: TokenCountsDto }) {
   const tokens = totalTokens(usage.tokens);
   const parts = [
-    ...(usage.costUsd !== null ? [usdLabel(usage.costUsd)!] : []),
+    ...(usage.costUsd !== null ? [costLabel(usage)!] : []),
     ...(tokens > 0 ? [tokensLabel(tokens)] : []),
   ];
   return parts.length ? parts.join(" · ") : "None";

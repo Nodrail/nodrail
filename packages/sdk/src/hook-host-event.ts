@@ -1,5 +1,6 @@
 import { allowQuietly, deny, type HookResult } from "./actions.ts";
 import type { ConnectionCalls } from "./connections.ts";
+import { codexStepEvent } from "./codex-hook.ts";
 import { SESSION_HEARTBEAT_EVENTS } from "./coordination-rules.ts";
 import {
   claudeAnswerFor,
@@ -77,6 +78,7 @@ export function hostEvent(
     stdin,
     copilot,
     step:
+      (host === "codex" ? codexStepEvent(stdin) : null) ??
       copilotStepEvent(stdin) ??
       (copilot
         ? copilotSettleEvent(stdin)

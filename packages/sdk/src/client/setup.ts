@@ -71,5 +71,9 @@ export function codexHooks(command: string) {
       },
     ],
     PostToolUse: [{ matcher: codexGovernedTools, hooks: [hook] }],
+    // A child `spawn_agent` started, starting and ending a turn (Codex 0.140
+    // and later): the steps of a run.
+    SubagentStart: [{ hooks: [{ ...hook, timeout: STEP_TIMEOUT_SECONDS }] }],
+    SubagentStop: [{ hooks: [{ ...hook, timeout: STEP_TIMEOUT_SECONDS }] }],
   };
 }

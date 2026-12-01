@@ -1,0 +1,358 @@
+// Codex's subagent events as a run's steps, end to end through
+// `nodrail-policy hook --host codex` in a scratch git repository, with the
+// payloads Codex 0.172.0 sends (tests/fixtures/codex, read from its source).
+import { spawnSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { codexStepEvent } from "../src/codex-hook.ts";
+import { hostEvent } from "../src/hook-host-event.ts";
+import { cli } from "./run-cli.ts";
+import { hookAnswer, ledgerEvents } from "./support/hook-answers.ts";
+
+const fixtures = join(import.meta.dirname, "fixtures", "codex");
+const fixture = (name: string) =>
+  JSON.parse(readFileSync(join(fixtures, `${name}.json`), "utf8")) as Record<
+    string,
+    unknown
+  >;
+const read = (event: string | null) =>
+  event === null ? null : (JSON.parse(event) as Record<string, unknown>);
+
+const RULES = `
+- required_engine_version: 3
+- rule: Start agents on Codex
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- rule: Wait for agents on Codex
+  tool: codex
+  operation: wait_agent
+  resource: { kind: tool, match: any }
+  effect: allow
+- gate: Reviewed and tested before shipping
+  id: reviewed
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: exact, value: shipper }
+  requires:
+    - { agent: reviewer, verdict: pass }
+    - { agent: qa, verdict: pass }
+  otherwise: deny
+`;
+
+const CONTRACT_RULES = `
+- required_engine_version: 4
+- contracts:
+    shapes:
+      review:
+        properties:
+          verdict: { values: [ship, fix-first], role: verdict }
+    receipts:
+      reviewer: { shape: review }
+- rule: Start agents on Codex
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- gate: Reviewed before shipping
+  id: reviewed
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: exact, value: shipper }
+  requires:
+    - { agent: reviewer, verdict: ship }
+  otherwise: deny
+`;
+
+function scratch(rules = RULES) {
+  const repo = mkdtempSync(join(tmpdir(), "nodrail-codex-"));
+  spawnSync("git", ["init", "-q", "-b", "feature/codex"], { cwd: repo });
+  const file = join(repo, "rules.yaml");
+  writeFileSync(file, rules);
+  return { repo, file, ledger: join(repo, ".git", "nodrail", "runs") };
+}
+
+type Child = { id: string; type: string };
+
+/** A Codex session sending its hook events, as fixtures with this repo's cwd. */
+function session(repo: string, file: string) {
+  const send = (name: string, fields: object = {}) =>
+    cli(
+      ["hook", file, "--host", "codex"],
+      JSON.stringify({ ...fixture(name), cwd: repo, ...fields }),
+    );
+  const child = ({ id, type }: Child) => ({ agent_id: id, agent_type: type });
+  let calls = 0;
+  return {
+    send,
+    // Each call is a new one: a call id seen before is answered as before.
+    spawn: (type: string) =>
+      send("spawn-agent-post-tool-use", {
+        hook_event_name: "PreToolUse",
+        tool_use_id: `call_spawn_${++calls}`,
+        tool_input: { agent_type: type, message: "go" },
+        tool_response: undefined,
+      }),
+    start: (agent: Child) => send("subagent-start", child(agent)),
+    stop: (agent: Child, message: string | null) =>
+      send("subagent-stop", {
+        ...child(agent),
+        last_assistant_message: message,
+      }),
+  };
+}
+
+const receipt = (verdict: string) =>
+  `Done.\n\n\`\`\`nodrail-receipt\nverdict: ${verdict}\n\`\`\`\n`;
+
+const steps = (ledger: string) =>
+  ledgerEvents(ledger).filter((event) =>
+    String(event.type).startsWith("step."),
+  );
+
+/** A gated run with a reviewer and a QA child to spawn. */
+function gated(rules = RULES) {
+  const { repo, file, ledger } = scratch(rules);
+  return {
+    s: session(repo, file),
+    ledger,
+    reviewer: { id: "r1", type: "reviewer" },
+    qa: { id: "q1", type: "qa" },
+  };
+}
+
+const shipping = async (s: ReturnType<typeof session>) =>
+  hookAnswer((await s.spawn("shipper")).stdout).permissionDecision;
+
+describe("codexStepEvent", () => {
+  test("a child's start keeps its thread id and the type it was spawned as", () => {
+    const start = fixture("subagent-start");
+    expect(read(codexStepEvent(JSON.stringify(start)))).toEqual({
+      hook_event_name: "SubagentStart",
+      session_id: start.session_id,
+      cwd: start.cwd,
+      agent_id: start.agent_id,
+      agent_type: "reviewer",
+    });
+  });
+
+  test("a child's stop carries its final message, or says it had none", () => {
+    const stop = fixture("subagent-stop");
+    expect(read(codexStepEvent(JSON.stringify(stop)))).toEqual({
+      hook_event_name: "SubagentStop",
+      session_id: stop.session_id,
+      cwd: stop.cwd,
+      agent_id: stop.agent_id,
+      agent_type: "reviewer",
+      last_assistant_message: stop.last_assistant_message,
+    });
+    const none = read(
+      codexStepEvent(JSON.stringify(fixture("subagent-stop-no-message"))),
+    );
+    expect(none).toMatchObject({ agent_id: stop.agent_id });
+    expect(none).toHaveProperty("last_assistant_message", null);
+  });
+
+  test("names the step by agent_type alone, whatever else the event says", () => {
+    const event = { ...fixture("subagent-stop"), agent_name: "shipper" };
+    expect(read(codexStepEvent(JSON.stringify(event)))).not.toHaveProperty(
+      "agent_name",
+    );
+  });
+
+  test.each(["stop", "spawn-agent-post-tool-use", "wait-agent-post-tool-use"])(
+    "%s is no step",
+    (name) => expect(codexStepEvent(JSON.stringify(fixture(name)))).toBeNull(),
+  );
+
+  test.each([
+    ["no agent_id", { agent_id: undefined }],
+    ["an empty agent_id", { agent_id: "" }],
+    ["a numeric agent_id", { agent_id: 7 }],
+    ["no agent_type", { agent_type: undefined }],
+    ["a blank agent_type", { agent_type: "  " }],
+    ["a message that isn't text", { last_assistant_message: { text: "x" } }],
+    ["no message field", { last_assistant_message: undefined }],
+  ])("a stop with %s stays a step but names no agent", (_, change) => {
+    const event = read(
+      codexStepEvent(
+        JSON.stringify({ ...fixture("subagent-stop"), ...change }),
+      ),
+    );
+    expect(event).toMatchObject({ hook_event_name: "SubagentStop" });
+    expect(event).not.toHaveProperty("agent_id");
+    expect(event).not.toHaveProperty("agent_type");
+    expect(event).not.toHaveProperty("last_assistant_message");
+  });
+
+  test("anything that isn't an event object is no step", () => {
+    for (const text of ["", "not json", "[]", "null", '"SubagentStop"'])
+      expect(codexStepEvent(text)).toBeNull();
+  });
+
+  test("only `--host codex` reads events Codex's way", () => {
+    const odd = JSON.stringify({ ...fixture("subagent-stop"), agent_type: 3 });
+    expect(read(hostEvent(odd, "codex", {}).step)).not.toHaveProperty(
+      "agent_id",
+    );
+    // Claude Code's own events go on as they are.
+    expect(hostEvent(odd, undefined, {}).step).toBe(odd);
+  });
+});
+
+describe("receipt gates through the Codex hook", { timeout: 30_000 }, () => {
+  test("the gate opens once each child it needs stopped with a passing receipt", async () => {
+    const { s, ledger } = gated();
+    expect(await shipping(s)).toBe("deny");
+
+    // Two children at once, their events interleaved.
+    const reviewer = { id: "019a-r1", type: "reviewer" };
+    const qa = { id: "019a-q1", type: "qa" };
+    await s.start(reviewer);
+    await s.start(qa);
+    await s.stop(qa, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("allow");
+
+    expect(steps(ledger)).toEqual([
+      expect.objectContaining({
+        type: "step.started",
+        step: "019a-r1",
+        agent: "reviewer",
+      }),
+      expect.objectContaining({
+        type: "step.started",
+        step: "019a-q1",
+        agent: "qa",
+      }),
+      expect.objectContaining({
+        type: "step.finished",
+        step: "019a-q1",
+        verdict: "pass",
+      }),
+      expect.objectContaining({
+        type: "step.finished",
+        step: "019a-r1",
+        verdict: "pass",
+      }),
+    ]);
+  });
+
+  test("without a receipt, or with a failing one, the gate stays shut", async () => {
+    const { s, reviewer, qa } = gated();
+    await s.start(reviewer);
+    await s.stop(reviewer, "Looks good to me.");
+    await s.start(qa);
+    await s.stop(qa, null);
+    expect(await shipping(s)).toBe("deny");
+    await s.start({ id: "r2", type: "reviewer" });
+    await s.stop({ id: "r2", type: "reviewer" }, receipt("fail"));
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("a child's later turn that ends without a receipt shuts the gate again", async () => {
+    const { s, reviewer, qa } = gated();
+    for (const child of [reviewer, qa]) {
+      await s.start(child);
+      await s.stop(child, receipt("pass"));
+    }
+    expect(await shipping(s)).toBe("allow");
+    // send_input gave the reviewer another turn; its last word counts.
+    await s.stop(reviewer, "Actually, I found a problem.");
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("a stop with no start before it meets no gate", async () => {
+    const { s } = gated();
+    await s.stop({ id: "r1", type: "reviewer" }, receipt("pass"));
+    await s.start({ id: "q1", type: "qa" });
+    await s.stop({ id: "q1", type: "qa" }, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("an event Codex didn't shape so records nothing and blocks nothing", async () => {
+    const { s, ledger } = gated();
+    const start = await s.send("subagent-start", { agent_type: undefined });
+    const stop = await s.send("subagent-stop", {
+      agent_type: 42,
+      last_assistant_message: receipt("pass"),
+    });
+    for (const answer of [start, stop]) {
+      expect(answer.code).toBe(0);
+      expect(answer.stdout).toBe("");
+    }
+    expect(steps(ledger)).toEqual([]);
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("neither the root's Stop nor wait_agent's result finishes a step", async () => {
+    const { s, ledger } = gated();
+    const reviewer = {
+      id: "019a7e2d-0b11-7c33-a1f0-77e2d5c4b3a2",
+      type: "reviewer",
+    };
+    const qa = { id: "019a7e2d-0b12-7c33-a1f0-77e2d5c4b3a3", type: "qa" };
+    await s.start(reviewer);
+    await s.start(qa);
+    // Both results say pass; neither is the child's own stop.
+    expect((await s.send("wait-agent-post-tool-use")).code).toBe(0);
+    const stop = await s.send("stop");
+    expect(stop.code).toBe(0);
+    expect(stop.stdout).toBe("");
+    expect(steps(ledger).map((event) => event.type)).toEqual([
+      "step.started",
+      "step.started",
+    ]);
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("a stop never answers Codex with a refusal, so a child is never sent back", async () => {
+    const { s } = gated();
+    const answer = await s.stop(
+      { id: "r1", type: "reviewer" },
+      receipt("pass"),
+    );
+    expect(answer).toMatchObject({ code: 0, stdout: "" });
+  });
+});
+
+describe(
+  "declared receipts through the Codex hook",
+  { timeout: 30_000 },
+  () => {
+    test("only a receipt that follows the contract opens the gate", async () => {
+      const { s, ledger } = gated(CONTRACT_RULES);
+      const first = { id: "r1", type: "reviewer" };
+      await s.start(first);
+      await s.stop(first, receipt("maybe"));
+      expect(await shipping(s)).toBe("deny");
+      expect(steps(ledger).at(-1)).toMatchObject({
+        type: "step.finished",
+        receipt: { state: "invalid" },
+      });
+
+      const second = { id: "r2", type: "reviewer" };
+      await s.start(second);
+      await s.stop(second, receipt("ship"));
+      expect(await shipping(s)).toBe("allow");
+    });
+
+    test("a child that ended with no message has a missing receipt", async () => {
+      const { s, ledger } = gated(CONTRACT_RULES);
+      const reviewer = { id: "r1", type: "reviewer" };
+      await s.start(reviewer);
+      await s.stop(reviewer, null);
+      expect(steps(ledger).at(-1)).toMatchObject({
+        type: "step.finished",
+        receipt: { state: "missing" },
+      });
+      // With a contract a step finishes once: a later turn doesn't redo it.
+      await s.stop(reviewer, receipt("ship"));
+      expect(await shipping(s)).toBe("deny");
+    });
+  },
+);

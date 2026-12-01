@@ -137,8 +137,8 @@ function surfaceLines(
   return [
     `  Format: ${format}`,
     `  Agents: ${agents.length > 0 ? agents.join(", ") : `none declared; \`nodrail contracts render ${receipt}\` prints its section`}`,
-    "  Satisfied by: a receipt that ends the agent's final message and is valid against the whole contract, read by the hook when the agent stops (Claude Code, Copilot). It is agent-reported: it proves the receipt conforms, not that what it says is true.",
-    "  On Codex nothing captures it yet, so a gate that waits for it stays closed.",
+    "  Satisfied by: a receipt that ends the agent's final message and is valid against the whole contract, read by the hook when the agent stops (Claude Code, Copilot, Codex). It is agent-reported: it proves the receipt conforms, not that what it says is true.",
+    "  On Codex it is read when the first turn of an agent spawn_agent started ends, once Codex trusts nodrail's SubagentStart and SubagentStop hooks (/hooks); until then a gate that waits for it stays closed.",
   ];
 }
 

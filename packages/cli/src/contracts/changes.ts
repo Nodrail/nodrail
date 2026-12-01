@@ -377,7 +377,7 @@ export function bindingNotes({
     .filter((b) => b.surface === "S03" || b.surface === "S04")
     .map((b) => `  ${b.name}: shape ${b.shape}`);
   return [
-    `Contracts, ${contracts.digest.slice(0, 19)}: each receipt is described in its agent's file, and the hook reads it against its contract when the agent stops (Claude Code, Copilot; on Codex nothing captures it, so a gate waiting for it stays closed). Each brief is described in the files of the agents that start it, and the hook reads it before the agent starts (Claude Code, Copilot; Codex doesn't show the hook the prompt, so starting an agent with a brief is denied there).`,
+    `Contracts, ${contracts.digest.slice(0, 19)}: each receipt is described in its agent's file, and the hook reads it against its contract when the agent stops (Claude Code, Copilot, Codex once its SubagentStart and SubagentStop hooks are trusted). Each brief is described in the files of the agents that start it, and the hook reads it before the agent starts (Claude Code, Copilot; Codex doesn't show the hook the prompt, so starting an agent with a brief is denied there).`,
     ...agents,
     ...(connections.length > 0
       ? [

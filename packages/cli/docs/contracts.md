@@ -1,6 +1,6 @@
 # Declared contracts in a project
 
-> **Receipts, briefs and operation inputs are enforced by the hook.** `nodrail` accepts contracts in `nodrail.yaml`, locks them, writes them into the agent files `apply` generates, and gives them to the policy hook (engine level 4). On Claude Code and Copilot the hook reads each agent's final message against its receipt contract, and each dispatch's brief before the agent starts. On Codex nothing captures a receipt yet, so a gate that waits for one stays closed, and the hook can't read a dispatch prompt, so starting an agent that has a brief is denied. The hook checks a connection operation's `input` before any rule judges the call; the connection Nodrail runs checks it again, and the `output`, around the provider (see [connectors.md](connectors.md)). Rules and gates read the checked values with `where` on `input.` and `brief.` paths.
+> **Receipts, briefs and operation inputs are enforced by the hook.** `nodrail` accepts contracts in `nodrail.yaml`, locks them, writes them into the agent files `apply` generates, and gives them to the policy hook (engine level 4). On Claude Code, Copilot and Codex the hook reads each agent's final message against its receipt contract; on Claude Code and Copilot it also reads each dispatch's brief before the agent starts. Codex hands the hook no dispatch prompt it can read, so starting an agent that has a brief is denied there. The hook checks a connection operation's `input` before any rule judges the call; the connection Nodrail runs checks it again, and the `output`, around the provider (see [connectors.md](connectors.md)). Rules and gates read the checked values with `where` on `input.` and `brief.` paths.
 
 The grammar (dialect 1) is the engine's: see [`@nodrail/sdk` docs/contracts.md](https://github.com/Nodrail/nodrail/blob/main/packages/sdk/docs/contracts.md) for every type, role, limit and digest. This page is what the CLI does with it.
 
@@ -169,7 +169,7 @@ An invalid, missing or (on Codex) unobservable brief denies the dispatch, and in
 
 **On the control plane, `where` reads only reported fields.** The control plane evaluates a condition on a brief or an input with the fields the projection reports; one on a field that isn't reported is never met there (fail-closed). The local hook reads the whole value. `plan` lists each such condition, and `contracts explain` marks it. Report a field (`report: true`) only if it may leave the machine.
 
-With receipts, gates or budgets, `apply` runs the same hook when a subagent starts and stops: `SubagentStart` and `SubagentStop` in `.claude/settings.json`, `subagentStart` and `subagentStop` in `.github/hooks/nodrail.json`. The step finishes with the receipt that ends the agent's final message, read against its contract: only a **valid** one counts for a gate, and a gate's `where:` is checked on its values. An invalid or missing receipt leaves the gate unmet. Codex has no such hooks from nodrail yet: a gate that waits for a receipt stays closed there.
+With receipts, gates or budgets, `apply` runs the same hook when a subagent starts and stops: `SubagentStart` and `SubagentStop` in `.claude/settings.json` and in `.codex/hooks.json`, `subagentStart` and `subagentStop` in `.github/hooks/nodrail.json`. The step finishes with the receipt that ends the agent's final message, read against its contract: only a **valid** one counts for a gate, and a gate's `where:` is checked on its values. An invalid or missing receipt leaves the gate unmet. On Codex (0.169 or later) the step is an agent `spawn_agent` started, named by the type it was spawned as; Codex runs `SubagentStop` at the end of each of its turns, and with a contract the first turn's final message is the receipt. Codex runs each hook only once you trust it in `/hooks`: until both step hooks are trusted, no step is recorded and a gate that waits for a receipt stays closed (`nodrail status` says which isn't trusted). `wait_agent`'s result, which repeats a child's final message, is never read as a receipt.
 
 Gate requirements may use contract fields (`where`) in a rule file that asks for `required_engine_version: 4` itself. Declare contracts once: a rule file with its own `contracts` entry, in a project whose `nodrail.yaml` declares contracts, is refused.
 
@@ -307,7 +307,7 @@ Contracts, compared with the last committed nodrail.lock.yaml:
 
 ## Limits
 
-- Receipts are enforced on Claude Code and Copilot. On Codex nothing captures one yet: a gate that waits for a receipt stays closed.
+- Receipts are enforced on Claude Code, Copilot and Codex. On Codex only agents `spawn_agent` starts have steps, and only once their hooks are trusted in `/hooks`; this was verified against Codex 0.172.0's source, not yet in a live session.
 - Briefs are checked by the hook on Claude Code and Copilot. Codex hands the hook the dispatch prompt encrypted, so starting an agent that has a brief is denied there.
 - The hook checks a connection `input` before the rules; the `output` is checked only by the connection Nodrail runs.
 - On the control plane, a `where` on an unreported brief or input field is never met.

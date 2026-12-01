@@ -15,7 +15,11 @@ import { basename, delimiter, dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { stageJournal, replayJournal } from "../src/project/journal.ts";
 import { applySetup } from "../src/setup/apply.ts";
-import { codexHookCommand } from "../src/setup/codex.ts";
+import {
+  codexHookCommand,
+  codexStepCommand,
+  hookActivation,
+} from "../src/setup/codex.ts";
 import { planSetup } from "../src/setup/plan.ts";
 import { heldByAnother, killed } from "./support/writers.ts";
 import {
@@ -630,22 +634,40 @@ const CODEX = {
   "nodrail.yaml": RESOURCES["nodrail.yaml"].replace("claude-code", "codex"),
 };
 
+/** A gate that waits for a receipt: the policy then records the run's steps. */
+const GATED = {
+  ...CODEX,
+  "policies/base.yaml": `- required_engine_version: 3
+${CODEX["policies/base.yaml"]}- gate: Reviewed before publishing
+  id: reviewed
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: exact, value: publisher }
+  requires:
+    - { agent: reviewer, verdict: pass }
+  otherwise: deny
+`,
+};
+
 describe.skipIf(windows)("Codex", () => {
-  async function codexProject(watch = false) {
+  async function codexProject(watch = false, files: typeof CODEX = CODEX) {
     const bin = codexTools();
     const p = await locked(
       watch
         ? {
-            ...CODEX,
+            ...files,
             "nodrail.yaml":
-              CODEX["nodrail.yaml"] +
+              files["nodrail.yaml"] +
               "\nconnect: { decide: local, enforce: watch, workspace: fixture, environment: development }\n",
           }
-        : CODEX,
+        : files,
       bin,
     );
-    /** What Codex lists: nodrail's hook with this trust, or no hook at all. */
-    const trust = (status: string | null) =>
+    /**
+     * What Codex lists: nodrail's hook with this trust, or no hook at all,
+     * and its step hooks with `steps`' trust, when it lists them.
+     */
+    const trust = (status: string | null, steps?: string) =>
       writeFileSync(
         join(bin, "hooks.json"),
         JSON.stringify(
@@ -658,11 +680,124 @@ describe.skipIf(windows)("Codex", () => {
                   command: codexHookCommand(p.cwd, "lead", p.plan()),
                   trustStatus: status,
                 },
+                ...(steps === undefined
+                  ? []
+                  : ["subagentStart", "subagentStop"].map((eventName) => ({
+                      source: "project",
+                      eventName,
+                      command: codexStepCommand(p.cwd, "lead", p.plan()),
+                      trustStatus: steps,
+                    }))),
               ],
         ),
       );
     return { ...p, bin, trust };
   }
+
+  const hooksOf = (plan: { files: { path: string; content: Buffer }[] }) =>
+    JSON.parse(
+      plan.files
+        .find((each) => each.path === ".codex/hooks.json")!
+        .content.toString("utf8"),
+    ) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
+
+  test("without gates, budgets or contracts the hook records no steps", async () => {
+    const p = await codexProject();
+    expect(Object.keys(hooksOf(p.plan()).hooks).sort()).toEqual([
+      "PreToolUse",
+      "SessionStart",
+    ]);
+  });
+
+  test("with a gate, the hook also records each spawned agent's start and stop", async () => {
+    const p = await codexProject(false, GATED);
+    const { hooks } = hooksOf(p.plan());
+    const step = codexStepCommand(p.cwd, "lead", p.plan());
+    for (const event of ["SubagentStart", "SubagentStop"])
+      expect(hooks[event]).toEqual([
+        { hooks: [{ type: "command", command: step }] },
+      ]);
+    // A step never answers with a deny: Codex doesn't read one there.
+    expect(step).not.toContain("printf");
+    const call = codexHookCommand(p.cwd, "lead", p.plan());
+    expect(hooks.PreToolUse![0]!.hooks[0]!.command).toBe(call);
+    expect(call.startsWith(`${step} || printf `)).toBe(true);
+  });
+
+  test.each([
+    [undefined, "subagentStart and subagentStop hooks aren't trusted"],
+    ["untrusted", "subagentStart and subagentStop hooks aren't trusted"],
+  ])(
+    "until Codex trusts the step hooks (%s), gates waiting for receipts stay shut",
+    async (steps, detail) => {
+      const p = await codexProject(false, GATED);
+      p.trust("trusted", steps);
+      const result = await p.run("apply", "--yes");
+      expect(result.code).toBe(0);
+      expect(result.out).toContain("Codex won't run the policy yet:");
+      expect(result.out).toContain(detail);
+      expect(result.out).toContain(
+        "a gate that waits for a receipt stays shut",
+      );
+      expect((await p.run("plan", "--require-active")).code).toBe(1);
+    },
+  );
+
+  test("each step hook Codex doesn't trust yet is named", () => {
+    const listed = (
+      eventName: string,
+      command: string,
+      trustStatus: string,
+    ) => ({
+      source: "project",
+      eventName,
+      command,
+      trustStatus,
+    });
+    const steps = [
+      { eventName: "subagentStart", command: "step" },
+      { eventName: "subagentStop", command: "step" },
+    ];
+    expect(
+      hookActivation(
+        [
+          listed("preToolUse", "call", "trusted"),
+          listed("subagentStart", "step", "trusted"),
+          listed("subagentStop", "step", "modified"),
+        ],
+        "call",
+        steps,
+      ),
+    ).toEqual({
+      state: "inactive",
+      detail:
+        "nodrail's subagentStop hook isn't trusted, so no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust it",
+    });
+    // A step hook listed with another command is not nodrail's.
+    expect(
+      hookActivation(
+        [
+          listed("preToolUse", "call", "trusted"),
+          listed("subagentStart", "other", "trusted"),
+          listed("subagentStop", "step", "trusted"),
+        ],
+        "call",
+        steps,
+      ).state,
+    ).toBe("inactive");
+    expect(
+      hookActivation([listed("preToolUse", "call", "trusted")], "call").state,
+    ).toBe("verified");
+  });
+
+  test("once Codex trusts every hook, a gated project is active", async () => {
+    const p = await codexProject(false, GATED);
+    p.trust("trusted", "trusted");
+    const result = await p.run("apply", "--yes");
+    expect(result.code).toBe(0);
+    expect(result.out).not.toContain("won't run the policy");
+    expect((await p.run("plan", "--require-active")).code).toBe(0);
+  });
 
   test("plans the entry agent, the other members, skills and the hook", async () => {
     const p = await codexProject();

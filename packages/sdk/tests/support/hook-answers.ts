@@ -1,7 +1,13 @@
 // What hook tests share: a scratch git repository holding a rule file, and
 // Claude Code's PreToolUse answer read back (silence is an allow).
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -42,3 +48,19 @@ export const hookAnswer = (stdout: string): Answer =>
   stdout
     ? (JSON.parse(stdout) as { hookSpecificOutput: Answer }).hookSpecificOutput
     : { permissionDecision: "allow", permissionDecisionReason: "" };
+
+/** Every event a run ledger folder holds, file by file, in order. */
+export function ledgerEvents(folder: string) {
+  if (!existsSync(folder)) return [];
+  return readdirSync(folder)
+    .filter((name) => name.endsWith(".jsonl"))
+    .flatMap((name) =>
+      readFileSync(join(folder, name), "utf8")
+        .split("\n")
+        .filter(Boolean)
+        .map(
+          (line) =>
+            (JSON.parse(line) as { event: Record<string, unknown> }).event,
+        ),
+    );
+}

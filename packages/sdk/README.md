@@ -610,11 +610,15 @@ resource of type `agent` (`vercel:deployment-expert` becomes
 Rule files with a rule for the earlier resource, type `tool` with id
 `Agent`, no longer compile.
 
-The Codex hook sends the run the same way. Codex doesn't say which subagent
-makes a call, so every call is the main agent's: gates on commands (such as
-`git push`) and budgets per run work, and a gate waiting for another agent's
-step stays unmet, and the call is denied, until that step is recorded some other way, for example with
-`nodrail.step()` in a script.
+The Codex hook sends the run the same way. Codex (0.169 or later) runs
+`SubagentStart` and `SubagentStop` for each agent `spawn_agent` starts, with
+the child's thread id and the type it was spawned as, and names that agent on
+each of its calls; the hook records them as steps with the receipt block the
+child's final message ends with, as on Claude Code. Codex runs `SubagentStop`
+at the end of each of the child's turns: without a contract the latest
+finish counts, with one the first. Codex runs each hook only once the person
+trusts it in `/hooks`; until the step hooks are trusted, no step is recorded
+and a gate waiting for one stays unmet, so the call is denied.
 
 To see each outcome, add these rules under **Policies**, then ask the agent
 to run the commands:

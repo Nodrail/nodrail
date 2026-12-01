@@ -94,6 +94,10 @@ abstract class Placed {
 @Check("usage_points_window", `"window_end" >= "window_start"`)
 @Check("usage_points_grew", `"grew_at" BETWEEN "window_start" AND "window_end"`)
 @Check("usage_points_key", `"point_key" ~ '^[0-9a-f]{64}$'`)
+@Check(
+  "usage_points_cost_source",
+  `"cost_source" IN ('reported', 'estimated') AND ("cost_source" = 'reported' OR "cost_usd" IS NOT NULL)`,
+)
 export class UsagePoint extends Placed {
   /** From a machine credential (`ndr_`), with its installation. */
   @OptionalUuid() agentId!: string | null;
@@ -112,6 +116,12 @@ export class UsagePoint extends Placed {
   /** Read as text, a decimal. */
   @Column({ type: "numeric", precision: 20, scale: 10, nullable: true })
   costUsd!: string | null;
+  /**
+   * `estimated` when Nodrail estimated the cost from the tokens at the
+   * model's list price (prices.ts); `reported` for anything the telemetry
+   * said itself, token counts included.
+   */
+  @Text({ default: "reported" }) costSource!: "reported" | "estimated";
   @Text() temporality!: "delta" | "cumulative" | "event";
   @Time() windowStart!: Date;
   @Time() windowEnd!: Date;
