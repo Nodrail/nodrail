@@ -725,8 +725,14 @@ describe.skipIf(windows)("Codex", () => {
   });
 
   test.each([
-    [undefined, "subagentStart and subagentStop hooks aren't trusted"],
-    ["untrusted", "subagentStart and subagentStop hooks aren't trusted"],
+    [
+      undefined,
+      "tool calls are judged, but not its subagentStart and subagentStop hooks",
+    ],
+    [
+      "untrusted",
+      "tool calls are judged, but not its subagentStart and subagentStop hooks",
+    ],
   ])(
     "until Codex trusts the step hooks (%s), gates waiting for receipts stay shut",
     async (steps, detail) => {
@@ -771,7 +777,7 @@ describe.skipIf(windows)("Codex", () => {
     ).toEqual({
       state: "inactive",
       detail:
-        "nodrail's subagentStop hook isn't trusted, so no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust it",
+        "Codex runs nodrail's policy hook here, so tool calls are judged, but not its subagentStop hook: no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust it",
     });
     // A step hook listed with another command is not nodrail's.
     expect(

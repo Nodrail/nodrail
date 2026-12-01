@@ -442,6 +442,7 @@ describe("the overview dashboard", () => {
       since: expect.stringMatching(/T00:00:00\.000Z$/),
       costUsd: "1.25",
       estimatedCostUsd: null,
+      unpricedTokens: 0,
       tokens: { input: 300, output: 0, cacheRead: 0, cacheCreation: 0 },
       measuredThrough: expect.any(String),
     });

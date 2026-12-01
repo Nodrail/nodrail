@@ -6,7 +6,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { codexStepEvent } from "../src/codex-hook.ts";
+import { codexStepEvent, TURN_STEPS } from "../src/codex-hook.ts";
 import { hostEvent } from "../src/hook-host-event.ts";
 import { cli } from "./run-cli.ts";
 import { hookAnswer, ledgerEvents } from "./support/hook-answers.ts";
@@ -148,6 +148,7 @@ describe("codexStepEvent", () => {
       agent_id: stop.agent_id,
       agent_type: "reviewer",
       last_assistant_message: stop.last_assistant_message,
+      [TURN_STEPS]: true,
     });
     const none = read(
       codexStepEvent(JSON.stringify(fixture("subagent-stop-no-message"))),
@@ -350,9 +351,36 @@ describe(
         type: "step.finished",
         receipt: { state: "missing" },
       });
-      // With a contract a step finishes once: a later turn doesn't redo it.
+      // Another turn is another step: the latest one decides.
       await s.stop(reviewer, receipt("ship"));
-      expect(await shipping(s)).toBe("deny");
+      expect(await shipping(s)).toBe("allow");
+    });
+
+    test.each([
+      ["a later fix-first shuts the gate a pass opened", ["ship", "fix-first"]],
+      [
+        "a later pass opens the gate a fix-first held",
+        ["fix-first", "ship", "fix-first"],
+      ],
+    ])("a re-tasked reviewer: %s", async (_, verdicts) => {
+      const { s, ledger, reviewer } = gated(CONTRACT_RULES);
+      await s.start(reviewer);
+      for (const verdict of verdicts) {
+        await s.stop(reviewer, receipt(verdict));
+        expect(await shipping(s)).toBe(verdict === "ship" ? "allow" : "deny");
+      }
+      // Each later turn opened a step of its own before it finished.
+      expect(
+        steps(ledger).map((event) => [event.type, event.step, event.verdict]),
+      ).toEqual(
+        verdicts.flatMap((verdict, turn) => {
+          const step = turn === 0 ? "r1" : `r1#${turn + 1}`;
+          return [
+            ["step.started", step, undefined],
+            ["step.finished", step, verdict],
+          ];
+        }),
+      );
     });
   },
 );

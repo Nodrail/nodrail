@@ -39,18 +39,21 @@ const run = (overrides: Partial<RunOverviewDto> = {}): RunOverviewDto => ({
     source: "telemetry",
     costUsd: "1.5",
     estimatedCostUsd: null,
+    unpricedTokens: 0,
     tokens,
     byModel: [
       {
         model: "claude-sonnet-4-5",
         costUsd: "1",
         estimatedCostUsd: null,
+        unpricedTokens: 0,
         tokens,
       },
       {
         model: "claude-haiku-4-5",
         costUsd: "0.5",
         estimatedCostUsd: null,
+        unpricedTokens: 0,
         tokens,
       },
     ],

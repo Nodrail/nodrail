@@ -27,8 +27,9 @@ import { estimateCost } from "./prices";
  * point becomes only the columns below: the model, which agent (main,
  * subagent or auxiliary, and the subagent type), the token type, the
  * amount and the window. An event that says no cost gets one estimated
- * from its tokens and the model's list price (prices.ts), when the model
- * has one. The session is hashed here; prompts, tool input,
+ * from its tokens and the model's list price at the tier it asked for
+ * (prices.ts), when there is one; else its tokens are marked unpriced.
+ * The session is hashed here; prompts, tool input,
  * responses, errors, emails, account and organization ids, terminals,
  * hosts and repositories are never read.
  */
@@ -50,7 +51,10 @@ export type UsageRow = {
   tokens: string | null;
   /** USD as a decimal, as text. */
   costUsd: string | null;
-  /** Whether the telemetry said the measure, or Nodrail estimated the cost. */
+  /**
+   * Whether the telemetry said the cost, or Nodrail estimated it; on a
+   * token count, `unpriced` when its request got neither.
+   */
   costSource: CostSource;
   temporality: "delta" | "cumulative" | "event";
   windowStart: Date;
@@ -272,41 +276,49 @@ function measuresOf(
       counted("cache_creation_tokens", "cacheCreation"),
     ];
   else {
-    // Codex counts cached input inside input_token_count.
-    const input = countOf(a.input_token_count);
-    const cached = countOf(a.cached_token_count ?? "0");
-    const uncached =
-      input === null || cached === null ? null : Number(input) - Number(cached);
+    // Codex counts cached input and cache writes inside input_token_count
+    // (the Responses API's input_tokens): the rest is plain input.
+    const parts = [
+      a.input_token_count,
+      a.cached_token_count ?? "0",
+      a.cache_write_token_count ?? "0",
+    ].map(countOf);
+    const [input, cached, written] = parts;
+    const plain = parts.some((part) => part === null)
+      ? null
+      : Number(input) - Number(cached) - Number(written);
     measures = [
       a.input_token_count === undefined
         ? null
         : {
             type: "input",
-            value: uncached !== null && uncached >= 0 ? String(uncached) : null,
+            value: plain !== null && plain >= 0 ? String(plain) : null,
           },
       counted("cached_token_count", "cacheRead"),
+      counted("cache_write_token_count", "cacheCreation"),
       counted("output_token_count", "output"),
     ];
   }
   const present = measures.filter((one): one is Measure => one !== null);
   if (present.length === 0 || present.some((one) => one.value === null))
     return null;
-  return [...present, ...estimated(a.model, present)];
+  return priced(a, present);
 }
 
 /**
- * The cost an event's tokens would have at its model's list price, when it
- * says none itself and the model has one; nothing otherwise.
+ * An event's measures with its cost: the one it reports; else one
+ * estimated from its tokens at the model's price for the tier it asked for
+ * (`service_tier`, Codex's); else none, and its tokens are marked unpriced.
  */
-function estimated(model: string | undefined, measures: Measure[]): Measure[] {
-  if (measures.some((one) => one.type === null)) return [];
+function priced(a: Record<string, string>, measures: Measure[]): Measure[] {
+  if (measures.some((one) => one.type === null)) return measures;
   const tokens = Object.fromEntries(
     measures.map((one) => [one.type, one.value!]),
   );
-  const cost = estimateCost(model || null, tokens);
+  const cost = estimateCost(a.model || null, tokens, a.service_tier);
   return cost === null
-    ? []
-    : [{ type: null, value: cost, costSource: "estimated" }];
+    ? measures.map((one) => ({ ...one, costSource: "unpriced" }))
+    : [...measures, { type: null, value: cost, costSource: "estimated" }];
 }
 
 /** A kept event's rows, or null when it matched but can't be kept. */

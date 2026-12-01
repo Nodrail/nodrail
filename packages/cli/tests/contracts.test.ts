@@ -500,7 +500,7 @@ describe("contracts in a project", () => {
       "receipt:reviewer (S01, enforced by the hook)",
     );
     expect(binding.out).toContain(
-      "On Codex it is read when the first turn of an agent spawn_agent started ends",
+      "On Codex it is read at the end of each turn of an agent spawn_agent started",
     );
     expect(binding.out).toContain("Agents: lead");
     expect(binding.out).toContain(

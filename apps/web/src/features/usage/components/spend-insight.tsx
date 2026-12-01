@@ -32,10 +32,11 @@ const rangeWords: Record<SpendRange, string> = {
 export const totalUsd = (rows: SpendBreakdownDto["rows"]) =>
   sumUsd(rows.map((row) => row.costUsd));
 
-/** The sum of a breakdown's costs and of their estimated parts. */
+/** The sum of a breakdown's costs, their estimated parts and unpriced tokens. */
 const totalCost = (rows: SpendBreakdownDto["rows"]) => ({
   costUsd: totalUsd(rows),
   estimatedCostUsd: sumUsd(rows.map((row) => row.estimatedCostUsd)),
+  unpricedTokens: rows.reduce((sum, row) => sum + row.unpricedTokens, 0),
 });
 
 /**

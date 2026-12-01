@@ -47,12 +47,18 @@ export const CODEX_COLLABORATION = [
 
 type CodexDescribe = (input: ToolInput) => ActionDescriptor;
 
-/** Codex's tool names, with its namespace in front and without. */
-export const codexDescribers: [string, CodexDescribe][] = [
-  ["collaborationspawn_agent", codexSubagentCall],
-  ["spawn_agent", codexSubagentCall],
-  ...CODEX_COLLABORATION.flatMap((name): [string, CodexDescribe][] => [
-    [`collaboration${name}`, (input) => codexCollaborationCall(name, input)],
-    [name, (input) => codexCollaborationCall(name, input)],
-  ]),
-];
+/**
+ * The namespaces Codex puts in front of an agent tool's name: multi-agent
+ * v2's and v1's (Codex 0.172.0), or none.
+ */
+const CODEX_AGENT_NAMESPACES = ["collaboration", "multi_agent_v1", ""];
+
+/** Codex's tool names, with a namespace in front and without. */
+export const codexDescribers: [string, CodexDescribe][] =
+  CODEX_AGENT_NAMESPACES.flatMap((space): [string, CodexDescribe][] => [
+    [`${space}spawn_agent`, codexSubagentCall],
+    ...CODEX_COLLABORATION.map((name): [string, CodexDescribe] => [
+      `${space}${name}`,
+      (input) => codexCollaborationCall(name, input),
+    ]),
+  ]);

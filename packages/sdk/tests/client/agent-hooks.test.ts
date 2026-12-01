@@ -326,13 +326,35 @@ describe("finding the connection", () => {
 describe("the hook declarations", () => {
   const codex = new RegExp(codexGovernedTools);
 
-  test.each(["Bash", "apply_patch", "mcp__github__create_issue"])(
-    "Codex governs %s",
-    (tool) => expect(codex.test(tool)).toBe(true),
-  );
+  test.each([
+    "Bash",
+    "apply_patch",
+    "mcp__github__create_issue",
+    "spawn_agent",
+    "send_input",
+    "multi_agent_v1send_input",
+    "resume_agent",
+    "collaborationsend_message",
+    "collaborationfollowup_task",
+  ])("Codex governs %s", (tool) => expect(codex.test(tool)).toBe(true));
 
-  test.each(["update_plan", "view_image"])("Codex leaves %s alone", (tool) =>
-    expect(codex.test(tool)).toBe(false),
+  test.each([
+    "update_plan",
+    "view_image",
+    "wait_agent",
+    "collaborationlist_agents",
+    "spawn_agents",
+    "xspawn_agent",
+  ])("Codex leaves %s alone", (tool) => expect(codex.test(tool)).toBe(false));
+
+  test.each([
+    ["spawn_agent", "agent"],
+    ["multi_agent_v1send_input", "send_input"],
+    ["collaborationfollowup_task", "followup_task"],
+  ])("Codex's %s is judged as codex %s", (tool, operation) =>
+    expect(
+      describeToolCall(tool, { agent_type: "reviewer", message: "go" }),
+    ).toMatchObject({ tool: "codex", operation }),
   );
 
   test("Codex's matcher avoids what its regex engine lacks", () => {

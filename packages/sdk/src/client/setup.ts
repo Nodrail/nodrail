@@ -26,8 +26,16 @@ const READ_TIMEOUT_SECONDS = 30;
 /** Recording a step is one request. */
 const STEP_TIMEOUT_SECONDS = 30;
 
-/** Codex's matcher has no lookahead, so here the governed tools are named. */
-export const codexGovernedTools = "^(Bash|apply_patch|mcp__.*)$";
+/**
+ * Codex's matcher has no lookahead, so here the governed tools are named:
+ * the shell, file edits, MCP tools, and starting or handing work to another
+ * agent, so a gate can hold them. Codex names an agent tool from a
+ * namespace with the namespace in front (`collaborationsend_message`,
+ * `multi_agent_v1send_input`), except `spawn_agent` (Codex 0.172.0,
+ * core/src/tools/registry.rs and hook_names.rs).
+ */
+export const codexGovernedTools =
+  "^(Bash|apply_patch|mcp__.*|(collaboration|multi_agent_v1)?(spawn_agent|send_input|send_message|followup_task|resume_agent))$";
 
 /**
  * Slightly longer than the hook's own deadline for Nodrail's answer, so the
@@ -71,7 +79,7 @@ export function codexHooks(command: string) {
       },
     ],
     PostToolUse: [{ matcher: codexGovernedTools, hooks: [hook] }],
-    // A child `spawn_agent` started, starting and ending a turn (Codex 0.140
+    // A child `spawn_agent` started, starting and ending a turn (Codex 0.169
     // and later): the steps of a run.
     SubagentStart: [{ hooks: [{ ...hook, timeout: STEP_TIMEOUT_SECONDS }] }],
     SubagentStop: [{ hooks: [{ ...hook, timeout: STEP_TIMEOUT_SECONDS }] }],

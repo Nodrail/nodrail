@@ -1,4 +1,5 @@
 import { Check, Column, Entity, Index, Unique, type Relation } from "typeorm";
+import type { CostSource } from "@/contracts/v1/usage";
 import {
   Clock,
   Fk,
@@ -96,7 +97,7 @@ abstract class Placed {
 @Check("usage_points_key", `"point_key" ~ '^[0-9a-f]{64}$'`)
 @Check(
   "usage_points_cost_source",
-  `"cost_source" IN ('reported', 'estimated') AND ("cost_source" = 'reported' OR "cost_usd" IS NOT NULL)`,
+  `"cost_source" IN ('reported', 'estimated', 'unpriced') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" <> 'unpriced' OR "tokens" IS NOT NULL)`,
 )
 export class UsagePoint extends Placed {
   /** From a machine credential (`ndr_`), with its installation. */
@@ -118,10 +119,11 @@ export class UsagePoint extends Placed {
   costUsd!: string | null;
   /**
    * `estimated` when Nodrail estimated the cost from the tokens at the
-   * model's list price (prices.ts); `reported` for anything the telemetry
-   * said itself, token counts included.
+   * model's list price (prices.ts); `unpriced` on a token count whose
+   * request got no cost at all; `reported` for anything else the telemetry
+   * said itself.
    */
-  @Text({ default: "reported" }) costSource!: "reported" | "estimated";
+  @Text({ default: "reported" }) costSource!: CostSource;
   @Text() temporality!: "delta" | "cumulative" | "event";
   @Time() windowStart!: Date;
   @Time() windowEnd!: Date;

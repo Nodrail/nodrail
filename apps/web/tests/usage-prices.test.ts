@@ -24,8 +24,8 @@ describe("list prices", () => {
     expect(estimateCost("gpt-6-luna", { cacheRead: "1" })).toBe("0.00000001");
   });
 
-  test("a Claude request prices cache writes too", () => {
-    // claude-opus-4-6: $5 input, $6.25 cache write, $0.50 hit, $25 output.
+  test("a Claude request prices cache writes at the 1h write, the longest", () => {
+    // claude-opus-4-6: $5 input, $10 1h write, $0.50 hit, $25 output.
     expect(
       estimateCost("claude-opus-4-6", {
         input: "100",
@@ -33,7 +33,34 @@ describe("list prices", () => {
         cacheRead: "30000",
         output: "800",
       }),
-    ).toBe("0.048");
+    ).toBe("0.0555");
+  });
+
+  test("an OpenAI request is priced at the tier it asked for", () => {
+    const tokens = { input: "1000", output: "1000" };
+    // gpt-6-sol: Standard $2/$10, Fast $4/$20, Flex $1/$5.
+    expect(estimateCost("gpt-6-sol", tokens)).toBe("0.012");
+    expect(estimateCost("gpt-6-sol", tokens, "default")).toBe("0.012");
+    expect(estimateCost("gpt-6-sol", tokens, "priority")).toBe("0.024");
+    expect(estimateCost("gpt-6-sol", tokens, "flex")).toBe("0.006");
+    // A tier with no price read here, or a model a tier doesn't list.
+    expect(estimateCost("gpt-6-sol", tokens, "auto")).toBeNull();
+    expect(estimateCost("gpt-6.2-astra", tokens, "flex")).toBeNull();
+    // Anthropic is priced at its standard rates only.
+    expect(estimateCost("claude-opus-4-6", tokens, "priority")).toBeNull();
+  });
+
+  test("an OpenAI cache write costs the 12h write where one is listed", () => {
+    // gpt-6.2-sol: $5 per million written for 12h.
+    expect(estimateCost("gpt-6.2-sol", { cacheCreation: "1000" })).toBe(
+      "0.005",
+    );
+    expect(
+      estimateCost("gpt-6.2-sol", { cacheCreation: "1000" }, "priority"),
+    ).toBe("0.01");
+    // gpt-6-sol lists no 12h write: a request that wrote has no estimate.
+    expect(estimateCost("gpt-6-sol", { cacheCreation: "10" })).toBeNull();
+    expect(estimateCost("gpt-6-sol", { cacheCreation: "0" })).toBe("0");
   });
 
   test("rates by prompt size: the tier the whole prompt falls in", () => {
@@ -41,18 +68,21 @@ describe("list prices", () => {
       estimateCost("claude-haiku-5-5", { input: String(input) });
     expect(at(100_000)).toBe("0.01");
     expect(at(100_001)).toBe("0.0500005");
-    // gpt-5.5 is priced only under 272K tokens of prompt.
+    // OpenAI's rates are for prompts under 272K tokens; longer ones have
+    // prices of their own that aren't read here.
     expect(estimateCost("gpt-5.5", { input: "271999" })).toBe("1.359995");
     expect(
       estimateCost("gpt-5.5", { input: "200000", cacheRead: "72000" }),
+    ).toBeNull();
+    expect(estimateCost("gpt-6-sol", { input: "271999" })).toBe("0.543998");
+    expect(
+      estimateCost("gpt-6.2-astra", { input: "1", cacheRead: "271999" }),
     ).toBeNull();
   });
 
   test("an unknown model, or a rate the model has none for, is no estimate", () => {
     expect(estimateCost("gpt-unknown", { input: "10" })).toBeNull();
     expect(estimateCost(null, { input: "10" })).toBeNull();
-    // OpenAI's telemetry reports no cache writes, and its prices name none.
-    expect(estimateCost("gpt-5.6-sol", { cacheCreation: "10" })).toBeNull();
     // A type it has no rate for, used not at all, doesn't matter.
     expect(estimateCost("gpt-5.6-sol", { cacheCreation: "0" })).toBe("0");
   });
@@ -139,6 +169,62 @@ describe("estimates at ingest", () => {
     );
     expect(rows.map((row) => row.tokenType)).toEqual(["input", "output"]);
     expect(rows.every((row) => row.costUsd === null)).toBe(true);
+    // Its tokens say so, so a total can say part of it has no cost.
+    expect(rows.map((row) => row.costSource)).toEqual(["unpriced", "unpriced"]);
+  });
+
+  test("cache writes are their own measure, apart from plain input", () => {
+    const rows = rowsOf(
+      codexEvent({
+        model: "gpt-6.2-sol",
+        input_token_count: "10000",
+        cached_token_count: "6000",
+        cache_write_token_count: "1000",
+        output_token_count: "500",
+      }),
+    );
+    expect(
+      rows.map((row) => [row.tokenType, row.tokens ?? row.costUsd]),
+    ).toEqual([
+      ["input", "3000"],
+      ["cacheRead", "6000"],
+      ["cacheCreation", "1000"],
+      ["output", "500"],
+      // 3000 × $2 + 6000 × $0.10 + 1000 × $5 (12h) + 500 × $10, per million.
+      [null, "0.0166"],
+    ]);
+    // More cached and written than the whole input: unreadable, rejected.
+    expect(
+      allowedLogs([
+        {
+          resource: {},
+          records: [
+            codexEvent({
+              model: "gpt-6.2-sol",
+              input_token_count: "100",
+              cached_token_count: "90",
+              cache_write_token_count: "20",
+            }),
+          ],
+        },
+      ])[0]!.rejected,
+    ).toBe(1);
+  });
+
+  test("the tier a Codex request asked for sets its price", () => {
+    const cost = (tier?: string) =>
+      rowsOf(
+        codexEvent({
+          model: "gpt-6-sol",
+          input_token_count: "1000",
+          output_token_count: "1000",
+          ...(tier === undefined ? {} : { service_tier: tier }),
+        }),
+      ).find((row) => row.tokenType === null)?.costUsd ?? null;
+    expect(cost()).toBe("0.012");
+    expect(cost("priority")).toBe("0.024");
+    expect(cost("flex")).toBe("0.006");
+    expect(cost("auto")).toBeNull();
   });
 
   test("a Claude Code request that reports its cost is never estimated", () => {
@@ -177,7 +263,7 @@ describe("estimates at ingest", () => {
       },
     });
     expect(rows.find((row) => row.tokenType === null)).toMatchObject({
-      costUsd: "0.048",
+      costUsd: "0.0555",
       costSource: "estimated",
     });
   });

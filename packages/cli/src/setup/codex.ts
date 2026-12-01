@@ -359,7 +359,7 @@ export function hookActivation(
     if (waiting.length > 0)
       return {
         state: "inactive",
-        detail: `nodrail's ${waiting.join(" and ")} ${waiting.length === 1 ? "hook isn't" : "hooks aren't"} trusted, so no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
+        detail: `Codex runs nodrail's policy hook here, so tool calls are judged, but not its ${waiting.join(" and ")} ${waiting.length === 1 ? "hook" : "hooks"}: no step is recorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
       };
     return { state: "verified", detail: "Codex runs nodrail's hook here" };
   }

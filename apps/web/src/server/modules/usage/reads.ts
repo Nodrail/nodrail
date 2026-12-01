@@ -42,6 +42,7 @@ const usageRow = z.object({
   tokens: z.string().nullable(),
   cost_usd: z.string().nullable(),
   estimated_usd: z.string().nullable(),
+  unpriced: z.string().nullable(),
   through: z.date(),
 });
 
@@ -49,6 +50,7 @@ export const emptyUsage = (): RunUsageDto => ({
   source: "telemetry",
   costUsd: null,
   estimatedCostUsd: null,
+  unpricedTokens: 0,
   tokens: noTokens(),
   byModel: [],
   byScope: { main: noTokens(), subagent: noTokens(), auxiliary: noTokens() },
@@ -67,6 +69,7 @@ function summarize(rows: z.infer<typeof usageRow>[]) {
         model: row.model,
         costUsd: null,
         estimatedCostUsd: null,
+        unpricedTokens: 0,
         tokens: noTokens(),
       };
       usage.byModel.push(model);
@@ -74,6 +77,7 @@ function summarize(rows: z.infer<typeof usageRow>[]) {
     for (const each of [usage, model]) {
       each.costUsd = addUsd(each.costUsd, row.cost_usd);
       each.estimatedCostUsd = addUsd(each.estimatedCostUsd, row.estimated_usd);
+      each.unpricedTokens += Number(row.unpriced ?? 0);
     }
     if (row.token_type && row.tokens !== null) {
       const tokens = Number(row.tokens);
@@ -108,6 +112,8 @@ export async function usageBy(
                 sum(p.tokens)::text AS tokens, sum(p.cost_usd)::text AS cost_usd,
                 sum(p.cost_usd) FILTER (WHERE p.cost_source = 'estimated')::text
                   AS estimated_usd,
+                sum(p.tokens) FILTER (WHERE p.cost_source = 'unpriced')::text
+                  AS unpriced,
                 max(p.window_end) AS through
          FROM effective p
          GROUP BY 1, 2, 3, 4`,
@@ -285,6 +291,7 @@ export async function spendBreakdown(
     label: label(key),
     costUsd: usage.costUsd,
     estimatedCostUsd: usage.estimatedCostUsd,
+    unpricedTokens: usage.unpricedTokens,
     tokens: usage.tokens,
   }));
   rows.sort(

@@ -32,12 +32,13 @@ export async function spendToday(
      AND p.window_end >= $3 AND ${scope.where}`,
     [context.workspaceId, environmentId, since, ...scope.params],
   );
-  const { costUsd, estimatedCostUsd, tokens, measuredThrough } =
+  const { costUsd, estimatedCostUsd, unpricedTokens, tokens, measuredThrough } =
     usage.get("") ?? emptyUsage();
   return {
     since: since.toISOString(),
     costUsd,
     estimatedCostUsd,
+    unpricedTokens,
     tokens,
     measuredThrough,
   };

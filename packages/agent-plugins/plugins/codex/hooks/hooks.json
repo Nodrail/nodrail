@@ -12,7 +12,7 @@
     ],
     "PreToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+        "matcher": "^(Bash|apply_patch|mcp__.*|(collaboration|multi_agent_v1)?(spawn_agent|send_input|send_message|followup_task|resume_agent))$",
         "hooks": [
           {
             "type": "command",
@@ -24,7 +24,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "^(Bash|apply_patch|mcp__.*)$",
+        "matcher": "^(Bash|apply_patch|mcp__.*|(collaboration|multi_agent_v1)?(spawn_agent|send_input|send_message|followup_task|resume_agent))$",
         "hooks": [
           {
             "type": "command",

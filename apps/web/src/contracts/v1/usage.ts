@@ -17,9 +17,10 @@ export type TokenType = (typeof TOKEN_TYPES)[number];
 /**
  * Where a cost came from: the agent's telemetry said it, or Nodrail
  * estimated it from the tokens at the model's list price (Codex reports
- * none). A token count is always reported.
+ * none). A token count is `reported`, or `unpriced` when its request got
+ * no cost at all (a model or tier without a known price).
  */
-export const COST_SOURCES = ["reported", "estimated"] as const;
+export const COST_SOURCES = ["reported", "estimated", "unpriced"] as const;
 export type CostSource = (typeof COST_SOURCES)[number];
 
 export const AGENT_SCOPES = ["main", "subagent", "auxiliary"] as const;
@@ -32,11 +33,16 @@ export type TokenCountsDto = {
   cacheCreation: number;
 };
 
-/**
- * Of `costUsd`, what Nodrail estimated from tokens at list prices rather
- * than the telemetry reported; null when none of it was estimated.
- */
-type EstimatedPart = { estimatedCostUsd: string | null };
+/** How much of a cost Nodrail estimated, and how much usage has none. */
+type EstimatedPart = {
+  /**
+   * Of `costUsd`, what Nodrail estimated from tokens at list prices rather
+   * than the telemetry reported; null when none of it was estimated.
+   */
+  estimatedCostUsd: string | null;
+  /** Tokens of requests with no cost, reported or estimated: not in costUsd. */
+  unpricedTokens: number;
+};
 
 export type UsageByModelDto = {
   model: string | null;

@@ -584,7 +584,8 @@ Set `NODRAIL_URL` and `NODRAIL_CREDENTIAL` together, or set both values in the C
 
 Install the plugin instead: see
 [Nodrail/agent-plugins](https://github.com/Nodrail/agent-plugins). No code changes, and the
-checks cover the shell, file edits and MCP tools.
+checks cover the shell, file edits, MCP tools and starting or handing work to
+another agent.
 
 The one-file hook is also here, for setting up by hand: `dist/nodrail-hook.mjs`
 (also installed as the command `nodrail-claude-hook`), with the argument `codex`
@@ -615,8 +616,8 @@ The Codex hook sends the run the same way. Codex (0.169 or later) runs
 the child's thread id and the type it was spawned as, and names that agent on
 each of its calls; the hook records them as steps with the receipt block the
 child's final message ends with, as on Claude Code. Codex runs `SubagentStop`
-at the end of each of the child's turns: without a contract the latest
-finish counts, with one the first. Codex runs each hook only once the person
+at the end of each of the child's turns: a later turn finishes a new step,
+so the latest turn decides. Codex runs each hook only once the person
 trusts it in `/hooks`; until the step hooks are trusted, no step is recorded
 and a gate waiting for one stays unmet, so the call is denied.
 

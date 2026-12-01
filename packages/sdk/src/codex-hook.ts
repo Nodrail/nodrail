@@ -1,7 +1,15 @@
 // How Codex's subagent events read as the steps of a run.
 import { objectOf } from "./copilot-hook.ts";
+import type { Step } from "./run-steps.ts";
+import type { RunEvent } from "./runs.ts";
 
 const STEP_EVENTS = new Set(["SubagentStart", "SubagentStop"]);
+
+/**
+ * Set on a stop whose host stops an agent at the end of each turn: a stop
+ * after the agent's step finished finishes a new step (run-hook.ts).
+ */
+export const TURN_STEPS = "nodrail_turn_steps";
 
 const filled = (value: unknown): value is string =>
   typeof value === "string" && value.trim().length > 0;
@@ -21,6 +29,9 @@ const filled = (value: unknown): value is string =>
  * says, never a name from anywhere else. An event that doesn't read that
  * way stays a step, so it is never judged or refused, but loses its
  * `agent_id`: no step is recorded, and a gate waiting for one stays shut.
+ * A child given another turn (`send_input`, `followup_task`) stops again
+ * with the same id and no new start: its stop is marked so the run hook
+ * finishes a new step for that turn, and the latest turn decides.
  * `wait_agent`'s result also carries a child's final message, but keyed by
  * whatever target the model named and without the type, so it never
  * finishes a step.
@@ -43,8 +54,32 @@ export function codexStepEvent(stdin: string): string | null {
       ? {
           agent_id: said.agent_id,
           agent_type: said.agent_type,
-          ...(stop ? { last_assistant_message: message } : {}),
+          ...(stop
+            ? { last_assistant_message: message, [TURN_STEPS]: true }
+            : {}),
         }
       : {}),
   });
+}
+
+/**
+ * The step a later turn of an agent finishes, when the host stops an agent
+ * at the end of each turn (Codex, marked with TURN_STEPS) and this agent's step
+ * already finished: a new one, `<id>#<n>`, so the latest turn decides, as a
+ * resumed subagent does on Claude Code. Null otherwise.
+ */
+export function laterTurn(
+  event: Record<string, unknown>,
+  step: Step,
+  events: RunEvent[],
+): Step | null {
+  if (event.hook_event_name !== "SubagentStop" || event[TURN_STEPS] !== true)
+    return null;
+  const base = step.id.slice(0, 190);
+  const turns = events.filter(
+    (each) =>
+      each.type === "step.finished" &&
+      (each.step === step.id || each.step.startsWith(`${base}#`)),
+  ).length;
+  return turns === 0 ? null : { ...step, id: `${base}#${turns + 1}` };
 }

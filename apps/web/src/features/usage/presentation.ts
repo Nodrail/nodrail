@@ -41,28 +41,39 @@ export type MeasuredCost = {
   costUsd: string | null;
   /** Of costUsd, what was estimated at list prices; null when none was. */
   estimatedCostUsd: string | null;
+  /** Tokens of requests with no cost at all: not in costUsd. */
+  unpricedTokens: number;
 };
 
 /**
- * A measured cost, said as estimated when any of it was: "$1.80", "$1.80
- * (estimated)" when all of it was, "$1.80 (incl. $0.40 estimated)" when
- * part was; null when nothing measured a cost.
+ * What a cost leaves out or guesses: "estimated" when all of it was,
+ * "incl. $0.40 estimated" when part was, and "some usage unpriced" when
+ * some tokens have no cost at all; null when none of that applies.
  */
-export function costLabel(measured: MeasuredCost) {
-  const { costUsd, estimatedCostUsd } = measured;
-  const cost = usdLabel(costUsd);
-  if (cost === null || estimatedCostUsd === null) return cost;
-  if (usdUnits(estimatedCostUsd) === usdUnits(costUsd!))
-    return `${cost} (estimated)`;
-  const note = estimatedNote(measured);
-  return note ? `${cost} (${note})` : cost;
+export function estimatedNote(measured: MeasuredCost) {
+  const { costUsd, estimatedCostUsd, unpricedTokens } = measured;
+  const estimated =
+    estimatedCostUsd !== null && usdUnits(estimatedCostUsd) > 0n;
+  const notes = [
+    ...(!estimated
+      ? []
+      : costUsd !== null && usdUnits(estimatedCostUsd) === usdUnits(costUsd)
+        ? ["estimated"]
+        : [`incl. ${usdLabel(estimatedCostUsd)} estimated`]),
+    ...(unpricedTokens > 0 ? ["some usage unpriced"] : []),
+  ];
+  return notes.length ? notes.join(", ") : null;
 }
 
-/** "incl. $0.40 estimated", or null when none of the cost was estimated. */
-export function estimatedNote({ estimatedCostUsd }: MeasuredCost) {
-  if (estimatedCostUsd === null || usdUnits(estimatedCostUsd) === 0n)
-    return null;
-  return `incl. ${usdLabel(estimatedCostUsd)} estimated`;
+/**
+ * A measured cost with what it leaves out or guesses: "$1.80", "$1.80
+ * (estimated)", "$1.80 (incl. $0.40 estimated, some usage unpriced)"; null
+ * when nothing measured a cost.
+ */
+export function costLabel(measured: MeasuredCost) {
+  const cost = usdLabel(measured.costUsd);
+  const note = estimatedNote(measured);
+  return cost !== null && note ? `${cost} (${note})` : cost;
 }
 
 /** "$0.05 · 37.6K tokens"; "None" when nothing was measured. */

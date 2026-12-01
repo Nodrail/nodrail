@@ -5,6 +5,7 @@ import { existsSync } from "node:fs";
 import { deny, nonEmptyText, type HookResult } from "./actions.ts";
 import { earlierDelivery, settle } from "./budget-ledger.ts";
 import { HANDBACK_TOOL } from "./hook-runs.ts";
+import { laterTurn } from "./codex-hook.ts";
 import {
   ledgerDirectory,
   readRun,
@@ -131,11 +132,25 @@ function recordStep(
   place: Where,
   options: LocalHookOptions,
 ): HookResult {
-  const step = stepOf(event, options);
+  const first = stepOf(event, options);
   const { run } = place;
-  if (!run || !step) return quiet;
+  if (!run || !first) return quiet;
   try {
     withRunLock(place.directory, run, () => {
+      let step = first;
+      const turn = laterTurn(event, first, readRun(place.directory, run));
+      if (turn) {
+        // The turn began after the step that finished: it starts here.
+        const started = {
+          type: "step.started",
+          step: turn.id,
+          agent: turn.agent,
+          at: options.now.toISOString(),
+        } as const;
+        record(place.directory, run, started);
+        reported(options, run, started);
+        step = turn;
+      }
       const entry = stepEntry(event, step, { ...place, run }, options);
       if (!entry) return;
       record(place.directory, run, entry);

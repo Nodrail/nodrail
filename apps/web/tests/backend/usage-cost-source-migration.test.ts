@@ -10,7 +10,7 @@ import {
 const key = (text: string) => createHash("sha256").update(text).digest("hex");
 
 test(
-  "where a cost came from: every row kept before is reported, without rewriting the table, and it goes down again",
+  "where a cost came from: rows kept before are reported, Codex's tokens unpriced, without rewriting the table, and it goes down again",
   () =>
     withMigrationScratch(
       `${backendTestDatabase().database}_cost_source`,
@@ -78,14 +78,28 @@ test(
         await owner.runMigrations();
         // A constant default is a catalog change: no row was rewritten.
         expect(await file()).toBe(before);
+        // Codex's requests never had a cost: their tokens are unpriced.
         expect(
-          (
-            await seed.query(
-              "SELECT DISTINCT cost_source FROM nodrail.usage_points",
-            )
-          ).map((row: { cost_source: string }) => row.cost_source),
-        ).toEqual(["reported"]);
-        // Only a cost can be estimated.
+          await seed.query(
+            "SELECT source, cost_source FROM nodrail.usage_points ORDER BY source",
+          ),
+        ).toEqual([
+          { source: "claude_code.api_request", cost_source: "reported" },
+          { source: "codex.sse_event", cost_source: "unpriced" },
+        ]);
+        // Row security is back as it was.
+        expect(
+          await seed.query(
+            "SELECT 1 FROM pg_policies WHERE policyname = 'cost_source_backfill'",
+          ),
+        ).toEqual([]);
+        // Only a cost can be estimated, and only tokens unpriced.
+        await expect(
+          seed.query(
+            `UPDATE nodrail.usage_points SET cost_source = 'unpriced'
+             WHERE cost_usd IS NOT NULL`,
+          ),
+        ).rejects.toThrow(/usage_points_cost_source/);
         await expect(
           seed.query(
             `UPDATE nodrail.usage_points SET cost_source = 'estimated'
