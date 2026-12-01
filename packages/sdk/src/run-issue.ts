@@ -35,7 +35,8 @@ export function pinnedIssue(events: readonly RunEvent[]): Issue | null {
 /**
  * What the run records of the issue this call names, if anything. A run
  * with no issue is pinned to it. A key read from the branch is provisional:
- * the first declared one (NODRAIL_ISSUE or a brief) replaces it once. A
+ * the first declared one (NODRAIL_ISSUE or a brief) replaces it once, even
+ * when it is the same key, so it stands as declared. A
  * declared one stands: a different key declared later is recorded once as
  * `ignored`, a warning a person can read with `nodrail-policy runs show`,
  * and never used. A different branch says nothing: the session keeps its run.
@@ -49,8 +50,11 @@ export function pinIssue(
   const pinned = pinnedIssue(events);
   const entry: RunIssue = { type: "run.issue", at, ...named };
   if (!pinned) return entry;
-  if (pinned.issue === named.issue || named.source === "branch") return null;
+  if (named.source === "branch") return null;
+  // A declared key replaces one read from the branch, even the same key:
+  // declared, it stands, and a different one later is ignored.
   if (pinned.source === "branch") return entry;
+  if (pinned.issue === named.issue) return null;
   const warned = events.some(
     (event) =>
       event.type === "run.issue" &&

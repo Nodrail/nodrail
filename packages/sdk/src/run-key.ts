@@ -184,6 +184,17 @@ export function namedIssue(
   return issue ? { issue } : { invalid: true };
 }
 
+/** The branch each folder is on, read once per hook process. */
+const branches = new Map<string, string>();
+function currentBranch(cwd: string) {
+  let branch = branches.get(cwd);
+  if (branch === undefined) {
+    branch = git(cwd, ["branch", "--show-current"]);
+    branches.set(cwd, branch);
+  }
+  return branch;
+}
+
 /**
  * The issue a call's run works on, as far as this call can tell:
  * NODRAIL_ISSUE when it is an issue key; else `brief`, the `issue` a
@@ -204,7 +215,7 @@ export function issueKey(
   if (named && "issue" in named) return { issue: named.issue, source: "env" };
   const declared = issueKeyOf(brief);
   if (declared) return { issue: declared, source: "brief" };
-  const branch = git(cwd, ["branch", "--show-current"]);
+  const branch = currentBranch(cwd);
   const found = branch
     ? issueFromBranch(branch, pattern ?? DEFAULT_ISSUE_PATTERN)
     : null;

@@ -82,7 +82,7 @@ describe("the call's run in the access check", () => {
       });
     };
     const ledger = mkdtempSync(join(tmpdir(), "nodrail-access-issue-"));
-    const ask = (env: Record<string, string>) =>
+    const ask = (env: Record<string, string>, issues = {}) =>
       accessChecks(
         {
           url: cloud.url,
@@ -92,15 +92,25 @@ describe("the call's run in the access check", () => {
         },
         cloud,
         "entry",
-        { env: { NODRAIL_LEDGER: ledger, ...env } },
+        { env: { NODRAIL_LEDGER: ledger, ...env }, issues },
       )(stdin);
     vi.mocked(runKeys.runKey).mockImplementation(() => "acme/feature");
     try {
       await ask({ NODRAIL_ISSUE: "ENG-5" });
       await ask({ NODRAIL_ISSUE: "not an issue" });
+      // Read from the branch: sent only with the project's own pattern.
+      vi.mocked(runKeys.issueKey).mockImplementation(() => ({
+        issue: "ENG-6",
+        source: "branch",
+      }));
+      await ask({});
+      await ask({}, { issuePattern: "[A-Z]+-\\d+" });
+      // Off: nothing, even declared.
+      await ask({ NODRAIL_ISSUE: "ENG-5" }, { issuesOff: true });
     } finally {
       vi.mocked(runKeys.runKey).mockRestore();
+      vi.mocked(runKeys.issueKey).mockRestore();
     }
-    expect(asked).toEqual(["ENG-5", null]);
+    expect(asked).toEqual(["ENG-5", null, null, "ENG-6", null]);
   });
 });

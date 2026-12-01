@@ -12,12 +12,13 @@ import {
   requireCapability,
   type WorkspaceContext,
 } from "@/server/db/context";
-import { outcomeStats, survived } from "@/lib/outcomes";
-import { addUsd, sumUsd } from "@/lib/usd";
+import { outcomeStats, survived, type OutcomeStats } from "@/lib/outcomes";
+import { addUsd, divideUsd, sumUsd } from "@/lib/usd";
 import { effectiveUsage } from "@/server/modules/usage/effective";
 import {
   BREAKDOWN,
   breakdownLabels,
+  usageBy,
   visible,
 } from "@/server/modules/usage/reads";
 import { runRefOf } from "@/server/modules/usage/sessions";
@@ -273,6 +274,47 @@ async function runsWorked(
 const NO_RUNS = { runs: 0, mergeRate: null };
 
 /**
+ * Each issue's whole measured spend in the window, every run and session
+ * that worked on it, whether or not a PR merged from it: what an issue
+ * cost to ship.
+ */
+async function issueSpend(
+  context: WorkspaceContext,
+  environmentId: string,
+  range: OutcomeRange,
+) {
+  const scope = visible(context, 4);
+  const usage = await usageBy(
+    context,
+    BREAKDOWN.issue.key,
+    `p.workspace_id = $1 AND p.environment_id = $2
+     AND p.window_end >= clock_timestamp() - $3::interval AND ${scope.where}`,
+    [
+      context.workspaceId,
+      environmentId,
+      RANGE_INTERVAL[range],
+      ...scope.params,
+    ],
+  );
+  usage.delete("");
+  return new Map([...usage].map(([key, each]) => [key, each.costUsd]));
+}
+
+/**
+ * By issue, the cost per merged and per surviving PR is the issue's whole
+ * spend over its PRs, not only the spend before each merge: "$ per shipped
+ * issue". Other rows keep each PR's own cost.
+ */
+const perIssue = (stats: OutcomeStats, spent: string | null | undefined) =>
+  spent === undefined
+    ? stats
+    : {
+        ...stats,
+        costPerMergedUsd: divideUsd(spent, stats.merged),
+        costPerSurvivingUsd: divideUsd(spent, stats.surviving),
+      };
+
+/**
  * `GET /insights/outcomes`: per agent, person, project ("repo" in the
  * console), model or issue, the runs its measured usage worked on in the window
  * and the share of them that merged a PR, the PRs merged in the window
@@ -322,11 +364,13 @@ export async function outcomeInsights(
     by,
     [...prs.keys()].filter((key) => key !== UNMEASURED_KEY),
   );
+  const spent =
+    by === "issue" ? await issueSpend(context, environment.id, range) : null;
   const answer = [...prs].map(([key, each]) => ({
     key,
     label: key === UNMEASURED_KEY ? UNMEASURED_LABEL : label(key),
     ...(runs.get(key) ?? NO_RUNS),
-    ...outcomeStats(each),
+    ...perIssue(outcomeStats(each), spent?.get(key)),
   }));
   answer.sort(
     (a, b) =>

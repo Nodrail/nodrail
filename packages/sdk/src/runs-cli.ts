@@ -18,6 +18,13 @@ type Describers = {
   ) => string;
 };
 
+/** Where a run's issue key came from, as people read it. */
+const issueSource = {
+  env: "NODRAIL_ISSUE",
+  brief: "the brief",
+  branch: "the branch",
+} as const;
+
 /** One line for each kind of event, as people read the ledger. */
 const describers: Describers = {
   "step.started": (event) => `${event.agent} started`,
@@ -39,8 +46,8 @@ const describers: Describers = {
       : "run stop handed to the control plane, which holds it now",
   "run.issue": (event) =>
     event.ignored
-      ? `issue ${event.issue} from the ${event.source === "env" ? "NODRAIL_ISSUE" : event.source} ignored: the run works on another`
-      : `run works on issue ${event.issue} (from the ${event.source === "env" ? "NODRAIL_ISSUE" : event.source})`,
+      ? `issue ${event.issue} from ${issueSource[event.source]} ignored: the run works on another`
+      : `run works on issue ${event.issue} (from ${issueSource[event.source]})`,
   "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [

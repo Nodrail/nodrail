@@ -13,7 +13,7 @@ import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
 import { parseEvent } from "./local-hook.ts";
 import { runKey, type Environment } from "./run-key.ts";
-import { currentIssue } from "./ledger.ts";
+import { currentIssue, sharedIssue, type IssueSettings } from "./hook-issue.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
@@ -55,8 +55,8 @@ export type AccessHost = {
   host?: string;
   env?: Environment;
   runLimited?: boolean;
-  /** nodrail.yaml's `runs.issue_pattern`, which reads a branch's issue key. */
-  issuePattern?: string | null;
+  /** nodrail.yaml's `runs:`: how a branch's issue key is read, or none. */
+  issues?: IssueSettings;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -88,7 +88,7 @@ export function accessChecks(
     host = "claude-code",
     env = process.env,
     runLimited = false,
-    issuePattern = null,
+    issues = {},
   }: AccessHost = {},
 ) {
   return async (
@@ -108,7 +108,7 @@ export function accessChecks(
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
     let place: Place;
     try {
-      place = runOf(event, env, issuePattern);
+      place = runOf(event, env, issues);
     } catch (error) {
       // The run couldn't be named (git timed out, say): asked without it,
       // the control plane couldn't say it is stopped, so the call is blocked.
@@ -133,13 +133,14 @@ export function accessChecks(
 function runOf(
   event: { session_id?: unknown; cwd?: unknown; hook_event_name?: unknown },
   env: Environment,
-  pattern: string | null,
+  issues: IssueSettings,
 ): Place {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const run = runKey(cwd, session, env, { pin: false });
   if (!run) return {};
-  const issue = currentIssue(cwd, run, env, pattern)?.issue;
+  // Only an issue that may leave the machine: see sharedIssue.
+  const issue = sharedIssue(currentIssue(cwd, run, env, issues), issues);
   const named = issue ? { run, issue } : { run };
   if (!session) return named;
   const name = event.hook_event_name;

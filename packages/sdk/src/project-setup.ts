@@ -70,6 +70,7 @@ function readSettings(setup: ProjectSetup, manifest: ProjectManifest) {
   setup.tested = manifest.tested ?? null;
   setup.connect = manifest.connect ?? null;
   setup.issuePattern = manifest.runs?.issue_pattern ?? null;
+  setup.issuesOff = manifest.runs?.issues === false;
   setup.observe = {
     names: manifest.observe?.names ?? false,
     sessionStart: manifest.observe?.sessionStart ?? true,

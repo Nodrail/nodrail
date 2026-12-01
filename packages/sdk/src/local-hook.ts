@@ -28,7 +28,7 @@ import {
 } from "./rules-guard.ts";
 import { shellReadAction } from "./shell-reads.ts";
 import { simulate, type SimulationResult } from "./simulator.ts";
-import { pinnedIssue } from "./run-issue.ts";
+import { reportedIssue } from "./hook-issue.ts";
 
 export type Identity = { agent?: string; installation?: string };
 
@@ -119,6 +119,8 @@ export type LocalHookOptions = Identity & {
    * `runs.issue_pattern`, else DEFAULT_ISSUE_PATTERN.
    */
   issuePattern?: string | null;
+  /** nodrail.yaml's `runs.issues: false`: runs carry no issue key at all. */
+  issuesOff?: boolean;
 };
 
 /** The same caller goes to policy evaluation, runs and observers. */
@@ -286,10 +288,6 @@ function handbackDefault(
     : decision;
 }
 
-/** The issue its ledger pinned the run to, if any. */
-const runIssue = (run: LocalHookOptions["run"]) =>
-  run ? (pinnedIssue(run.events)?.issue ?? null) : null;
-
 /**
  * Decides a Claude Code PreToolUse event from local rules, with no server.
  * A call is allowed or denied with its reason; nothing ever waits for a person.
@@ -306,7 +304,7 @@ export function judgeToolCall(
       event: event as Record<string, unknown> | null,
       agent: callerOf(event ?? {}, options).agent ?? null,
       run: options.pausedRun ?? options.run?.run ?? null,
-      issue: runIssue(options.run),
+      issue: options.run ? reportedIssue(options.run.events, options) : null,
       ...(options.admission ? { admission: options.admission } : {}),
       ...(options.pausedAgents ? { pausedAgents: options.pausedAgents } : {}),
       step: options.run?.step?.id ?? null,

@@ -122,11 +122,14 @@ describe("two runs on the same issue add up", () => {
   const ui = branchKey("feat/ENG-7-ui");
   const other = branchKey("feat/ENG-8-x");
   const plain = branchKey("chore/deps");
+  // Work on the issue that merged no PR of its own.
+  const docs = branchKey("feat/ENG-7-docs");
   const sessions = {
     api: hex(16),
     ui: hex(16),
     other: hex(16),
     plain: hex(16),
+    docs: hex(16),
   };
 
   beforeAll(async () => {
@@ -140,6 +143,7 @@ describe("two runs on the same issue add up", () => {
       [ui, sessions.ui, "ENG-7"],
       [other, sessions.other, "ENG-8"],
       [plain, sessions.plain, null],
+      [docs, sessions.docs, "ENG-7"],
     ] as const)
       expect(
         (
@@ -175,6 +179,12 @@ describe("two runs on the same issue add up", () => {
       session: sessions.other,
       cost: "4.00",
       ago: 11 * DAY,
+    });
+    await spend(w, bot, {
+      run: docs,
+      session: sessions.docs,
+      cost: "0.50",
+      ago: 5 * DAY,
     });
     await spend(w, bot, {
       run: plain,
@@ -224,6 +234,7 @@ describe("two runs on the same issue add up", () => {
       [sessions.ui]: "ENG-7",
       [sessions.other]: "ENG-8",
       [sessions.plain]: null,
+      [sessions.docs]: "ENG-7",
     });
     const joined = await admin.query(
       `SELECT run_ref, issue_key FROM nodrail.run_sessions WHERE workspace_id = $1`,
@@ -236,6 +247,7 @@ describe("two runs on the same issue add up", () => {
       [runRefOf(ui)]: "ENG-7",
       [runRefOf(other)]: "ENG-8",
       [runRefOf(plain)]: null,
+      [runRefOf(docs)]: "ENG-7",
     });
     const outcomes = await admin.query(
       `SELECT pr_number, issue_key FROM nodrail.pr_outcomes
@@ -257,7 +269,7 @@ describe("two runs on the same issue add up", () => {
     );
     expect(spent.rows.map((r) => [r.key, r.label, r.costUsd])).toEqual([
       ["ENG-8", "ENG-8", "4"],
-      ["ENG-7", "ENG-7", "2"],
+      ["ENG-7", "ENG-7", "2.5"],
       ["", "No issue", "0.1"],
     ]);
   });
@@ -266,10 +278,13 @@ describe("two runs on the same issue add up", () => {
     const listed = await asOwner((context) =>
       listRuns(context, "development", { issue: "ENG-7" }),
     );
-    expect(listed.runs.map((r) => [r.key, r.issueKey]).sort()).toEqual([
-      [api, "ENG-7"],
-      [ui, "ENG-7"],
-    ]);
+    expect(listed.runs.map((r) => [r.key, r.issueKey])).toEqual(
+      expect.arrayContaining([
+        [api, "ENG-7"],
+        [ui, "ENG-7"],
+      ]),
+    );
+    expect(listed.runs).toHaveLength(2);
     const verdicts = listed.runs
       .flatMap((r) => r.agents)
       .map((a) => `${a.agent}:${a.verdict}`)
@@ -293,14 +308,15 @@ describe("two runs on the same issue add up", () => {
     const rows = Object.fromEntries(insights.rows.map((r) => [r.key, r]));
     expect(rows["ENG-7"]).toMatchObject({
       label: "ENG-7",
-      runs: 2,
-      mergeRate: 1,
+      runs: 3,
+      mergeRate: 2 / 3,
       merged: 2,
       reverted: 1,
       surviving: 1,
-      // $2.00 over its two PRs, all of it over the one that survived.
-      costPerMergedUsd: "1",
-      costPerSurvivingUsd: "2",
+      // All the issue's spend, its docs run's included ($2.50), over its
+      // two PRs, and all of it over the one that survived.
+      costPerMergedUsd: "1.25",
+      costPerSurvivingUsd: "2.5",
     });
     expect(rows["ENG-8"]).toMatchObject({ merged: 1, costPerMergedUsd: "4" });
     expect(rows[""]).toMatchObject({ label: "No issue", merged: 1 });
@@ -314,7 +330,11 @@ describe("two runs on the same issue add up", () => {
     const list = await asOwner((context) =>
       listOutcomes(context, "development", "30d"),
     );
-    expect(list.outcomes.map((o) => [o.prNumber, o.issueKey]).sort()).toEqual([
+    expect(
+      list.outcomes
+        .map((o) => [o.prNumber, o.issueKey])
+        .sort(([a], [b]) => Number(a) - Number(b)),
+    ).toEqual([
       [1, "ENG-7"],
       [2, "ENG-7"],
       [3, "ENG-8"],

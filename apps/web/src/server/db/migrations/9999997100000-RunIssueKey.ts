@@ -96,8 +96,9 @@ export class RunIssueKey9999997100000 implements MigrationInterface {
     }
   }
 
-  // Undone inside the migration runner's transaction: no CONCURRENTLY. The
-  // index, its check and the column's grants go with the column.
+  // Undone inside the migration runner's transaction, where CONCURRENTLY
+  // can't run: the index is dropped plainly, then the check and the column,
+  // and the column's grants go with it.
   async down(runner: QueryRunner) {
     for (const table of TABLES)
       await briefly(runner, () =>

@@ -59,6 +59,23 @@ describe("runs.issue_pattern", () => {
     );
   });
 
+  test("issues: false turns issue keys off, and the hook is told", async () => {
+    const p = await project("runs:\n  issues: false\n");
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    expect(JSON.parse(p.read(RUNS_FILE))).toEqual({ issues: false });
+    expect(p.read(".claude/settings.json")).toContain("--runs");
+  });
+
+  test("a pattern next to issues: false is refused", async () => {
+    const p = setupProject({
+      ...RESOURCES,
+      "nodrail.yaml": `${RESOURCES["nodrail.yaml"]}runs:\n  issues: false\n  issue_pattern: "gh-\\\\d+"\n`,
+    });
+    const { code, err } = await p.run("policy", "lock");
+    expect(code).not.toBe(0);
+    expect(err).toContain("issue keys are off (issues: false)");
+  });
+
   test.skipIf(windows)("Codex's hook is told too", async () => {
     const p = await project(RUNS, "codex");
     await p.run("apply", "--yes");

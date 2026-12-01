@@ -17,6 +17,8 @@ export type Guards = {
   data: ReturnType<typeof dataGuard> | null;
   /** nodrail.yaml's `runs.issue_pattern`, from `--runs`; null for the default. */
   issuePattern: string | null;
+  /** nodrail.yaml's `runs.issues: false`, from `--runs`: no issue keys. */
+  issuesOff: boolean;
 };
 
 function unmatchedProblem(value: string | undefined) {
@@ -38,6 +40,7 @@ export function hookGuards(
     connections: null,
     data: null,
     issuePattern: null,
+    issuesOff: false,
   };
   let error = unmatchedProblem(values.unmatched);
   const report = (message: string, cause: unknown) => {
@@ -62,8 +65,7 @@ export function hookGuards(
     report("can't read the connections", cause);
   }
   try {
-    if (values.runs)
-      guards.issuePattern = readRunSettings(values.runs).issuePattern;
+    if (values.runs) Object.assign(guards, readRunSettings(values.runs));
   } catch (cause) {
     report("can't read the run settings", cause);
   }

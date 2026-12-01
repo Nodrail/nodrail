@@ -32,7 +32,11 @@ import {
 import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { stopDenial } from "./host-denial.ts";
 import { type RunEvent } from "./runs.ts";
-import { issueBeforeCall, issueOf, issueOfDispatch } from "./hook-issue.ts";
+import {
+  issueBeforeCall,
+  issueOfDispatch,
+  reportedIssue,
+} from "./hook-issue.ts";
 import {
   finishedBefore,
   finishedEvent,
@@ -151,7 +155,7 @@ function recordStep(
       record(place.directory, run, entry);
       reported(options, run, entry, {
         step: { message: stopMessage(event, options), via: "stop" },
-        issue: issueOf(readRun(place.directory, run)),
+        issue: reportedIssue(readRun(place.directory, run), options),
       });
     });
     return quiet;
@@ -269,7 +273,7 @@ function decideAndRecord(
       ? issueOfDispatch(place, pinned.events, judged, options)
       : pinned;
     if (briefed !== pinned) notes += briefed.notes;
-    const issue = issueOf(briefed.events);
+    const issue = reportedIssue(briefed.events, options);
     recordCall(event, options, place, {
       call: { key, step, action, decision, ahead },
       tell: (entry) => reported(options, run, entry, { issue }),
@@ -327,7 +331,7 @@ function handback(
       record(place.directory, place.run, entry);
       reported(options, place.run, entry, {
         step: { message, via: "handback" },
-        issue: issueOf(readRun(place.directory, place.run)),
+        issue: reportedIssue(readRun(place.directory, place.run), options),
       });
     }
     return decided.result;
@@ -378,7 +382,7 @@ function settleCall(event: Event, options: OutcomeOptions, place: Where) {
           path: "tokens",
           amount: failed ? null : tokensOf(event),
         });
-      const issue = issueOf(events);
+      const issue = reportedIssue(events, options);
       for (const entry of entries) {
         record(place.directory, run, entry);
         reported(options, run, entry, { issue });

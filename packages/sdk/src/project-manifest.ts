@@ -96,11 +96,13 @@ export const observeField = z
 
 /**
  * How runs are read: `issue_pattern`, the regular expression that finds a
- * run's issue key in its branch name (DEFAULT_ISSUE_PATTERN without it).
- * Its first group is the key when it has one.
+ * run's issue key in its branch name (DEFAULT_ISSUE_PATTERN, kept on the
+ * machine, without it; its first group is the key when it has one), and
+ * `issues: false`, which turns issue keys off.
  */
 export const runsField = z
   .object({
+    issues: z.boolean().optional(),
     issue_pattern: z
       .string()
       .superRefine((pattern, context) => {
@@ -109,7 +111,14 @@ export const runsField = z
       })
       .optional(),
   })
-  .strict();
+  .strict()
+  .refine(
+    (runs) => !(runs.issues === false && runs.issue_pattern !== undefined),
+    {
+      path: ["issue_pattern"],
+      message: "issue keys are off (issues: false): leave out issue_pattern",
+    },
+  );
 
 /** What nodrail.yaml alone may say: the setup `plan` and `apply` make. */
 export const setupFields = {

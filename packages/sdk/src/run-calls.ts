@@ -24,7 +24,7 @@ type Decision = NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
 
 export type OutcomeOptions = Pick<
   LocalHookOptions,
-  "host" | "keyHost" | "now" | "report"
+  "host" | "keyHost" | "now" | "report" | "issuePattern" | "issuesOff"
 >;
 
 const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);

@@ -9,4 +9,4 @@ An issue key is an identifier, not content, and unlike the run key it isn't hash
 
 `nodrail runs --issue ENG-123` lists the runs on one issue, and the table has an ISSUE column. In `nodrail mcp`, `list_runs` takes `issue` and `get_spend` takes `by: issue`.
 
-A hook from this version sends `issue` with each connected decision and step; a control plane from before it refuses those as unknown fields, so update the control plane first.
+A key the default pattern reads from the branch stays on the machine; declared keys and those read with the project's `runs.issue_pattern` are sent. `runs.issues: false` turns issue keys off. A brief whose `issue` property is classified is refused. Against a control plane from before issue keys, the sender resends a refused decision or step without its issue and leaves issues out for a day. By issue, cost per merged PR is the issue's whole spend over its merged PRs.

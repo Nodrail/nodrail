@@ -3,7 +3,7 @@
 // it doesn't change mid-run. End to end through `nodrail-policy hook` in a
 // scratch git repository, with the ledger where it really goes.
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
@@ -14,12 +14,17 @@ import {
   issueKeyOf,
   issuePatternProblem,
 } from "../src/issue-key.ts";
-import { currentIssue, readRun } from "../src/ledger.ts";
+import { currentIssue } from "../src/hook-issue.ts";
+import { readRun } from "../src/ledger.ts";
 import { pinIssue, pinnedIssue } from "../src/run-issue.ts";
+import { runFile } from "../src/ledger.ts";
 import { issueKey, namedIssue } from "../src/run-key.ts";
 import type { RunEvent } from "../src/runs.ts";
 import { runEvent } from "../src/runs.ts";
 import { runsCommand } from "../src/runs-cli.ts";
+import { runHook } from "../src/run-hook.ts";
+import { sharedIssue } from "../src/hook-issue.ts";
+import { compilePolicies } from "../src/yaml";
 import { cli } from "./run-cli.ts";
 
 const AT = "2026-12-01T10:00:00.000Z";
@@ -157,6 +162,18 @@ describe("pinning the issue in the ledger", () => {
     expect(pin([branch, brief], "ENG-9", "branch")).toBeNull();
   });
 
+  test("a declared key the same as the branch's stands as declared", () => {
+    const branch = pin([], "ENG-1", "branch")!;
+    const declared = pin([branch], "ENG-1", "brief")!;
+    expect(declared).toMatchObject({ issue: "ENG-1", source: "brief" });
+    expect(pinnedIssue([branch, declared])?.source).toBe("brief");
+    // So a different declared key later is ignored, as for any declared one.
+    expect(pin([branch, declared], "ENG-2", "brief")).toMatchObject({
+      issue: "ENG-2",
+      ignored: true,
+    });
+  });
+
   test("a different declared key later is kept once as ignored, never used", () => {
     const first = pin([], "ENG-1", "env")!;
     const later = pin([first], "ENG-2", "brief")!;
@@ -287,13 +304,51 @@ describe("through the hook", { timeout: 60_000 }, () => {
     ]);
   });
 
-  test("a NODRAIL_ISSUE that isn't an issue key is ignored, with a warning", async () => {
+  test("a NODRAIL_ISSUE that isn't an issue key is ignored, with a warning once per run", async () => {
     process.env.NODRAIL_ISSUE = "fix the login bug";
     const s = scratch("feat/ENG-1-login");
     const answer = await s.ls();
     expect(answer.stdout).toBe("");
     expect(answer.stderr).toContain("NODRAIL_ISSUE isn't an issue key");
+    expect((await s.ls()).stderr).not.toContain("isn't an issue key");
     expect(s.issues()).toMatchObject([{ issue: "ENG-1", source: "branch" }]);
+  });
+
+  test("a branch that names no issue is read once per run", async () => {
+    const s = scratch("feat/no-issue");
+    await s.ls();
+    expect(existsSync(`${runFile(s.ledger, s.run)}.no-branch-issue`)).toBe(
+      true,
+    );
+    // Asked again, the run still has none, and NODRAIL_ISSUE still counts.
+    await s.ls();
+    expect(s.issues()).toEqual([]);
+    process.env.NODRAIL_ISSUE = "OPS-1";
+    await s.ls();
+    expect(s.issues()).toMatchObject([{ issue: "OPS-1", source: "env" }]);
+  });
+
+  test("runs.issues: false, from --runs: no issue at all", async () => {
+    process.env.NODRAIL_ISSUE = "OPS-4";
+    const s = scratch("feat/ENG-1-login");
+    const settings = join(s.repo, "runs.json");
+    writeFileSync(settings, JSON.stringify({ issues: false }));
+    await s.send(
+      {
+        hook_event_name: "PreToolUse",
+        tool_name: "Agent",
+        tool_input: {
+          subagent_type: "dev",
+          description: "work",
+          prompt: "Fix it.\n\n```nodrail-brief\nissue: ENG-2\n```\n",
+        },
+      },
+      ["--runs", settings],
+    );
+    expect(s.issues()).toEqual([]);
+    expect(
+      currentIssue(s.repo, s.run, process.env, { issuesOff: true }),
+    ).toBeNull();
   });
 
   test("a brief's issue that isn't an issue key is ignored, with a warning", async () => {
@@ -329,5 +384,53 @@ describe("through the hook", { timeout: 60_000 }, () => {
     // Like any setup file the hook can't read: the call is blocked.
     expect(broken.code).toBe(2);
     expect(broken.stderr).toContain("can't read the run settings");
+  });
+});
+
+describe("what leaves the machine", { timeout: 60_000 }, () => {
+  const issue = (key: string, source: "env" | "brief" | "branch") => ({
+    issue: key,
+    source,
+  });
+
+  test("a declared key, or one the project's own pattern read; never one the default pattern read", () => {
+    expect(sharedIssue(issue("ENG-1", "env"), {})).toBe("ENG-1");
+    expect(sharedIssue(issue("ENG-1", "brief"), {})).toBe("ENG-1");
+    expect(sharedIssue(issue("ENG-1", "branch"), {})).toBeNull();
+    expect(
+      sharedIssue(issue("gh-1", "branch"), { issuePattern: "gh-\\d+" }),
+    ).toBe("gh-1");
+    expect(sharedIssue(issue("ENG-1", "env"), { issuesOff: true })).toBeNull();
+    expect(sharedIssue(null, {})).toBeNull();
+  });
+
+  test("through the hook: run events carry a branch key only with the project's pattern", async () => {
+    const repo = repository("feat/ENG-5-x");
+    const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
+    if (!compiled.ok) throw new Error("the test's rules don't compile");
+    const told = (issuePattern: string | null, session: string) => {
+      const issues: unknown[] = [];
+      runHook(
+        JSON.stringify({
+          session_id: session,
+          cwd: repo,
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command: "ls" },
+          tool_use_id: `t-${session}`,
+        }),
+        {
+          document: compiled.document,
+          now: new Date(),
+          unmatched: "deny",
+          issuePattern,
+          report: (_run, _event, _step, issue) => issues.push(issue),
+        },
+        { NODRAIL_RUN: `run-${session}` },
+      );
+      return issues;
+    };
+    expect(told(null, "a")).toEqual([null]);
+    expect(told("[A-Z]+-\\d+", "b")).toEqual(["ENG-5"]);
   });
 });

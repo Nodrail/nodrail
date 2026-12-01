@@ -175,7 +175,10 @@ function hookAccess(
     host,
     env: input.env,
     runLimited: runLimitsOf(run.document).length > 0,
-    issuePattern: input.guards.issuePattern,
+    issues: {
+      issuePattern: input.guards.issuePattern,
+      issuesOff: input.guards.issuesOff,
+    },
   });
 }
 

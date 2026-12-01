@@ -4,6 +4,7 @@ import { spoolFolder } from "./telemetry.ts";
 import { hookCredential } from "./hook-credential.ts";
 import { allowQuietly } from "./actions.ts";
 import { readHookConnection, type HookConnection } from "./hook-connection.ts";
+import { readRunSettings } from "./hook-files.ts";
 import { loadHookPolicy, type HookPolicy } from "./hook-policy.ts";
 import {
   answer,
@@ -317,8 +318,21 @@ async function finishOutcome(
         report,
         host: run.values.host === "codex" ? "codex" : "claude-code",
         keyHost: copilot ? "copilot" : undefined,
+        ...outcomeIssues(input.values.runs),
       },
       env,
     ),
   );
+}
+
+/**
+ * How an outcome's events carry the run's issue: as the run settings say,
+ * and, when they can't be read, not at all. The call already ran.
+ */
+function outcomeIssues(file: string | undefined) {
+  try {
+    return file ? readRunSettings(file) : {};
+  } catch {
+    return { issuesOff: true };
+  }
 }

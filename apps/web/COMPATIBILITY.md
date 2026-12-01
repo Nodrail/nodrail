@@ -34,9 +34,20 @@ the server, and run its migrations, before applying a policy that uses level 6.
 
 ## Issue keys
 
-A connected hook from this revision sends the run's issue key (`ENG-123`)
-as `issue` with the run of each decision and step, and as `issue` in each
-access check. An older server refuses decisions and steps with a field it
-doesn't know, so their runs go unrecorded there; it ignores the access
-check's `issue`. Upgrade the server, and run its migrations
-(`RunIssueKey`), before updating hooks.
+A connected hook from this revision sends the run's issue key (`ENG-123`),
+when it may leave the machine, as `issue` with the run of each decision and
+step, and as `issue` in each access check.
+
+- An older server refuses a decision or step with a field it doesn't know
+  (`INVALID_INPUT`). The hook's sender then sends it once more without the
+  issue, and for the next 24 hours leaves issues out up front, so the run
+  is still recorded, without its issue. An older server ignores the access
+  check's `issue`. Upgrade the server, and run its migrations
+  (`RunIssueKey`), for issues to count there.
+- A run's local ledger gains `run.issue` events. An older SDK or hook can't
+  read such a ledger and blocks that run's calls: downgrading the hook
+  blocks each run it already pinned an issue in until the run is started
+  again (`NODRAIL_RUN`) or its ledger file is removed.
+- With `runs:` in nodrail.yaml, apply passes `--runs` to the hook. An older
+  hook doesn't take the flag and refuses every call, so update the CLI and
+  the hook together.
