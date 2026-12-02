@@ -44,21 +44,27 @@ export function registerLocalTools(
     "list_receipts",
     {
       description:
-        "Finished steps' receipts, newest first: verdict, findings, usage and, for a declared receipt, its state and value. `source: local` reads this machine's run ledger and includes the agents' reason and lesson text, which never leaves the machine; `source: cloud` reads the control plane's runs, which keep no free text but what a contract marks share: cloud and the project shares. The default is cloud with a token, else local." +
+        "Finished steps' receipts, newest first: verdict, findings, usage and, for a declared receipt, its state and value. `source: local` reads this machine's run ledger and includes the agents' reason and lesson text, which is never sent to Nodrail; `source: cloud` reads the control plane's runs, which keep no free text but what a contract marks share: cloud. `cursor` pages Cloud's list. The default is cloud with a token, else local." +
         UNTRUSTED,
       inputSchema: {
         ...receiptQuery,
         source: z.enum(["local", "cloud"]).optional(),
+        cursor: z
+          .string()
+          .optional()
+          .describe("Cloud only: next_cursor from the previous page"),
       },
       annotations: readOnly,
     },
-    async ({ source, ...query }) => {
+    async ({ source, cursor, ...query }) => {
       if ((source ?? (connected ? "cloud" : "local")) === "cloud") {
         if (!connected)
           return refused(
             "Cloud receipts need a token: start nodrail mcp with NODRAIL_TOKEN set or after nodrail login. source: local reads this machine.",
           );
-        return answer(() => connected.api.receipts(query));
+        return answer(() =>
+          connected.api.receipts({ ...query, ...(cursor ? { cursor } : {}) }),
+        );
       }
       try {
         const filters = receiptFilters({

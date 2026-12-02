@@ -5,6 +5,8 @@ import { page } from "@/server/public-api/wire";
 
 export const GET = publicRoute(
   { scope: "read", access: "read", query: receiptsApiQuery },
-  async (context, call) =>
-    page(await listReceipts(context, call.environment, call.query)),
+  async (context, call) => {
+    const found = await listReceipts(context, call.environment, call.query);
+    return page(found.items, found.nextCursor);
+  },
 );

@@ -14,8 +14,12 @@ import { dirname, join, resolve } from "node:path";
 import type {
   CallContracts,
   ContractFields,
+  checkedReceiptFor,
   withContractFields,
 } from "./contract-fields.ts";
+import { agentName } from "../names.ts";
+import { receiptText } from "../hook-runs.ts";
+import type { CheckedReceipt } from "../shapes/receipt.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 import type { Environment } from "./connection.ts";
 
@@ -28,7 +32,10 @@ const MAX_BYTES = 1024 * 1024;
 /** How far up from the session's folder the project folder may be. */
 const MAX_DEPTH = 32;
 
-type Chunk = { withContractFields: typeof withContractFields };
+type Chunk = {
+  withContractFields: typeof withContractFields;
+  checkedReceiptFor: typeof checkedReceiptFor;
+};
 
 /** The SDK's checker: its own bundle next to the hook, or the source in tests. */
 export const loadChecker = (): Promise<Chunk> => {
@@ -73,15 +80,18 @@ function readContracts(file: string): CallContracts | string {
     return (error as Error).message;
   }
   if (!isRecord(raw) || raw.version !== 1) return "it isn't version 1";
-  const { briefs, inputs } = raw;
+  const { briefs, inputs, receipts } = raw;
   if (
     (briefs !== undefined && !isRecord(briefs)) ||
-    (inputs !== undefined && !isRecord(inputs))
+    (inputs !== undefined && !isRecord(inputs)) ||
+    (receipts !== undefined && !isRecord(receipts))
   )
-    return "its briefs or inputs aren't objects";
+    return "its briefs, inputs or receipts aren't objects";
   return {
     ...(briefs ? { briefs: briefs as CallContracts["briefs"] } : {}),
     ...(inputs ? { inputs: inputs as CallContracts["inputs"] } : {}),
+    ...(receipts ? { receipts: receipts as CallContracts["receipts"] } : {}),
+    ...(raw.receipt_text === "cloud" ? { receipt_text: "cloud" as const } : {}),
   };
 }
 
@@ -130,4 +140,46 @@ export async function hookContractFields(
     );
   }
   return checker.withContractFields(action, input, contracts);
+}
+
+/** What a finished step sends: the receipt checked here, or the block as written. */
+export type HookReceipt = { checked: CheckedReceipt } | { text: string };
+
+/**
+ * A finished step's receipt for Cloud. With the agent's receipt contract in
+ * the contracts file, it is read here and sent checked: free text only
+ * where the contract marks it `share: cloud` and the project shares it
+ * (`receipt_text: cloud`), redacted and capped. Without one, or when the
+ * checker can't load, the block as written goes, and Cloud keeps none of
+ * its unshared text. Null when there is nothing to send.
+ */
+export async function hookReceipt(
+  message: string,
+  agent: string,
+  where: { cwd: string; env: Environment },
+  load: () => Promise<Chunk> = loadChecker,
+): Promise<HookReceipt | null> {
+  const block = receiptText(message, agent);
+  const raw = block === null ? null : { text: block };
+  const file = findContractsFile(where.cwd, where.env);
+  const contracts = file ? readContracts(file) : null;
+  if (!contracts || typeof contracts === "string") return raw;
+  const name = agentName(agent);
+  const contract = Object.hasOwn(contracts.receipts ?? {}, name)
+    ? contracts.receipts![name]
+    : undefined;
+  if (!contract) return raw;
+  try {
+    const checker = await load();
+    return {
+      checked: checker.checkedReceiptFor(
+        message,
+        contract,
+        agent,
+        contracts.receipt_text === "cloud",
+      ),
+    };
+  } catch {
+    return raw;
+  }
 }

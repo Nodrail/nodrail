@@ -14,6 +14,7 @@ import { CLOUD_SOURCE_LABEL } from "@/contracts/v1/reporting";
 import {
   CONTRACT_DIALECT,
   cloudValue,
+  isDeclaredPath,
   readCheckedReceipt,
   readContractReceipt,
   type CheckedReceipt,
@@ -111,27 +112,19 @@ const projectionOf = (contract: ReceiptContract) =>
 const disclosed = disclosedIssuePath;
 
 /**
- * Whether the hook's project shares receipt text: only a checked receipt
- * can say so, since only a hook that read the contract sends one, and it
- * leaves out the text the project keeps local. A block as written shares
- * none: Cloud reads it to judge it, and keeps no free text from it.
- */
-export const sharesText = (sent: SentReceipt) =>
-  typeof sent === "object" && "checked" in sent;
-
-/**
  * A reading as Cloud keeps it: a valid value without classified values and
- * without free text the contract doesn't mark `share: cloud`, or any free
- * text at all when the hook didn't share it (`cloudValue`). Whatever the
- * hook sent, nothing else is kept.
+ * without free text the contract doesn't mark `share: cloud`; shared text
+ * is redacted and capped (`cloudValue`). Cloud enforces the contract's
+ * marks, not the project's opt-in: a hook whose project keeps text local
+ * leaves it out before sending. Whatever the hook sent, nothing else is
+ * kept, and a gate's `where` reads what is.
  */
 export function keptReading(
   reading: ReceiptReading,
   contract: ReceiptContract,
-  text: boolean,
 ): ReceiptReading {
   return reading.state === "valid"
-    ? { ...reading, value: cloudValue(contract.shape, reading.value, text) }
+    ? { ...reading, value: cloudValue(contract.shape, reading.value, true) }
     : reading;
 }
 
@@ -157,12 +150,44 @@ export function receiptRecord(
     findings: valid ? reading.findings : null,
     issues: valid
       ? []
-      : reading.issues.slice(0, MAX_STORED_ISSUES).map((issue) => ({
-          path: disclosed(projection, issue.path) ?? "(value)",
-          code: issue.code.slice(0, 40),
-        })),
-    reason: valid ? null : reading.reason.slice(0, 1000),
+      : safeIssuesOf(reading, (path) => disclosed(projection, path)),
+    reason: issueReason(reading, (path) => disclosed(projection, path)),
   };
+}
+
+/** A code the engine names, or `other`: never anything a value said. */
+const safeCode = (code: string) =>
+  safeValidationIssue.shape.code.parse(code) as string;
+
+/** A reading's issues by the paths `name` lets through, and safe codes. */
+function safeIssuesOf(
+  reading: ReceiptReading,
+  name: (path: string) => string | null | undefined,
+) {
+  return reading.state === "valid"
+    ? []
+    : reading.issues.slice(0, MAX_STORED_ISSUES).map((issue) => ({
+        path: name(issue.path) ?? "(value)",
+        code: safeCode(issue.code),
+      }));
+}
+
+/**
+ * Why a receipt isn't usable, from paths and codes only: never the
+ * engine's prose, which can quote a key or an agent name the agent wrote.
+ * Kept with the run, a path is one the projection discloses; answered to
+ * the hook, so the agent can fix it, one the contract declares.
+ */
+export function issueReason(
+  reading: ReceiptReading,
+  name: (path: string) => string | null | undefined,
+) {
+  if (reading.state === "valid") return null;
+  if (reading.state === "missing")
+    return "no receipt ended the step's final message";
+  const issues = safeIssuesOf(reading, name);
+  const list = issues.map(({ path, code }) => `${path}: ${code}`).join(", ");
+  return `the receipt doesn't follow its contract${list ? ` (${list})` : ""}`;
 }
 
 /** Two finishes say the same when their readings are equal, wherever captured. */
@@ -277,8 +302,17 @@ export async function keepReceiptEvent(
     agent: where.agent,
     step: where.step,
     actionDigest: null,
-    kept: keptFrom(reading, projection),
+    kept: keptFrom(reading, projection, "receipt"),
     execution: null,
     delivered: null,
   });
 }
+
+/** Why a receipt isn't usable, as the hook is answered: by declared path. */
+export const answerReason = (
+  reading: ReceiptReading,
+  contract: ReceiptContract,
+) =>
+  issueReason(reading, (path) =>
+    isDeclaredPath(contract.shape, path) ? path : null,
+  );

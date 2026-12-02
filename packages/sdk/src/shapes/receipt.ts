@@ -339,7 +339,11 @@ export function readCheckedReceipt(
   return checkedValue(
     contract,
     sent.value,
-    beyondWithheld(contract.shape, validateValue(contract.shape, sent.value)),
+    beyondWithheld(
+      contract.shape,
+      validateValue(contract.shape, sent.value),
+      sent.value,
+    ),
   );
 }
 

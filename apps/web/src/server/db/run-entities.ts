@@ -72,6 +72,7 @@ export class Run {
 @Entity({ schema, name: "run_steps" })
 @Unique(["workspaceId", "runId", "stepKey"])
 @Index("run_steps_installation", ["workspaceId", "installationId"])
+@Index("run_steps_by_finish", ["workspaceId", "finishedAt"])
 @Check("run_steps_key", `length("step_key") BETWEEN 1 AND 200`)
 @Check("run_steps_agent", `"agent" ~ ${keyPattern}`)
 @Check("run_steps_verdict", `"verdict" IS NULL OR "finished_at" IS NOT NULL`)

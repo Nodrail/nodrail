@@ -91,19 +91,26 @@ const matches = (event: Finished, filters: ReceiptFilters) =>
   (filters.since === undefined ||
     Date.parse(event.at) >= filters.since.getTime());
 
-/** Each finished step's receipt in these runs that the filters keep, newest first. */
+/**
+ * Each finished step's receipt in these runs that the filters keep, newest
+ * first. A run's events are in the order recorded, so each run is read from
+ * its end and only until it has given `limit`: none older can make the list.
+ */
 export function listReceipts(
   runs: { run: string; events: RunEvent[] }[],
   filters: ReceiptFilters = {},
 ): ListedReceipt[] {
+  const limit = Math.min(filters.limit ?? DEFAULT_RECEIPTS, MAX_RECEIPTS);
   const found: ListedReceipt[] = [];
-  for (const { run, events } of runs)
-    for (const event of events)
-      if (event.type === "step.finished" && matches(event, filters))
-        found.push(listed(run, event));
+  for (const { run, events } of runs) {
+    let taken = 0;
+    for (let index = events.length - 1; index >= 0 && taken < limit; index--) {
+      const event = events[index]!;
+      if (event.type !== "step.finished" || !matches(event, filters)) continue;
+      found.push(listed(run, event));
+      taken += 1;
+    }
+  }
   found.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-  return found.slice(
-    0,
-    Math.min(filters.limit ?? DEFAULT_RECEIPTS, MAX_RECEIPTS),
-  );
+  return found.slice(0, limit);
 }

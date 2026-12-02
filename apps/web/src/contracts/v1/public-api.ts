@@ -87,6 +87,7 @@ export const receiptsApiQuery = apiQuery({
     .regex(RECEIPT_SINCE, "A span such as 30m, 24h or 7d")
     .refine((text) => sinceSeconds(text) <= 366 * 86_400, "At most a year")
     .optional(),
+  cursor,
   limit,
 });
 

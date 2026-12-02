@@ -120,9 +120,16 @@ export function safeIssues(
 /**
  * The projection of a reading. A valid value keeps its reported values
  * (none if they don't fit the projection or the 8 KiB ceiling); an invalid
- * one keeps none, only its issues.
+ * one keeps none, only its issues. A receipt's value comes without the free
+ * text it keeps local, and with shared text shortened (`keptReading`):
+ * neither makes its projection malformed. Every other surface's value is
+ * checked as it is.
  */
-export function keptFrom(reading: ServerReading, projection: Projection): Kept {
+export function keptFrom(
+  reading: ServerReading,
+  projection: Projection,
+  surface: ContractSurface | null = null,
+): Kept {
   if (reading.state === "missing" || reading.state === "unsupported")
     return {
       capture: reading.state,
@@ -138,12 +145,13 @@ export function keptFrom(reading: ServerReading, projection: Projection): Kept {
     };
   const valid = reading.state === "valid";
   const projected = valid ? projectValue(projection, reading.value) : {};
-  // Free text a receipt keeps local is left out of its value, and shared
-  // text is shortened: neither makes the projection malformed.
+  const problems = validateValue(projection.shape, projected);
   const fits =
     JSON.stringify(projected).length <= MAX_EVENT_PAYLOAD_BYTES &&
-    beyondWithheld(projection.shape, validateValue(projection.shape, projected))
-      .length === 0;
+    (surface === "receipt"
+      ? beyondWithheld(projection.shape, problems, projected)
+      : problems
+    ).length === 0;
   const payload = fits ? projected : {};
   const verdict = valid ? payload[verdictName(projection) ?? ""] : undefined;
   const issues =

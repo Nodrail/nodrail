@@ -56,7 +56,12 @@ export type QueuedOutcome = {
   settlements?: SettlementTarget[];
   cancellation?: true;
 };
-export type QueuedStep = { type: "step"; item: Record<string, unknown> };
+export type QueuedStep = {
+  type: "step";
+  item: Record<string, unknown>;
+  /** The same step for a control plane that refuses `item`'s form: no text. */
+  fallback?: Record<string, unknown>;
+};
 export type QueuedInventory = {
   type: "inventory";
   item: Record<string, unknown>;
@@ -345,8 +350,8 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
       if (item) queue({ type: "decision", item });
     },
     step: (run, event, details) => {
-      const item = stepItem(run, event, stepInput, details);
-      if (item) queue({ type: "step", item });
+      const step = stepItem(run, event, stepInput, details);
+      if (step) queue({ type: "step", ...step });
     },
     outcome: (stdin) => queueOutcome(stdin, input, folder, queue),
     remember: (claims) => rememberClaims(folder, claims),

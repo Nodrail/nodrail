@@ -31,3 +31,24 @@ reason. A guard's stop the server refuses stays on the machine, where
 run or a full run limit, so neither holds until the server is upgraded, and
 usage telemetry exports are refused, so runs show no measured cost. Upgrade
 the server, and run its migrations, before applying a policy that uses level 6.
+
+## Receipt text (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
+
+From this release a hook sends a declared receipt as it read it
+(`receipt.checked` on `POST /api/v1/runtime/steps`) instead of the block as
+written, and a contract may mark text `share: cloud`. The server that
+accepts both is the one built from this release, with its migrations
+(`ScrubReceiptText` takes unshared text out of rows kept before, and indexes
+finished steps for `GET /api/v1/runs/receipts`). Against an older server:
+
+| Who                                   | What happens                                                                                                                                                                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A connected hook's decision reporting | The server refuses `receipt.checked` (`INVALID_INPUT`); the sender sends the step again with its verdict, findings and usage and no text, and sends that form first for 24 hours. A declared receipt then shows there as a reading the server refused. |
+| The `@nodrail/sdk/hooks` Cloud hook   | With receipt contracts in `.nodrail/contracts.json`, the server refuses the step: it isn't recorded, and a gate waiting for it stays closed. Upgrade the server first.                                                                                 |
+| Publishing a contract with `share`    | Refused: an older server's contract schema doesn't know the key.                                                                                                                                                                                       |
+
+An SDK older than this one refuses what this one writes: a compiled document
+whose contract says `share`, and a run ledger line with a fixed receipt's
+`reason` or `lesson`. Downgrading the hook in a project whose ledger already
+has such a line makes that run unreadable, so its gates and budgets fail
+closed until a new run starts (`NODRAIL_RUN`).

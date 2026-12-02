@@ -356,8 +356,9 @@ export function sinceSeconds(text: string) {
  * A finished step's receipt, as Cloud kept it: the verdict, findings and
  * usage; a declared receipt's state, contract and value. The value holds no
  * classified value and no free text but what the contract marks
- * `share: cloud` and the hook's project shared; a step kept before Cloud
- * dropped unshared text shows no value at all. A fixed receipt's notes
+ * `share: cloud` (a connected project's hook sends it only when the
+ * project shares); a step kept before Cloud dropped unshared text, and not
+ * yet scrubbed, shows no value at all. A fixed receipt's notes
  * (`reason`, `lesson`) never reach Cloud.
  */
 export type ReceiptListItemDto = Omit<

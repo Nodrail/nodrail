@@ -2,6 +2,7 @@
 // the CLI: what a projection reports (explain, plan), what a change newly
 // discloses (changes), and whether a `where` reads a reported field.
 import {
+  isText,
   projectShape,
   type CompiledContracts,
   type ResolvedProperty,
@@ -114,6 +115,77 @@ export function unreportedNotes(
     ...found.map(
       (each) =>
         `  ${each.where}: where ${each.path}, but ${each.binding} doesn't report ${each.field}`,
+    ),
+  ];
+}
+
+/** The property a `where` path names in a shape, through objects only. */
+function propertyOn(shape: ResolvedShape, path: string[]) {
+  let properties: Record<string, ResolvedProperty> | null = shape.properties;
+  let found: ResolvedProperty | null = null;
+  for (const name of path) {
+    if (!properties || !Object.hasOwn(properties, name)) return null;
+    found = properties[name]!;
+    properties = found.type === "object" ? found.properties : null;
+  }
+  return found;
+}
+
+/**
+ * Each gate condition on a receipt that reads free text the control plane
+ * never has: text the contract doesn't mark `share: cloud`, or any text
+ * when the project keeps receipt text local (`connect.receipt_text`).
+ * Such a condition is met by the local hook and never by Nodrail Cloud.
+ */
+export function unsharedConditions(
+  contracts: CompiledContracts,
+  items: unknown[],
+  receiptText: string | undefined,
+) {
+  return contracts.consumers.flatMap(
+    ({ consumer, at, bindings, conditions }) => {
+      const binding = bindings[0];
+      if (consumer !== "C01" || !binding?.startsWith("receipt:")) return [];
+      const shape = contracts.bindings.find((b) => b.name === binding)?.shape;
+      const compiled = shape ? contracts.shapes[shape] : undefined;
+      if (!compiled) return [];
+      const item = items[Number(at.split(".")[1])] as Item;
+      return conditions.flatMap(({ path }) => {
+        const property = propertyOn(compiled.shape, path);
+        if (!property || !isText(property)) return [];
+        const shared = property.share === "cloud" && receiptText === "cloud";
+        return shared
+          ? []
+          : [
+              {
+                where: itemName(item, at),
+                binding,
+                field: path.join("."),
+                why:
+                  property.share === "cloud"
+                    ? "the project keeps receipt text local (connect.receipt_text)"
+                    : "it isn't share: cloud",
+              },
+            ];
+      });
+    },
+  );
+}
+
+/** Plan's warning, for a connected project, for each condition Cloud can't read. */
+export function unsharedNotes(
+  contracts: CompiledContracts | null,
+  items: unknown[],
+  connect: { receipt_text?: string } | null | undefined,
+) {
+  if (!contracts || !connect) return [];
+  const found = unsharedConditions(contracts, items, connect.receipt_text);
+  if (found.length === 0) return [];
+  return [
+    "In Nodrail Cloud, a gate's where on receipt text reads only text the contract shares: these conditions are met by the local hook and never in Cloud. Mark the field share: cloud and set connect.receipt_text: cloud, or read an enum instead.",
+    ...found.map(
+      (each) =>
+        `  ${each.where}: where ${each.field} on ${each.binding}, but ${each.why}`,
     ),
   ];
 }

@@ -1,12 +1,16 @@
 // Receipt text is local first. Cloud keeps a step's verdict, findings,
 // usage and state, and of its free text only what the contract marks
-// `share: cloud` and the hook's project shared, redacted and capped, however
-// the receipt arrives: as the block written (Cloud reads it and keeps no
-// text) or as the hook's checked reading (Cloud checks it again and drops
-// whatever text it shouldn't have). GET /runs/receipts lists what is kept.
+// `share: cloud`, redacted and capped, however the receipt arrives: as the
+// block written (a hook without the contract) or as the hook's checked
+// reading (Cloud checks it again and drops whatever text it shouldn't
+// have). Gates read what is kept. GET /runs/receipts lists it, and the
+// ScrubReceiptText migration takes text out of rows kept before.
 import { NextRequest } from "next/server";
 import { describe, expect, test } from "vitest";
 import { compilePolicies } from "@nodrail/sdk/yaml";
+import { DataSource } from "typeorm";
+import { ScrubReceiptText9999997200000 } from "@/server/db/migrations/9999997200000-ScrubReceiptText";
+import { backendTestDatabase, testDatabaseUrl } from "../support/local-stack";
 import { GET as receiptsRoute } from "@/app/api/v1/runs/receipts/route";
 import { dispatch, ENV, publish, step } from "./runs-world";
 import {
@@ -93,7 +97,7 @@ const block = (body: string) =>
 const LONG = `Fixed it. Bearer abcdefghijklmnopqrstuvwx ${"x".repeat(900)}`;
 
 describe("a block as written", () => {
-  test("Cloud judges it, and keeps none of its free text", async () => {
+  test("Cloud judges it, and keeps only its shared text", async () => {
     const { w, token } = await rig();
     const answer = await finished(token, "feat/text", {
       text: block(
@@ -106,9 +110,82 @@ describe("a block as written", () => {
     );
     const text = await kept(w);
     expect(text).not.toContain("Acme");
-    // Shared text is the hook's to send: a raw block says nothing of the project's choice.
-    expect(text).not.toContain("shared summary");
+    expect(text).toContain("the shared summary");
     expect(text).toContain("api");
+  });
+});
+
+/** Rules whose gate reads receipt text with `where`. */
+const WHERE_RULES = (where: string) =>
+  RULES.replace(
+    "      verdict: [ship]\n",
+    `      verdict: [ship]\n      where: { ${where} }\n`,
+  );
+
+describe("a gate's where on receipt text in Cloud", () => {
+  test("is met on shared text, whether the block or the checked reading came", async () => {
+    const { w, token, contract } = await rig();
+    await publish(w, WHERE_RULES("summary: done"));
+    await finished(token, "feat/raw", {
+      text: block("verdict: ship\nsummary: done"),
+    });
+    expect((await dispatch(token, "github", { key: "feat/raw" })).code).toBe(
+      "READY",
+    );
+    await finished(token, "feat/checked", {
+      checked: {
+        contract,
+        state: "valid",
+        value: { verdict: "ship", summary: "done" },
+        issues: [],
+      },
+    });
+    expect(
+      (await dispatch(token, "github", { key: "feat/checked" })).code,
+    ).toBe("READY");
+  });
+
+  test("is never met on unshared text: Cloud doesn't have it", async () => {
+    const { w, token } = await rig();
+    await publish(w, WHERE_RULES("private: done"));
+    await finished(token, "feat/private", {
+      text: block("verdict: ship\nsummary: x\nprivate: done"),
+    });
+    expect(
+      await dispatch(token, "github", { key: "feat/private" }),
+    ).toMatchObject({ code: "DENIED", reason: "gate" });
+  });
+});
+
+describe("why a receipt was refused", () => {
+  test("is kept from paths and codes only, and answered by declared path", async () => {
+    const { w, token } = await rig();
+    const answer = await finished(token, "feat/why", {
+      text: block(
+        "agent: reviewer\nverdict: ship\nsummary: 5\nacme_merger_plan: secret",
+      ),
+    });
+    expect(answer).toMatchObject({
+      receipt: {
+        state: "invalid",
+        reason: expect.stringContaining("summary: type") as string,
+      },
+    });
+    expect(JSON.stringify(answer)).not.toContain("acme_merger_plan");
+    const other = await finished(token, "feat/who", {
+      text: block("agent: someone-else-entirely\nverdict: ship\nsummary: x"),
+    });
+    expect(JSON.stringify(other)).not.toContain("someone-else");
+    const stored = await admin.query(
+      `SELECT receipt->'contract'->>'reason' AS reason,
+              receipt->'contract'->'issues' AS issues
+       FROM nodrail.run_steps WHERE workspace_id = $1`,
+      [w.id],
+    );
+    const text = JSON.stringify(stored);
+    expect(text).not.toMatch(/acme_merger_plan|someone-else|expected/);
+    expect(text).toContain("summary: type");
+    expect(text).toContain(": identity");
   });
 });
 
@@ -210,7 +287,10 @@ describe("GET /runs/receipts", () => {
     );
     return {
       status: response.status,
-      json: (await response.json()) as { items: Record<string, unknown>[] },
+      json: (await response.json()) as {
+        items: Record<string, unknown>[];
+        next_cursor: string | null;
+      },
     };
   }
 
@@ -256,6 +336,15 @@ describe("GET /runs/receipts", () => {
     expect(await agents("&verdict=none")).toEqual(["qa null"]);
     expect(await agents("&verdict=fail&since=1h")).toEqual(["qa fail"]);
     expect(await agents("&limit=1")).toHaveLength(1);
+    const first = await list(reader, "&limit=2");
+    expect(first.json.items).toHaveLength(2);
+    const cursor = first.json.next_cursor;
+    expect(cursor).toEqual(expect.any(String));
+    const rest = await list(reader, `&limit=2&cursor=${cursor!}`);
+    expect(rest.json.items.map((item) => item.agent)).toEqual(["reviewer"]);
+    expect(
+      (rest.json as { next_cursor: string | null }).next_cursor,
+    ).toBeNull();
     await admin.query(
       `UPDATE nodrail.run_steps SET finished_at = finished_at - interval '2 days'
        WHERE workspace_id = $1 AND agent = 'reviewer'`,
@@ -287,5 +376,80 @@ describe("GET /runs/receipts", () => {
     const { json } = await list(await readerToken(w), "");
     expect(json.items[0]).toMatchObject({ verdict: "ship", value: null });
     expect(JSON.stringify(json)).not.toContain("Acme");
+  });
+});
+
+describe("the ScrubReceiptText migration", () => {
+  test("takes unshared text out of rows kept before, keeping the rest; twice changes nothing", async () => {
+    const { w, token, contract } = await rig();
+    await finished(token, "feat/old", {
+      checked: {
+        contract,
+        state: "valid",
+        value: { verdict: "ship", summary: "kept", area: "ui" },
+        issues: [],
+      },
+    });
+    // Rows as Cloud kept them before: unshared text, no mark.
+    await admin.query(
+      `UPDATE nodrail.run_steps
+       SET receipt = jsonb_set(receipt - 'text', '{contract,value}',
+         '{"verdict":"ship","summary":"kept","private":"Acme","area":"ui"}')
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    await admin.query(
+      `UPDATE nodrail.contract_events
+       SET payload = '{"verdict":"ship","summary":"kept","private":"Acme","area":"ui"}'
+       WHERE workspace_id = $1 AND surface = 'receipt'`,
+      [w.id],
+    );
+    const migrate = async () => {
+      const owner = new DataSource({
+        type: "postgres",
+        url: testDatabaseUrl("nodrail_owner", backendTestDatabase().database),
+      });
+      await owner.initialize();
+      const runner = owner.createQueryRunner();
+      try {
+        await new ScrubReceiptText9999997200000().up(runner);
+      } finally {
+        await runner.release();
+        await owner.destroy();
+      }
+    };
+    await migrate();
+    const read = async () =>
+      (await admin.query(
+        `SELECT receipt->'contract'->'value' AS value, receipt->>'text' AS mark
+         FROM nodrail.run_steps WHERE workspace_id = $1
+         UNION ALL
+         SELECT payload, NULL FROM nodrail.contract_events
+         WHERE workspace_id = $1 AND surface = 'receipt'`,
+        [w.id],
+      )) as { value: object; mark: string | null }[];
+    const after = await read();
+    expect(after).toEqual([
+      {
+        value: { verdict: "ship", summary: "kept", area: "ui" },
+        mark: "shared-only",
+      },
+      { value: { verdict: "ship", summary: "kept", area: "ui" }, mark: null },
+    ]);
+    await migrate();
+    expect(await read()).toEqual(after);
+    const [index] = (await admin.query(
+      `SELECT indexdef FROM pg_indexes WHERE indexname = 'run_steps_by_finish'`,
+    )) as { indexdef: string }[];
+    expect(index?.indexdef).toContain("(workspace_id, finished_at)");
+  });
+
+  test("without the contract it was read with, every string goes", () => {
+    expect(
+      ScrubReceiptText9999997200000.scrubbed(
+        { verdict: "ship", note: "x", n: 3, nested: { a: "y", b: true } },
+        null,
+      ),
+    ).toEqual({ n: 3, nested: { b: true } });
   });
 });

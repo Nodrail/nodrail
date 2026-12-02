@@ -134,13 +134,15 @@ behind; USD is a decimal string. These tools only read: a stop shows as the
 console.
 
 `list_receipts` takes `agent`, `verdict` (`none` for steps that ended without
-one), `since` (`30m`, `24h`, `7d`), `limit` (1 to 100) and `source`.
+one), `since` (`30m`, `24h`, `7d`), `limit` (1 to 100), `source` and, for
+Cloud, `cursor` (`next_cursor` of the previous page).
 `source: local` reads this machine's run ledger: each receipt's verdict,
 findings and usage, a fixed receipt's `reason` and `lesson`, and a declared
-receipt's whole value, all of which stay on the machine. `source: cloud` reads
+receipt's whole value, none of which is sent to Nodrail (the MCP client you
+start reads them, as it reads anything this tool answers). `source: cloud` reads
 `GET /api/v1/runs/receipts`: the control plane keeps no free text but what a
-contract marks `share: cloud` and the project shares
-(`connect.receipt_text: cloud`), redacted and capped (see
+contract marks `share: cloud`, redacted and capped (a connected project
+sends it only with `connect.receipt_text: cloud`) (see
 [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share)). With
 a token the default is `cloud`; without one only `local` answers. An agent
 scorecard tool is to join it, local and Cloud alike.

@@ -3,6 +3,8 @@ import { z } from "zod";
 import { receiptsApiQuery } from "@/contracts/v1/public-api";
 import { sinceSeconds, type ReceiptListItemDto } from "@/contracts/v1/runs";
 import {
+  decodeCursor,
+  encodeCursor,
   parseInput,
   parseRows,
   type WorkspaceContext,
@@ -20,6 +22,8 @@ const receiptRow = z.object({
   step_key: z.string(),
   agent: z.string(),
   finished_at: z.date(),
+  cursor_at: z.string(),
+  id: z.uuid(),
   verdict: z.string().nullable(),
   receipt: storedReceipt.extend({ text: z.string().optional() }).nullable(),
 });
@@ -63,14 +67,15 @@ export async function listReceipts(
   context: WorkspaceContext,
   environmentSlug: string,
   rawQuery: unknown = {},
-): Promise<ReceiptListItemDto[]> {
+): Promise<{ items: ReceiptListItemDto[]; nextCursor: string | null }> {
   const query = parseInput(receiptsApiQuery, rawQuery);
   const environment = await findEnvironment(context, environmentSlug);
+  const cursor = decodeCursor(query.cursor);
   const rows = parseRows(
     receiptRow,
     await context.manager.query(
       `SELECT s.run_id, r.key AS run, s.step_key, s.agent, s.finished_at,
-              s.verdict, s.receipt
+              s.finished_at::text AS cursor_at, s.id, s.verdict, s.receipt
        FROM nodrail.run_steps s
        JOIN nodrail.runs r ON r.workspace_id = s.workspace_id AND r.id = s.run_id
        WHERE s.workspace_id = $1 AND r.environment_id = $2
@@ -80,17 +85,28 @@ export async function listReceipts(
               OR ($4 = 'none' AND s.verdict IS NULL))
          AND ($5::int IS NULL
               OR s.finished_at >= clock_timestamp() - make_interval(secs => $5))
+         AND ($6::timestamptz IS NULL OR (s.finished_at, s.id) < ($6::timestamptz, $7::uuid))
        ORDER BY s.finished_at DESC, s.id DESC
-       LIMIT $6`,
+       LIMIT $8`,
       [
         context.workspaceId,
         environment.id,
         query.agent ? agentName(query.agent) : null,
         query.verdict ?? null,
         query.since ? sinceSeconds(query.since) : null,
-        query.limit,
+        cursor.at,
+        cursor.id,
+        query.limit + 1,
       ],
     ),
   );
-  return rows.map(itemOf);
+  const page = rows.slice(0, query.limit);
+  const last = page.at(-1);
+  return {
+    items: page.map(itemOf),
+    nextCursor:
+      rows.length > query.limit && last
+        ? encodeCursor(last.cursor_at, last.id)
+        : null,
+  };
 }

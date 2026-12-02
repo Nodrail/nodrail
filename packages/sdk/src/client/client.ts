@@ -16,6 +16,7 @@ import {
   REPORT_RETRY_MS,
 } from "./errors.ts";
 import { checkMeasured, type Measured } from "./subject.ts";
+import type { CheckedReceipt } from "../shapes/receipt.ts";
 
 export type ClientOptions = {
   url: string;
@@ -39,7 +40,9 @@ export type StepReceipt =
       findings: string[];
       usage: { tokens?: number; usd?: number };
     }
-  | { text: string };
+  | { text: string }
+  /** A declared receipt read by the hook: see `checkedReceipt`. */
+  | { checked: CheckedReceipt };
 
 export type StepEvent = {
   run: { key: string };

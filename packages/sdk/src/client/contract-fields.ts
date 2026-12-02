@@ -6,10 +6,14 @@
 // The engine reads both exactly as the local hook does; nothing here judges.
 import {
   checkContracts,
+  checkedReceipt,
   projectShape,
   projectValue,
+  readContractReceipt,
   type BriefContract,
+  type CheckedReceipt,
   type InputContract,
+  type ReceiptContract,
 } from "../shapes/index.ts";
 import type { PolicyDocument } from "../engine.ts";
 import type { ToolInput } from "../actions.ts";
@@ -22,6 +26,10 @@ import type { ActionDescriptor } from "./protocol.ts";
 export type CallContracts = {
   briefs?: Record<string, BriefContract>;
   inputs?: Record<string, InputContract>;
+  /** Each agent's receipt contract, so a finish is sent as checked here. */
+  receipts?: Record<string, ReceiptContract>;
+  /** `connect.receipt_text: cloud`: text marked `share: cloud` may go. */
+  receipt_text?: "local" | "cloud";
 };
 
 export type ContractFields = { action: ActionDescriptor } | { refusal: string };
@@ -72,4 +80,29 @@ export function withContractFields(
       } as ActionDescriptor["params"],
     },
   };
+}
+
+/**
+ * A finished step's receipt as the Cloud hook sends it when it has the
+ * agent's contract: read here, with only what may leave the machine
+ * (`checkedReceipt`), never the block as written.
+ */
+export function checkedReceiptFor(
+  message: string,
+  contract: ReceiptContract,
+  agent: string,
+  text: boolean,
+): CheckedReceipt {
+  const reading = readContractReceipt(message, contract, agent);
+  const valid = reading.state === "valid";
+  return checkedReceipt(
+    {
+      contract: contract.contract,
+      state: reading.state,
+      value: valid ? reading.value : null,
+      issues: valid ? [] : reading.issues,
+    },
+    contract.shape,
+    text,
+  );
 }

@@ -29,6 +29,13 @@ import {
 import { hasContracts } from "../src/policies";
 import { compilePolicies } from "../src/yaml";
 import { queued } from "./support/queue.ts";
+import { sendDecisionQueue } from "../src/decision-sender";
+import {
+  FALLBACK_TTL_MS,
+  rememberFallback,
+  usesFallback,
+} from "../src/sender-fallbacks";
+import { readStatus } from "../src/telemetry";
 
 const SHAPE = {
   properties: {
@@ -386,7 +393,7 @@ function sinkFor(shareText: boolean | undefined) {
     return event;
   };
   const entries = () => Promise.resolve(queued(folder) as Queued[]);
-  return { finish, queued: entries };
+  return { finish, queued: entries, folder, file, env };
 }
 
 const RECEIPT =
@@ -523,5 +530,135 @@ describe("listing the ledger's receipts", () => {
   test("a time it can't read is an error", () => {
     expect(() => parseSince("last week")).toThrow("isn't a time");
     expect(() => parseSince("7w")).toThrow();
+  });
+});
+
+describe("what Cloud checks again, and what it lets go", () => {
+  test("text of the wrong kind is never shared, and is invalid when checked", () => {
+    const contract = reviewerContract();
+    expect(
+      cloudValue(
+        contract.shape,
+        {
+          ...VALUE,
+          summary: ["looks", "like", "a", "list"],
+          lessons: ["ok", 5],
+        },
+        true,
+      ),
+    ).not.toMatchObject({ summary: expect.anything() });
+    expect(
+      cloudValue(contract.shape, { ...VALUE, lessons: ["ok", 5] }, true),
+    ).not.toHaveProperty("lessons");
+    const valid = (value: Record<string, unknown>) =>
+      readCheckedReceipt(
+        { contract: contract.contract, state: "valid", value, issues: [] },
+        contract,
+      );
+    expect(valid({ ...VALUE, summary: ["a"] })).toMatchObject({
+      state: "invalid",
+      issues: [{ path: "summary", code: "type" }],
+    });
+    expect(valid({ ...VALUE, lessons: "a" })).toMatchObject({
+      state: "invalid",
+      issues: [{ path: "lessons", code: "type" }],
+    });
+    expect(valid({ ...VALUE, checks: { ran: 1, why: 7 } })).toMatchObject({
+      state: "invalid",
+      issues: [{ path: "checks.why", code: "type" }],
+    });
+  });
+
+  test("too long counts unless redaction could have made it so, within the cap", () => {
+    const contract = reviewerContract({
+      properties: {
+        verdict: { values: ["ship"], role: "verdict" },
+        note: { type: "string", max: 20, share: "cloud" },
+        long: { type: "string", max: 600, share: "cloud", optional: true },
+      },
+    });
+    const valid = (value: Record<string, unknown>) =>
+      readCheckedReceipt(
+        { contract: contract.contract, state: "valid", value, issues: [] },
+        contract,
+      ).state;
+    // "Bearer xyz" became "Bearer [redacted]" and grew past max: fine.
+    expect(valid({ verdict: "ship", note: "x".repeat(25) })).toBe("valid");
+    // Nothing the hook does makes a string longer than the cap.
+    expect(valid({ verdict: "ship", note: "x", long: "y".repeat(700) })).toBe(
+      "invalid",
+    );
+  });
+
+  test("an empty shared string costs nothing of the receipt's budget", () => {
+    const { shape } = reviewerContract();
+    const sent = cloudValue(
+      shape,
+      { ...VALUE, summary: "", lessons: ["", "still here"] },
+      true,
+    );
+    expect(sent).toMatchObject({
+      summary: "",
+      lessons: ["", "still here"],
+      checks: { why: "flaky" },
+    });
+  });
+});
+
+describe("an older control plane", () => {
+  /** A server that refuses checked receipts, as origin/main's stepInput does. */
+  function olderServer(accepts = false) {
+    const seen: Record<string, unknown>[] = [];
+    const send = (async (url: string, init: RequestInit) => {
+      const body = JSON.parse(init.body as string) as Record<string, unknown>;
+      if (new URL(url).pathname.endsWith("/steps")) seen.push(body);
+      const receipt = body.receipt as Record<string, unknown> | undefined;
+      if (!accepts && receipt && "checked" in receipt)
+        return Response.json(
+          { error: { code: "INVALID_INPUT" } },
+          { status: 422 },
+        );
+      return Response.json({ recorded: true });
+    }) as unknown as typeof fetch;
+    return { seen, send };
+  }
+
+  test("gets the step again without text, and from then on first", async () => {
+    const at = sinkFor(true);
+    at.finish(RECEIPT);
+    const server = olderServer();
+    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
+    expect(server.seen.map((body) => body.receipt)).toEqual([
+      { checked: expect.objectContaining({ state: "valid" }) },
+      { verdict: "ship", findings: [], usage: {} },
+    ]);
+    expect(JSON.stringify(server.seen[1])).not.toMatch(/fixed it|Acme/);
+    expect(readStatus(at.folder)).toMatchObject({ rejected: 0 });
+    at.finish(RECEIPT);
+    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
+    expect(server.seen.slice(2).map((body) => body.receipt)).toEqual([
+      { verdict: "ship", findings: [], usage: {} },
+    ]);
+  });
+
+  test("a current one gets the checked form only", async () => {
+    const at = sinkFor(true);
+    at.finish(RECEIPT);
+    const server = olderServer(true);
+    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
+    expect(server.seen).toHaveLength(1);
+    expect(usesFallback(at.folder, "checked-receipt")).toBe(false);
+  });
+
+  test("a refusal is remembered for a day, then the new form is tried again", () => {
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-fallback-"));
+    rememberFallback(folder, "checked-receipt", 0);
+    expect(usesFallback(folder, "checked-receipt", 1000)).toBe(true);
+    expect(usesFallback(folder, "checked-receipt", FALLBACK_TTL_MS + 1)).toBe(
+      false,
+    );
+    expect(usesFallback(join(folder, "missing"), "checked-receipt")).toBe(
+      false,
+    );
   });
 });

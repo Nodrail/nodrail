@@ -14,14 +14,13 @@ import {
   deferToAppliedHook,
   resolveHookCaller,
   HANDBACK_TOOL,
-  receiptText,
   runKey,
 } from "../hook-runs.ts";
 import { blockedText } from "./blocked-text.ts";
 import { resolveConnection, type Environment } from "./connection.ts";
 import { localReadTools } from "./setup.ts";
 import { revisionAt } from "./subject.ts";
-import { hookContractFields } from "./hook-contracts.ts";
+import { hookContractFields, hookReceipt } from "./hook-contracts.ts";
 // Not ./index.ts: the hook bundles only the client, never the SDK.
 import { authorize } from "./authorize.ts";
 import {
@@ -283,8 +282,13 @@ async function onStep(
   };
   if (event.hook_event_name === "SubagentStop") {
     body.event = "finished";
-    const block = receiptOf(text(event.last_assistant_message), step.agent);
-    if (block) body.receipt = { text: block };
+    const receipt = await receiptOf(
+      text(event.last_assistant_message),
+      step.agent,
+      event,
+      env,
+    );
+    if (receipt) body.receipt = receipt;
   }
   try {
     await client.step(body);
@@ -295,12 +299,22 @@ async function onStep(
 }
 
 /**
- * The receipt block that ends a message, fenced or a flat `RECEIPT <agent>`
- * header block, read from the end only; over 8 KiB is no receipt. Cloud
- * reads it against the agent's declared contract.
+ * The receipt that ends a message, fenced or a flat `RECEIPT <agent>`
+ * header block, read from the end only; over 8 KiB is no receipt. With the
+ * agent's contract in `.nodrail/contracts.json` it is checked here and only
+ * what may leave the machine is sent; otherwise the block goes as written
+ * and Cloud reads it against the contract.
  */
-const receiptOf = (message: string | null | undefined, agent: string) =>
-  receiptText(message ?? "", agent);
+const receiptOf = (
+  message: string | null | undefined,
+  agent: string,
+  event: HookEvent,
+  env: Environment,
+) =>
+  hookReceipt(message ?? "", agent, {
+    cwd: text(event.cwd) ?? process.cwd(),
+    env,
+  });
 
 /** What Cloud said of a receipt it read: refused, with a reason it is safe to show. */
 function refusedReceipt(answer: unknown): string | null {
@@ -337,13 +351,13 @@ async function onHandback(
   if (client && run && step) {
     const input = event.tool_input as { message?: unknown } | null;
     const message = typeof input?.message === "string" ? input.message : "";
-    const block = receiptOf(message, step.agent);
+    const receipt = await receiptOf(message, step.agent, event, env);
     const body: StepEvent = {
       run: { key: run.key },
       step,
       agent: callerCandidate(event),
       event: "finished",
-      ...(block ? { receipt: { text: block } } : {}),
+      ...(receipt ? { receipt } : {}),
     };
     let answer: unknown = null;
     try {

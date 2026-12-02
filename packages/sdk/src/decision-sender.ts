@@ -11,7 +11,13 @@ import {
   type Queued,
   type QueuedDecision,
   type QueuedOutcome,
+  type QueuedStep,
 } from "./decision-report.ts";
+import {
+  refusedForm,
+  rememberFallback,
+  usesFallback,
+} from "./sender-fallbacks.ts";
 import { decisionDestination } from "./decision-destination.ts";
 import {
   batches,
@@ -42,6 +48,8 @@ type Sender = {
   counts: Counts;
   ids: Record<string, string>;
   includeArguments?: boolean;
+  /** The queue's folder, where refused features are remembered. */
+  folder: string;
 };
 
 async function post(sender: Sender, path: string, body: unknown) {
@@ -70,6 +78,7 @@ async function post(sender: Sender, path: string, body: unknown) {
   const code = (json as { error?: { code?: unknown } } | null)?.error?.code;
   return {
     ok: response.ok,
+    status: response.status,
     json,
     code: typeof code === "string" ? code : `HTTP_${response.status}`,
   };
@@ -134,6 +143,24 @@ export function redactDecision(item: QueuedDecision["item"]) {
   return { ...safe, params: {}, resource: { kind, id: "redacted" } };
 }
 
+/**
+ * A step, in the form the control plane takes: a declared receipt checked
+ * by the hook, or, where an older control plane refuses that form, the
+ * step's fallback, which carries the verdict, findings and usage and no
+ * text. The refusal is remembered, so later steps go in that form first.
+ */
+async function postStep(sender: Sender, entry: QueuedStep) {
+  const { fallback } = entry;
+  const older = () => {
+    rememberFallback(sender.folder, "checked-receipt");
+    return post(sender, "/steps", fallback);
+  };
+  if (fallback && usesFallback(sender.folder, "checked-receipt"))
+    return post(sender, "/steps", fallback);
+  const answer = await post(sender, "/steps", entry.item);
+  return fallback && !answer.ok && refusedForm(answer) ? older() : answer;
+}
+
 /** Keep each recorded step in order with the decisions around it. */
 async function sendHistory(sender: Sender, entries: Queued[]) {
   let decisions: QueuedDecision[] = [];
@@ -149,7 +176,7 @@ async function sendHistory(sender: Sender, entries: Queued[]) {
     if (entry.type !== "step") continue;
     await sendDecisions(sender, decisions);
     decisions = [];
-    const answer = await post(sender, "/steps", entry.item);
+    const answer = await postStep(sender, entry);
     if (answer.ok) sender.counts.sent += 1;
     else {
       sender.counts.rejected += 1;
@@ -302,6 +329,7 @@ export async function sendDecisionQueue(
       ids,
       includeArguments:
         settings?.decide === "cloud" && settings.report_arguments,
+      folder,
     };
     let waiting = batches(folder);
     while (waiting.length > 0 && Date.now() < until) {

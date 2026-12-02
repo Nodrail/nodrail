@@ -52,11 +52,14 @@ const receiptList = z.object({
         .record(z.string(), z.unknown())
         .nullable()
         .describe(
-          "A valid declared receipt's value without classified values, and with no free text but what the contract marks share: cloud and the project shares (connect.receipt_text: cloud), redacted and capped. Null for steps kept before Cloud dropped unshared text",
+          "A valid declared receipt's value without classified values, and with no free text but what the contract marks share: cloud, redacted and capped (a connected project's hook sends it only with connect.receipt_text: cloud). Null for steps kept before Cloud dropped unshared text and not yet scrubbed",
         ),
     }),
   ),
-  next_cursor: z.null(),
+  next_cursor: z
+    .string()
+    .nullable()
+    .describe("Pass back as cursor for the next, older page"),
 });
 
 export const existingOperations = [

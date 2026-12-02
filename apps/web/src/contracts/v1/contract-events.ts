@@ -49,6 +49,7 @@ export const issueCodes = [
   "not-final",
   "identity",
   "size",
+  "contract",
   "other",
 ] as const;
 export type IssueCode = (typeof issueCodes)[number];

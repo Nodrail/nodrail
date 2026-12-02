@@ -10,12 +10,12 @@ import type {
 import { AppError, parseInput, type RuntimeContext } from "@/server/db/context";
 import { consumeStep } from "@/server/modules/billing/metering";
 import {
+  answerReason,
   keepReceiptEvent,
   keptReading,
   readDeclaredReceipt,
   receiptRecord,
   sameReading,
-  sharesText,
   usable,
   type Capture,
 } from "@/server/modules/contracts/runtime-receipts";
@@ -187,7 +187,6 @@ function readReceipt(
     const reading = keptReading(
       readDeclaredReceipt(sent, contract, agent),
       contract,
-      sharesText(sent),
     );
     const valid = reading.state === "valid";
     return {
@@ -215,15 +214,16 @@ export type StepAnswer = {
   receipt?: { state: ReceiptReading["state"]; reason: string | null };
 };
 
-const answerOf = (read: Read): StepAnswer => {
-  const record = read.receipt.contract;
-  return record
+const answerOf = (read: Read): StepAnswer =>
+  read.declared
     ? {
         recorded: true,
-        receipt: { state: record.state, reason: record.reason },
+        receipt: {
+          state: read.declared.reading.state,
+          reason: answerReason(read.declared.reading, read.declared.contract),
+        },
       }
     : { recorded: true };
-};
 
 type Stored = { verdict: string | null; receipt: object };
 
