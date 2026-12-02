@@ -14,7 +14,8 @@ import { storedReceipt } from "./run-events";
 import { agentName } from "@nodrail/sdk/hook-runs";
 
 /** Marks a step whose kept value holds only shared text (`keptReading`). */
-export const SHARED_ONLY = "shared-only";
+export { SHARED_ONLY } from "@/server/db/receipt-scrub";
+import { SHARED_ONLY } from "@/server/db/receipt-scrub";
 
 const receiptRow = z.object({
   run_id: z.uuid(),

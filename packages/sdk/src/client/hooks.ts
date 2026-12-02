@@ -21,6 +21,7 @@ import { resolveConnection, type Environment } from "./connection.ts";
 import { localReadTools } from "./setup.ts";
 import { revisionAt } from "./subject.ts";
 import { hookContractFields, hookReceipt } from "./hook-contracts.ts";
+import { refusedReceipt, staleNote, withNote } from "./receipt-answers.ts";
 // Not ./index.ts: the hook bundles only the client, never the SDK.
 import { authorize } from "./authorize.ts";
 import {
@@ -280,30 +281,32 @@ async function onStep(
     agent: callerCandidate(event),
     event: "started",
   };
+  let note: string | null = null;
   if (event.hook_event_name === "SubagentStop") {
     body.event = "finished";
-    const receipt = await receiptOf(
+    const read = await receiptOf(
       text(event.last_assistant_message),
       step.agent,
       event,
       env,
     );
-    if (receipt) body.receipt = receipt;
+    if (read.receipt) body.receipt = read.receipt;
+    note = read.note;
   }
+  let answer: unknown = null;
   try {
-    await client.step(body);
+    answer = await client.step(body);
   } catch {
     // Without a record the step has no verdict; nothing else changes.
   }
-  return allowQuietly;
+  return withNote(allowQuietly, note ?? staleNote(answer, step.agent));
 }
 
 /**
  * The receipt that ends a message, fenced or a flat `RECEIPT <agent>`
- * header block, read from the end only; over 8 KiB is no receipt. With the
- * agent's contract in `.nodrail/contracts.json` it is checked here and only
- * what may leave the machine is sent; otherwise the block goes as written
- * and Cloud reads it against the contract.
+ * header block, read from the end only; over 8 KiB is no receipt. It is
+ * read here, never sent as written: checked against the agent's contract
+ * in `.nodrail/contracts.json`, or by the fixed parser without one.
  */
 const receiptOf = (
   message: string | null | undefined,
@@ -315,16 +318,6 @@ const receiptOf = (
     cwd: text(event.cwd) ?? process.cwd(),
     env,
   });
-
-/** What Cloud said of a receipt it read: refused, with a reason it is safe to show. */
-function refusedReceipt(answer: unknown): string | null {
-  if (typeof answer !== "object" || answer === null) return null;
-  const { receipt } = answer as { receipt?: unknown };
-  if (typeof receipt !== "object" || receipt === null) return null;
-  const { state, reason } = receipt as { state?: unknown; reason?: unknown };
-  if (state !== "invalid" && state !== "missing") return null;
-  return typeof reason === "string" && reason ? reason.slice(0, 500) : state;
-}
 
 /**
  * A subagent handing back its report (Claude Code `auto` permission mode):
@@ -341,6 +334,7 @@ async function onHandback(
 ): Promise<HookResult> {
   const started = Date.now();
   const client = clientFrom(env, deps);
+  let note: string | null = null;
   let run: RunRef | undefined;
   try {
     run = runOf(event, env);
@@ -351,13 +345,13 @@ async function onHandback(
   if (client && run && step) {
     const input = event.tool_input as { message?: unknown } | null;
     const message = typeof input?.message === "string" ? input.message : "";
-    const receipt = await receiptOf(message, step.agent, event, env);
+    const read = await receiptOf(message, step.agent, event, env);
     const body: StepEvent = {
       run: { key: run.key },
       step,
       agent: callerCandidate(event),
       event: "finished",
-      ...(receipt ? { receipt } : {}),
+      ...(read.receipt ? { receipt: read.receipt } : {}),
     };
     let answer: unknown = null;
     try {
@@ -370,14 +364,16 @@ async function onHandback(
       return deny(
         `Nodrail: your receipt can't be accepted: ${refused}. Hand back again with the same report, ending with a receipt that follows your contract.`,
       );
+    note = read.note ?? staleNote(answer, step.agent);
   }
   // Recording took part of the hook's time: the decision gets what is left.
   const deadlineMs =
     (deps.deadlineMs ?? HOOK_DEADLINE_MS) - (Date.now() - started);
-  return beforeTool(event, env, {
+  const decided = await beforeTool(event, env, {
     ...deps,
     deadlineMs: Math.max(0, deadlineMs),
   });
+  return withNote(decided, note);
 }
 
 const notice = (message: string): HookResult => ({

@@ -16,6 +16,7 @@ import {
   type ReceiptContract,
 } from "../shapes/index.ts";
 import type { PolicyDocument } from "../engine.ts";
+import { parseReceipt } from "../receipts.ts";
 import type { ToolInput } from "../actions.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 
@@ -106,3 +107,31 @@ export function checkedReceiptFor(
     text,
   );
 }
+
+/**
+ * A receipt with no declared contract, as the Cloud hook sends it: read
+ * here by the fixed parser, its verdict, findings and usage only. Its
+ * `reason`, `lesson` and every other word stay on the machine.
+ */
+export function fixedReceiptFor(message: string) {
+  const read = parseReceipt(message);
+  return {
+    verdict: read?.verdict ?? null,
+    findings: read?.findings ?? [],
+    usage: read?.usage ?? {},
+  };
+}
+
+/**
+ * A finished step's receipt as the Cloud hook sends it, read here: checked
+ * against the agent's contract when the hook has it, else as a fixed one.
+ */
+export const receiptFor = (
+  message: string,
+  contract: ReceiptContract | undefined,
+  agent: string,
+  text: boolean,
+) =>
+  contract
+    ? { checked: checkedReceiptFor(message, contract, agent, text) }
+    : fixedReceiptFor(message);

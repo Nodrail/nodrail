@@ -141,7 +141,7 @@ export function unsharedConditions(
   contracts: CompiledContracts,
   items: unknown[],
   receiptText: string | undefined,
-) {
+): UnsharedCondition[] {
   return contracts.consumers.flatMap(
     ({ consumer, at, bindings, conditions }) => {
       const binding = bindings[0];
@@ -150,29 +150,45 @@ export function unsharedConditions(
       const compiled = shape ? contracts.shapes[shape] : undefined;
       if (!compiled) return [];
       const item = items[Number(at.split(".")[1])] as Item;
-      return conditions.flatMap(({ path }) => {
-        const property = propertyOn(compiled.shape, path);
+      return conditions.flatMap((condition): UnsharedCondition[] => {
+        const property = propertyOn(compiled.shape, condition.path);
         if (!property || !isText(property)) return [];
-        const shared = property.share === "cloud" && receiptText === "cloud";
-        return shared
-          ? []
-          : [
-              {
-                where: itemName(item, at),
-                binding,
-                field: path.join("."),
-                why:
-                  property.share === "cloud"
-                    ? "the project keeps receipt text local (connect.receipt_text)"
-                    : "it isn't share: cloud",
-              },
-            ];
+        const found = {
+          where: itemName(item, at),
+          binding,
+          field: condition.path.join("."),
+        };
+        if (property.share === "cloud" && receiptText === "cloud")
+          return condition.op === "range" ? [] : [{ ...found, why: null }];
+        return [
+          {
+            ...found,
+            why:
+              property.share === "cloud"
+                ? "the project keeps receipt text local (connect.receipt_text)"
+                : "it isn't share: cloud",
+          },
+        ];
       });
     },
   );
 }
 
-/** Plan's warning, for a connected project, for each condition Cloud can't read. */
+/**
+ * A gate condition on receipt text: never met in Cloud (`why`), or, on
+ * shared text, an exact comparison redaction or the cap can break.
+ */
+type UnsharedCondition = {
+  where: string;
+  binding: string;
+  field: string;
+  why: string | null;
+};
+
+/**
+ * Plan's warnings, for a connected project: conditions Cloud can't read,
+ * and exact comparisons on shared text, which Cloud keeps redacted and cut.
+ */
 export function unsharedNotes(
   contracts: CompiledContracts | null,
   items: unknown[],
@@ -180,12 +196,26 @@ export function unsharedNotes(
 ) {
   if (!contracts || !connect) return [];
   const found = unsharedConditions(contracts, items, connect.receipt_text);
-  if (found.length === 0) return [];
+  const never = found.filter((each) => each.why !== null);
+  const exact = found.filter((each) => each.why === null);
   return [
-    "In Nodrail Cloud, a gate's where on receipt text reads only text the contract shares: these conditions are met by the local hook and never in Cloud. Mark the field share: cloud and set connect.receipt_text: cloud, or read an enum instead.",
-    ...found.map(
-      (each) =>
-        `  ${each.where}: where ${each.field} on ${each.binding}, but ${each.why}`,
-    ),
+    ...(never.length
+      ? [
+          "In Nodrail Cloud, a gate's where on receipt text reads only text the contract shares: these conditions are met by the local hook and never in Cloud. Mark the field share: cloud and set connect.receipt_text: cloud, or read an enum instead.",
+          ...never.map(
+            (each) =>
+              `  ${each.where}: where ${each.field} on ${each.binding}, but ${each.why}`,
+          ),
+        ]
+      : []),
+    ...(exact.length
+      ? [
+          "Shared receipt text is redacted and cut at 500 characters before Cloud keeps it, so an exact where on it can match locally and not in Cloud. Prefer an enum for what a gate compares.",
+          ...exact.map(
+            (each) =>
+              `  ${each.where}: where ${each.field} on ${each.binding} compares shared text exactly`,
+          ),
+        ]
+      : []),
   ];
 }

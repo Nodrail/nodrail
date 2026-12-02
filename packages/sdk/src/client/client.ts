@@ -40,6 +40,7 @@ export type StepReceipt =
       findings: string[];
       usage: { tokens?: number; usd?: number };
     }
+  /** The block as written: what hooks before checked receipts sent. */
   | { text: string }
   /** A declared receipt read by the hook: see `checkedReceipt`. */
   | { checked: CheckedReceipt };

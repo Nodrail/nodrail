@@ -527,9 +527,29 @@ describe("listing the ledger's receipts", () => {
     expect(steps({ limit: 1 })).toEqual(["reviewer-10"]);
   });
 
-  test("a time it can't read is an error", () => {
+  test("a time it can't read is an error, as on the control plane", () => {
     expect(() => parseSince("last week")).toThrow("isn't a time");
     expect(() => parseSince("7w")).toThrow();
+    expect(() => parseSince("1000d")).toThrow();
+    expect(() => parseSince("367d")).toThrow("more than 366 days");
+    expect(() => parseSince("366d")).not.toThrow();
+  });
+
+  test("newest first whatever order the ledger holds them in", () => {
+    const listed = listReceipts(
+      [
+        {
+          run: "r",
+          events: [
+            finished("qa", 1, "pass"),
+            finished("qa", 30, "fail"),
+            finished("qa", 10, "pass"),
+          ],
+        },
+      ],
+      { limit: 2 },
+    );
+    expect(listed.map((item) => item.step)).toEqual(["qa-1", "qa-10"]);
   });
 });
 
@@ -639,6 +659,18 @@ describe("an older control plane", () => {
     expect(server.seen.slice(2).map((body) => body.receipt)).toEqual([
       { verdict: "ship", findings: [], usage: {} },
     ]);
+  });
+
+  test("a refusal that the fallback doesn't get past isn't remembered", async () => {
+    const at = sinkFor(true);
+    at.finish(RECEIPT);
+    const refuseAll = (async () =>
+      Response.json(
+        { error: { code: "INVALID_INPUT" } },
+        { status: 422 },
+      )) as unknown as typeof fetch;
+    await sendDecisionQueue(at.folder, at.file, at.env, refuseAll);
+    expect(usesFallback(at.folder, "checked-receipt")).toBe(false);
   });
 
   test("a current one gets the checked form only", async () => {

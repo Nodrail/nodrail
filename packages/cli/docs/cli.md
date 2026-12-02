@@ -479,7 +479,7 @@ nodrail runs receipts --verdict none --limit 20 --json
 | `--limit <n>`          | At most this many, from 1 to 1000; 50 by default                   |
 | `--json`               | Each receipt in full, as the MCP `list_receipts` tool answers it   |
 
-Nothing here is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and value without free text; text goes only where the contract marks it `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped at 500 characters a field and 2 KB a receipt. `reason` and `lesson` are never sent to Nodrail. The control plane keeps only text the contract marks `share: cloud`, whatever a hook sends. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share). The control plane lists what it kept at `GET /api/v1/runs/receipts`, with the same filters.
+Nothing here is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and value without free text; text goes only where the contract marks it `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped at 500 characters a field and 2 KB a receipt. A hook from this release never sends `reason` or `lesson` to Nodrail, or the receipt block as written. The control plane keeps only text the contract marks `share: cloud`, whatever a hook sends. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share). The control plane lists what it kept at `GET /api/v1/runs/receipts`, with the same filters.
 
 ## PR outcomes (preview)
 

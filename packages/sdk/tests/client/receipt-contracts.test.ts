@@ -94,18 +94,83 @@ describe("receipts on the Cloud hook with their contracts", () => {
     expect(JSON.stringify(body)).not.toMatch(/all green|Acme/);
   });
 
-  test("without a checker, or a contract, the block goes as written", async () => {
+  test("without a checker or a contract, nothing written goes", async () => {
     const where = { cwd: project("cloud"), env };
     const failing = () => Promise.reject(new Error("no chunk"));
-    expect(await hookReceipt(MESSAGE, "qa", where, failing)).toEqual({
-      text: expect.stringContaining("nodrail-receipt"),
+    const unread = await hookReceipt(MESSAGE, "qa", where, failing);
+    expect(unread).toEqual({
+      receipt: { verdict: null, findings: [], usage: {} },
+      note: expect.stringContaining("nodrail apply") as string,
     });
+    // No contract for this agent: read as a fixed receipt.
     expect(await hookReceipt(MESSAGE, "dev", where)).toEqual({
-      text: expect.stringContaining("nodrail-receipt"),
+      receipt: { verdict: "pass", findings: [], usage: {} },
+      note: null,
     });
-    expect(await hookReceipt("no receipt", "dev", where)).toBeNull();
-    expect(await hookReceipt("no receipt", "qa", where)).toMatchObject({
-      checked: { state: "missing", value: null },
+    // No contracts file at all: the same.
+    const bare = { cwd: mkdtempSync(join(tmpdir(), "nodrail-bare-")), env };
+    expect((await hookReceipt(MESSAGE, "qa", bare)).receipt).toEqual({
+      verdict: "pass",
+      findings: [],
+      usage: {},
     });
+    expect(await hookReceipt("no receipt", "dev", where)).toEqual({
+      receipt: null,
+      note: null,
+    });
+    expect(
+      (await hookReceipt("no receipt", "qa", where)).receipt,
+    ).toMatchObject({ checked: { state: "missing", value: null } });
+  });
+
+  test("a contract out of date: the person is told, the agent's hand-back isn't refused", async () => {
+    const fake = fakeNodrail();
+    const fetch = (async (input: string, init: RequestInit) => {
+      if (String(input).endsWith("/steps")) {
+        await fake.fetch(input, init);
+        return Response.json({
+          recorded: true,
+          receipt: {
+            state: "invalid",
+            reason:
+              "the hook's receipt contract is out of date: run nodrail apply",
+            stale: true,
+          },
+        });
+      }
+      return fake.fetch(input, init);
+    }) as typeof globalThis.fetch;
+    const cwd = project("cloud");
+    const result = await runHook(
+      JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "SubagentHandback",
+        tool_input: { message: MESSAGE },
+        tool_use_id: "toolu_9",
+        cwd,
+        session_id: "s1",
+        agent_id: "a1",
+        agent_type: "qa",
+      }),
+      env,
+      { fetch },
+    );
+    expect(result.stdout).not.toContain("can't be accepted");
+    expect(result.stderr).toContain("out of date. Run nodrail apply");
+    expect(result.stderr).toContain("nodrail apply");
+    const stop = await runHook(
+      JSON.stringify({
+        hook_event_name: "SubagentStop",
+        cwd,
+        session_id: "s1",
+        agent_id: "a1",
+        agent_type: "qa",
+        last_assistant_message: MESSAGE,
+      }),
+      env,
+      { fetch },
+    );
+    expect(stop).toMatchObject({ exitCode: 0, stdout: "" });
+    expect(stop.stderr).toContain("nodrail apply");
   });
 });

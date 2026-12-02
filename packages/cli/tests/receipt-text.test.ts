@@ -67,11 +67,15 @@ function notes(connect: { receipt_text?: string } | null) {
 }
 
 describe("plan's note on gate conditions over receipt text", () => {
-  test("a connected project that shares is told only of unshared text", () => {
+  test("a connected project that shares is told of unshared text, and of exact matches on shared text", () => {
     const lines = notes({ receipt_text: "cloud" });
     expect(lines[0]).toContain("never in Cloud");
-    expect(lines.slice(1)).toEqual([
+    expect(lines[1]).toBe(
       '  gate "QA before the pull request": where notes on receipt:qa, but it isn\'t share: cloud',
+    );
+    expect(lines[2]).toContain("redacted and cut at 500 characters");
+    expect(lines.slice(3)).toEqual([
+      '  gate "QA before the pull request": where summary on receipt:qa compares shared text exactly',
     ]);
   });
 

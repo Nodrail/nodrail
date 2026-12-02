@@ -52,3 +52,24 @@ whose contract says `share`, and a run ledger line with a fixed receipt's
 `reason` or `lesson`. Downgrading the hook in a project whose ledger already
 has such a line makes that run unreadable, so its gates and budgets fail
 closed until a new run starts (`NODRAIL_RUN`).
+
+A hook from before this release still sends a receipt block as written;
+this server reads it to judge it and keeps none of its free text, shared or
+not, since it can't see the project's choice.
+
+### Deploying it
+
+1. Run the migrations. `ScrubReceiptText` takes unshared text, and the prose
+   of refusal reasons, out of every receipt step and receipt event kept
+   before, 500 rows at a time with short lock waits, and logs how many rows
+   it read and how many had no contract revision left (those keep only
+   their verdict and values that aren't text).
+2. Switch traffic to the new server.
+3. Once no older server answers any request, run the same scrub once more
+   for rows an older server wrote in between:
+
+   ```sh
+   MIGRATION_DATABASE_URL=<the owner's URL> node --import tsx scripts/scrub-receipt-text.ts
+   ```
+
+   It changes nothing on rows already scrubbed, so running it again is safe.

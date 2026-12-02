@@ -45,16 +45,22 @@ export const MAX_RECEIPTS = 1000;
 
 const UNITS = { m: 60_000, h: 3_600_000, d: 86_400_000 } as const;
 
+/** The longest span back `--since` takes, as the control plane's list does. */
+export const MAX_SINCE_DAYS = 366;
+
 /**
- * `--since`: a span back from now (`30m`, `24h`, `7d`) or a date
+ * `--since`: a span back from now (`30m`, `24h`, `7d`; three digits at
+ * most, a year and a day in all, as GET /runs/receipts takes it) or a date
  * (`2026-11-01`, or a full ISO time). Throws on anything else.
  */
 export function parseSince(text: string, now: Date = new Date()): Date {
-  const span = /^(\d{1,4})([mhd])$/.exec(text);
-  if (span)
-    return new Date(
-      now.getTime() - Number(span[1]) * UNITS[span[2] as keyof typeof UNITS],
-    );
+  const span = /^(\d{1,3})([mhd])$/.exec(text);
+  if (span) {
+    const ms = Number(span[1]) * UNITS[span[2] as keyof typeof UNITS];
+    if (ms > MAX_SINCE_DAYS * UNITS.d)
+      throw new Error(`"${text}" is more than ${MAX_SINCE_DAYS} days back`);
+    return new Date(now.getTime() - ms);
+  }
   const at = /^\d{4}-\d{2}-\d{2}(?:T[\d:.]+(?:Z|[+-]\d{2}:\d{2}))?$/.test(text)
     ? Date.parse(text)
     : Number.NaN;
@@ -93,8 +99,7 @@ const matches = (event: Finished, filters: ReceiptFilters) =>
 
 /**
  * Each finished step's receipt in these runs that the filters keep, newest
- * first. A run's events are in the order recorded, so each run is read from
- * its end and only until it has given `limit`: none older can make the list.
+ * first, whatever order the ledger holds them in.
  */
 export function listReceipts(
   runs: { run: string; events: RunEvent[] }[],
@@ -102,15 +107,10 @@ export function listReceipts(
 ): ListedReceipt[] {
   const limit = Math.min(filters.limit ?? DEFAULT_RECEIPTS, MAX_RECEIPTS);
   const found: ListedReceipt[] = [];
-  for (const { run, events } of runs) {
-    let taken = 0;
-    for (let index = events.length - 1; index >= 0 && taken < limit; index--) {
-      const event = events[index]!;
-      if (event.type !== "step.finished" || !matches(event, filters)) continue;
-      found.push(listed(run, event));
-      taken += 1;
-    }
-  }
+  for (const { run, events } of runs)
+    for (const event of events)
+      if (event.type === "step.finished" && matches(event, filters))
+        found.push(listed(run, event));
   found.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
   return found.slice(0, limit);
 }

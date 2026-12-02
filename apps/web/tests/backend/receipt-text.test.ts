@@ -10,6 +10,7 @@ import { describe, expect, test } from "vitest";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import { DataSource } from "typeorm";
 import { ScrubReceiptText9999997200000 } from "@/server/db/migrations/9999997200000-ScrubReceiptText";
+import { scrubReceiptText } from "@/server/db/receipt-scrub";
 import { backendTestDatabase, testDatabaseUrl } from "../support/local-stack";
 import { GET as receiptsRoute } from "@/app/api/v1/runs/receipts/route";
 import { dispatch, ENV, publish, step } from "./runs-world";
@@ -97,7 +98,7 @@ const block = (body: string) =>
 const LONG = `Fixed it. Bearer abcdefghijklmnopqrstuvwx ${"x".repeat(900)}`;
 
 describe("a block as written", () => {
-  test("Cloud judges it, and keeps only its shared text", async () => {
+  test("from an older hook: Cloud judges it, and keeps none of its free text", async () => {
     const { w, token } = await rig();
     const answer = await finished(token, "feat/text", {
       text: block(
@@ -110,7 +111,8 @@ describe("a block as written", () => {
     );
     const text = await kept(w);
     expect(text).not.toContain("Acme");
-    expect(text).toContain("the shared summary");
+    // It can't see the project's opt-in, so not even shared text is kept.
+    expect(text).not.toContain("the shared summary");
     expect(text).toContain("api");
   });
 });
@@ -123,15 +125,16 @@ const WHERE_RULES = (where: string) =>
   );
 
 describe("a gate's where on receipt text in Cloud", () => {
-  test("is met on shared text, whether the block or the checked reading came", async () => {
+  test("is met on shared text a checked receipt sent, never on an older hook's block", async () => {
     const { w, token, contract } = await rig();
     await publish(w, WHERE_RULES("summary: done"));
     await finished(token, "feat/raw", {
       text: block("verdict: ship\nsummary: done"),
     });
-    expect((await dispatch(token, "github", { key: "feat/raw" })).code).toBe(
-      "READY",
-    );
+    expect(await dispatch(token, "github", { key: "feat/raw" })).toMatchObject({
+      code: "DENIED",
+      reason: "gate",
+    });
     await finished(token, "feat/checked", {
       checked: {
         contract,
@@ -235,16 +238,7 @@ describe("a checked receipt", () => {
     expect(await sent({ verdict: "yolo" })).toMatchObject({
       receipt: { state: "invalid" },
     });
-    expect(
-      await finished(token, "feat/other", {
-        checked: {
-          contract: `sha256:${"0".repeat(64)}`,
-          state: "valid",
-          value: { verdict: "ship" },
-          issues: [],
-        },
-      }),
-    ).toMatchObject({ receipt: { state: "invalid" } });
+
     await expect(
       finished(token, "feat/bad", {
         checked: {
@@ -255,6 +249,79 @@ describe("a checked receipt", () => {
         },
       }),
     ).rejects.toMatchObject({ code: "INVALID_INPUT" });
+  });
+});
+
+/** The receipt shape a later revision reads: `summary` became optional. */
+const LATER_RULES = RULES.replace(
+  "summary: { type: string, share: cloud, report: true }",
+  "summary: { type: string, share: cloud, report: true, optional: true }",
+);
+
+describe("a contract out of date where the hook runs", () => {
+  test("an unknown revision is recorded as such, and the hook is told, not asked to resend", async () => {
+    const { w, token } = await rig();
+    const answer = await finished(token, "feat/unknown", {
+      checked: {
+        contract: `sha256:${"0".repeat(64)}`,
+        state: "valid",
+        value: { verdict: "ship" },
+        issues: [],
+      },
+    });
+    expect(answer).toEqual({
+      recorded: true,
+      receipt: {
+        state: "invalid",
+        reason: "the hook's receipt contract is out of date: run nodrail apply",
+        stale: true,
+      },
+    });
+    expect(
+      await dispatch(token, "github", { key: "feat/unknown" }),
+    ).toMatchObject({ code: "DENIED", reason: "gate" });
+    const [row] = (await admin.query(
+      `SELECT receipt->'contract'->'issues' AS issues FROM nodrail.run_steps
+       WHERE workspace_id = $1`,
+      [w.id],
+    )) as { issues: unknown }[];
+    expect(row?.issues).toEqual([{ path: "(value)", code: "contract" }]);
+  });
+
+  test("a fixed reading for an agent Cloud has a contract for is out of date too", async () => {
+    const { token } = await rig();
+    expect(
+      await finished(token, "feat/fixed", {
+        verdict: "ship",
+        findings: [],
+        usage: {},
+      }),
+    ).toMatchObject({ receipt: { state: "invalid", stale: true } });
+  });
+
+  test("an earlier revision Cloud still keeps reads the receipt with it; the gate wants the current one", async () => {
+    const { w, token, contract: earlier } = await rig();
+    await publish(w, LATER_RULES);
+    const answer = await finished(token, "feat/earlier", {
+      checked: {
+        contract: earlier,
+        state: "valid",
+        value: { verdict: "ship", summary: "done" },
+        issues: [],
+      },
+    });
+    expect(answer).toMatchObject({
+      receipt: { state: "valid", stale: true },
+    });
+    const [row] = (await admin.query(
+      `SELECT receipt->'contract'->>'contract' AS contract FROM nodrail.run_steps
+       WHERE workspace_id = $1`,
+      [w.id],
+    )) as { contract: string }[];
+    expect(row?.contract).toBe(earlier);
+    expect(
+      await dispatch(token, "github", { key: "feat/earlier" }),
+    ).toMatchObject({ code: "DENIED", reason: "gate" });
   });
 });
 
@@ -390,11 +457,20 @@ describe("the ScrubReceiptText migration", () => {
         issues: [],
       },
     });
-    // Rows as Cloud kept them before: unshared text, no mark.
+    await finished(token, "feat/refused", {
+      text: block("verdict: maybe\nsummary: x"),
+    });
+    // Rows as Cloud kept them before: unshared text and engine prose that
+    // can quote the agent, no mark.
     await admin.query(
       `UPDATE nodrail.run_steps
-       SET receipt = jsonb_set(receipt - 'text', '{contract,value}',
-         '{"verdict":"ship","summary":"kept","private":"Acme","area":"ui"}')
+       SET receipt = CASE WHEN receipt->'contract'->>'state' = 'valid'
+         THEN jsonb_set(receipt - 'text', '{contract,value}',
+           '{"verdict":"ship","summary":"kept","private":"Acme","area":"ui"}')
+         ELSE jsonb_set(jsonb_set(receipt - 'text', '{contract,reason}',
+           '"the receipt names agent acme-spy, but reviewer was dispatched"'),
+           '{contract,issues}', '[{"path":"verdict","code":"made-up-code"}]')
+         END
        WHERE workspace_id = $1`,
       [w.id],
     );
@@ -421,21 +497,39 @@ describe("the ScrubReceiptText migration", () => {
     await migrate();
     const read = async () =>
       (await admin.query(
-        `SELECT receipt->'contract'->'value' AS value, receipt->>'text' AS mark
+        `SELECT receipt->'contract'->'value' AS value, receipt->>'text' AS mark,
+                receipt->'contract'->'reason' AS reason,
+                receipt->'contract'->'issues' AS issues
          FROM nodrail.run_steps WHERE workspace_id = $1
          UNION ALL
-         SELECT payload, NULL FROM nodrail.contract_events
-         WHERE workspace_id = $1 AND surface = 'receipt'`,
+         SELECT payload, NULL, NULL, NULL FROM nodrail.contract_events
+         WHERE workspace_id = $1 AND surface = 'receipt' AND payload <> '{}'
+         ORDER BY mark NULLS LAST, reason NULLS FIRST`,
         [w.id],
-      )) as { value: object; mark: string | null }[];
+      )) as Record<string, unknown>[];
     const after = await read();
     expect(after).toEqual([
       {
         value: { verdict: "ship", summary: "kept", area: "ui" },
         mark: "shared-only",
+        reason: null,
+        issues: [],
       },
-      { value: { verdict: "ship", summary: "kept", area: "ui" }, mark: null },
+      {
+        value: null,
+        mark: "shared-only",
+        reason: "the receipt doesn't follow its contract (verdict: other)",
+        issues: [{ path: "verdict", code: "other" }],
+      },
+      // Both steps' events, given the same text above.
+      ...Array.from({ length: 2 }, () => ({
+        value: { verdict: "ship", summary: "kept", area: "ui" },
+        mark: null,
+        reason: null,
+        issues: null,
+      })),
     ]);
+    expect(JSON.stringify(after)).not.toMatch(/Acme|acme-spy/);
     await migrate();
     expect(await read()).toEqual(after);
     const [index] = (await admin.query(
@@ -444,12 +538,37 @@ describe("the ScrubReceiptText migration", () => {
     expect(index?.indexdef).toContain("(workspace_id, finished_at)");
   });
 
-  test("without the contract it was read with, every string goes", () => {
+  test("without the contract it was read with, every string but the verdict goes", () => {
     expect(
       ScrubReceiptText9999997200000.scrubbed(
         { verdict: "ship", note: "x", n: 3, nested: { a: "y", b: true } },
         null,
       ),
-    ).toEqual({ n: 3, nested: { b: true } });
+    ).toEqual({ verdict: "ship", n: 3, nested: { b: true } });
+  });
+
+  test("a step the new server writes while it runs is never scrubbed again", async () => {
+    const { w, token, contract } = await rig();
+    await finished(token, "feat/new", {
+      checked: {
+        contract,
+        state: "valid",
+        value: { verdict: "ship", summary: "shared" },
+        issues: [],
+      },
+    });
+    const owner = new DataSource({
+      type: "postgres",
+      url: testDatabaseUrl("nodrail_owner", backendTestDatabase().database),
+    });
+    await owner.initialize();
+    const runner = owner.createQueryRunner();
+    try {
+      await scrubReceiptText(runner);
+    } finally {
+      await runner.release();
+      await owner.destroy();
+    }
+    expect(await kept(w)).toContain("shared");
   });
 });

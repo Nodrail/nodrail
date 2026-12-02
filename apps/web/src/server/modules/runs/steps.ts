@@ -13,9 +13,12 @@ import {
   answerReason,
   keepReceiptEvent,
   keptReading,
+  namedRevision,
   readDeclaredReceipt,
   receiptRecord,
   sameReading,
+  sharesText,
+  staleReceipt,
   usable,
   type Capture,
 } from "@/server/modules/contracts/runtime-receipts";
@@ -162,7 +165,27 @@ type Read = {
     text?: typeof SHARED_ONLY;
   };
   declared: { contract: ReceiptContract; reading: ReceiptReading } | null;
+  /** The hook read it with another contract, or none: setup is out of date. */
+  stale?: boolean;
 };
+
+/**
+ * The contract a declared receipt is read with: Cloud's, or the earlier
+ * revision a hook with an out-of-date setup checked it against, when Cloud
+ * still keeps it. Either way an out-of-date read is marked, so the gate
+ * stays closed (it asks for Cloud's revision) and the hook tells the
+ * person to run nodrail apply instead of asking the agent to resend.
+ */
+async function declaredContract(
+  context: RuntimeContext,
+  sent: Receipt | undefined,
+  contract: ReceiptContract | undefined,
+) {
+  if (!contract) return null;
+  const stale = staleReceipt(sent, contract);
+  const earlier = stale ? await namedRevision(context, sent, contract) : null;
+  return { contract: earlier ?? contract, stale };
+}
 
 /** A fixed receipt: the block read by the fixed parser, or the caller's reading. */
 function fixedReading(sent: Receipt | undefined) {
@@ -180,13 +203,15 @@ function fixedReading(sent: Receipt | undefined) {
 function readReceipt(
   sent: Receipt | undefined,
   agent: string,
-  contract: ReceiptContract | undefined,
+  declared: { contract: ReceiptContract; stale: boolean } | null,
   via: Capture,
 ): Read {
-  if (contract) {
+  if (declared) {
+    const { contract, stale } = declared;
     const reading = keptReading(
       readDeclaredReceipt(sent, contract, agent),
       contract,
+      sharesText(sent),
     );
     const valid = reading.state === "valid";
     return {
@@ -198,6 +223,7 @@ function readReceipt(
         text: SHARED_ONLY,
       },
       declared: { contract, reading },
+      stale,
     };
   }
   const read = fixedReading(sent);
@@ -211,7 +237,12 @@ function readReceipt(
 /** What a finish answers: a declared receipt's state, and why it isn't usable. */
 export type StepAnswer = {
   recorded: true;
-  receipt?: { state: ReceiptReading["state"]; reason: string | null };
+  receipt?: {
+    state: ReceiptReading["state"];
+    reason: string | null;
+    /** Read with an out-of-date contract: the person runs nodrail apply. */
+    stale?: true;
+  };
 };
 
 const answerOf = (read: Read): StepAnswer =>
@@ -221,6 +252,7 @@ const answerOf = (read: Read): StepAnswer =>
         receipt: {
           state: read.declared.reading.state,
           reason: answerReason(read.declared.reading, read.declared.contract),
+          ...(read.stale ? { stale: true as const } : {}),
         },
       }
     : { recorded: true };
@@ -312,7 +344,7 @@ export async function recordStep(
   const read = readReceipt(
     input.receipt,
     agent,
-    policy?.receipts?.[agent],
+    await declaredContract(context, input.receipt, policy?.receipts?.[agent]),
     input.via ?? "stop",
   );
   // Only the first finish writes; a repeat, even a concurrent one, compares.

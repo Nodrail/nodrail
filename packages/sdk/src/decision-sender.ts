@@ -147,18 +147,19 @@ export function redactDecision(item: QueuedDecision["item"]) {
  * A step, in the form the control plane takes: a declared receipt checked
  * by the hook, or, where an older control plane refuses that form, the
  * step's fallback, which carries the verdict, findings and usage and no
- * text. The refusal is remembered, so later steps go in that form first.
+ * text. An older server's refusal names no field, but the fallback
+ * differs only in its receipt: so the refusal is remembered only when the
+ * fallback then goes through, and later steps go in that form first.
  */
 async function postStep(sender: Sender, entry: QueuedStep) {
   const { fallback } = entry;
-  const older = () => {
-    rememberFallback(sender.folder, "checked-receipt");
-    return post(sender, "/steps", fallback);
-  };
   if (fallback && usesFallback(sender.folder, "checked-receipt"))
     return post(sender, "/steps", fallback);
   const answer = await post(sender, "/steps", entry.item);
-  return fallback && !answer.ok && refusedForm(answer) ? older() : answer;
+  if (!fallback || answer.ok || !refusedForm(answer)) return answer;
+  const older = await post(sender, "/steps", fallback);
+  if (older.ok) rememberFallback(sender.folder, "checked-receipt");
+  return older;
 }
 
 /** Keep each recorded step in order with the decisions around it. */

@@ -10,6 +10,7 @@ import {
   type ContractSurface,
   type SchemaAvailability,
 } from "./declared-contracts";
+import { issueCodes } from "./issue-codes";
 import { boundedJson } from "./runtime";
 import {
   CONTRACT_DIALECT,
@@ -28,30 +29,7 @@ import {
 
 // ── Validation ─────────────────────────────────────────────────────────────
 
-/**
- * Why a value failed, by code: the engine's value codes, then the receipt
- * reader's capture codes. A code an older Cloud doesn't know is kept as
- * `other`, never dropped.
- */
-export const issueCodes = [
-  "required",
-  "unknown",
-  "type",
-  "enum",
-  "too-short",
-  "too-long",
-  "too-few",
-  "too-many",
-  "below",
-  "above",
-  "duplicate",
-  "parse",
-  "not-final",
-  "identity",
-  "size",
-  "contract",
-  "other",
-] as const;
+export { issueCodes };
 export type IssueCode = (typeof issueCodes)[number];
 
 /** The engine names an issue with the whole value `(value)`: no path to show. */

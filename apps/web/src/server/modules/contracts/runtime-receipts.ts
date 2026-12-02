@@ -22,7 +22,10 @@ import {
   type ReceiptReading,
   type ResolvedProperty,
 } from "@/contracts/v1/shapes-engine";
-import type { RuntimeContext } from "@/server/db/context";
+import { z } from "zod";
+import { resolvedShape } from "@/contracts/v1/resolved-shape";
+import { parseRows, type RuntimeContext } from "@/server/db/context";
+import { OUT_OF_DATE, reasonFrom } from "@/server/db/receipt-scrub";
 import type { ReceiptRecord } from "@/server/modules/runs/history";
 import {
   disclosedIssuePath,
@@ -73,12 +76,53 @@ export function readDeclaredReceipt(
   if (!sent) return NO_MESSAGE;
   if ("text" in sent) return readContractReceipt(sent.text, contract, agent);
   if ("checked" in sent) return readCheckedReceipt(sent.checked, contract);
+  // The hook read it without this contract: its project is out of date.
   return {
     state: "invalid",
     format: contract.format,
-    reason: `${agent} has a declared receipt contract: send the receipt block as written, so Cloud reads it`,
-    issues: [{ path: "(value)", code: "parse" }],
+    reason: OUT_OF_DATE,
+    issues: [{ path: "(value)", code: "contract" }],
   };
+}
+
+/**
+ * Whether the hook read the receipt with another contract than Cloud's,
+ * or with none for an agent Cloud has one for. No resend fixes that: the
+ * project's setup is out of date.
+ */
+export function staleReceipt(
+  sent: SentReceipt,
+  contract: ReceiptContract,
+): boolean {
+  if (!sent || "text" in sent) return false;
+  if ("checked" in sent) return sent.checked.contract !== contract.contract;
+  return true;
+}
+
+const revisionRow = z.object({ schema: resolvedShape });
+
+/**
+ * The contract a checked receipt names, when the hook read it with an
+ * earlier revision this workspace still keeps: the same binding, read with
+ * that revision's shape. Null when Cloud has no such revision.
+ */
+export async function namedRevision(
+  context: Pick<RuntimeContext, "manager" | "workspaceId">,
+  sent: SentReceipt,
+  contract: ReceiptContract,
+): Promise<ReceiptContract | null> {
+  if (!sent || !("checked" in sent)) return null;
+  const digest = sent.checked.contract;
+  if (digest === contract.contract) return null;
+  const [row] = parseRows(
+    revisionRow,
+    await context.manager.query(
+      `SELECT schema FROM nodrail.contract_revisions
+       WHERE workspace_id = $1 AND surface = 'receipt' AND digest = $2`,
+      [context.workspaceId, digest],
+    ),
+  );
+  return row ? { ...contract, contract: digest, shape: row.schema } : null;
 }
 
 /**
@@ -112,19 +156,30 @@ const projectionOf = (contract: ReceiptContract) =>
 const disclosed = disclosedIssuePath;
 
 /**
+ * Whether the hook's project shares receipt text: only a checked receipt
+ * can say so, since only a hook that read the contract, and the project's
+ * `receipt_text`, sends one. A block as written (a hook from before
+ * checked receipts) says nothing of the project's choice, so none of its
+ * text is kept.
+ */
+export const sharesText = (sent: SentReceipt) =>
+  typeof sent === "object" && sent !== null && "checked" in sent;
+
+/**
  * A reading as Cloud keeps it: a valid value without classified values and
  * without free text the contract doesn't mark `share: cloud`; shared text
- * is redacted and capped (`cloudValue`). Cloud enforces the contract's
- * marks, not the project's opt-in: a hook whose project keeps text local
- * leaves it out before sending. Whatever the hook sent, nothing else is
- * kept, and a gate's `where` reads what is.
+ * is redacted and capped (`cloudValue`), and kept only from a checked
+ * receipt (`sharesText`). Cloud enforces the contract's marks; the
+ * project's opt-in is the hook's to apply. Whatever the hook sent, nothing
+ * else is kept, and a gate's `where` reads what is.
  */
 export function keptReading(
   reading: ReceiptReading,
   contract: ReceiptContract,
+  text: boolean,
 ): ReceiptReading {
   return reading.state === "valid"
-    ? { ...reading, value: cloudValue(contract.shape, reading.value, true) }
+    ? { ...reading, value: cloudValue(contract.shape, reading.value, text) }
     : reading;
 }
 
@@ -183,11 +238,7 @@ export function issueReason(
   name: (path: string) => string | null | undefined,
 ) {
   if (reading.state === "valid") return null;
-  if (reading.state === "missing")
-    return "no receipt ended the step's final message";
-  const issues = safeIssuesOf(reading, name);
-  const list = issues.map(({ path, code }) => `${path}: ${code}`).join(", ");
-  return `the receipt doesn't follow its contract${list ? ` (${list})` : ""}`;
+  return reasonFrom(reading.state, safeIssuesOf(reading, name));
 }
 
 /** Two finishes say the same when their readings are equal, wherever captured. */

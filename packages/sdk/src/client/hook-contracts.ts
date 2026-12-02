@@ -14,7 +14,7 @@ import { dirname, join, resolve } from "node:path";
 import type {
   CallContracts,
   ContractFields,
-  checkedReceiptFor,
+  receiptFor,
   withContractFields,
 } from "./contract-fields.ts";
 import { agentName } from "../names.ts";
@@ -34,7 +34,7 @@ const MAX_DEPTH = 32;
 
 type Chunk = {
   withContractFields: typeof withContractFields;
-  checkedReceiptFor: typeof checkedReceiptFor;
+  receiptFor: typeof receiptFor;
 };
 
 /** The SDK's checker: its own bundle next to the hook, or the source in tests. */
@@ -142,44 +142,56 @@ export async function hookContractFields(
   return checker.withContractFields(action, input, contracts);
 }
 
-/** What a finished step sends: the receipt checked here, or the block as written. */
-export type HookReceipt = { checked: CheckedReceipt } | { text: string };
+/**
+ * What a finished step sends: a declared receipt checked here, or a fixed
+ * receipt's verdict, findings and usage. Never the block as written.
+ */
+export type HookReceipt =
+  | { checked: CheckedReceipt }
+  | {
+      verdict: string | null;
+      findings: string[];
+      usage: { tokens?: number; usd?: number };
+    };
+
+/** A finish that carries nothing read: what goes when nothing could be read. */
+const UNREAD = { verdict: null, findings: [], usage: {} };
 
 /**
- * A finished step's receipt for Cloud. With the agent's receipt contract in
- * the contracts file, it is read here and sent checked: free text only
- * where the contract marks it `share: cloud` and the project shares it
- * (`receipt_text: cloud`), redacted and capped. Without one, or when the
- * checker can't load, the block as written goes, and Cloud keeps none of
- * its unshared text. Null when there is nothing to send.
+ * A finished step's receipt for Cloud, read here and never sent as
+ * written. With the agent's receipt contract in the contracts file it is
+ * sent checked: free text only where the contract marks it `share: cloud`
+ * and the project shares it (`receipt_text: cloud`), redacted and capped.
+ * Without one it is read as a fixed receipt: verdict, findings and usage,
+ * never its `reason`, `lesson` or other words; if Cloud holds a contract
+ * for the agent, it records the step as read with an out-of-date contract.
+ * When the checker can't load, a finish with nothing read goes, and
+ * `note` says why. Null receipt when there is nothing to send.
  */
 export async function hookReceipt(
   message: string,
   agent: string,
   where: { cwd: string; env: Environment },
   load: () => Promise<Chunk> = loadChecker,
-): Promise<HookReceipt | null> {
-  const block = receiptText(message, agent);
-  const raw = block === null ? null : { text: block };
+): Promise<{ receipt: HookReceipt | null; note: string | null }> {
   const file = findContractsFile(where.cwd, where.env);
-  const contracts = file ? readContracts(file) : null;
-  if (!contracts || typeof contracts === "string") return raw;
+  const read = file && readContracts(file);
+  const contracts = typeof read === "object" ? read : null;
   const name = agentName(agent);
-  const contract = Object.hasOwn(contracts.receipts ?? {}, name)
-    ? contracts.receipts![name]
+  const contract = Object.hasOwn(contracts?.receipts ?? {}, name)
+    ? contracts!.receipts![name]
     : undefined;
-  if (!contract) return raw;
+  if (!contract && receiptText(message, agent) === null)
+    return { receipt: null, note: null };
   try {
-    const checker = await load();
-    return {
-      checked: checker.checkedReceiptFor(
-        message,
-        contract,
-        agent,
-        contracts.receipt_text === "cloud",
-      ),
-    };
+    const { receiptFor } = await load();
+    const shared = contracts?.receipt_text === "cloud";
+    const receipt = receiptFor(message, contract, agent, shared);
+    return { receipt, note: null };
   } catch {
-    return raw;
+    return {
+      receipt: UNREAD,
+      note: `Nodrail: can't read ${name}'s receipt. Run nodrail apply.`,
+    };
   }
 }
