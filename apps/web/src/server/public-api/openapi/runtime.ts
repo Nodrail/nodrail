@@ -207,4 +207,21 @@ export const runtimeOperations = [
     scope: "actions:submit",
     body: stepInput,
   }),
+  runtime(
+    "get",
+    "/receipt-contract",
+    "Read the receipt contract the live policy reads an agent's receipts with",
+    {
+      scope: "actions:submit",
+      query: z.object({ agent: runtimeAgent.unwrap() }),
+      result: z.object({
+        contract: z
+          .record(z.string(), z.unknown())
+          .nullable()
+          .describe(
+            "The agent's receipt contract as compiled documents carry it, pinned by its digest; null when it has none",
+          ),
+      }),
+    },
+  ),
 ];

@@ -48,6 +48,11 @@ const receiptList = z.object({
         .describe("A declared receipt's reading; null for a fixed receipt"),
       contract: z.string().nullable(),
       issues: z.array(z.string()).describe("Path and code, never a value"),
+      stale: z
+        .boolean()
+        .describe(
+          "Contract out of date: the hook read it with another revision, so it has no verdict and counts for nothing",
+        ),
       value: z
         .record(z.string(), z.unknown())
         .nullable()

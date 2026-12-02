@@ -203,6 +203,15 @@ export class NodrailClient {
   }
 
   /**
+   * The receipt contract the live policy reads `agent`'s receipts with:
+   * `{ contract }`, null when it has none. The Cloud hook checks a receipt
+   * with it when the project has no current copy.
+   */
+  receiptContract(agent: string) {
+    return this.request(`/receipt-contract?agent=${encodeURIComponent(agent)}`);
+  }
+
+  /**
    * The live policy of this credential's environment (`policy:read`): its
    * revision, the project and lock it came from, and the file it was
    * published from with its SHA-256, null when it was made on screen. A

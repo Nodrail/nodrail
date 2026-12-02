@@ -8,11 +8,12 @@
 import { NextRequest } from "next/server";
 import { describe, expect, test } from "vitest";
 import { compilePolicies } from "@nodrail/sdk/yaml";
-import { DataSource } from "typeorm";
+import { DataSource, type QueryRunner } from "typeorm";
 import { ScrubReceiptText9999997200000 } from "@/server/db/migrations/9999997200000-ScrubReceiptText";
-import { scrubReceiptText } from "@/server/db/receipt-scrub";
+import { cutoverOf, scrubReceiptText } from "@/server/db/receipt-scrub";
 import { backendTestDatabase, testDatabaseUrl } from "../support/local-stack";
 import { GET as receiptsRoute } from "@/app/api/v1/runs/receipts/route";
+import { GET as receiptContractRoute } from "@/app/api/v1/runtime/receipt-contract/route";
 import { dispatch, ENV, publish, step } from "./runs-world";
 import {
   admin,
@@ -235,6 +236,8 @@ describe("a checked receipt", () => {
     expect(await sent({ verdict: "ship" })).toMatchObject({
       receipt: { state: "valid" },
     });
+    // A hook whose copy of the contract was changed still sends Cloud's
+    // digest: Cloud reads the value with its own contract, and the gate stays shut.
     expect(await sent({ verdict: "yolo" })).toMatchObject({
       receipt: { state: "invalid" },
     });
@@ -314,14 +317,91 @@ describe("a contract out of date where the hook runs", () => {
       receipt: { state: "valid", stale: true },
     });
     const [row] = (await admin.query(
-      `SELECT receipt->'contract'->>'contract' AS contract FROM nodrail.run_steps
-       WHERE workspace_id = $1`,
+      `SELECT verdict, receipt->'contract'->>'contract' AS contract
+       FROM nodrail.run_steps WHERE workspace_id = $1`,
       [w.id],
-    )) as { contract: string }[];
+    )) as { verdict: string | null; contract: string }[];
     expect(row?.contract).toBe(earlier);
+    // Read with another revision, its verdict counts for nothing.
+    expect(row?.verdict).toBeNull();
     expect(
       await dispatch(token, "github", { key: "feat/earlier" }),
     ).toMatchObject({ code: "DENIED", reason: "gate" });
+    const [event] = (await admin.query(
+      `SELECT validation, verdict, issues FROM nodrail.contract_events
+       WHERE workspace_id = $1 AND surface = 'receipt'`,
+      [w.id],
+    )) as Record<string, unknown>[];
+    expect(event).toMatchObject({
+      validation: "invalid",
+      verdict: null,
+      issues: [{ path: null, code: "contract" }],
+    });
+  });
+
+  test("a finish read out of date is replaced by the next one read with Cloud's contract", async () => {
+    const { w, token, contract: earlier } = await rig();
+    await publish(w, LATER_RULES);
+    const later = compilePolicies([{ name: "rules.yaml", text: LATER_RULES }]);
+    if (!later.ok || !("receipts" in later.document)) throw new Error("rules");
+    const current = later.document.receipts.reviewer!.contract;
+    const key = "feat/again";
+    const ids = {
+      run: { key },
+      step: { id: "reviewer-again", agent: "reviewer" },
+    };
+    await step(token, { ...ids, event: "started" });
+    const checked = (contract: string) =>
+      step(token, {
+        ...ids,
+        event: "finished",
+        receipt: {
+          checked: {
+            contract,
+            state: "valid",
+            value: { verdict: "ship", summary: "done" },
+            issues: [],
+          },
+        },
+      });
+    expect(await checked(earlier)).toMatchObject({
+      receipt: { state: "valid", stale: true },
+    });
+    expect(await checked(current)).toEqual({
+      recorded: true,
+      receipt: { state: "valid", reason: null },
+    });
+    expect((await dispatch(token, "github", { key })).code).toBe("READY");
+  });
+});
+
+describe("GET /runtime/receipt-contract", () => {
+  const ask = async (token: string, agent: string) => {
+    const response = await receiptContractRoute(
+      new NextRequest(
+        `https://control.example.test/api/v1/runtime/receipt-contract?agent=${agent}`,
+        { headers: { authorization: `Bearer ${token}` } },
+      ),
+      { params: Promise.resolve({}) },
+    );
+    return {
+      status: response.status,
+      json: (await response.json()) as unknown,
+    };
+  };
+
+  test("gives a hook the contract Cloud reads an agent's receipts with", async () => {
+    const { token, contract } = await rig();
+    const answer = await ask(token, "reviewer");
+    expect(answer).toMatchObject({
+      status: 200,
+      json: { contract: { name: "reviewer", contract } },
+    });
+    expect(await ask(token, "qa")).toEqual({
+      status: 200,
+      json: { contract: null },
+    });
+    expect((await ask(token, "Not An Agent")).status).toBe(422);
   });
 });
 
@@ -480,20 +560,8 @@ describe("the ScrubReceiptText migration", () => {
        WHERE workspace_id = $1 AND surface = 'receipt'`,
       [w.id],
     );
-    const migrate = async () => {
-      const owner = new DataSource({
-        type: "postgres",
-        url: testDatabaseUrl("nodrail_owner", backendTestDatabase().database),
-      });
-      await owner.initialize();
-      const runner = owner.createQueryRunner();
-      try {
-        await new ScrubReceiptText9999997200000().up(runner);
-      } finally {
-        await runner.release();
-        await owner.destroy();
-      }
-    };
+    const migrate = () =>
+      asOwner((runner) => new ScrubReceiptText9999997200000().up(runner));
     await migrate();
     const read = async () =>
       (await admin.query(
@@ -557,18 +625,107 @@ describe("the ScrubReceiptText migration", () => {
         issues: [],
       },
     });
-    const owner = new DataSource({
-      type: "postgres",
-      url: testDatabaseUrl("nodrail_owner", backendTestDatabase().database),
-    });
-    await owner.initialize();
-    const runner = owner.createQueryRunner();
-    try {
-      await scrubReceiptText(runner);
-    } finally {
-      await runner.release();
-      await owner.destroy();
-    }
+    await asOwner((runner) => scrubReceiptText(runner, new Date()));
     expect(await kept(w)).toContain("shared");
   });
 });
+
+describe("the scrub after the cutover", () => {
+  /** An event as an older server kept it, received at `at`. */
+  async function oldEvent(w: TestWorkspace, at: string, digest?: string) {
+    await admin.query(
+      `UPDATE nodrail.contract_events
+       SET payload = '{"verdict":"ship","summary":"kept","private":"Acme","area":"ui"}',
+           received_at = $2::timestamptz
+           ${digest ? ", contract_digest = $3" : ""}
+       WHERE workspace_id = $1 AND surface = 'receipt'`,
+      digest ? [w.id, at, digest] : [w.id, at],
+    );
+  }
+  const payloadOf = async (w: TestWorkspace) =>
+    (
+      (await admin.query(
+        `SELECT payload FROM nodrail.contract_events
+         WHERE workspace_id = $1 AND surface = 'receipt'`,
+        [w.id],
+      )) as { payload: object }[]
+    )[0]?.payload;
+
+  async function oneEvent() {
+    const { w, token, contract } = await rig();
+    await finished(token, "feat/one", {
+      checked: {
+        contract,
+        state: "valid",
+        value: { verdict: "ship", summary: "kept", area: "ui" },
+        issues: [],
+      },
+    });
+    return w;
+  }
+
+  test("leaves events from the cutover on alone, and a rerun changes nothing", async () => {
+    const w = await oneEvent();
+    const cutover = new Date("2020-01-01T10:00:00Z");
+    await oldEvent(w, "2020-01-01T10:00:01Z");
+    // The new server's: kept as it is.
+    await asOwner((runner) => scrubReceiptText(runner, cutover));
+    expect(await payloadOf(w)).toMatchObject({ private: "Acme" });
+    await oldEvent(w, "2020-01-01T09:59:59Z");
+    const first = await asOwner((runner) => scrubReceiptText(runner, cutover));
+    expect(first.events).toBeGreaterThanOrEqual(1);
+    expect(await payloadOf(w)).toEqual({
+      verdict: "ship",
+      summary: "kept",
+      area: "ui",
+    });
+    const again = await asOwner((runner) => scrubReceiptText(runner, cutover));
+    expect(again).toEqual({ steps: 0, events: 0, withoutRevision: 0 });
+  });
+
+  test("without its revision an event is read with its projection; with neither, only the verdict stays", async () => {
+    const w = await oneEvent();
+    const cutover = new Date("2020-01-01T10:00:00Z");
+    await oldEvent(w, "2020-01-01T09:00:00Z", `sha256:${"1".repeat(64)}`);
+    await asOwner((runner) => scrubReceiptText(runner, cutover));
+    expect(await payloadOf(w)).toEqual({
+      verdict: "ship",
+      summary: "kept",
+      area: "ui",
+    });
+    await oldEvent(w, "2020-01-01T09:00:00Z", `sha256:${"1".repeat(64)}`);
+    await admin.query(
+      `UPDATE nodrail.contract_events SET projection_digest = $2
+       WHERE workspace_id = $1 AND surface = 'receipt'`,
+      [w.id, `sha256:${"2".repeat(64)}`],
+    );
+    const counts = await asOwner((runner) => scrubReceiptText(runner, cutover));
+    expect(counts.withoutRevision).toBeGreaterThanOrEqual(1);
+    expect(await payloadOf(w)).toEqual({ verdict: "ship" });
+  });
+
+  test("the script needs the cutover time", () => {
+    expect(() => cutoverOf([])).toThrow("--before");
+    expect(() => cutoverOf(["--before", "yesterday"])).toThrow("--before");
+    expect(() => cutoverOf(["--before", "2026-12-02"])).toThrow("--before");
+    expect(cutoverOf(["--before", "2026-12-02T10:00:00Z"]).toISOString()).toBe(
+      "2026-12-02T10:00:00.000Z",
+    );
+  });
+});
+
+/** Runs `work` as the database's owner, as migrations and the script do. */
+async function asOwner<T>(work: (runner: QueryRunner) => Promise<T>) {
+  const owner = new DataSource({
+    type: "postgres",
+    url: testDatabaseUrl("nodrail_owner", backendTestDatabase().database),
+  });
+  await owner.initialize();
+  const runner = owner.createQueryRunner();
+  try {
+    return await work(runner);
+  } finally {
+    await runner.release();
+    await owner.destroy();
+  }
+}

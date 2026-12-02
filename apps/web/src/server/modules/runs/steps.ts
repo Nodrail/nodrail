@@ -12,6 +12,7 @@ import { consumeStep } from "@/server/modules/billing/metering";
 import {
   answerReason,
   keepReceiptEvent,
+  outOfDate,
   keptReading,
   namedRevision,
   readDeclaredReceipt,
@@ -163,6 +164,8 @@ type Read = {
     contract?: ReceiptRecord;
     /** The contract's value holds only shared text: lists may show it. */
     text?: typeof SHARED_ONLY;
+    /** Read with an out-of-date contract: shown so, and replaceable. */
+    stale?: true;
   };
   declared: { contract: ReceiptContract; reading: ReceiptReading } | null;
   /** The hook read it with another contract, or none: setup is out of date. */
@@ -215,12 +218,14 @@ function readReceipt(
     );
     const valid = reading.state === "valid";
     return {
-      verdict: valid ? reading.verdict : null,
+      // Read with another revision, its verdict counts for nothing.
+      verdict: valid && !stale ? reading.verdict : null,
       receipt: {
         findings: [],
         usage: valid ? reading.usage : {},
         contract: receiptRecord(reading, contract, via),
         text: SHARED_ONLY,
+        ...(stale ? { stale: true as const } : {}),
       },
       declared: { contract, reading },
       stale,
@@ -289,12 +294,26 @@ async function writeFinish(
        AND ${
          replace
            ? `finished_at IS NOT NULL
-              AND receipt->'contract'->>'state' IN ('invalid', 'missing')`
+              AND (receipt->'contract'->>'state' IN ('invalid', 'missing')
+                   OR receipt->>'stale' = 'true')`
            : "finished_at IS NULL"
        }`,
     [...where, read.verdict, JSON.stringify(read.receipt)],
   );
   return written > 0;
+}
+
+/**
+ * Whether a declared finish may replace the one kept: only one the gate
+ * can't use, invalid, missing, or read with an out-of-date contract.
+ */
+function replaceable(first: Stored, read: Read) {
+  const kept = first.receipt as Read["receipt"];
+  return (
+    read.declared !== null &&
+    kept.contract !== undefined &&
+    (!usable(kept.contract) || kept.stale === true)
+  );
 }
 
 /**
@@ -353,11 +372,8 @@ export async function recordStep(
   if (!written) {
     const first = await ensureStep(context, place.runId, input.step);
     if (!sameFinish(first, read)) {
-      const stored = (first.receipt as Read["receipt"]).contract;
       written =
-        read.declared !== null &&
-        stored !== undefined &&
-        !usable(stored) &&
+        replaceable(first, read) &&
         (await writeFinish(context, where, read, true));
       if (!written) throw new AppError("IDEMPOTENCY_CONFLICT");
     }
@@ -366,7 +382,29 @@ export async function recordStep(
     await keepReceiptEvent(
       context,
       { runId: place.runId, step: input.step.id, agent },
-      { ...read.declared, record: read.receipt.contract },
+      {
+        ...read.declared,
+        // Read with an out-of-date contract, the event says so, never a verdict.
+        reading: read.stale
+          ? outOfDate(read.declared.contract)
+          : read.declared.reading,
+        record: read.receipt.contract,
+      },
     );
   return answerOf(read);
+}
+
+/**
+ * The receipt contract Cloud reads `agent`'s receipts with now, for a hook
+ * that has no current copy. Null when the agent has none.
+ */
+export async function receiptContractFor(
+  context: RuntimeContext,
+  agent: string | null,
+) {
+  if (!agent || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(agent))
+    throw new AppError("INVALID_INPUT");
+  // The machine asks, for the agent whose steps it records.
+  const policy = await runPolicyForStep(await runtimeCaller(context));
+  return { contract: policy?.receipts?.[agent] ?? null };
 }

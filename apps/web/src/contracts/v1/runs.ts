@@ -364,4 +364,12 @@ export function sinceSeconds(text: string) {
 export type ReceiptListItemDto = Omit<
   ListedReceipt,
   "at" | "reason" | "lesson"
-> & { runId: string; finishedAt: Date };
+> & {
+  runId: string;
+  finishedAt: Date;
+  /**
+   * The hook read it with an out-of-date contract: it counts for nothing,
+   * and shows "contract out of date".
+   */
+  stale: boolean;
+};

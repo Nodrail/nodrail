@@ -22,9 +22,14 @@ export class ScrubReceiptText9999997200000 implements MigrationInterface {
   transaction = false;
 
   async up(runner: QueryRunner) {
-    const counts = await scrubReceiptText(runner);
+    // Events kept from now on are the new server's, or the script's to
+    // scrub with the cutover time: this run never touches them.
+    const [{ started }] = (await runner.query(
+      "SELECT clock_timestamp() AS started",
+    )) as [{ started: Date }];
+    const counts = await scrubReceiptText(runner, started);
     console.info(
-      `ScrubReceiptText: ${counts.steps} steps and ${counts.events} events read; ${counts.withoutRevision} without their contract revision kept only their verdict and non-text values.`,
+      `ScrubReceiptText: ${counts.steps} steps and ${counts.events} events scrubbed; ${counts.withoutRevision} of them had no contract revision or projection and kept only their verdict and non-text values.`,
     );
     // A concurrent build that failed leaves an invalid index of the name,
     // which IF NOT EXISTS would keep: it goes first.
@@ -41,14 +46,23 @@ export class ScrubReceiptText9999997200000 implements MigrationInterface {
   }
 
   async down(runner: QueryRunner) {
-    // Scrubbed text is gone for good; only the index comes out. Taking
-    // migrations back may run inside a transaction, so not concurrently,
-    // and never waiting long for the table.
-    await runner.query(`SET lock_timeout = '3s'`);
+    // Scrubbed text is gone for good; only the index comes out, never
+    // waiting long for the table. Taking migrations back may run inside a
+    // transaction, so not concurrently, and the wait is set for this
+    // statement alone: a failure is never hidden by putting it back.
+    const own = !runner.isTransactionActive;
+    if (own) await runner.startTransaction();
     try {
+      const [{ lock_timeout: was }] = (await runner.query(
+        "SHOW lock_timeout",
+      )) as [{ lock_timeout: string }];
+      await runner.query("SET LOCAL lock_timeout = '3s'");
       await runner.query(`DROP INDEX IF EXISTS ${INDEX}`);
-    } finally {
-      await runner.query(`RESET lock_timeout`);
+      await runner.query("SELECT set_config('lock_timeout', $1, true)", [was]);
+      if (own) await runner.commitTransaction();
+    } catch (error) {
+      if (own) await runner.rollbackTransaction();
+      throw error;
     }
   }
 }

@@ -409,10 +409,12 @@ for (const [name, outcome] of Object.entries(expected)) {
 
   // Runs on every tool call, so it carries no schema or YAML library (the
   // markers below). The byte budget catches any other large dependency; it
-  // was raised from 80,000 when descriptor-checked file reads were added.
+  // was raised from 80,000 when descriptor-checked file reads were added,
+  // and from 82,000 when the hook came to read receipts itself (fetching
+  // and keeping the agent's contract, and a fixed-receipt reader of its own).
   const bundled = readFileSync(join(installed, "nodrail-hook.mjs"), "utf8");
   check(
-    Buffer.byteLength(bundled) <= 82_000,
+    Buffer.byteLength(bundled) <= 87_000,
     `the hook grew to ${Buffer.byteLength(bundled)} bytes`,
   );
   for (const marker of ["ZodError", "YAMLParseError"])
@@ -425,11 +427,13 @@ for (const [name, outcome] of Object.entries(expected)) {
       ),
       `${single} loads another file`,
     );
-  // The checker it loads for a call a declared contract covers, next to it.
+  // The checker it loads for a call a declared contract covers, and to read
+  // a receipt, next to it: what the hook calls must be there.
   writeFileSync(
     join(folder, "checker.mjs"),
     `const m = await import("./node_modules/@nodrail/sdk/dist/nodrail-hook-contracts.mjs");
-if (typeof m.withContractFields !== "function") throw new Error("no withContractFields");
+for (const name of ["withContractFields", "receiptFor", "contractFrom"])
+  if (typeof m[name] !== "function") throw new Error("no " + name);
 `,
   );
   run("node", ["checker.mjs"], folder);

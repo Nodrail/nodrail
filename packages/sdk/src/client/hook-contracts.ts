@@ -9,16 +9,18 @@
 // Without the file nothing changes, and Cloud keeps a `where` on a brief
 // closed. A contract that covers the call but can't be checked here blocks
 // it: an unchecked brief must not reach Cloud as if it were valid.
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type {
   CallContracts,
   ContractFields,
+  contractFrom,
   receiptFor,
   withContractFields,
 } from "./contract-fields.ts";
 import { agentName } from "../names.ts";
-import { receiptText } from "../hook-runs.ts";
+import { nodrailDirectory, receiptText } from "../hook-runs.ts";
+import { readFixedReceipt } from "./fixed-receipt.ts";
 import type { CheckedReceipt } from "../shapes/receipt.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 import type { Environment } from "./connection.ts";
@@ -35,6 +37,7 @@ const MAX_DEPTH = 32;
 type Chunk = {
   withContractFields: typeof withContractFields;
   receiptFor: typeof receiptFor;
+  contractFrom: typeof contractFrom;
 };
 
 /** The SDK's checker: its own bundle next to the hook, or the source in tests. */
@@ -158,40 +161,124 @@ export type HookReceipt =
 const UNREAD = { verdict: null, findings: [], usage: {} };
 
 /**
+ * Where the hook keeps the receipt contracts Cloud gave it, one file per
+ * agent holding the contract with the digest Cloud pins: Nodrail's own
+ * folder (in the git directory, else ~/.nodrail), never the project's files.
+ */
+const cacheFile = (where: Where, name: string) =>
+  join(
+    nodrailDirectory(where.cwd, where.env),
+    "receipt-contracts",
+    `${name}.json`,
+  );
+
+function cached(where: Where, name: string): unknown {
+  try {
+    return JSON.parse(readFileSync(cacheFile(where, name), "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+function keep(where: Where, name: string, contract: unknown) {
+  try {
+    const file = cacheFile(where, name);
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, JSON.stringify(contract));
+  } catch {
+    // Without the copy, the next finish asks Cloud again.
+  }
+}
+
+type Where = { cwd: string; env: Environment };
+
+export type ReceiptSources = {
+  load?: () => Promise<Chunk>;
+  /** Cloud's current contract for the agent: `{ contract }`. */
+  current?: () => Promise<unknown>;
+  /** Ask Cloud even when a copy is here: Cloud said it is out of date. */
+  fresh?: boolean;
+};
+
+/**
+ * The agent's receipt contract as the hook has it: the contracts file's,
+ * else the copy Cloud gave, else Cloud's own, which is then kept. Undefined
+ * when there is none to be had, with a note when Cloud couldn't be asked.
+ */
+async function contractOf(
+  where: Where,
+  name: string,
+  contracts: CallContracts | null,
+  sources: ReceiptSources,
+): Promise<{ raw: unknown; note: string | null }> {
+  if (!sources.fresh) {
+    const here = Object.hasOwn(contracts?.receipts ?? {}, name)
+      ? contracts!.receipts![name]
+      : cached(where, name);
+    if (here !== undefined || !sources.current)
+      return { raw: here, note: null };
+  }
+  if (!sources.current) return { raw: undefined, note: null };
+  try {
+    const { contract } = (await sources.current()) as { contract?: unknown };
+    if (contract) keep(where, name, contract);
+    return { raw: contract, note: null };
+  } catch {
+    return {
+      raw: undefined,
+      note: `Nodrail: can't get ${name}'s receipt contract. Run nodrail apply.`,
+    };
+  }
+}
+
+/**
+ * What goes when the checker can't load: a fixed receipt read by the
+ * hook's own reader, so no gate on it closes; a declared one with nothing
+ * read, and the person told.
+ */
+const withoutChecker = (
+  message: string,
+  name: string,
+  raw: unknown,
+  note: string | null,
+) =>
+  raw
+    ? { receipt: UNREAD, note: `Nodrail: can't read ${name}'s receipt.` }
+    : { receipt: readFixedReceipt(message), note };
+
+/**
  * A finished step's receipt for Cloud, read here and never sent as
- * written. With the agent's receipt contract in the contracts file it is
- * sent checked: free text only where the contract marks it `share: cloud`
- * and the project shares it (`receipt_text: cloud`), redacted and capped.
- * Without one it is read as a fixed receipt: verdict, findings and usage,
- * never its `reason`, `lesson` or other words; if Cloud holds a contract
- * for the agent, it records the step as read with an out-of-date contract.
- * When the checker can't load, a finish with nothing read goes, and
- * `note` says why. Null receipt when there is nothing to send.
+ * written. The agent's receipt contract comes from the contracts file
+ * `nodrail apply` writes, else from the copy Cloud gave this machine, else
+ * from Cloud itself (`current`), which is then kept. With one, the receipt
+ * is sent checked: free text only where the contract marks it
+ * `share: cloud` and the project shares it (`receipt_text: cloud`, which
+ * only the contracts file says), redacted and capped. With none it is read
+ * as a fixed receipt: verdict, findings and usage. When the checker can't
+ * load, a fixed receipt is still read for those, and a declared one goes
+ * with nothing read; `note` says what the person should do. Null receipt
+ * when there is nothing to send.
  */
 export async function hookReceipt(
   message: string,
   agent: string,
-  where: { cwd: string; env: Environment },
-  load: () => Promise<Chunk> = loadChecker,
+  where: Where,
+  sources: ReceiptSources = {},
 ): Promise<{ receipt: HookReceipt | null; note: string | null }> {
   const file = findContractsFile(where.cwd, where.env);
   const read = file && readContracts(file);
   const contracts = typeof read === "object" ? read : null;
   const name = agentName(agent);
-  const contract = Object.hasOwn(contracts?.receipts ?? {}, name)
-    ? contracts!.receipts![name]
-    : undefined;
-  if (!contract && receiptText(message, agent) === null)
-    return { receipt: null, note: null };
-  try {
-    const { receiptFor } = await load();
-    const shared = contracts?.receipt_text === "cloud";
-    const receipt = receiptFor(message, contract, agent, shared);
-    return { receipt, note: null };
-  } catch {
-    return {
-      receipt: UNREAD,
-      note: `Nodrail: can't read ${name}'s receipt. Run nodrail apply.`,
-    };
-  }
+  const { raw, note } = await contractOf(where, name, contracts, sources);
+  if (!raw && receiptText(message, agent) === null)
+    return { receipt: null, note };
+  const chunk = await (sources.load ?? loadChecker)().catch(() => null);
+  if (!chunk) return withoutChecker(message, name, raw, note);
+  const contract = raw ? (chunk.contractFrom(raw) ?? undefined) : undefined;
+  // A copy that isn't a contract, or whose digest isn't its shape's, is
+  // no copy: Cloud is asked for the real one.
+  if (raw && !contract && sources.current && !sources.fresh)
+    return hookReceipt(message, agent, where, { ...sources, fresh: true });
+  const shared = contracts?.receipt_text === "cloud";
+  return { receipt: chunk.receiptFor(message, contract, agent, shared), note };
 }

@@ -17,6 +17,7 @@ import {
 } from "../shapes/index.ts";
 import type { PolicyDocument } from "../engine.ts";
 import { parseReceipt } from "../receipts.ts";
+import { receiptContract } from "../contract-document.ts";
 import type { ToolInput } from "../actions.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 
@@ -135,3 +136,13 @@ export const receiptFor = (
   contract
     ? { checked: checkedReceiptFor(message, contract, agent, text) }
     : fixedReceiptFor(message);
+
+/**
+ * A receipt contract as Cloud or a cache gave it, checked to be one; null
+ * when it isn't. A copy only says how to read: Cloud still pins the digest
+ * and checks the value again, so a changed copy can't make a receipt count.
+ */
+export function contractFrom(raw: unknown): ReceiptContract | null {
+  const parsed = receiptContract.safeParse(raw);
+  return parsed.success ? (parsed.data as ReceiptContract) : null;
+}

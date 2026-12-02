@@ -20,8 +20,9 @@ import { blockedText } from "./blocked-text.ts";
 import { resolveConnection, type Environment } from "./connection.ts";
 import { localReadTools } from "./setup.ts";
 import { revisionAt } from "./subject.ts";
-import { hookContractFields, hookReceipt } from "./hook-contracts.ts";
-import { refusedReceipt, staleNote, withNote } from "./receipt-answers.ts";
+import { hookContractFields } from "./hook-contracts.ts";
+import { refusedReceipt, withNote } from "./receipt-answers.ts";
+import { finishStep } from "./receipt-step.ts";
 // Not ./index.ts: the hook bundles only the client, never the SDK.
 import { authorize } from "./authorize.ts";
 import {
@@ -281,43 +282,28 @@ async function onStep(
     agent: callerCandidate(event),
     event: "started",
   };
-  let note: string | null = null;
-  if (event.hook_event_name === "SubagentStop") {
-    body.event = "finished";
-    const read = await receiptOf(
-      text(event.last_assistant_message),
-      step.agent,
-      event,
-      env,
-    );
-    if (read.receipt) body.receipt = read.receipt;
-    note = read.note;
+  if (event.hook_event_name !== "SubagentStop") {
+    try {
+      await client.step(body);
+    } catch {
+      // Without a record the step has no verdict; nothing else changes.
+    }
+    return allowQuietly;
   }
-  let answer: unknown = null;
-  try {
-    answer = await client.step(body);
-  } catch {
-    // Without a record the step has no verdict; nothing else changes.
-  }
-  return withNote(allowQuietly, note ?? staleNote(answer, step.agent));
+  const { note } = await finishStep(
+    client,
+    { ...body, event: "finished" },
+    text(event.last_assistant_message) ?? "",
+    whereOf(event, env),
+  );
+  return withNote(allowQuietly, note);
 }
 
-/**
- * The receipt that ends a message, fenced or a flat `RECEIPT <agent>`
- * header block, read from the end only; over 8 KiB is no receipt. It is
- * read here, never sent as written: checked against the agent's contract
- * in `.nodrail/contracts.json`, or by the fixed parser without one.
- */
-const receiptOf = (
-  message: string | null | undefined,
-  agent: string,
-  event: HookEvent,
-  env: Environment,
-) =>
-  hookReceipt(message ?? "", agent, {
-    cwd: text(event.cwd) ?? process.cwd(),
-    env,
-  });
+/** Where a receipt is read: the event's folder, and the hook's environment. */
+const whereOf = (event: HookEvent, env: Environment) => ({
+  cwd: text(event.cwd) ?? process.cwd(),
+  env,
+});
 
 /**
  * A subagent handing back its report (Claude Code `auto` permission mode):
@@ -345,26 +331,24 @@ async function onHandback(
   if (client && run && step) {
     const input = event.tool_input as { message?: unknown } | null;
     const message = typeof input?.message === "string" ? input.message : "";
-    const read = await receiptOf(message, step.agent, event, env);
-    const body: StepEvent = {
-      run: { key: run.key },
-      step,
-      agent: callerCandidate(event),
-      event: "finished",
-      ...(read.receipt ? { receipt: read.receipt } : {}),
-    };
-    let answer: unknown = null;
-    try {
-      answer = await client.step(body);
-    } catch {
-      // Unrecorded, the step has no verdict, and a gate that needs it stays closed.
-    }
+    const finished = await finishStep(
+      client,
+      {
+        run: { key: run.key },
+        step,
+        agent: callerCandidate(event),
+        event: "finished",
+      },
+      message,
+      whereOf(event, env),
+    );
+    const { answer } = finished;
     const refused = refusedReceipt(answer);
     if (refused)
       return deny(
         `Nodrail: your receipt can't be accepted: ${refused}. Hand back again with the same report, ending with a receipt that follows your contract.`,
       );
-    note = read.note ?? staleNote(answer, step.agent);
+    note = finished.note;
   }
   // Recording took part of the hook's time: the decision gets what is left.
   const deadlineMs =

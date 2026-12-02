@@ -26,7 +26,9 @@ const receiptRow = z.object({
   cursor_at: z.string(),
   id: z.uuid(),
   verdict: z.string().nullable(),
-  receipt: storedReceipt.extend({ text: z.string().optional() }).nullable(),
+  receipt: storedReceipt
+    .extend({ text: z.string().optional(), stale: z.boolean().optional() })
+    .nullable(),
 });
 type ReceiptRow = z.infer<typeof receiptRow>;
 
@@ -56,6 +58,7 @@ function itemOf(row: ReceiptRow): ReceiptListItemDto {
     findings: contract ? contract.findings : (row.receipt?.findings ?? []),
     usage: row.receipt?.usage ?? {},
     ...declaredOf(row),
+    stale: row.receipt?.stale === true,
   };
 }
 

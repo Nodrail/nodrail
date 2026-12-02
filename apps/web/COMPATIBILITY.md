@@ -57,19 +57,32 @@ A hook from before this release still sends a receipt block as written;
 this server reads it to judge it and keeps none of its free text, shared or
 not, since it can't see the project's choice.
 
+The Cloud hook needs no `nodrail apply` to read declared receipts: without
+the agent's contract in `.nodrail/contracts.json` it asks this server for
+it (`GET /api/v1/runtime/receipt-contract`), keeps a copy in Nodrail's own
+folder, and reads the receipt with it. The copy only says how to read:
+this server pins the digest and checks the value again, so a changed copy
+can't make a receipt count. Running `nodrail apply` is still recommended:
+only the contracts file carries `receipt_text: cloud`, so without it no
+receipt text is shared, and the hook asks the server once more per agent.
+
 ### Deploying it
 
 1. Run the migrations. `ScrubReceiptText` takes unshared text, and the prose
-   of refusal reasons, out of every receipt step and receipt event kept
-   before, 500 rows at a time with short lock waits, and logs how many rows
-   it read and how many had no contract revision left (those keep only
-   their verdict and values that aren't text).
-2. Switch traffic to the new server.
-3. Once no older server answers any request, run the same scrub once more
-   for rows an older server wrote in between:
+   of refusal reasons, out of every receipt step an older server kept and
+   every receipt event received before the migration started, 500 rows at
+   a time with short lock waits, and logs how many rows it changed and how
+   many of those had neither their contract revision nor their projection
+   left (those keep only their verdict and values that aren't text).
+2. Switch traffic to the new server, and note the time it took over all of
+   it: the cutover.
+3. Off-peak, run the same scrub once more with that time, for what an older
+   server kept between the migration and the cutover:
 
    ```sh
-   MIGRATION_DATABASE_URL=<the owner's URL> node --import tsx scripts/scrub-receipt-text.ts
+   MIGRATION_DATABASE_URL=<the owner's URL> node --import tsx scripts/scrub-receipt-text.ts --before <cutover, such as 2026-12-02T10:00:00Z>
    ```
 
-   It changes nothing on rows already scrubbed, so running it again is safe.
+   `--before` is required: receipt events from that time on are the new
+   server's and are never touched. Steps are told apart by the mark the new
+   server writes. Run again with the same time, it changes nothing.

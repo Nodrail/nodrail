@@ -32,8 +32,25 @@ export function refusedReceipt(answer: unknown): string | null {
   return typeof reason === "string" && reason ? reason.slice(0, 500) : state;
 }
 
-/** A hook's result with a note for the person, when there is one. */
-export const withNote = <T extends { stderr: string }>(
+/**
+ * A hook's result with a note for the person, when there is one: as the
+ * host's `systemMessage`, beside the decision the result already carries.
+ */
+export function withNote<T extends { stdout: string }>(
   result: T,
   note: string | null,
-) => (note ? { ...result, stderr: `${result.stderr}${note}\n` } : result);
+): T {
+  if (!note) return result;
+  let output: Record<string, unknown> = {};
+  try {
+    output = result.stdout.trim()
+      ? (JSON.parse(result.stdout) as Record<string, unknown>)
+      : {};
+  } catch {
+    return result;
+  }
+  return {
+    ...result,
+    stdout: `${JSON.stringify({ ...output, systemMessage: note })}\n`,
+  };
+}

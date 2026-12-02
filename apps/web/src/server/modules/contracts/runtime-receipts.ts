@@ -85,6 +85,14 @@ export function readDeclaredReceipt(
   };
 }
 
+/** What a receipt read with an out-of-date contract is shown as. */
+export const outOfDate = (contract: ReceiptContract): ReceiptReading => ({
+  state: "invalid",
+  format: contract.format,
+  reason: OUT_OF_DATE,
+  issues: [{ path: "(value)", code: "contract" }],
+});
+
 /**
  * Whether the hook read the receipt with another contract than Cloud's,
  * or with none for an agent Cloud has one for. No resend fixes that: the

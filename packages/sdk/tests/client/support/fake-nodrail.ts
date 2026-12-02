@@ -11,6 +11,8 @@ type Stored = { id: string; descriptor: ActionDescriptor; code: string };
 /** The runtime API's contract in memory, for tests about what surrounds it. */
 export function fakeNodrail(
   answer: (descriptor: ActionDescriptor) => string = () => "READY",
+  /** The receipt contract Cloud reads each agent's receipts with. */
+  receiptContracts: Record<string, unknown> = {},
 ) {
   const actions = new Map<string, Stored>();
   const reports: { outcome: string; descriptor: ActionDescriptor }[] = [];
@@ -42,6 +44,10 @@ export function fakeNodrail(
     requests.push({ path, body });
     if (path === "/heartbeat") return json({ ok: true });
     if (path === "/steps") return json({ recorded: true });
+    if (path.startsWith("/receipt-contract?")) {
+      const agent = new URL(String(input)).searchParams.get("agent") ?? "";
+      return json({ contract: receiptContracts[agent] ?? null });
+    }
     if (path === "/actions") {
       count += 1;
       const { tool, operation, resource, params } = body;
@@ -89,6 +95,9 @@ export function fakeNodrail(
     fetch: send,
     reports,
     requests,
+    /** What the hook sent, leaving out asking for a receipt contract. */
+    sent: () =>
+      requests.filter(({ path }) => !path.startsWith("/receipt-contract?")),
     seen: () => [...actions.values()].map((action) => action.descriptor),
   };
 }

@@ -1,26 +1,31 @@
 // Taking receipt text out of what Cloud kept before receipt text was local
 // first: the free text of a declared receipt's value kept with its run step,
 // the agent-written prose in that step's refusal reason, and the text of
-// the receipt events kept of it (authoritative and reported alike). The
-// ScrubReceiptText migration runs this, and so does
-// `scripts/scrub-receipt-text.ts` once more after a deploy, for the rows an
-// older server wrote between the migration and the cutover.
+// the receipt events kept of it (authoritative and reported alike) before
+// a cut-off. The ScrubReceiptText migration runs this up to its own start,
+// and `scripts/scrub-receipt-text.ts --before <cutover>` once more after a
+// deploy, for the rows an older server wrote until the new one took over.
+// Events after the cut-off are the new server's: never touched.
 //
 // It reads resolved shapes as stored, never through the engine, so a later
 // engine can't change what it does: a value keeps its verdict, enums,
 // numbers, dates, booleans and the text its contract marks `share: cloud`,
-// and nothing classified or undeclared. Without its contract revision, a
-// value keeps its `verdict` and no other string. Rows go 500 at a time,
+// and nothing classified or undeclared. Without its contract revision, an
+// event is read with its registered projection; with neither, a value
+// keeps its `verdict` and no other string. Rows go 500 at a time,
 // each batch in a transaction that waits at most 3 s for a lock and is
-// tried again a few times when it can't get one. Running it again changes
-// nothing: a scrubbed step is marked `shared-only`, which the new server
-// writes too, and a scrubbed event scrubs to itself.
+// tried again a few times when it can't get one; counts are taken only
+// once a batch has committed. Running it again with the same cut-off
+// changes nothing: a scrubbed step is marked `shared-only`, which the new
+// server writes too, and a row is written only when its value changes.
+import { parseArgs } from "node:util";
 import type { QueryRunner } from "typeorm";
 import { safeCode } from "../../contracts/v1/issue-codes";
 
 const steps = "nodrail.run_steps";
 const events = "nodrail.contract_events";
 const revisions = "nodrail.contract_revisions";
+const projections = "nodrail.contract_projections";
 const BATCH = 500;
 const TRIES = 5;
 const POLICY = "receipt_text_scrub";
@@ -170,31 +175,57 @@ async function briefly<T>(runner: QueryRunner, work: () => Promise<T>) {
   }
 }
 
-/** Rewrites rows `select` picks, a batch at a time, in id order. */
+type Tally = { changed: number; withoutRevision: number };
+
+/**
+ * Rewrites rows `select` picks, a batch at a time, in id order. `write`
+ * answers whether it changed the row; what a batch changed counts only
+ * once it has committed.
+ */
 async function inBatches(
   runner: QueryRunner,
   select: string,
-  write: (row: Row) => Promise<unknown>,
-) {
+  parameters: unknown[],
+  write: (row: Row) => Promise<boolean>,
+): Promise<Tally> {
+  const total: Tally = { changed: 0, withoutRevision: 0 };
   let after: string | null = null;
   do {
-    after = await briefly(runner, async (): Promise<string | null> => {
-      const rows = (await runner.query(select, [after, BATCH])) as Row[];
-      for (const row of rows) await write(row);
-      return rows.at(-1)?.id ?? null;
+    const done = await briefly(runner, async () => {
+      const rows = (await runner.query(select, [
+        after,
+        BATCH,
+        ...parameters,
+      ])) as Row[];
+      const tally: Tally = { changed: 0, withoutRevision: 0 };
+      for (const row of rows)
+        if (await write(row)) {
+          tally.changed += 1;
+          if (!row.schema && isRecord(row.value)) tally.withoutRevision += 1;
+        }
+      return { last: rows.at(-1)?.id ?? null, tally };
     });
+    total.changed += done.tally.changed;
+    total.withoutRevision += done.tally.withoutRevision;
+    after = done.last;
   } while (after !== null);
+  return total;
 }
 
+/** An UPDATE's changed-row count, as TypeORM answers it for Postgres. */
+const changedRows = (result: unknown) =>
+  Array.isArray(result) && typeof result[1] === "number" ? result[1] : 0;
+
 export type ScrubCounts = {
+  /** Steps and events changed. */
   steps: number;
   events: number;
-  /** Rows read without their contract revision: every string but the verdict went. */
+  /** Of those, rows with no contract revision or projection: only the verdict and non-text values stayed. */
   withoutRevision: number;
 };
 
-async function scrubSteps(runner: QueryRunner, counts: ScrubCounts) {
-  await inBatches(
+function scrubSteps(runner: QueryRunner) {
+  return inBatches(
     runner,
     `SELECT s.id, s.receipt->'contract'->'value' AS value,
             s.receipt->'contract' AS record, r.schema
@@ -207,14 +238,13 @@ async function scrubSteps(runner: QueryRunner, counts: ScrubCounts) {
        AND ($1::uuid IS NULL OR s.id > $1)
      ORDER BY s.id LIMIT $2
      FOR UPDATE OF s`,
+    [],
     async (row) => {
       const { issues, reason } = scrubbedRecord(row.record ?? {});
       const value = isRecord(row.value)
         ? scrubbedValue(row.value, row.schema)
         : row.value;
-      counts.steps += 1;
-      if (!row.schema && isRecord(row.value)) counts.withoutRevision += 1;
-      await runner.query(
+      const result: unknown = await runner.query(
         `UPDATE ${steps}
          SET receipt = jsonb_set(jsonb_set(jsonb_set(receipt,
                '{contract,value}', $2::jsonb),
@@ -229,42 +259,53 @@ async function scrubSteps(runner: QueryRunner, counts: ScrubCounts) {
           JSON.stringify(reason),
         ],
       );
+      return changedRows(result) > 0;
     },
   );
 }
 
-async function scrubEvents(runner: QueryRunner, counts: ScrubCounts) {
-  await inBatches(
+/** Receipt events kept before `before`, read with their revision, else their projection. */
+function scrubEvents(runner: QueryRunner, before: Date) {
+  return inBatches(
     runner,
-    `SELECT e.id, e.payload AS value, r.schema
+    `SELECT e.id, e.payload AS value, COALESCE(r.schema, p.schema) AS schema
      FROM ${events} e
      LEFT JOIN ${revisions} r
        ON r.workspace_id = e.workspace_id AND r.surface = 'receipt'
       AND r.digest = e.contract_digest
+     LEFT JOIN LATERAL (
+       SELECT schema FROM ${projections}
+       WHERE workspace_id = e.workspace_id AND digest = e.projection_digest
+       LIMIT 1
+     ) p ON true
      WHERE e.surface = 'receipt' AND e.payload <> '{}'
+       AND e.received_at < $3
        AND ($1::uuid IS NULL OR e.id > $1)
      ORDER BY e.id LIMIT $2
      FOR UPDATE OF e`,
+    [before],
     async (row) => {
-      counts.events += 1;
-      if (!row.schema) counts.withoutRevision += 1;
-      await runner.query(
-        `UPDATE ${events} SET payload = $2::jsonb WHERE id = $1`,
+      const result: unknown = await runner.query(
+        `UPDATE ${events} SET payload = $2::jsonb
+         WHERE id = $1 AND payload IS DISTINCT FROM $2::jsonb`,
         [row.id, JSON.stringify(scrubbedValue(row.value, row.schema))],
       );
+      return changedRows(result) > 0;
     },
   );
 }
 
 /**
- * Scrubs receipt text from every row the new server didn't write, as the
- * owner (row security binds it too, so it is lifted for this alone).
- * Answers how many rows it read, and how many had no contract revision.
+ * Scrubs receipt text from every step the new server didn't write, and
+ * from receipt events kept before `before`, as the owner (row security
+ * binds it too, so it is lifted for this alone). Answers how many rows it
+ * changed, and how many of those had no contract revision or projection.
  */
 export async function scrubReceiptText(
   runner: QueryRunner,
+  before: Date,
 ): Promise<ScrubCounts> {
-  const tables = [steps, events, revisions];
+  const tables = [steps, events, revisions, projections];
   await briefly(runner, () =>
     runner.query(
       tables
@@ -276,10 +317,15 @@ export async function scrubReceiptText(
         .join("\n"),
     ),
   );
-  const counts: ScrubCounts = { steps: 0, events: 0, withoutRevision: 0 };
   try {
-    await scrubSteps(runner, counts);
-    await scrubEvents(runner, counts);
+    const scrubbedSteps = await scrubSteps(runner);
+    const scrubbedEvents = await scrubEvents(runner, before);
+    return {
+      steps: scrubbedSteps.changed,
+      events: scrubbedEvents.changed,
+      withoutRevision:
+        scrubbedSteps.withoutRevision + scrubbedEvents.withoutRevision,
+    };
   } finally {
     await briefly(runner, () =>
       runner.query(
@@ -289,5 +335,25 @@ export async function scrubReceiptText(
       ),
     );
   }
-  return counts;
+}
+
+/**
+ * The script's `--before`: the cutover, an ISO time with its zone. It is
+ * required: without it the script can't tell the new server's events.
+ */
+export function cutoverOf(argv: string[]) {
+  const { values } = parseArgs({
+    args: argv,
+    options: { before: { type: "string" } },
+    strict: true,
+  });
+  const text = values.before ?? "";
+  const at = /^\d{4}-\d{2}-\d{2}T[\d:.]+(?:Z|[+-]\d{2}:\d{2})$/.test(text)
+    ? new Date(text)
+    : null;
+  if (!at || Number.isNaN(at.getTime()))
+    throw new Error(
+      "Give --before with the cutover time, as an ISO time with its zone (2026-12-02T10:00:00Z): events kept from then on are the new server's",
+    );
+  return at;
 }
