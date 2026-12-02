@@ -83,6 +83,23 @@ describe("issue leases", () => {
     expect(take(root, "a", { now: at(11) })[0]?.holder.session).toBe("b");
   });
 
+  test("a clock that moved either way can't keep the issue held", () => {
+    // Written by a clock a day ahead: it would end in a day.
+    const ahead = folder();
+    take(ahead, "a", { now: new Date(at(0).getTime() + 86_400_000) });
+    expect(take(ahead, "b")).toEqual([]);
+    // This clock went back an hour after the lease was written.
+    const back = folder();
+    take(back, "a");
+    expect(
+      take(back, "b", { now: new Date(at(0).getTime() - 3_600_000) }),
+    ).toEqual([]);
+    // Clocks a few minutes apart still agree it holds.
+    const near = folder();
+    take(near, "a", { now: at(8) });
+    expect(take(near, "b", { now: at(1) })).toHaveLength(1);
+  });
+
   test("a session back after its lease ran out queues behind those still live", () => {
     const root = folder();
     const warn = { id: "solo", max: 1, mode: "warn" as const };
@@ -149,6 +166,15 @@ describe("issue leases", () => {
     ]);
     // Nothing to give back without leases.
     expect(() => releaseIssueLeases(folder(), "a")).not.toThrow();
+  });
+
+  test("a session gives back every lease but the issue it works on now", () => {
+    const root = folder();
+    take(root, "a");
+    take(root, "a", { issue: "ENG-2" });
+    releaseIssueLeases(root, "a", "ENG-2");
+    expect(take(root, "b")).toEqual([]);
+    expect(take(root, "b", { issue: "ENG-2" })).toHaveLength(1);
   });
 
   test("an unreadable lease holds nothing and is replaced", () => {

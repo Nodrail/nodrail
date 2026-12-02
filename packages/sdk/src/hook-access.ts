@@ -207,6 +207,7 @@ const warningOf = (access: AccessReply) =>
         accessWarning: runLimitReason({
           ...access.run_limit_warning,
           mode: "warn",
+          connected: true,
         }),
       }
     : {};
@@ -216,7 +217,7 @@ function refusalOf(access: AccessReply) {
   if (access.run_limit) {
     const { id, active, max } = access.run_limit;
     return {
-      accessRefusal: runLimitReason(access.run_limit),
+      accessRefusal: runLimitReason({ ...access.run_limit, connected: true }),
       accessDenial: { kind: "run_limit", id, active, max } as HostDenial,
     };
   }

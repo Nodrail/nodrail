@@ -109,6 +109,20 @@ function writeHolders(
   }
 }
 
+const LEASE_MS = ACTIVE_LEASE_SECONDS * 1000;
+
+/**
+ * Whether a lease still holds now: it ends after now, and no more than two
+ * leases from now (one, with a lease's worth of slack for clocks that
+ * disagree). A lease that ends further ahead was written by a clock far
+ * ahead of this one, or this one went back; either way it holds nothing,
+ * so no clock can keep an issue held for good.
+ */
+function current(holder: IssueLeaseHolder, now: Date) {
+  const left = Date.parse(holder.expires) - now.getTime();
+  return left > 0 && left <= 2 * LEASE_MS;
+}
+
 /** Changes a lease file under its lock. */
 function changing<T>(file: string, work: () => T) {
   return withFileLock(`${file}.lock`, "The issue's lease is busy", work);
@@ -141,7 +155,7 @@ export function leaseIssue(
     // Its own lease that ran out keeps no place either: it queues again.
     const live = readHolders(file).filter(
       (holder) =>
-        Date.parse(holder.expires) > now.getTime() &&
+        current(holder, now) &&
         (holder.session === session || !input.stopped?.(holder.run)),
     );
     const at = live.findIndex((holder) => holder.session === session);
@@ -156,9 +170,7 @@ export function leaseIssue(
       session,
       run,
       seen: now.toISOString(),
-      expires: new Date(
-        now.getTime() + ACTIVE_LEASE_SECONDS * 1000,
-      ).toISOString(),
+      expires: new Date(now.getTime() + LEASE_MS).toISOString(),
     };
     // A refused session that held a place before (it was quiet too long, or
     // the policy lowered the limit) gives it up: it does no work.
@@ -176,11 +188,19 @@ export function leaseIssue(
 }
 
 /**
- * Gives back every lease this session holds, as it ends: the issue is free
- * at once for the next session, not when the lease runs out.
+ * Gives back every lease this session holds, as it ends, or, with
+ * `except`, every one but the issue it works on now (its run moved to
+ * another issue, or has none): the issue is free at once for the next
+ * session, not when the lease runs out. A file is locked only when it
+ * names the session.
  */
-export function releaseIssueLeases(directory: string, session: string) {
+export function releaseIssueLeases(
+  directory: string,
+  session: string,
+  except: string | null = null,
+) {
   const folder = folderOf(directory);
+  const kept = except === null ? null : issueLeaseFile(directory, except);
   let names: string[];
   try {
     names = readdirSync(folder);
@@ -190,11 +210,18 @@ export function releaseIssueLeases(directory: string, session: string) {
   for (const name of names) {
     if (!name.startsWith(PREFIX) || !name.endsWith(".json")) continue;
     const file = join(folder, name);
+    if (file === kept) continue;
+    const holds = (holders: IssueLeaseHolder[]) =>
+      holders.some((holder) => holder.session === session);
+    if (!holds(readHolders(file))) continue;
     changing(file, () => {
       const holders = readHolders(file);
-      const kept = holders.filter((holder) => holder.session !== session);
-      if (kept.length === holders.length) return;
-      writeHolders(file, issueIn(file) ?? "", kept);
+      if (!holds(holders)) return;
+      writeHolders(
+        file,
+        issueIn(file) ?? "",
+        holders.filter((holder) => holder.session !== session),
+      );
     });
   }
 }

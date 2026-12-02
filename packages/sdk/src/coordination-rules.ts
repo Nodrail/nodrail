@@ -162,6 +162,11 @@ export type FullRunLimit = {
   holder?: RunLimitHolder;
   /** Per issue, with `require_issue`: the run has no issue key. */
   missing_issue?: boolean;
+  /**
+   * Counted by the control plane: its runs are stopped in the console, not
+   * with `nodrail stop` on this machine. Never on the wire.
+   */
+  connected?: boolean;
 };
 
 const ago = (seconds: number) =>
@@ -181,9 +186,15 @@ function issueReason(limit: FullRunLimit) {
   const who = holder
     ? `: ${holder.run ? `run ${holder.run}` : "another run"} was last active ${ago(holder.idle_seconds)}`
     : "";
+  // Connected, a run is stopped in the console; on this machine, by name.
+  const stop = limit.connected
+    ? "Stop that run in the console"
+    : holder?.run
+      ? `Stop that run (nodrail stop ${holder.run} --reason <why>)`
+      : "Stop that run";
   const free = holder
-    ? `Stop that run${holder.run ? ` (nodrail stop ${holder.run} --reason <why>)` : ""} or end its session; else its lease runs out ${within(holder.expires_in_seconds)} from now if it stays quiet.`
-    : "Stop that run or end its session; else its lease runs out once it stays quiet.";
+    ? `${stop} or end its session; else its lease runs out ${within(holder.expires_in_seconds)} from now if it stays quiet.`
+    : `${stop} or end its session; else its lease runs out once it stays quiet.`;
   return `run limit ${limit.id}: issue ${limit.issue ?? "(unknown)"} already has ${sessions}${who}. ${free}`;
 }
 

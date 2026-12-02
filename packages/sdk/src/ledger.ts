@@ -1,17 +1,19 @@
 // The local run ledger: one JSON Lines file per run, kept inside the
 // repository's git directory, so it is never committed and every worktree of
 // the repository shares it. Node only; the engine itself never reads files.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   appendFileSync,
   closeSync,
   existsSync,
   fstatSync,
+  linkSync,
   mkdirSync,
   openSync,
   readFileSync,
   readSync,
   readdirSync,
+  renameSync,
   statSync,
   truncateSync,
   unlinkSync,
@@ -135,20 +137,70 @@ export function record(directory: string, run: string, event: RunEvent) {
 const pause = (ms: number) =>
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 
+/**
+ * Whether a lock file was left by a hook that died holding it: last touched
+ * longer ago than LOCK_STALE_MS, or as long ahead, so a clock that moved
+ * either way can't keep it held for good.
+ */
+function stale(file: string) {
+  return Math.abs(Date.now() - statSync(file).mtimeMs) > LOCK_STALE_MS;
+}
+
+const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
+
+/**
+ * Takes back a lock a dead hook left, as one taker only. A taker first
+ * holds `<lock>.reclaim` (created with O_EXCL, held for a moment), and
+ * there looks again: another taker may have taken the lock back and taken
+ * it since. The lock is moved aside before it is looked at, so what is
+ * removed is always what was found stale; one found fresh is put back.
+ */
+function reclaim(lock: string) {
+  const guard = `${lock}.reclaim`;
+  try {
+    closeSync(openSync(guard, "wx"));
+  } catch (error) {
+    if (errorCode(error) !== "EEXIST") throw error;
+    // Only a taker that died in that moment leaves it behind.
+    if (stale(guard)) unlinkSync(guard);
+    return;
+  }
+  try {
+    const aside = `${lock}.${process.pid}.${randomUUID()}.stale`;
+    renameSync(lock, aside);
+    if (stale(aside)) unlinkSync(aside);
+    else {
+      // Fresh: another taker's. Back where it was, unless taken again.
+      try {
+        linkSync(aside, lock);
+      } finally {
+        unlinkSync(aside);
+      }
+    }
+  } finally {
+    unlinkSync(guard);
+  }
+}
+
+/** Takes the lock: its file's inode, or null while another hook holds it. */
 function takeLock(lock: string) {
   try {
-    closeSync(openSync(lock, "wx"));
-    return true;
+    const descriptor = openSync(lock, "wx");
+    try {
+      return fstatSync(descriptor).ino;
+    } finally {
+      closeSync(descriptor);
+    }
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+    if (errorCode(error) !== "EEXIST") throw error;
   }
   try {
     // A hook that died holding the lock must not block the run for good.
-    if (Date.now() - statSync(lock).mtimeMs > LOCK_STALE_MS) unlinkSync(lock);
+    if (stale(lock)) reclaim(lock);
   } catch {
-    // Released meanwhile.
+    // Released, or taken back, meanwhile: the next try sees which.
   }
-  return false;
+  return null;
 }
 
 /**
@@ -171,16 +223,19 @@ export function withRunLock<T>(directory: string, run: string, work: () => T) {
  */
 export function withFileLock<T>(lock: string, busy: string, work: () => T) {
   const deadline = Date.now() + LOCK_WAIT_MS;
-  while (!takeLock(lock)) {
+  let held = takeLock(lock);
+  while (held === null) {
     if (Date.now() > deadline)
       throw new Error(`${busy}: another hook holds ${lock}.`);
     pause(10 + Math.floor(Math.random() * 20));
+    held = takeLock(lock);
   }
   try {
     return work();
   } finally {
     try {
-      unlinkSync(lock);
+      // Only its own: one taken back from it meanwhile is another's now.
+      if (statSync(lock).ino === held) unlinkSync(lock);
     } catch {
       // Already gone.
     }

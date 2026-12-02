@@ -613,6 +613,29 @@ describe("a run limit per issue without a control plane", () => {
     expect((await edit("src/app.ts", "t2", second)).stdout).toBe("");
   });
 
+  test("a session that moves to another issue gives its old one back at once", async () => {
+    const { edit } = setup({ extra: PER_ISSUE() });
+    await edit("src/app.ts", "t1", {
+      env: { NODRAIL_ISSUE: "ENG-1", NODRAIL_RUN: "acme/app/one" },
+    });
+    const other = {
+      session: "session-2",
+      env: { NODRAIL_ISSUE: "ENG-1", NODRAIL_RUN: "acme/app/other" },
+    };
+    expect(reason((await edit("src/app.ts", "t2", other)).stdout)).toContain(
+      "issue ENG-1",
+    );
+    // The first session now works in a run on ENG-2.
+    expect(
+      (
+        await edit("src/app.ts", "t3", {
+          env: { NODRAIL_ISSUE: "ENG-2", NODRAIL_RUN: "acme/app/two" },
+        })
+      ).stdout,
+    ).toBe("");
+    expect((await edit("src/app.ts", "t4", other)).stdout).toBe("");
+  });
+
   test("a stopped run lets go of its issue", async () => {
     const { edit, root } = setup({ extra: PER_ISSUE() });
     const one = {
@@ -696,7 +719,7 @@ describe("a run limit per issue on a connected hook", () => {
       ),
     });
     expect(reason((await edit("src/app.ts", "t1", second)).stdout)).toBe(
-      "Nodrail: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme/app/feat-a was last active 3 min ago. Stop that run (nodrail stop acme/app/feat-a --reason <why>) or end its session; else its lease runs out 8 min from now if it stays quiet. Then retry.",
+      "Nodrail: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme/app/feat-a was last active 3 min ago. Stop that run in the console or end its session; else its lease runs out 8 min from now if it stays quiet. Then retry.",
     );
     const warned = await edit("src/app.ts", "t2", ENG_1);
     expect(warned.stdout).toBe("");
@@ -708,5 +731,18 @@ describe("a run limit per issue on a connected hook", () => {
         .filter(({ path }) => path.endsWith("/access"))
         .map(({ query }) => query.get("issue")),
     ).toEqual(["ENG-1", "ENG-1"]);
+  });
+
+  test("a key read from the branch with the default pattern is sent too, so the control plane counts it", async () => {
+    const { edit, root, sent } = setup({ mode: "on", extra: PER_ISSUE() });
+    spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/ENG-9-fix"], {
+      cwd: root,
+    });
+    await edit("src/app.ts", "t1", { env: { NODRAIL_RUN: "acme/app/b" } });
+    expect(
+      sent
+        .filter(({ path }) => path.endsWith("/access"))
+        .map(({ query }) => query.get("issue")),
+    ).toEqual(["ENG-9"]);
   });
 });

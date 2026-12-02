@@ -139,6 +139,15 @@ function issueLimits(
         unplaced(limit, "this call's run can't be told (it has no session id)"),
       ),
     );
+  // A session holds a place on the issue it works on now, and no other.
+  // Best effort: a lease not given back still runs out on its own.
+  let leases: string | null = null;
+  try {
+    leases = nodrailDirectory(cwd, env);
+    releaseIssueLeases(leases, sessionRef(session), issue ?? null);
+  } catch {
+    // Kept until its lease runs out.
+  }
   if (!issue)
     return combined(
       limits
@@ -157,7 +166,7 @@ function issueLimits(
     );
   let full;
   try {
-    full = leaseIssue(nodrailDirectory(cwd, env), {
+    full = leaseIssue(leases ?? nodrailDirectory(cwd, env), {
       issue,
       session: sessionRef(session),
       run,
