@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import {
   allowQuietly,
@@ -299,11 +300,21 @@ async function onStep(
   return withNote(allowQuietly, note);
 }
 
-/** Where a receipt is read: the event's folder, and the hook's environment. */
-const whereOf = (event: HookEvent, env: Environment) => ({
-  cwd: text(event.cwd) ?? process.cwd(),
-  env,
-});
+/**
+ * Where a receipt is read: the event's folder, the hook's environment, and
+ * whose contract copies, by a short hash of the Cloud and credential.
+ */
+const whereOf = (event: HookEvent, env: Environment) => {
+  const { url, credential } = resolveConnection(env);
+  return {
+    cwd: text(event.cwd) ?? process.cwd(),
+    env,
+    cache: createHash("sha256")
+      .update(`${url}\n${credential ?? ""}`)
+      .digest("hex")
+      .slice(0, 16),
+  };
+};
 
 /**
  * A subagent handing back its report (Claude Code `auto` permission mode):

@@ -9,7 +9,13 @@
 // Without the file nothing changes, and Cloud keeps a `where` on a brief
 // closed. A contract that covers the call but can't be checked here blocks
 // it: an unchecked brief must not reach Cloud as if it were valid.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import type {
   CallContracts,
@@ -165,24 +171,27 @@ const UNREAD = { verdict: null, findings: [], usage: {} };
  * agent holding the contract with the digest Cloud pins: Nodrail's own
  * folder (in the git directory, else ~/.nodrail), never the project's files.
  */
-const cacheFile = (where: Where, name: string) =>
+const cacheFile = (where: Where, key: string, name: string) =>
   join(
     nodrailDirectory(where.cwd, where.env),
     "receipt-contracts",
+    key,
     `${name}.json`,
   );
 
-function cached(where: Where, name: string): unknown {
+function cached(where: Where, key: string, name: string): unknown {
   try {
-    return JSON.parse(readFileSync(cacheFile(where, name), "utf8"));
+    return JSON.parse(readFileSync(cacheFile(where, key, name), "utf8"));
   } catch {
     return undefined;
   }
 }
 
-function keep(where: Where, name: string, contract: unknown) {
+/** Keeps Cloud's copy, or drops it when Cloud has none for the agent now. */
+function keep(where: Where, key: string, name: string, contract: unknown) {
   try {
-    const file = cacheFile(where, name);
+    const file = cacheFile(where, key, name);
+    if (!contract) return rmSync(file, { force: true });
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, JSON.stringify(contract));
   } catch {
@@ -198,7 +207,15 @@ export type ReceiptSources = {
   current?: () => Promise<unknown>;
   /** Ask Cloud even when a copy is here: Cloud said it is out of date. */
   fresh?: boolean;
+  /**
+   * Whose copies: a short hash of the Cloud and credential, so two
+   * projects or environments on one machine never share one.
+   */
+  cache?: string;
 };
+
+/** Where the contract a receipt was read with came from. */
+export type ContractSource = "file" | "copy" | "cloud" | null;
 
 /**
  * The agent's receipt contract as the hook has it: the contracts file's,
@@ -210,23 +227,25 @@ async function contractOf(
   name: string,
   contracts: CallContracts | null,
   sources: ReceiptSources,
-): Promise<{ raw: unknown; note: string | null }> {
+): Promise<{ raw: unknown; note: string | null; source: ContractSource }> {
+  const key = sources.cache ?? "default";
   if (!sources.fresh) {
-    const here = Object.hasOwn(contracts?.receipts ?? {}, name)
-      ? contracts!.receipts![name]
-      : cached(where, name);
-    if (here !== undefined || !sources.current)
-      return { raw: here, note: null };
+    if (Object.hasOwn(contracts?.receipts ?? {}, name))
+      return { raw: contracts!.receipts![name], note: null, source: "file" };
+    const copy = cached(where, key, name);
+    if (copy !== undefined || !sources.current)
+      return { raw: copy, note: null, source: copy ? "copy" : null };
   }
-  if (!sources.current) return { raw: undefined, note: null };
+  if (!sources.current) return { raw: undefined, note: null, source: null };
   try {
     const { contract } = (await sources.current()) as { contract?: unknown };
-    if (contract) keep(where, name, contract);
-    return { raw: contract, note: null };
+    keep(where, key, name, contract);
+    return { raw: contract, note: null, source: "cloud" };
   } catch {
     return {
       raw: undefined,
       note: `Nodrail: can't get ${name}'s receipt contract. Run nodrail apply.`,
+      source: null,
     };
   }
 }
@@ -236,15 +255,17 @@ async function contractOf(
  * hook's own reader, so no gate on it closes; a declared one with nothing
  * read, and the person told.
  */
-const withoutChecker = (
+function withoutChecker(
   message: string,
   name: string,
   raw: unknown,
   note: string | null,
-) =>
-  raw
-    ? { receipt: UNREAD, note: `Nodrail: can't read ${name}'s receipt.` }
-    : { receipt: readFixedReceipt(message), note };
+) {
+  const fixed = raw ? null : readFixedReceipt(message);
+  return fixed
+    ? { receipt: fixed, note }
+    : { receipt: UNREAD, note: `Nodrail: can't read ${name}'s receipt.` };
+}
 
 /**
  * A finished step's receipt for Cloud, read here and never sent as
@@ -264,12 +285,21 @@ export async function hookReceipt(
   agent: string,
   where: Where,
   sources: ReceiptSources = {},
-): Promise<{ receipt: HookReceipt | null; note: string | null }> {
+): Promise<{
+  receipt: HookReceipt | null;
+  note: string | null;
+  source?: ContractSource;
+}> {
   const file = findContractsFile(where.cwd, where.env);
   const read = file && readContracts(file);
   const contracts = typeof read === "object" ? read : null;
   const name = agentName(agent);
-  const { raw, note } = await contractOf(where, name, contracts, sources);
+  const { raw, note, source } = await contractOf(
+    where,
+    name,
+    contracts,
+    sources,
+  );
   if (!raw && receiptText(message, agent) === null)
     return { receipt: null, note };
   const chunk = await (sources.load ?? loadChecker)().catch(() => null);
@@ -280,5 +310,6 @@ export async function hookReceipt(
   if (raw && !contract && sources.current && !sources.fresh)
     return hookReceipt(message, agent, where, { ...sources, fresh: true });
   const shared = contracts?.receipt_text === "cloud";
-  return { receipt: chunk.receiptFor(message, contract, agent, shared), note };
+  const receipt = chunk.receiptFor(message, contract, agent, shared);
+  return { receipt, note, source };
 }

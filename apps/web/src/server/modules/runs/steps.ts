@@ -231,6 +231,15 @@ function readReceipt(
       stale,
     };
   }
+  // A checked receipt for an agent with no contract now: the hook's
+  // contract is out of date. It counts for nothing and may be replaced.
+  if (sent && "checked" in sent)
+    return {
+      verdict: null,
+      receipt: { findings: [], usage: {}, stale: true },
+      declared: null,
+      stale: true,
+    };
   const read = fixedReading(sent);
   return {
     verdict: read?.verdict ?? null,
@@ -250,17 +259,27 @@ export type StepAnswer = {
   };
 };
 
-const answerOf = (read: Read): StepAnswer =>
-  read.declared
+const answerOf = (read: Read): StepAnswer => {
+  if (read.declared)
+    return {
+      recorded: true,
+      receipt: {
+        state: read.declared.reading.state,
+        reason: answerReason(read.declared.reading, read.declared.contract),
+        ...(read.stale ? { stale: true as const } : {}),
+      },
+    };
+  return read.stale
     ? {
         recorded: true,
-        receipt: {
-          state: read.declared.reading.state,
-          reason: answerReason(read.declared.reading, read.declared.contract),
-          ...(read.stale ? { stale: true as const } : {}),
-        },
+        receipt: { state: "invalid", reason: NO_CONTRACT, stale: true },
       }
     : { recorded: true };
+};
+
+/** What a checked receipt for an agent with no contract is answered. */
+const NO_CONTRACT =
+  "this agent has no receipt contract now: the hook's is out of date";
 
 type Stored = { verdict: string | null; receipt: object };
 
@@ -309,10 +328,11 @@ async function writeFinish(
  */
 function replaceable(first: Stored, read: Read) {
   const kept = first.receipt as Read["receipt"];
+  if (kept.stale === true) return true;
   return (
     read.declared !== null &&
     kept.contract !== undefined &&
-    (!usable(kept.contract) || kept.stale === true)
+    !usable(kept.contract)
   );
 }
 
@@ -406,5 +426,9 @@ export async function receiptContractFor(
     throw new AppError("INVALID_INPUT");
   // The machine asks, for the agent whose steps it records.
   const policy = await runPolicyForStep(await runtimeCaller(context));
-  return { contract: policy?.receipts?.[agent] ?? null };
+  const found = policy?.receipts?.[agent];
+  if (!found) return { contract: null };
+  // What a hook reads a receipt with, and nothing else of the policy.
+  const { name, format, header, contract, shape } = found;
+  return { contract: { name, format, header, contract, shape } };
 }

@@ -5,7 +5,13 @@
 // and the project opts in; with none, a fixed receipt's verdict, findings
 // and usage. When Cloud says its contract is out of date, it asks for the
 // current one and sends the receipt again.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -181,7 +187,8 @@ describe("receipts on the Cloud hook with their contracts", () => {
     const at = homeOf();
     const cwd = bareFolder();
     await runHook(stopEvent(cwd), at, { fetch: cloud([]).fetch });
-    const copy = join(at.HOME, ".nodrail", "receipt-contracts", "qa.json");
+    const folder = join(at.HOME, ".nodrail", "receipt-contracts");
+    const copy = join(folder, readdirSync(folder)[0]!, "qa.json");
     const widened = (digest: (shape: unknown) => string | null) => {
       const changed = JSON.parse(readFileSync(copy, "utf8")) as {
         contract: string;
@@ -250,7 +257,10 @@ describe("receipts on the Cloud hook with their contracts", () => {
       { fetch: server.fetch },
     );
     expect(result.stdout).not.toContain("can't be accepted");
-    expect(result.stdout).not.toContain("systemMessage");
+    // It counted, and the person still hears that the project's file is old.
+    expect(result.stdout).toContain(
+      "contracts.json is out of date for qa. Run nodrail apply.",
+    );
     expect(server.sent().filter(({ path }) => path === "/steps")).toHaveLength(
       2,
     );
@@ -274,23 +284,132 @@ describe("receipts on the Cloud hook with their contracts", () => {
     expect(result.stderr).toBe("");
   });
 
-  test("the hook's own fixed reader reads what agents write as the parser does", () => {
-    for (const body of [
+  test("the hook's own fixed reader reads the documented forms as the parser does, and refuses what it can't be sure of", () => {
+    const fence = (body: string) =>
+      `Done.\n\n\`\`\`nodrail-receipt\n${body}\n\`\`\``;
+    const parsed = (message: string) => {
+      const read = parseReceipt(message);
+      return read
+        ? { verdict: read.verdict, findings: read.findings, usage: read.usage }
+        : null;
+    };
+    // As docs/runs.md writes them: read, and read alike.
+    const documented = [
+      "verdict: pass\nfindings: [correctness]",
+      "verdict: pass\nfindings: [flaky-test]",
+      "verdict: pass\nfindings: []",
+      "verdict: fail\nfindings: [flaky-test]\nreason: two tests time out on CI but pass locally\nlesson: run the slow suite before handing back",
       "verdict: pass\nfindings: [Flaky Test, types]\ntokens: 12\nusd: 0.5",
       "verdict: 'FAIL'\nfindings:\n  - tests\n  - lint\nreason: why",
       "verdict: not a verdict word at all and far too long to count\nfindings: []",
       "findings: [ok]",
-    ]) {
-      const message = `Done.\n\n\`\`\`nodrail-receipt\n${body}\n\`\`\``;
-      expect(readFixedReceipt(message)).toEqual({
-        ...parseReceipt(message),
-        reason: undefined,
-      } as object);
+      "agent: qa\nverdict: pass",
+    ];
+    for (const body of documented) {
+      const message = fence(body);
+      expect(readFixedReceipt(message), body).not.toBeNull();
+      expect(readFixedReceipt(message), body).toEqual(parsed(message));
+    }
+    // Anything else: refused, or read exactly as the parser reads it.
+    const edges = [
+      "verdict: 12",
+      "verdict: true",
+      'verdict: "pa\\ss"',
+      "verdict: pass\nverdict: fail",
+      "verdict: pass\nfindings: x",
+      "verdict: pass\nfindings: [1, ok]",
+      "verdict: pass\ntokens: -1",
+      "verdict: pass\ntokens: lots",
+      "verdict: pass\nusd: 1e3",
+      "verdict: pass\nreason: a: b",
+      "verdict: pass\nreason: |\n  more",
+      "verdict: pass\nnotes:\n  key: value",
+      "verdict: &a pass\nfindings: [*a]",
+      "verdict: pass # done",
+      "Verdict: pass",
+      "verdict: {a: b}",
+      `verdict: pass\nfindings: [${Array.from({ length: 51 }, (_, i) => `f${i}`).join(", ")}]`,
+      "verdict:",
+      "  verdict: pass",
+    ];
+    for (const body of edges) {
+      const message = fence(body);
+      const fixed = readFixedReceipt(message);
+      if (fixed !== null) expect(fixed, body).toEqual(parsed(message));
     }
     expect(readFixedReceipt("no receipt")).toEqual({
       verdict: null,
       findings: [],
       usage: {},
+    });
+  });
+
+  test("an agent that lost its contract in Cloud: the copy goes, and the receipt is sent again as a fixed one", async () => {
+    const at = homeOf();
+    const cwd = bareFolder();
+    await runHook(stopEvent(cwd), at, { fetch: cloud([]).fetch });
+    const copies = join(at.HOME, ".nodrail", "receipt-contracts");
+    const copied = () =>
+      readdirSync(copies, { recursive: true }).filter((name) =>
+        String(name).endsWith("qa.json"),
+      );
+    expect(copied()).toHaveLength(1);
+    // Cloud has no contract for qa now, and says the checked one is stale.
+    const none = { recorded: true, receipt: { state: "invalid", stale: true } };
+    const server = cloud([none], null);
+    await runHook(stopEvent(cwd), at, { fetch: server.fetch });
+    const [first, again] = server.sent().map(({ body }) => body);
+    expect(first).toMatchObject({ receipt: { checked: { state: "valid" } } });
+    expect(again).toMatchObject({
+      receipt: { verdict: "pass", findings: [], usage: {} },
+    });
+    expect(copied()).toHaveLength(0);
+  });
+
+  test("copies are kept apart by Cloud and credential", async () => {
+    const at = homeOf();
+    const cwd = bareFolder();
+    await runHook(stopEvent(cwd), at, { fetch: cloud([]).fetch });
+    await runHook(
+      stopEvent(cwd),
+      { ...at, NODRAIL_CREDENTIAL: "another" },
+      {
+        fetch: cloud([]).fetch,
+      },
+    );
+    await runHook(
+      stopEvent(cwd),
+      { ...at, NODRAIL_URL: "https://y" },
+      {
+        fetch: cloud([]).fetch,
+      },
+    );
+    const copies = join(at.HOME, ".nodrail", "receipt-contracts");
+    const folders = readdirSync(copies);
+    expect(folders).toHaveLength(3);
+    for (const folder of folders) {
+      expect(folder).toMatch(/^[0-9a-f]{16}$/);
+      expect(readdirSync(join(copies, folder))).toEqual(["qa.json"]);
+    }
+  });
+
+  test("a contracts file found out of date: the receipt counts once resent, and the person is told to apply", async () => {
+    const at = homeOf();
+    const stale = {
+      recorded: true,
+      receipt: { state: "invalid", stale: true },
+    };
+    const valid = { recorded: true, receipt: { state: "valid", reason: null } };
+    const server = cloud([stale, valid]);
+    const result = await runHook(stopEvent(project("cloud")), at, {
+      fetch: server.fetch,
+    });
+    expect(server.sent().filter(({ path }) => path === "/steps")).toHaveLength(
+      2,
+    );
+    expect(JSON.parse(result.stdout)).toEqual({
+      systemMessage:
+        "Nodrail: .nodrail/contracts.json is out of date for qa. Run nodrail apply.",
     });
   });
 });

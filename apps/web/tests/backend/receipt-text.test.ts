@@ -397,11 +397,62 @@ describe("GET /runtime/receipt-contract", () => {
       status: 200,
       json: { contract: { name: "reviewer", contract } },
     });
+    // What a hook reads a receipt with, and nothing else of the policy.
+    expect(
+      Object.keys((answer.json as { contract: object }).contract).sort(),
+    ).toEqual(["contract", "format", "header", "name", "shape"]);
     expect(await ask(token, "qa")).toEqual({
       status: 200,
       json: { contract: null },
     });
     expect((await ask(token, "Not An Agent")).status).toBe(422);
+  });
+});
+
+describe("a checked receipt for an agent with no contract now", () => {
+  test("is answered out of date, counts for nothing, and the fixed reading that follows replaces it", async () => {
+    const { w, token, contract } = await rig();
+    const key = "feat/dropped";
+    const ids = { run: { key }, step: { id: "qa-dropped", agent: "qa" } };
+    await step(token, { ...ids, event: "started" });
+    const checked = await step(token, {
+      ...ids,
+      event: "finished",
+      receipt: {
+        checked: {
+          contract,
+          state: "valid",
+          value: { verdict: "ship" },
+          issues: [],
+        },
+      },
+    });
+    expect(checked).toEqual({
+      recorded: true,
+      receipt: {
+        state: "invalid",
+        reason:
+          "this agent has no receipt contract now: the hook's is out of date",
+        stale: true,
+      },
+    });
+    const verdict = async () =>
+      (
+        (await admin.query(
+          `SELECT verdict FROM nodrail.run_steps
+           WHERE workspace_id = $1 AND step_key = 'qa-dropped'`,
+          [w.id],
+        )) as { verdict: string | null }[]
+      )[0]?.verdict;
+    expect(await verdict()).toBeNull();
+    expect(
+      await step(token, {
+        ...ids,
+        event: "finished",
+        receipt: { verdict: "pass", findings: [], usage: {} },
+      }),
+    ).toEqual({ recorded: true });
+    expect(await verdict()).toBe("pass");
   });
 });
 

@@ -59,8 +59,11 @@ not, since it can't see the project's choice.
 
 The Cloud hook needs no `nodrail apply` to read declared receipts: without
 the agent's contract in `.nodrail/contracts.json` it asks this server for
-it (`GET /api/v1/runtime/receipt-contract`), keeps a copy in Nodrail's own
-folder, and reads the receipt with it. The copy only says how to read:
+it (`GET /api/v1/runtime/receipt-contract`, under the scopes that record a
+step), keeps a copy in Nodrail's own folder, one per Cloud and credential,
+and reads the receipt with it. An enrolled installation gets `NOT_FOUND`
+there, since its policy is pinned by digest: its hook reads
+`.nodrail/contracts.json`, which `nodrail apply` writes. The copy only says how to read:
 this server pins the digest and checks the value again, so a changed copy
 can't make a receipt count. Running `nodrail apply` is still recommended:
 only the contracts file carries `receipt_text: cloud`, so without it no

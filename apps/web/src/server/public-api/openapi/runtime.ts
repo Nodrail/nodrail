@@ -213,13 +213,18 @@ export const runtimeOperations = [
     "Read the receipt contract the live policy reads an agent's receipts with",
     {
       scope: "actions:submit",
+      errors: {
+        "404":
+          "NOT_FOUND: an enrolled installation's policy is pinned by its digest, which this read doesn't name; its hook reads .nodrail/contracts.json, which nodrail apply writes",
+        "422": "INVALID_INPUT: agent is missing or isn't an agent name",
+      },
       query: z.object({ agent: runtimeAgent.unwrap() }),
       result: z.object({
         contract: z
           .record(z.string(), z.unknown())
           .nullable()
           .describe(
-            "The agent's receipt contract as compiled documents carry it, pinned by its digest; null when it has none",
+            "What a hook reads a receipt with: name, format, header, contract (the digest Cloud pins) and shape; null when the agent has none",
           ),
       }),
     },

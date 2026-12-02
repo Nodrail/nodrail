@@ -411,10 +411,11 @@ for (const [name, outcome] of Object.entries(expected)) {
   // markers below). The byte budget catches any other large dependency; it
   // was raised from 80,000 when descriptor-checked file reads were added,
   // and from 82,000 when the hook came to read receipts itself (fetching
-  // and keeping the agent's contract, and a fixed-receipt reader of its own).
+  // and keeping the agent's contract per Cloud and credential, and a strict
+  // fixed-receipt reader of its own): 87,697 bytes then.
   const bundled = readFileSync(join(installed, "nodrail-hook.mjs"), "utf8");
   check(
-    Buffer.byteLength(bundled) <= 87_000,
+    Buffer.byteLength(bundled) <= 89_000,
     `the hook grew to ${Buffer.byteLength(bundled)} bytes`,
   );
   for (const marker of ["ZodError", "YAMLParseError"])
