@@ -20,6 +20,7 @@ export const options = {
   kind: { type: "string" },
   range: { type: "string" },
   run: { type: "string" },
+  issue: { type: "string" },
   limit: { type: "string" },
   cursor: { type: "string" },
   days: { type: "string" },
@@ -39,5 +40,6 @@ export const options = {
   force: { type: "boolean" },
   strict: { type: "boolean" },
   copy: { type: "boolean" },
+  "follow-links": { type: "boolean" },
   all: { type: "boolean" },
 } as const;

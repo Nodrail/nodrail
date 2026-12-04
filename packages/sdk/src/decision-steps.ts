@@ -4,6 +4,7 @@
 import type { QueuedStep } from "./decision-report.ts";
 import type { StepReport } from "./local-hook.ts";
 import { hasContracts, type PolicyDocument } from "./policies.ts";
+import { issueKeyOf } from "./issue-key.ts";
 import type { RunEvent } from "./runs.ts";
 import { checkedReceipt } from "./shapes/receipt.ts";
 
@@ -56,11 +57,13 @@ export function stepItem(
     shareText: boolean;
   },
   details?: StepReport,
+  issue?: string | null,
 ): Pick<QueuedStep, "item" | "fallback"> | null {
   if (event.type !== "step.started" && event.type !== "step.finished")
     return null;
+  const key = issueKeyOf(issue);
   const item = {
-    run: { key: run },
+    run: { key: run, ...(key ? { issue: key } : {}) },
     agent: event.agent,
     ...(input.policyDigest ? { policy_digest: input.policyDigest } : {}),
     step: { id: event.step, agent: event.agent },

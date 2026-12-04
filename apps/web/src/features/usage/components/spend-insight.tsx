@@ -19,6 +19,7 @@ const headings: Record<SpendBreakdown, string> = {
   person: "By person",
   project: "By repo",
   agent: "By agent",
+  issue: "By issue",
 };
 
 const rangeWords: Record<SpendRange, string> = {

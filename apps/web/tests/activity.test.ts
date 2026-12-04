@@ -47,6 +47,7 @@ describe("the query", () => {
       outcome: "all",
       agent: "",
       run: "",
+      issue: "",
       range: "all",
       q: "",
     });
@@ -93,11 +94,24 @@ describe("the address", () => {
         outcome: "held",
         agent: "support",
         run: "r1",
+        issue: "",
         range: "7d",
         q: "deploy",
         cursor: "c",
       },
     });
+  });
+
+  test("narrows runs to an issue, and only runs", () => {
+    const { query } = readActivityParams({ view: "runs", issue: "ENG-7" });
+    expect(query.issue).toBe("ENG-7");
+    expect(isFiltered(query, "runs")).toBe(true);
+    expect(isFiltered(query, "events")).toBe(false);
+    expect(activityHref("/a", query, "runs")).toBe("/a?view=runs&issue=ENG-7");
+    expect(activityHref("/a", query)).toBe("/a");
+    // Anything that isn't an issue key is no filter.
+    for (const issue of ["fix it", "../x", "x".repeat(65)])
+      expect(readActivityParams({ issue }).query.issue).toBe("");
   });
 
   test("starts on events, with nothing open", () => {
@@ -137,6 +151,7 @@ describe("links", () => {
         outcome: "denied",
         agent: "support",
         run: "r1",
+        issue: "",
         range: "24h",
         q: "a b&c",
         cursor: "abc",

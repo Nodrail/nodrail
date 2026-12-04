@@ -99,6 +99,7 @@ describe("run usage", () => {
 const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
   id: "run-1",
   key: "feat-usage",
+  issueKey: null,
   installationName: "laptop",
   agentKey: "bot",
   createdAt: new Date().toISOString(),
@@ -132,6 +133,25 @@ test("the runs list shows each run's measured usage", () => {
   expect(
     screen.getByRole("columnheader", { name: "Measured usage" }),
   ).toBeVisible();
+});
+
+test("the runs list shows the issue each run works on, linking to its runs", () => {
+  render(
+    <RunsTable
+      base="/app/w/dev"
+      runs={[run({ issueKey: "ENG-7" }), run({ id: "run-2", key: "quiet" })]}
+    />,
+  );
+  const [issued, none] = screen
+    .getAllByRole("row")
+    .filter((row) => row.getAttribute("data-slot") === "run-row");
+  expect(
+    within(issued!).getByRole("link", { name: "Runs on issue ENG-7" }),
+  ).toHaveAttribute("href", "/app/w/dev/activity?view=runs&issue=ENG-7");
+  expect(
+    within(none!).queryByRole("link", { name: /Runs on issue/ }),
+  ).toBeNull();
+  expect(screen.getByRole("columnheader", { name: "Issue" })).toBeVisible();
 });
 
 const localRun = (overrides: Partial<LocalRunDto> = {}) =>
@@ -199,6 +219,9 @@ describe("spend insight", () => {
           ]),
           project: breakdown("project", []),
           agent: breakdown("agent", [{ ...rows[0]!, key: "a", label: "bot" }]),
+          issue: breakdown("issue", [
+            { ...rows[0]!, key: "ENG-7", label: "ENG-7" },
+          ]),
         }}
       />,
     );
@@ -212,6 +235,10 @@ describe("spend insight", () => {
     ).toBeVisible();
     expect(within(section).getByText("Owner")).toBeVisible();
     expect(within(section).getByText("bot")).toBeVisible();
+    expect(
+      within(section).getByRole("table", { name: "Spend by issue" }),
+    ).toBeVisible();
+    expect(within(section).getByText("ENG-7")).toBeVisible();
     expect(
       within(section).getByText("Nothing measured in this window."),
     ).toBeVisible();
@@ -238,7 +265,13 @@ describe("spend insight", () => {
     render(
       <SpendInsight
         range="90d"
-        spend={{ model: empty, person: empty, project: empty, agent: empty }}
+        spend={{
+          model: empty,
+          person: empty,
+          project: empty,
+          agent: empty,
+          issue: empty,
+        }}
       />,
     );
     expect(screen.getByText(/over the last 90 days/)).toBeVisible();
@@ -249,7 +282,13 @@ describe("spend insight", () => {
     render(
       <SpendInsight
         range="30d"
-        spend={{ model: empty, person: empty, project: empty, agent: empty }}
+        spend={{
+          model: empty,
+          person: empty,
+          project: empty,
+          agent: empty,
+          issue: empty,
+        }}
       />,
     );
     expect(
@@ -257,6 +296,6 @@ describe("spend insight", () => {
     ).toBeVisible();
     expect(
       screen.getAllByText("Nothing measured in this window."),
-    ).toHaveLength(4);
+    ).toHaveLength(5);
   });
 });

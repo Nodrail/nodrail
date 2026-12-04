@@ -52,7 +52,9 @@ export function codexHookCommand(
   root: string,
   entry: string | null,
   setup: Pick<ProjectSetup, "connections" | "telemetry"> &
-    Partial<Pick<ProjectSetup, "plugins" | "connect">> = {
+    Partial<
+      Pick<ProjectSetup, "plugins" | "connect" | "issuePattern" | "issuesOff">
+    > = {
     connections: [],
     telemetry: null,
   },

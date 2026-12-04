@@ -211,6 +211,7 @@ apply or a change to the published lock.
 nodrail activity --outcome denied --range 24h
 nodrail activity --q acme/app --kind decisions --json
 nodrail runs --agent dev-bot
+nodrail runs --issue ENG-123
 nodrail run 7e2d3a1b-…
 nodrail insights --days 7
 ```

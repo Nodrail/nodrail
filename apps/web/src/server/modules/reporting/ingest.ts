@@ -46,6 +46,8 @@ type Event = {
   decision: string | null;
   runEvent: string | null;
   run: string | null;
+  /** The run's issue key, as reported with the event. */
+  issue: string | null;
   step: string | null;
   tool: string | null;
   operation: string | null;
@@ -81,6 +83,8 @@ function decisionOf(span: Span, schema: string): Event | null {
     decision: a["nodrail.decision"],
     runEvent: null,
     run: a["nodrail.run"] ?? null,
+    // An issue is the run's: a decision outside a run has none.
+    issue: a["nodrail.run"] ? (a["nodrail.issue"] ?? null) : null,
     step: a["nodrail.step"] ?? null,
     tool: a["nodrail.tool"] ?? null,
     operation: a["nodrail.operation"] ?? null,
@@ -123,6 +127,7 @@ function runEventOf(span: Span, schema: string): Event | null {
     decision: null,
     runEvent: a["nodrail.run.event"],
     run: a["nodrail.run"],
+    issue: a["nodrail.issue"] ?? null,
     session: a["nodrail.session"],
     step: a["nodrail.step"] ?? null,
     tool: a["nodrail.tool"] ?? null,
@@ -161,9 +166,9 @@ async function keepEvent(
     `INSERT INTO nodrail.reported_events
        (workspace_id, environment_id, user_id, kind, trace_id, span_id,
         machine, project_id, project, host, agent, decision, run_event, run,
-        step, tool, operation, policy_revision, details, occurred_at)
+        step, tool, operation, policy_revision, details, occurred_at, issue_key)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
-             $15, $16, $17, $18, $19, $20)
+             $15, $16, $17, $18, $19, $20, $21)
      ON CONFLICT ON CONSTRAINT reported_events_once DO NOTHING`,
     [
       context.workspaceId,
@@ -186,6 +191,7 @@ async function keepEvent(
       event.policyRevision,
       JSON.stringify(event.details),
       event.occurredAt,
+      event.issue,
     ],
   );
 }
@@ -237,7 +243,7 @@ async function keepSpan(
         projectId: where.project.id,
         runId: null,
       },
-      { runRef: event.run, session: event.session },
+      { runRef: event.run, session: event.session, issue: event.issue },
     );
   return true;
 }

@@ -320,6 +320,8 @@ describe("reading", () => {
     expect(await t.run("runs", "--range", "24h")).toBe(0);
     expect(api.seen.at(-1)?.query).toEqual({ range: "24h" });
     expect(t.stdout()).toContain("ENG-42");
+    expect(await t.run("runs", "--issue", "ENG-7")).toBe(0);
+    expect(api.seen.at(-1)?.query).toEqual({ issue: "ENG-7" });
     expect(await t.run("run", RUN_ID)).toBe(0);
     expect(t.stdout()).toContain("qa step s-1 · pass");
     expect(t.stdout()).toContain("github.pulls.create acme/app · ready");

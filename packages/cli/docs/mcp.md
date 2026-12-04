@@ -108,11 +108,11 @@ Always available:
 | `whoami`               | The token's person, workspace, role, scopes and environments               |
 | `search_activity`      | Activity with its filters: `q`, `agent`, `outcome`, `kind`, `range`, `run` |
 | `get_activity_event`   | One event, with the action's parameters and reports                        |
-| `list_runs`, `get_run` | Runs, and one run's timeline; `stop` says who stopped a run and why        |
+| `list_runs`, `get_run` | Runs (`issue` narrows to one issue), and one run's timeline; `stop` says why |
 | `get_rules_yaml`       | The active rules file                                                      |
 | `get_insights`         | Decision and rule numbers                                                  |
 | `get_run_overview`     | One run's whole page but its timeline (see below)                          |
-| `get_spend`            | Measured spend by `model`, `person`, `project` or `agent` over a `range`   |
+| `get_spend`            | Measured spend by `model`, `person`, `project`, `agent` or `issue` over a `range` |
 | `list_active_runs`     | Runs with a live session now, idle or not, conflicts and a merge order     |
 | `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost     |
 | `get_dashboard`        | The overview's figures (see below)                                         |

@@ -29,6 +29,7 @@ export function readActivityParams(raw: RawParams) {
     outcome: first(raw.outcome),
     agent: first(raw.agent),
     run: first(raw.run),
+    issue: first(raw.issue),
     range: first(raw.range),
     q: first(raw.q),
     check_token: first(raw.check_token),
@@ -41,7 +42,10 @@ export function readActivityParams(raw: RawParams) {
   };
 }
 
-/** The filters each view reads. Runs have no kind, and a run is its own page. */
+/**
+ * The filters each view reads. Runs have no kind, a run is its own page,
+ * and only runs are narrowed to an issue.
+ */
 export function filtersFor(
   query: ActivityQuery,
   view: ActivityView,
@@ -49,7 +53,7 @@ export function filtersFor(
   if (view === "local" || view === "live") return activityQuery.parse({});
   return view === "runs"
     ? { ...query, kind: "all", run: "", check_token: undefined }
-    : query;
+    : { ...query, issue: "" };
 }
 
 /** A link to Activity. Filters left at their default stay out of the URL. */
@@ -58,7 +62,7 @@ export function activityHref(
   query: ActivityQuery,
   view: ActivityView = "events",
 ) {
-  const { kind, outcome, agent, run, range, q, check_token, cursor } =
+  const { kind, outcome, agent, run, issue, range, q, check_token, cursor } =
     filtersFor(query, view);
   const params = new URLSearchParams();
   if (view !== "events") params.set("view", view);
@@ -66,6 +70,7 @@ export function activityHref(
   if (outcome !== "all") params.set("outcome", outcome);
   if (agent) params.set("agent", agent);
   if (run) params.set("run", run);
+  if (issue) params.set("issue", issue);
   if (range !== "all") params.set("range", range);
   if (q) params.set("q", q);
   if (check_token) params.set("check_token", check_token);
@@ -81,15 +86,14 @@ export function isFiltered(
   query: ActivityQuery,
   view: ActivityView = "events",
 ) {
-  const { kind, outcome, agent, run, range, q, check_token } = filtersFor(
-    query,
-    view,
-  );
+  const { kind, outcome, agent, run, issue, range, q, check_token } =
+    filtersFor(query, view);
   return Boolean(
     kind !== "all" ||
     outcome !== "all" ||
     agent ||
     run ||
+    issue ||
     range !== "all" ||
     q ||
     check_token,

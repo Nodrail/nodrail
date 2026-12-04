@@ -1,4 +1,11 @@
-import { readAdopted, type Adopted } from "./adopted.ts";
+import {
+  ADOPTED_FILE,
+  adoptedCopy,
+  adoptedText,
+  readAdopted,
+  wroteThrough,
+  type Adopted,
+} from "./adopted.ts";
 import { recordAppliedHook } from "@nodrail/sdk/command-line";
 import { SETTINGS_FILE } from "./claude-code.ts";
 import type { Env } from "../config.ts";
@@ -7,6 +14,7 @@ import { onDisk, journalWriter, replayReviewed } from "../project/journal.ts";
 import { sha256 } from "../project/lockfile.ts";
 import { holdProject, type Place } from "../project/store.ts";
 import { planSetup, type SetupPlan } from "./plan.ts";
+import { readBytes } from "./steps.ts";
 import { applyUserUsage } from "./user-usage.ts";
 import {
   hostState,
@@ -33,10 +41,22 @@ const same = (a: SetupPlan, b: SetupPlan) => fingerprint(a) === fingerprint(b);
 
 /** The plan's changes as journal entries, the setup state last. */
 function journalFor(root: string, plan: SetupPlan) {
-  const { entries, contents, change } = journalWriter(root);
+  const { entries, contents, change, changeThrough } = journalWriter(root);
+  const adopted = readAdopted(root);
+  const released: string[] = [];
   for (const step of plan.steps) {
     if (step.action === "remove") change(step.path, null);
     if (step.action !== "create" && step.action !== "update") continue;
+    if (step.through !== undefined) {
+      const { path, through } = step;
+      writeThrough(
+        root,
+        { path, through },
+        { plan, adopted, change, changeThrough },
+      );
+      if (!plan.files.some((file) => file.path === path)) released.push(path);
+      continue;
+    }
     const value = plan.merged[step.path];
     if (value)
       change(step.path, Buffer.from(`${JSON.stringify(value, null, 2)}\n`));
@@ -46,10 +66,70 @@ function journalFor(root: string, plan: SetupPlan) {
         plan.files.find((file) => file.path === step.path)!.content,
       );
   }
+  if (released.length > 0) letGo(adopted, released, change);
   const state = nextState(plan, readAdopted(root));
   const text = Buffer.from(`${JSON.stringify(state, null, 2)}\n`);
   if (onDisk(root, STATE_FILE) !== sha256(text)) change(STATE_FILE, text);
   return { entries, contents };
+}
+
+/**
+ * The import record without the links no longer needed, which stay as they
+ * are; gone when nothing is left in it.
+ */
+function letGo(
+  adopted: Adopted,
+  paths: string[],
+  change: (path: string, bytes: Buffer | null) => void,
+) {
+  const files = Object.fromEntries(
+    Object.entries(adopted.files).filter(([path]) => !paths.includes(path)),
+  );
+  const left = { ...adopted, files };
+  const empty =
+    Object.keys(files).length === 0 &&
+    Object.keys(adopted.mcpServers).length === 0;
+  change(ADOPTED_FILE, empty ? null : Buffer.from(adoptedText(left)));
+}
+
+/**
+ * A step through an adopted link: the file it leads to, copied first the
+ * one time it still holds what import read, so destroy can put it back;
+ * then nodrail's bytes written through the link. A file no longer needed
+ * gets that content back, and the copy goes.
+ */
+function writeThrough(
+  root: string,
+  step: { path: string; through: string },
+  {
+    plan,
+    adopted,
+    change,
+    changeThrough,
+  }: {
+    plan: SetupPlan;
+    adopted: Adopted;
+    change: (path: string, bytes: Buffer | null) => void;
+    changeThrough: (path: string, through: string, bytes: Buffer) => void;
+  },
+) {
+  const copy = adoptedCopy(step.path);
+  const file = plan.files.find((each) => each.path === step.path);
+  if (file === undefined) {
+    const before = readBytes(root, copy);
+    if (!Buffer.isBuffer(before)) return;
+    changeThrough(step.path, step.through, before);
+    change(copy, null);
+    return;
+  }
+  const now = readBytes(root, step.path);
+  if (
+    !wroteThrough(root, step.path) &&
+    Buffer.isBuffer(now) &&
+    sha256(now) === adopted.files[step.path]?.sha256
+  )
+    change(copy, now);
+  changeThrough(step.path, step.through, file.content);
 }
 
 /**

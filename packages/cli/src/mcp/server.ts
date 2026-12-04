@@ -1,4 +1,5 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { ISSUE_KEY } from "@nodrail/sdk";
 import { z } from "zod";
 import { registerChangeTools } from "./change-tools.ts";
 import { registerLocalTools } from "./local-tools.ts";
@@ -67,12 +68,17 @@ function registerHistoryTools(server: McpServer, { api }: ServerOptions) {
     "list_runs",
     {
       description:
-        "Runs, the most recently active first. A stopped run has `stop`: when, by whom (a person or a loop guard) and why.",
+        "Runs, the most recently active first, each with the issue it works on (`issue_key`, such as ENG-123). `issue` narrows to one issue. A stopped run has `stop`: when, by whom (a person or a loop guard) and why.",
       inputSchema: {
         q: z.string().optional(),
         agent: z.string().optional(),
         outcome,
         range,
+        issue: z
+          .string()
+          .regex(ISSUE_KEY)
+          .optional()
+          .describe("An issue key, such as ENG-123"),
         ...page,
       },
       annotations: readOnly,

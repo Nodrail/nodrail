@@ -71,9 +71,9 @@ export function checkRunsArgs({
   }
   if (args.length > 1 || args[0] !== "receipts")
     throw new UsageError(
-      "Usage: nodrail runs [--q --agent --outcome --range] | runs receipts",
+      "Usage: nodrail runs [--q --agent --outcome --range --issue] | runs receipts",
     );
-  for (const key of ["q", "outcome", "range", "cursor"] as const)
+  for (const key of ["q", "outcome", "range", "cursor", "issue"] as const)
     if (values[key] !== undefined)
       throw new UsageError(`\`nodrail runs receipts\` doesn't take --${key}.`);
   receiptFilters(values);

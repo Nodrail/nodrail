@@ -11,6 +11,7 @@ import { POLICY_FILE_MAX_BYTES } from "./policies";
 import { SPEND_BREAKDOWNS, SPEND_RANGES } from "./usage";
 import { OUTCOME_BREAKDOWNS, OUTCOME_RANGES } from "./outcomes";
 import { RECEIPT_SINCE, sinceSeconds } from "./runs";
+import { issueKey } from "./runtime";
 
 /**
  * The personal API's queries and bodies. Unlike a page's URL, where anything
@@ -73,7 +74,13 @@ export const activityApiQuery = apiQuery({
   limit,
 });
 
-export const runsApiQuery = apiQuery({ ...search, cursor, limit });
+export const runsApiQuery = apiQuery({
+  ...search,
+  /** Runs working on this issue (`ENG-123`). */
+  issue: issueKey.optional(),
+  cursor,
+  limit,
+});
 
 /** Finished steps' receipts, newest first; the same filters as `nodrail runs receipts`. */
 export const receiptsApiQuery = apiQuery({

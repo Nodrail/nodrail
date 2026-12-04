@@ -6,6 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { SpanRecord } from "./otlp.ts";
 import { sessionRef } from "./session-ref.ts";
+import { issueKeyOf } from "./issue-key.ts";
 import { isAgentEvent, MAIN_AGENT, type RunEvent } from "./runs.ts";
 
 /** The policy file's full SHA-256, the same digest the lock records. */
@@ -113,6 +114,11 @@ export function runEventSpan(input: {
   machine: string;
   /** The host's session id; only its hash leaves, as `nodrail.session`. */
   session?: string | null;
+  /**
+   * The run's issue key: an identifier a person declared (or their branch
+   * names), so it leaves as it is, for cost and outcomes to add up by issue.
+   */
+  issue?: string | null;
 }): SpanRecord {
   const { event } = input;
   const attributes: Attributes = {
@@ -129,6 +135,8 @@ export function runEventSpan(input: {
     ...eventAttributes(event),
   };
   if (input.session) attributes["nodrail.session"] = sessionRef(input.session);
+  const issue = issueKeyOf(input.issue);
+  if (issue) attributes["nodrail.issue"] = issue;
   Object.assign(attributes, budgetAttributes(event));
   const at = nanos(event.at);
   return {

@@ -45,14 +45,26 @@ export const nextSeq = "nextval('nodrail.run_events')";
  * the call ends, so two decisions in one run never read the same history and
  * every event's place follows the order it committed in.
  */
-async function lockRun(context: RuntimeContext, key: string) {
+async function lockRun(
+  context: RuntimeContext,
+  key: string,
+  issue: string | null,
+) {
   const [row]: { id: string }[] = await context.manager.query(
-    `INSERT INTO nodrail.runs (workspace_id, environment_id, installation_id, key)
-     VALUES ($1, $2, $3, $4)
+    `INSERT INTO nodrail.runs
+       (workspace_id, environment_id, installation_id, key, issue_key)
+     VALUES ($1, $2, $3, $4, $5)
      ON CONFLICT (workspace_id, environment_id, installation_id, key) DO UPDATE
-     SET last_activity_at = clock_timestamp()
+     SET last_activity_at = clock_timestamp(),
+         issue_key = COALESCE(EXCLUDED.issue_key, runs.issue_key)
      RETURNING id`,
-    [context.workspaceId, context.environmentId, context.installationId, key],
+    [
+      context.workspaceId,
+      context.environmentId,
+      context.installationId,
+      key,
+      issue,
+    ],
   );
   if (!row) throw new AppError("BUSY");
   return row.id;
@@ -63,37 +75,52 @@ async function lockRun(context: RuntimeContext, key: string) {
  * nothing needs to wait: the activity time moves only if no one else holds
  * the row, and they are moving it anyway.
  */
-async function linkRun(context: RuntimeContext, key: string) {
+async function linkRun(
+  context: RuntimeContext,
+  key: string,
+  issue: string | null,
+) {
   const { manager, workspaceId, environmentId, installationId } = context;
   const scope = [workspaceId, environmentId, installationId, key];
   const find = async () => {
-    const [row]: { id: string }[] = await manager.query(
-      `SELECT id FROM nodrail.runs
-       WHERE workspace_id = $1 AND environment_id = $2 AND installation_id = $3
-         AND key = $4`,
-      scope,
-    );
-    return row?.id;
+    const [row]: { id: string; issue_key: string | null }[] =
+      await manager.query(
+        `SELECT id, issue_key FROM nodrail.runs
+         WHERE workspace_id = $1 AND environment_id = $2 AND installation_id = $3
+           AND key = $4`,
+        scope,
+      );
+    return row;
   };
   // Looked up first: an insert, even one that does nothing, waits for a
   // call that is moving the same run's activity time.
-  let runId = await find();
-  if (!runId) {
+  let found = await find();
+  if (!found) {
     await manager.query(
-      `INSERT INTO nodrail.runs (workspace_id, environment_id, installation_id, key)
-       VALUES ($1, $2, $3, $4)
+      `INSERT INTO nodrail.runs
+         (workspace_id, environment_id, installation_id, key, issue_key)
+       VALUES ($1, $2, $3, $4, $5)
        ON CONFLICT (workspace_id, environment_id, installation_id, key) DO NOTHING`,
-      scope,
+      [...scope, issue],
     );
-    runId = await find();
+    found = await find();
   }
-  if (!runId) throw new AppError("BUSY");
-  await manager.query(
-    `UPDATE nodrail.runs SET last_activity_at = clock_timestamp()
-     WHERE id = (SELECT id FROM nodrail.runs WHERE workspace_id = $1 AND id = $2
-                 FOR NO KEY UPDATE SKIP LOCKED)`,
-    [workspaceId, runId],
-  );
+  if (!found) throw new AppError("BUSY");
+  const runId = found.id;
+  // A new issue is written even if another call holds the row: it waits.
+  if (issue !== null && found.issue_key !== issue)
+    await manager.query(
+      `UPDATE nodrail.runs SET issue_key = $3, last_activity_at = clock_timestamp()
+       WHERE workspace_id = $1 AND id = $2`,
+      [workspaceId, runId, issue],
+    );
+  else
+    await manager.query(
+      `UPDATE nodrail.runs SET last_activity_at = clock_timestamp()
+       WHERE id = (SELECT id FROM nodrail.runs WHERE workspace_id = $1 AND id = $2
+                   FOR NO KEY UPDATE SKIP LOCKED)`,
+      [workspaceId, runId],
+    );
   return runId;
 }
 
@@ -146,7 +173,11 @@ export async function enterRun(
   run: z.infer<typeof runInput>,
   lock: boolean,
 ): Promise<Place> {
-  const runId = await (lock ? lockRun : linkRun)(context, run.key);
+  const runId = await (lock ? lockRun : linkRun)(
+    context,
+    run.key,
+    run.issue ?? null,
+  );
   const step = run.step ?? null;
   if (step) await ensureStep(context, runId, step);
   return { runId, key: run.key, step };

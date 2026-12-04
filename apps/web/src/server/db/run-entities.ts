@@ -10,7 +10,9 @@ import {
   OptionalUuid,
   Text,
   Uuid,
+  byIssue,
   inWorkspace,
+  issueCheck,
   keyPattern,
   member,
   schema,
@@ -38,6 +40,8 @@ import { Environment, Installation, WorkspaceMembership } from "./entities";
 )
 @Check("runs_stop_reason", `length("stop_reason") BETWEEN 1 AND 500`)
 @Check("runs_stopped_by_guard", `"stopped_by_guard" ~ ${keyPattern}`)
+@Check("runs_issue_key", issueCheck)
+@Index("runs_by_issue", ["workspaceId", "issueKey"], byIssue)
 export class Run {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -60,6 +64,8 @@ export class Run {
   @OptionalUuid() stoppedBy!: string | null;
   @OptionalText() stopReason!: string | null;
   @OptionalText() stoppedByGuard!: string | null;
+  /** The issue the run works on (`ENG-123`), as its hook last sent it. */
+  @OptionalText() issueKey!: string | null;
   @Fk(() => Environment, inWorkspace("environment_id"))
   environment!: Relation<Environment>;
   @Fk(() => Installation, inWorkspace("installation_id"))
