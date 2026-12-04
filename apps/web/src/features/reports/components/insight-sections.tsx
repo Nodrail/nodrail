@@ -27,6 +27,7 @@ export type SectionProps = {
   workspace: string;
   environment: string;
   days: ReportWindow;
+  field?: string;
 };
 
 const basePath = ({ workspace, environment }: SectionProps) =>
@@ -120,9 +121,13 @@ async function Teams(props: SectionProps) {
 
 async function Scorecard(props: SectionProps) {
   const scorecard = await readForPage(props.workspace, (context) =>
-    getScorecard(context, props.environment, { days: props.days, by: "agent" }),
+    getScorecard(context, props.environment, {
+      days: props.days,
+      by: "agent",
+      field: props.field,
+    }),
   );
-  return <ScorecardInsight scorecard={scorecard} />;
+  return <ScorecardInsight scorecard={scorecard} days={props.days} />;
 }
 
 async function Spend(props: SectionProps) {

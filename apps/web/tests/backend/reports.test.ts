@@ -3,6 +3,7 @@ import type { ReportWindow } from "@/contracts/v1/reports";
 import { readWorkspace } from "@/server/db/context";
 import { getReport } from "@/server/modules/reports";
 import { getScorecard } from "@/server/modules/reports/scorecard";
+import { groupExecutionsByField } from "@/server/modules/reports/scorecard-fields";
 import { expectedReport, withoutIds } from "../support/report-fixture";
 import { dispatch, ENV, publish, rig, step, work } from "./runs-world";
 import {
@@ -71,7 +72,102 @@ const ageRun = (w: TestWorkspace, key: string, days: number) =>
     [w.id, key, days],
   );
 
+const CUSTOM_RECEIPTS = `- required_engine_version: 4
+- contracts:
+    shapes:
+      qa-result:
+        properties:
+          verdict: { values: [pass, fail], role: verdict }
+          ticket: { type: integer, min: 0, report: true }
+          private_note: { type: string, max: 100, optional: true, classification: secret }
+    receipts:
+      qa: { shape: qa-result }
+`;
+
+async function reportedReceipt(token: string, id: string, text: string) {
+  await step(token, {
+    run: { key: "custom-field" },
+    step: { id, agent: "qa" },
+    event: "started",
+  });
+  await step(token, {
+    run: { key: "custom-field" },
+    step: { id, agent: "qa" },
+    event: "finished",
+    receipt: { text: `Done.\n\n\`\`\`nodrail-receipt\n${text}\n\`\`\`` },
+  });
+}
+
 describe("reports through the database", () => {
+  test("groups round-tripped receipt fields after report projection", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, CUSTOM_RECEIPTS);
+    await reportedReceipt(
+      token,
+      "qa-b",
+      "verdict: pass\nticket: 1234\nprivate_note: private",
+    );
+    await reportedReceipt(token, "qa-retry", "verdict: pass\nticket: 1234");
+    const grouped = await readWorkspace(w.owner, w.id, (context) =>
+      getScorecard(context, ENV, { days: 30, by: "agent", field: "ticket" }),
+    );
+    expect(grouped.by).toBe("field");
+    expect(grouped.rows).toMatchObject([
+      { key: 1234, agents: 1, executions: 2, steps: 2 },
+    ]);
+    const excluded = await readWorkspace(w.owner, w.id, (context) =>
+      getScorecard(context, ENV, {
+        days: 30,
+        by: "agent",
+        field: "private_note",
+      }),
+    );
+    expect(excluded.rows).toEqual([]);
+  });
+
+  test("groups executions by any reportable scalar and counts agents separately from retries", () => {
+    const executions: {
+      id: string;
+      agentId: string;
+      attributes: Record<string, unknown>;
+    }[] = Array.from({ length: 10 }, (_, index) => ({
+      id: `step-${index}`,
+      agentId: `agent-${index}`,
+      attributes: { issue: "B", metadata: { case: 1234 } },
+    }));
+    executions.push({
+      id: "step-retry",
+      agentId: "agent-0",
+      attributes: { issue: "B", metadata: { case: 1234 } },
+    });
+    executions.push({
+      id: "step-other",
+      agentId: "agent-extra",
+      attributes: { issue: "1234", metadata: { case: "B" } },
+    });
+    executions.push({
+      id: "step-without-field",
+      agentId: "agent-missing",
+      attributes: { metadata: { case: null } },
+    });
+
+    const byIssue = groupExecutionsByField(executions, "issue");
+    expect(byIssue).toMatchObject([
+      {
+        value: "B",
+        agents: new Set(Array.from({ length: 10 }, (_, i) => `agent-${i}`)),
+      },
+      { value: "1234", agents: new Set(["agent-extra"]) },
+    ]);
+    expect(byIssue[0]?.executions).toHaveLength(11);
+    expect(byIssue[0]?.agents.size).toBe(10);
+    const byCase = groupExecutionsByField(executions, "metadata.case");
+    expect(byCase.map(({ value, agents }) => [value, agents.size])).toEqual([
+      [1234, 10],
+      ["B", 1],
+    ]);
+  });
+
   test("scorecards count receipts and gate-held calls separately", async () => {
     const { w, token } = await rig();
     await seedFixture(w, token);
