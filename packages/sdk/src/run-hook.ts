@@ -33,6 +33,7 @@ import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { stopDenial } from "./host-denial.ts";
 import { type RunEvent } from "./runs.ts";
 import {
+  hasIssueRunLimit,
   issueBeforeCall,
   issueOfDispatch,
   reportedIssue,
@@ -254,7 +255,10 @@ function decideAndRecord(
   }
   let pinned;
   try {
-    pinned = issueBeforeCall(place, history, options);
+    pinned = issueBeforeCall(place, history, {
+      ...options,
+      defaultIssuePattern: hasIssueRunLimit(options.document),
+    });
   } catch (error) {
     return blocked(error);
   }

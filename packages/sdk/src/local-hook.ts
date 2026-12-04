@@ -28,7 +28,11 @@ import {
 } from "./rules-guard.ts";
 import { shellReadAction } from "./shell-reads.ts";
 import { simulate, type SimulationResult } from "./simulator.ts";
-import { reportedIssue, type IssueReport } from "./hook-issue.ts";
+import {
+  legacyBriefIssue,
+  reportedIssue,
+  type IssueReport,
+} from "./hook-issue.ts";
 
 export type Identity = { agent?: string; installation?: string };
 
@@ -115,8 +119,8 @@ export type LocalHookOptions = Identity & {
       ) => void)
     | null;
   /**
-   * What reads a run's issue key from its branch name: nodrail.yaml's
-   * `runs.issue_pattern`, else DEFAULT_ISSUE_PATTERN.
+   * nodrail.yaml's opt-in `runs.issue_pattern` reads a legacy key from a branch.
+   * A legacy per-issue run limit can still use the default pattern.
    */
   issuePattern?: string | null;
   /** nodrail.yaml's `runs.issues: false`: runs carry no issue key at all. */
@@ -370,11 +374,11 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const caller = callerOf(event, options);
   // What loop guards compare: the call as its action entry will record it.
   const recorded = { input: callDigest(action), agent: caller.agent };
-  const brief = values?.brief as Record<string, unknown> | null | undefined;
-  const briefIssue =
-    brief && typeof brief === "object" && Object.hasOwn(brief, "issue")
-      ? { briefIssue: brief.issue }
-      : {};
+  const briefIssue = legacyBriefIssue(
+    options,
+    action.resource.id,
+    values?.brief,
+  );
   const judge = (view: ActionDescriptor) =>
     handbackDefault(
       view,

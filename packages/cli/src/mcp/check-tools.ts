@@ -31,9 +31,18 @@ function prepareChecks(project: ReturnType<typeof readProject>, cwd: string, hom
   const policy = policyHere({ cwd, home });
   return new Map(Object.entries(checks).map(([name, check]) => {
     const contract = contractOf(policy, name, "runtime-observed");
-    const result = checkValue(contract.shape, { status: "passed" }, PAYLOAD_BYTES.evidence);
-    if (result.state !== "valid") throw new Error(`The evidence contract for ${name} must accept { status: "passed" }.`);
-    return [name, { check, contract, value: result.value }] as const;
+    for (const status of ["passed", "failed"] as const) {
+      const result = checkValue(
+        contract.shape,
+        { status, exit_code: status === "passed" ? 0 : 1 },
+        PAYLOAD_BYTES.evidence,
+      );
+      if (result.state !== "valid")
+        throw new Error(
+          `The evidence contract for ${name} must accept { status: passed|failed, exit_code: integer }.`,
+        );
+    }
+    return [name, { check, contract }] as const;
   }));
 }
 
@@ -51,17 +60,31 @@ async function executeCheck(input: {
   const finishedAt = new Date().toISOString();
   const after = workRevision(local.cwd);
   const subject = before !== null && before === after && unchanged() ? { kind: "revision" as const, digest: before } : null;
-  const valid = code === 0;
+  const status = code === 0 ? "passed" : "failed";
+  const result = checkValue(
+    selected.contract.shape,
+    { status, exit_code: code },
+    PAYLOAD_BYTES.evidence,
+  );
+  const valid = result.state === "valid";
   const event: EvidenceEvent = {
     type: "evidence.recorded", event: randomUUID(), evidence: name,
     contract: selected.contract.contract, projection: projectShape(selected.contract.shape).digest,
     producer: { class: "runtime-observed", id: "runtime:check" }, subject,
     observed: { exit_code: code, started_at: startedAt, finished_at: finishedAt },
-    validation: { state: valid ? "valid" : "invalid", issues: valid ? [] : [{ path: "(check)", code: "exit" }] },
-    value: valid ? selected.value : null,
+    validation: valid
+      ? { state: "valid", issues: [] }
+      : { state: "invalid", issues: result.issues },
+    value: valid ? result.value : null,
   };
   recordEvidence(ledger, event);
-  return { event: event.event, check: name, status: !subject ? "revision-changed" : valid ? "passed" : "failed", exit_code: code, revision: subject?.digest ?? null };
+  return {
+    event: event.event,
+    check: name,
+    status: !subject ? "revision-changed" : status,
+    exit_code: code,
+    revision: subject?.digest ?? null,
+  };
 }
 
 function runCommand(check: Config, local: LocalOptions) {
