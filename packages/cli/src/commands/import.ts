@@ -3,7 +3,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -14,11 +14,14 @@ import {
   ADOPTED_FILE,
   adoptedCopy,
   adoptedText,
+  fromProject,
+  leadsOut,
   readAdopted,
 } from "../setup/adopted.ts";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { readBytes } from "../setup/steps.ts";
 import { discover } from "../import/discover.ts";
+import { linkText } from "../import/sources.ts";
 import { importPlan, type ImportPlan } from "../import/plan.ts";
 
 const PREFER: Record<string, Runtime> = {
@@ -101,7 +104,8 @@ function importText(plan: ImportPlan, root: string) {
     ...list("Host files apply will rewrite", plan.rewrites, "~"),
     ...list("Kept as they are", plan.kept, "="),
     ...list("Can't carry over", plan.losses, "!"),
-    ...list("Skipped (not an agent)", plan.skipped, "-"),
+    ...list("Read from outside the project", plan.outside, "<"),
+    ...list("Skipped", plan.skipped, "-"),
     ...list("Notes", plan.notes, "·"),
     ...list("Stops the import", plan.problems, "✗"),
   ].join("\n");
@@ -139,6 +143,7 @@ export async function importSetup(command: Command) {
       skills: values.skills ?? [],
       mcp: values.mcp ?? [],
       user: values.user === true,
+      followLinks: values["follow-links"] === true,
     }),
     {
       into,
@@ -176,7 +181,7 @@ function blockers(root: string, plan: ImportPlan, values: Command["values"]) {
     );
   if (values.strict && plan.skipped.length > 0)
     blocked.push(
-      `--strict: ${plan.skipped.length} file${plan.skipped.length === 1 ? " isn't an agent" : "s aren't agents"} (above). Point import at the agent files alone.`,
+      `--strict: ${plan.skipped.length} file${plan.skipped.length === 1 ? " was" : "s were"} skipped (above). Point import at the agent files alone.`,
     );
   const taken = overwrites(root, plan);
   if (taken.length > 0 && !values.force)
@@ -216,9 +221,16 @@ function writeImport(root: string, plan: ImportPlan) {
   for (const place of plan.adoption.places) {
     const content = readFileSync(join(root, place));
     const sha256 = createHash("sha256").update(content).digest("hex");
-    // A link is kept as a link: destroy puts it back, not a copy.
+    // A link is kept as a link: destroy puts it back, not a copy. Where it
+    // leads now is the only file apply may ever write through it.
     if (lstatSync(join(root, place)).isSymbolicLink()) {
-      adopted.files[place] = { sha256, link: readlinkSync(join(root, place)) };
+      const real = fromProject(root, realpathSync(join(root, place)));
+      adopted.files[place] = {
+        sha256,
+        link: linkText(join(root, place)),
+        // Only a link out may ever be written through: where it led.
+        ...(leadsOut(real) ? { real } : {}),
+      };
       continue;
     }
     put(adoptedCopy(place), content);

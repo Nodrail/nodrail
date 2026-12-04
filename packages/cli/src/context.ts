@@ -29,6 +29,7 @@ export type Values = {
   kind?: string;
   range?: string;
   run?: string;
+  issue?: string;
   limit?: string;
   cursor?: string;
   days?: string;
@@ -46,6 +47,7 @@ export type Values = {
   force?: boolean;
   strict?: boolean;
   copy?: boolean;
+  "follow-links"?: boolean;
   all?: boolean;
 };
 

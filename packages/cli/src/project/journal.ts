@@ -1,15 +1,26 @@
 import {
+  closeSync,
+  constants,
+  existsSync,
+  fstatSync,
+  fsyncSync,
+  ftruncateSync,
   lstatSync,
   mkdirSync,
   readFileSync,
-  readlinkSync,
+  openSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
+  writeSync,
 } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { CliError } from "../io.ts";
+import { linkForm, linkText } from "../import/sources.ts";
+import { adoptedCopy } from "../setup/adopted.ts";
 import { sha256 } from "./lockfile.ts";
 
 /**
@@ -29,20 +40,50 @@ export type JournalEntry = {
   /**
    * A link to put back instead of bytes, by its target as written: what
    * `nodrail import` took over, restored by destroy. It must lead inside
-   * the project. `after` is then `link:<target>`.
+   * the project, unless `outside` says import read it leading out. `after`
+   * is then `link:<target>`.
    */
   link?: string;
+  /** The link leads outside the project, as `nodrail import` found it. */
+  outside?: true;
+  /**
+   * The bytes go through the link at `path` to this file, from the
+   * project's real folder: `links: write-through`. Written in place, only
+   * while the link still leads there; hashes are that file's.
+   */
+  through?: string;
 };
 
 /** What is at a path, for a link entry: the link itself, else the bytes. */
 function linkState(root: string, path: string) {
   try {
     if (lstatSync(join(root, path)).isSymbolicLink())
-      return `link:${readlinkSync(join(root, path))}`;
+      return `link:${linkText(join(root, path))}`;
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   return onDisk(root, path);
+}
+
+/**
+ * The file a write-through entry writes: where the link at its path leads,
+ * while that is still the file recorded. Null otherwise.
+ */
+function throughFile(root: string, path: string, through: string) {
+  try {
+    if (!lstatSync(join(root, path)).isSymbolicLink()) return null;
+    const file = resolve(realpathSync(root), through);
+    return realpathSync(join(root, path)) === file ? file : null;
+  } catch {
+    return null;
+  }
+}
+
+/** What is at a path, for a write-through entry: the bytes it leads to. */
+function throughState(root: string, path: string, through: string) {
+  return throughFile(root, path, through) === null
+    ? "link:changed"
+    : onDisk(root, path);
 }
 
 /** Whether a link put at `path` would lead inside the project. */
@@ -137,6 +178,78 @@ function folderFor(root: string, path: string) {
   }
 }
 
+/**
+ * `putThrough`, saying what to do when the write fails partway: the file
+ * outside the project may then be half written. The journal is kept, so
+ * the next nodrail finishes it; the content from before is in its copy.
+ */
+function writeThrough(
+  root: string,
+  entry: JournalEntry & { through: string },
+  bytes: Buffer,
+  marker: string,
+) {
+  try {
+    return putThrough(root, entry, bytes, marker);
+  } catch (error) {
+    throw new CliError(
+      `Writing ${entry.through} through your link ${entry.path} failed partway (${(error as Error).message}), so it may be half written. Fix the cause and run nodrail apply again: it finishes the write. The file's content from before import is in ${adoptedCopy(entry.path)}.`,
+    );
+  }
+}
+
+/** Where a write through a link is marked begun, beside its bytes. */
+const begun = (folder: string, index: number) =>
+  join(folder, "setup", `${index}.begun`);
+
+/**
+ * Writes through the link at `path` to the file recorded, in place, so the
+ * file keeps its inode, links, owner and permissions; never anywhere else.
+ * The link and the file's content are checked again just before, and the
+ * write is marked begun first: a stop partway is finished by a replay.
+ */
+function putThrough(
+  root: string,
+  entry: JournalEntry & { through: string },
+  bytes: Buffer,
+  marker: string,
+) {
+  folderFor(root, entry.path);
+  const file = throughFile(root, entry.path, entry.through);
+  if (file === null) return false;
+  // Opened once, never through a link where the system can refuse one;
+  // what is checked below is the file written.
+  const handle = openSync(
+    file,
+    constants.O_NOFOLLOW === undefined
+      ? "r+"
+      : constants.O_RDWR | constants.O_NOFOLLOW,
+  );
+  try {
+    const opened = fstatSync(handle);
+    // Still the file the link leads to, as opened (Windows can't refuse a
+    // link at open, so this is its check).
+    const again = throughFile(root, entry.path, entry.through);
+    if (
+      !opened.isFile() ||
+      again !== file ||
+      statSync(again).ino !== opened.ino ||
+      statSync(again).dev !== opened.dev
+    )
+      return false;
+    const now = sha256(readFileSync(handle));
+    if (now !== entry.before && !existsSync(marker)) return false;
+    writeFileSync(marker, "", { flush: true });
+    ftruncateSync(handle, 0);
+    for (let at = 0; at < bytes.length;)
+      at += writeSync(handle, bytes, at, bytes.length - at, at);
+    fsyncSync(handle);
+  } finally {
+    closeSync(handle);
+  }
+  return true;
+}
+
 function put(root: string, path: string, bytes: Buffer) {
   folderFor(root, path);
   const target = join(root, path);
@@ -169,16 +282,23 @@ export function replayJournal(root: string, folder: string) {
   const left: string[] = [];
   entries.forEach((entry, index) => {
     const now =
-      entry.link === undefined
-        ? onDisk(root, entry.path)
-        : linkState(root, entry.path);
+      entry.through !== undefined
+        ? throughState(root, entry.path, entry.through)
+        : entry.link === undefined
+          ? onDisk(root, entry.path)
+          : linkState(root, entry.path);
     if (now === entry.after) return;
-    if (now !== entry.before) {
+    // A write through a link that stopped partway is finished.
+    const resumed =
+      entry.through !== undefined &&
+      now !== "link:changed" &&
+      existsSync(begun(folder, index));
+    if (now !== entry.before && !resumed) {
       left.push(entry.path);
       return;
     }
     if (entry.link !== undefined) {
-      if (linkInside(root, entry.path, entry.link))
+      if (entry.outside || linkInside(root, entry.path, entry.link))
         putLink(root, entry.path, entry.link);
       else left.push(entry.path);
     } else if (entry.after === null) remove(root, entry.path);
@@ -188,7 +308,16 @@ export function replayJournal(root: string, folder: string) {
         left.push(entry.path);
         return;
       }
-      put(root, entry.path, bytes);
+      if (entry.through === undefined) put(root, entry.path, bytes);
+      else if (
+        !writeThrough(
+          root,
+          { ...entry, through: entry.through },
+          bytes,
+          begun(folder, index),
+        )
+      )
+        left.push(entry.path);
     }
   });
   return left;
@@ -209,15 +338,29 @@ export function journalWriter(root: string) {
       after: bytes ? sha256(bytes) : null,
     });
   };
-  /** Puts back a link `nodrail import` took over, where nodrail's file is. */
-  const relink = (path: string, target: string) =>
+  /**
+   * Puts back a link `nodrail import` took over, where nodrail's file is;
+   * `outside` when import found it leading out of the project.
+   */
+  const relink = (path: string, target: string, outside = false) =>
     entries.push({
       path,
       before: onDisk(root, path),
-      after: `link:${target}`,
+      after: `link:${linkForm(target)}`,
       link: target,
+      ...(outside ? { outside: true as const } : {}),
     });
-  return { entries, contents, change, relink };
+  /** Writes through the adopted link at `path` to `through`, and only there. */
+  const changeThrough = (path: string, through: string, bytes: Buffer) => {
+    contents.set(path, bytes);
+    entries.push({
+      path,
+      before: onDisk(root, path),
+      after: sha256(bytes),
+      through,
+    });
+  };
+  return { entries, contents, change, relink, changeThrough };
 }
 
 /**

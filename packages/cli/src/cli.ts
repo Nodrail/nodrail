@@ -124,7 +124,7 @@ const commands: Record<string, Entry> = {
     options: [...listing, "kind", "run"],
     validate: noArgs,
   },
-  runs: { run: runs, options: listing, validate: noArgs },
+  runs: { run: runs, options: [...listing, "issue"], validate: noArgs },
   run: {
     run,
     options: [],
@@ -184,6 +184,7 @@ const commands: Record<string, Entry> = {
       "force",
       "strict",
       "copy",
+      "follow-links",
     ],
     validate: ({ values }) => checkImportArgs(values),
   },
@@ -275,7 +276,7 @@ Usage: nodrail <command> [options]
   logout                 Forget the saved token
   whoami                 The person, workspace, role and scopes behind the token
   activity               Events; --q --agent --outcome --kind --range --run
-  runs                   Runs; --q --agent --outcome --range
+  runs                   Runs; --q --agent --outcome --range --issue
   run <id>               One run and its timeline
   insights               Decision and rule numbers; --days 7|30|90
   rules pull [file]      The rules file (to stdout without a file)
@@ -288,6 +289,7 @@ Project policy (offline, no account; run where nodrail.yaml is)
   policy export --frozen The locked policy as one rules file, or an error
   import [<path>…]       Bring your agents, skills and MCP servers from Claude Code, Codex
                          and Copilot into nodrail.yaml; shows what it can't carry (preview)
+                         --follow-links: also agent files linked from outside the project
   eject <agent> | --all  Write out an Agent read \`from\` a host file in full (preview)
   example [name] [dir]   Copy an example project, such as support-desk (preview)
   connect <url>          Connect this project, sign in if needed, then plan

@@ -12,6 +12,8 @@ import {
   inWorkspace,
   member,
   schema,
+  byIssue,
+  issueCheck,
 } from "./columns";
 import {
   Agent,
@@ -160,6 +162,8 @@ export class UsagePoint extends Placed {
 @Check("run_sessions_session", `"session_ref" ~ '^[0-9a-f]{32}$'`)
 @Check("run_sessions_run", `"run_ref" ~ '^[0-9a-f]{32}$'`)
 @Check("run_sessions_seen", `"last_seen_at" >= "first_seen_at"`)
+@Check("run_sessions_issue_key", issueCheck)
+@Index("run_sessions_by_issue", ["workspaceId", "issueKey"], byIssue)
 export class RunSession extends Placed {
   @Text() runRef!: string;
   /** The connected run, once one exists; no key, so retention keeps the row. */
@@ -167,4 +171,6 @@ export class RunSession extends Placed {
   @Text() sessionRef!: string;
   @Clock() firstSeenAt!: Date;
   @Clock() lastSeenAt!: Date;
+  /** The issue the run works on, as it was last said: joins usage to it. */
+  @OptionalText() issueKey!: string | null;
 }

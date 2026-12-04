@@ -249,6 +249,27 @@ export const BREAKDOWN: Record<
       FROM nodrail.agents a
       WHERE a.workspace_id = $1 AND a.id::text = ANY($2::text[])`,
   },
+  /**
+   * The issue the usage's run worked on: as its session said (the hook's
+   * pinned issue, connected or local), else as the PR merged from its run's
+   * branch names it, so a run from before issue keys still counts.
+   */
+  issue: {
+    key: `coalesce(
+      (SELECT s.issue_key FROM nodrail.run_sessions s
+       WHERE s.workspace_id = p.workspace_id
+         AND s.environment_id = p.environment_id
+         AND s.session_ref = p.session_ref AND s.run_ref = p.run_ref
+         AND s.issue_key IS NOT NULL
+       ORDER BY s.last_seen_at DESC LIMIT 1),
+      (SELECT o.issue_key FROM nodrail.pr_outcomes o
+       WHERE o.workspace_id = p.workspace_id
+         AND o.environment_id = p.environment_id
+         AND o.run_ref = p.run_ref AND o.issue_key IS NOT NULL
+       ORDER BY o.merged_at DESC LIMIT 1),
+      '')`,
+    label: null,
+  },
 };
 
 const UNNAMED: Record<SpendBreakdown, string> = {
@@ -256,12 +277,13 @@ const UNNAMED: Record<SpendBreakdown, string> = {
   person: "No person",
   project: "No project",
   agent: "No Nodrail agent",
+  issue: "No issue",
 };
 
 /**
  * Measured spend in an environment over the last 24 hours, 7, 30 or 90 days,
- * by model, person, project ("repo" in the console: the enrolled project)
- * or Nodrail agent; the most expensive first. A person who doesn't see the
+ * by model, person, project ("repo" in the console: the enrolled project),
+ * Nodrail agent or issue; the most expensive first. A person who doesn't see the
  * whole workspace sees only their own.
  */
 export async function spendBreakdown(
@@ -304,8 +326,8 @@ export async function spendBreakdown(
 }
 
 /**
- * How a breakdown's keys read: a model as itself, a person, project or
- * agent by name, and the empty key as what it lacks.
+ * How a breakdown's keys read: a model or an issue as itself, a person,
+ * project or agent by name, and the empty key as what it lacks.
  */
 export async function breakdownLabels(
   context: WorkspaceContext,
@@ -324,7 +346,7 @@ export async function breakdownLabels(
   return (key) =>
     key === ""
       ? UNNAMED[by]
-      : by === "model"
+      : by === "model" || by === "issue"
         ? key
         : (names.get(key) ?? fallbackLabel(by, key));
 }

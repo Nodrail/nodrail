@@ -131,6 +131,17 @@ export {
 } from "./runs.ts";
 export { isChange, type ChangeSubject } from "./changes.ts";
 export {
+  DEFAULT_ISSUE_PATTERN,
+  ISSUE_KEY,
+  MAX_ISSUE_KEY,
+  issueFromBranch,
+  issueKeyOf,
+  issuePatternProblem,
+  issueSources,
+  type Issue,
+  type IssueSource,
+} from "./issue-key.ts";
+export {
   explainLimit,
   type BudgetAuthority,
   type LimitState,

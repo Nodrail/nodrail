@@ -2,9 +2,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { folderHost } from "../project/host.ts";
 import { sha256 } from "../project/lockfile.ts";
-import { adoptedLink, readAdopted } from "./adopted.ts";
+import {
+  adoptedLink,
+  leadsOut,
+  linkWrite,
+  readAdopted,
+  wroteThrough,
+} from "./adopted.ts";
 import type { DesiredFile } from "./claude-code.ts";
-import type { Step } from "./plan.ts";
 import {
   HOST_NAMES,
   hostState,
@@ -12,6 +17,20 @@ import {
   type Runtime,
   type SetupState,
 } from "./state.ts";
+
+/** What apply would do to a file. */
+export type StepAction = "create" | "update" | "keep" | "remove" | "conflict";
+/**
+ * One file and what apply would do to it. `through`: the file an adopted
+ * link leads to, from the project's real folder, which apply writes
+ * through the link under `links: write-through`.
+ */
+export type Step = {
+  path: string;
+  action: StepAction;
+  why: string;
+  through?: string;
+};
 
 /**
  * Each file a plan would write or take out, against what is on disk: what
@@ -33,33 +52,75 @@ export function readBytes(
   }
 }
 
-/** The state, and the host whose files a step is about. */
-export type Owner = { state: SetupState | null; runtime: Runtime };
+/** The state, the host whose files a step is about, and how links are written. */
+export type Owner = {
+  state: SetupState | null;
+  runtime: Runtime;
+  links?: "replace" | "write-through";
+};
 
 export function fileStep(root: string, owner: Owner, file: DesiredFile): Step {
   const { path, why } = file;
-  // A link `nodrail import` took over is replaced itself, never written
-  // through: destroy puts it back.
-  const link = adoptedLink(root, path, readAdopted(root));
-  if (link !== null)
+  const adopted = readAdopted(root);
+  const link = adoptedLink(root, path, adopted);
+  if (link === null)
+    // Never through a link: it could lead to a file outside the project.
+    return folderHost(root).real(path) === path
+      ? againstDisk(root, owner, file, null)
+      : {
+          path,
+          action: "conflict",
+          why: `${why}; the path goes through a link`,
+        };
+  const how = linkWrite(root, path, adopted, owner.links ?? "replace");
+  // A link `nodrail import` took over is replaced itself: destroy puts it
+  // back.
+  if ("replace" in how)
     return {
       path,
       action: "update",
       why: `${why}; replaces your link to ${link} with this file, which nodrail destroy puts back as a link`,
     };
-  // Never through a link: it could lead to a file outside the project.
-  if (folderHost(root).real(path) !== path)
+  if ("conflict" in how)
+    return { path, action: "conflict", why: `${why}; ${how.conflict}` };
+  // links: write-through: only to the file it led to at import.
+  return againstDisk(root, owner, file, how.through);
+}
+
+/** How a step says what it does: to the file itself, or through a link. */
+function wording(through: string | null) {
+  if (through === null)
     return {
-      path,
-      action: "conflict",
-      why: `${why}; the path goes through a link`,
+      adopted: "replaces your imported file, which nodrail destroy puts back",
+      other: "already there, not written by nodrail",
+      writes: "",
     };
+  const at = `through your link to ${through}`;
+  return {
+    adopted: `writes ${at}, whose content nodrail destroy puts back`,
+    other: `${through} changed since import, so nodrail doesn't write ${at}`,
+    writes: `; writes ${at}`,
+  };
+}
+
+/** A file nodrail writes, against what the disk holds there. */
+function againstDisk(
+  root: string,
+  owner: Owner,
+  file: DesiredFile,
+  through: string | null,
+): Step {
+  const { path, why } = file;
+  const words = wording(through);
+  const step = (action: StepAction, said: string): Step =>
+    through === null
+      ? { path, action, why: said }
+      : { path, action, why: said, through };
   const disk = readBytes(root, path);
-  if (disk === null) return { path, action: "create", why };
-  if (disk === "folder")
-    return { path, action: "conflict", why: `${why}; a folder is there` };
+  if (disk === null) return step("create", why);
+  if (disk === "folder") return step("conflict", `${why}; a folder is there`);
   const now = sha256(disk);
-  if (now === sha256(file.content)) return { path, action: "keep", why };
+  if (now === sha256(file.content)) return step("keep", why);
   // A file both hosts need, last written for the other one, is nodrail's
   // too while it holds what was written.
   const written =
@@ -69,23 +130,11 @@ export function fileStep(root: string, owner: Owner, file: DesiredFile): Step {
     )?.hash;
   if (written === undefined)
     return readAdopted(root).files[path]?.sha256 === now
-      ? {
-          path,
-          action: "update",
-          why: `${why}; replaces your imported file, which nodrail destroy puts back`,
-        }
-      : {
-          path,
-          action: "conflict",
-          why: `${why}; already there, not written by nodrail`,
-        };
+      ? step("update", `${why}; ${words.adopted}`)
+      : step("conflict", `${why}; ${words.other}`);
   if (written !== now)
-    return {
-      path,
-      action: "conflict",
-      why: `${why}; edited since nodrail wrote it`,
-    };
-  return { path, action: "update", why };
+    return step("conflict", `${why}; edited since nodrail wrote it`);
+  return step("update", `${why}${words.writes}`);
 }
 
 export function goneStep(
@@ -101,6 +150,8 @@ export function goneStep(
       action: "keep",
       why: `no longer needed here; kept for ${others.map((other) => HOST_NAMES[other.host]).join(" and ")}`,
     };
+  const through = restoreThrough(root, path, hash, "no longer needed");
+  if (through !== null) return through;
   return removalStep(root, path, hash, {
     edited: "no longer needed, but edited since nodrail wrote it",
     removed: "no longer needed",
@@ -124,10 +175,50 @@ export function removalStep(
   return { path, action: "remove", why: why.removed };
 }
 
+/**
+ * Taking out a file nodrail wrote through an adopted link, or kept there
+ * as it was: the content the file it leads to had before put back from its
+ * copy, the link kept, and never removed. Null when `path` isn't an
+ * adopted link leading outside the project.
+ */
+export function restoreThrough(
+  root: string,
+  path: string,
+  hash: string,
+  why: string,
+): Step | null {
+  const adopted = readAdopted(root);
+  const link = adoptedLink(root, path, adopted);
+  const real = adopted.files[path]?.real;
+  if (link === null || !leadsOut(real)) return null;
+  const how = linkWrite(root, path, adopted, "write-through");
+  if (!("through" in how))
+    return {
+      path,
+      action: "conflict",
+      why: `${why}; ${"conflict" in how ? how.conflict : `your link to ${real}`}: kept as it is`,
+    };
+  const disk = readBytes(root, path);
+  if (!Buffer.isBuffer(disk) || sha256(disk) !== hash)
+    return {
+      path,
+      action: "conflict",
+      why: `${why}, but ${real} was edited since nodrail wrote through your link: kept, yours now, with its copy from before in .nodrail/adopted`,
+    };
+  return {
+    path,
+    action: "update",
+    why: wroteThrough(root, path)
+      ? `${why}: the content ${real} had before apply put back; your link stays`
+      : `${why}: your link and ${real} stay as they are, and nodrail lets go of them`,
+    through: how.through,
+  };
+}
+
 /** Each file the plan needs against the disk, then each it no longer needs. */
 export function planFileSteps(
   root: string,
-  owner: { state: SetupState | null; runtime: Runtime },
+  owner: Owner,
   files: DesiredFile[],
 ) {
   const steps = files.map((file) => fileStep(root, owner, file));

@@ -76,15 +76,21 @@ function toolList(value: unknown): string[] | null | "invalid" {
 function frontmatter(source: string) {
   const unmarked = source.replace(/^﻿/, "");
   const match = /^---\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/.exec(unmarked);
-  if (!match) return { fields: null, body: unmarked };
-  const doc = parseDocument(match[1]!, { uniqueKeys: true });
-  if (doc.errors.length > 0) return { fields: "invalid" as const, body: "" };
+  if (!match) return { fields: null, body: unmarked, raw: "" };
+  const raw = match[1]!;
+  const doc = parseDocument(raw, { uniqueKeys: true });
+  if (doc.errors.length > 0)
+    return { fields: "invalid" as const, body: "", raw };
   const value: unknown = doc.toJS();
   return {
     fields: isRecord(value) ? value : value == null ? {} : ("invalid" as const),
     body: unmarked.slice(match[0].length),
+    raw,
   };
 }
+
+/** Whether unreadable frontmatter still has a top-level name or description. */
+const NAMES_AGENT = /^(?:name|description)[ \t]*:/m;
 
 function effortOf(value: unknown, issues: string[], from: string) {
   if (value === undefined || value === null) return null;
@@ -112,13 +118,20 @@ const fileName = (from: string) =>
 /**
  * A Markdown agent file's frontmatter and body; why it can't be read; or
  * that it isn't an agent: no frontmatter, or one with neither a name nor a
- * description.
+ * description, readable or not.
  */
 function markdownAgent(source: string, from: string) {
-  const { fields, body } = frontmatter(source);
+  const { fields, body, raw } = frontmatter(source);
   if (fields === null)
     return { notAgent: `${from}: no frontmatter` } satisfies NotAgent;
-  if (fields === "invalid") return `${from}: its frontmatter isn't valid YAML`;
+  // Unreadable frontmatter is an agent's broken file when it names one;
+  // otherwise it is a note's, such as a page with its own front matter.
+  if (fields === "invalid")
+    return NAMES_AGENT.test(raw)
+      ? `${from}: its frontmatter isn't valid YAML`
+      : ({
+          notAgent: `${from}: its frontmatter can't be read, and has no name or description`,
+        } satisfies NotAgent);
   if (fields.name == null && fields.description == null)
     return {
       notAgent: `${from}: its frontmatter has neither a name nor a description`,

@@ -74,9 +74,22 @@ describe("the agent file adapters", () => {
     expect(readAgentSource("claude-agent/v1", front("name: [x"), "b.md")).toBe(
       "b.md: its frontmatter isn't valid YAML",
     );
-    expect(readAgentSource("claude-agent/v1", front("- a\n- b"), "l.md")).toBe(
-      "l.md: its frontmatter isn't valid YAML",
-    );
+    expect(
+      readAgentSource("claude-agent/v1", front("description: [x"), "d.md"),
+    ).toBe("d.md: its frontmatter isn't valid YAML");
+    // Frontmatter that can't be read and names no agent is a note's.
+    expect(
+      readAgentSource("claude-agent/v1", front("- a\n- b"), "l.md"),
+    ).toEqual({
+      notAgent:
+        "l.md: its frontmatter can't be read, and has no name or description",
+    });
+    expect(
+      readAgentSource("claude-agent/v1", front("title: [x\ntags: a"), "t.md"),
+    ).toEqual({
+      notAgent:
+        "t.md: its frontmatter can't be read, and has no name or description",
+    });
     expect(
       readAgentSource("claude-agent/v1", "x".repeat(1_000_001), "big.md"),
     ).toBe("big.md: it is over 1 MB, more than an agent file holds");

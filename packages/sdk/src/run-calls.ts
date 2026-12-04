@@ -4,6 +4,7 @@
 import { randomUUID } from "node:crypto";
 import { nonEmptyText } from "./actions.ts";
 import { reservationsFor } from "./budget-ledger.ts";
+import { record } from "./ledger.ts";
 import { isChange } from "./changes.ts";
 import {
   callDigest,
@@ -23,7 +24,7 @@ type Decision = NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
 
 export type OutcomeOptions = Pick<
   LocalHookOptions,
-  "host" | "keyHost" | "now" | "report"
+  "host" | "keyHost" | "now" | "report" | "issuePattern" | "issuesOff"
 >;
 
 const SUBAGENT_TOOLS = new Set(["Agent", "Task"]);
@@ -146,4 +147,47 @@ export function resultEntry(
     ...(admission.input_sha256 ? { input_sha256: admission.input_sha256 } : {}),
     execution: failed ? "failed" : "succeeded",
   };
+}
+
+/**
+ * What a call that was decided records: its action, the stop a loop guard
+ * makes, and what it sets aside in numeric budgets, each told to `tell`
+ * once recorded. Reserved in the same lock as the decision: no other call
+ * can take the slot in between. Throws when the ledger can't be written.
+ */
+export function recordCall(
+  event: Event,
+  options: LocalHookOptions,
+  { directory, run }: { directory: string; run: string },
+  {
+    call,
+    tell,
+  }: {
+    call: Parameters<typeof actionEntry>[2];
+    tell: (entry: RunEvent) => void;
+  },
+) {
+  const entry = actionEntry(event, options, call);
+  record(directory, run, entry);
+  tell(entry);
+  const stop = guardStop(call.decision, options);
+  if (stop) {
+    record(directory, run, stop);
+    tell(stop);
+    options.guardStopped?.({
+      run,
+      guard: stop.guard!,
+      reason: stop.reason,
+      directory,
+    });
+  }
+  if (!call.ahead) return;
+  for (const reservation of reserve(event, options, {
+    ...call,
+    step: entry.step,
+    agent: entry.agent,
+  })) {
+    record(directory, run, reservation);
+    tell(reservation);
+  }
 }

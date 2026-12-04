@@ -339,6 +339,33 @@ describe("what a run reports", () => {
     expect(started.attributes["nodrail.usage.tokens"]).toBeUndefined();
   });
 
+  test("the run's issue key leaves as it is; nothing else passes for one", () => {
+    const event = {
+      type: "step.started" as const,
+      step: "s",
+      agent: "qa",
+      at: "2026-11-20T10:00:00.000Z",
+    };
+    const span = (issue?: string | null) =>
+      runEventSpan({
+        run: "acme/ENG-7",
+        host: "codex",
+        machine: "m",
+        event,
+        issue,
+      }).attributes["nodrail.issue"];
+    expect(span("ENG-7")).toBe("ENG-7");
+    expect(span(null)).toBeUndefined();
+    expect(span(undefined)).toBeUndefined();
+    for (const notOne of [
+      "fix the login bug",
+      "../ENG-1",
+      "ENG-1 ",
+      "x".repeat(65),
+    ])
+      expect(span(notOne)).toBeUndefined();
+  });
+
   test("the policy revision is the file's full digest", () => {
     const home = mkdtempSync(join(tmpdir(), "nodrail-home-"));
     const file = join(home, "effective.yaml");

@@ -88,10 +88,20 @@ export function activityTable(items: ActivityEvent[]) {
 export function runsTable(items: Run[]) {
   if (items.length === 0) return "No runs match.";
   return table([
-    ["ID", "KEY", "AGENT", "STATUS", "STEPS", "ACTIONS", "LAST ACTIVITY"],
+    [
+      "ID",
+      "KEY",
+      "ISSUE",
+      "AGENT",
+      "STATUS",
+      "STEPS",
+      "ACTIONS",
+      "LAST ACTIVITY",
+    ],
     ...items.map((run) => [
       run.id,
       run.key,
+      run.issue_key ?? "",
       run.agent_key ?? "",
       run.stop ? "stopped" : run.status,
       String(run.steps),

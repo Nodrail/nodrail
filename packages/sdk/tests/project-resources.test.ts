@@ -889,6 +889,20 @@ connections:
   });
 });
 
+describe("links: in nodrail.yaml", () => {
+  test("replace by default; write-through when it says so; nothing else", () => {
+    expect(project("runtime: claude-code\n").setup.links).toBe("replace");
+    const through = project("runtime: claude-code\nlinks: write-through\n");
+    expect(
+      messages(through).filter((message) => !/Team to start/.test(message)),
+    ).toEqual([]);
+    expect(through.setup.links).toBe("write-through");
+    expect(
+      messages(project("runtime: claude-code\nlinks: follow\n")).join("\n"),
+    ).toMatch(/links/);
+  });
+});
+
 describe("connect: in nodrail.yaml", () => {
   const connected = (block: string) =>
     project(`runtime: claude-code\nconnect:\n${block}`);
