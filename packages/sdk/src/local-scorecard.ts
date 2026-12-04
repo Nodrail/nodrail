@@ -56,6 +56,7 @@ function includeEvent(
 ): event is Extract<RunEvent, { type: "step.finished" | "action" }> {
   return (
     isAgentEvent(event) &&
+    (event.type === "step.finished" || event.type === "action") &&
     Date.parse(event.at) >= after &&
     (agent === null || agentName(event.agent) === agent)
   );
