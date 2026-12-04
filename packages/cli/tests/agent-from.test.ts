@@ -156,6 +156,7 @@ describe.skipIf(windows)("an Agent read from a host file", () => {
       sha256: sha(readFileSync(join(p.cwd, "skills/agents/agent-01.md"))),
       link: "../../skills/agents/agent-01.md",
     });
+    expect(adopted.adopted).toBe(1);
     for (const name of NAMES)
       expect(readlinkSync(join(p.cwd, `.claude/agents/${name}.md`))).toBe(
         `../../${sourceOf(name)}`,

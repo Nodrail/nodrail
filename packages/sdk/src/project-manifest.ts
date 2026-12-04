@@ -155,6 +155,13 @@ export const setupFields = {
   connect: connectField.optional(),
   /** How runs are read: the pattern that finds an issue key in a branch. */
   runs: runsField.optional(),
+  /**
+   * What apply does with a host file `nodrail import` took over as a link:
+   * `replace` (the default) puts its own file where the link is, and
+   * destroy puts the link back; `write-through` writes through the link to
+   * the file it led to at import, and destroy puts that file's content back.
+   */
+  links: z.enum(["replace", "write-through"]).optional(),
 };
 
 /** nodrail.yaml, or a local manifest it imports. */

@@ -26,19 +26,26 @@ nodrail import ~/team/agents                       # a folder, walked
 nodrail import --agents "~/work/**/review*.md"     # a glob: *, ** and ?
 nodrail import --skills ~/team/skills --mcp ./servers.json
 nodrail import --user                              # your own ~/.claude, ~/.codex, ~/.agents, ~/.copilot agents and skills
+nodrail import --follow-links                      # also read agent files your host folders link to outside the project
 ```
 
 `--agents`, `--skills` and `--mcp` can each be given more than once. A `.md` file is a Claude Code agent, a `.agent.md` file a Copilot one, and a `.toml` file a Codex one. It reads only what you point it at. `--user` reads your agents and skills, never your MCP configs, which hold more than servers.
 
 ### Links
 
-A link is followed only when where it leads, its whole chain resolved, stays inside the project or inside the folder you pointed import at. So `.claude/agents/*.md` files that link to `skills/agents/` in the same project come through, each read once however it is reached. A link that leads anywhere else, round in a loop, or to something that isn't a file or folder stops the import, naming the link and where it leads. Nothing outside those folders is read.
+By default a link is followed only when where it leads, its whole chain resolved, stays inside the project or inside the folder you pointed import at. So `.claude/agents/*.md` files that link to `skills/agents/` in the same project come through, each read once however it is reached. Nothing outside those folders is read.
 
-import leaves every link as it is, and takes over each agent link as a link. `plan` then says that `apply` replaces the link itself with the file it writes, never writing through it, and to edit the file the link led to; `destroy` puts the link back. A host folder that is itself a link, such as a linked `.claude/skills/<skill>`, isn't taken over: `apply` never writes through it, so `plan` lists its files as conflicts until you remove the link.
+A link that leads anywhere else is skipped and listed under **Skipped**, and the import goes on with everything else. A link that leads round in a loop, to nothing, or to something that isn't a regular file or folder, such as a device, is skipped the same way, naming the link and where it leads. So is such a file itself. A path you name on the command line, or a file import reads whole such as `.mcp.json`, that is such a link stops the import instead.
+
+`--follow-links` follows one kind of link out of the project: an agent file in a host's own agents folder (`.claude/agents/*.md`, `.codex/agents/*.toml` or `.github/agents/*.agent.md`) that is itself a link to a regular file. It reads that file, read only. Use it when your agents live in a folder beside the project and those files link to them; such a link skipped without it says so. The agents are copied into the project, since `nodrail.yaml` names only files inside it. Every other link out stays skipped, also with `--follow-links`: a skill's files, a linked folder, and links in folders you point import at.
+
+Each file import reads from outside the project, with `--follow-links`, `--user` or a folder you point it at, is listed under **Read from outside the project**, with where it is.
+
+import leaves every link as it is, and takes over each agent link as a link, recording where it leads. By default `plan` then says that `apply` replaces the link itself with the file it writes; `destroy` puts the link back, also when it leads outside the project. To keep the links and have `apply` write through them instead, see [Links you keep](#links-you-keep). A host folder that is itself a link, such as a linked `.claude/skills/<skill>`, isn't taken over: `apply` doesn't write through a linked folder, so `plan` lists its files as conflicts until you remove the link.
 
 ### Notes beside your agents
 
-A `.md` file with no frontmatter, or with frontmatter that has neither a `name` nor a `description`, isn't an agent: notes, archives and references kept beside agents are skipped and listed under **Skipped (not an agent)**. `--strict` stops when any file is skipped, so point import at the agent files alone. Frontmatter that isn't valid YAML still stops the import, naming the file.
+A `.md` file with no frontmatter, or with frontmatter that has neither a `name` nor a `description`, isn't an agent: notes, archives and references kept beside agents are skipped and listed under **Skipped**. Frontmatter that isn't valid YAML is skipped the same way when it has no `name:` or `description:` line, since it is a note's; when it has one, it is an agent's broken file and stops the import, naming the file. An agent file over 1 MB is skipped too. A skill file over 1 MB is listed under **Can't carry over**: the skill is copied without it. `--strict` stops when any file is skipped, so point import at the agent files alone.
 
 ## Agents read where they are
 
@@ -73,10 +80,24 @@ Every field, file or server Nodrail has no place for is listed under **Can't car
 
 ## Your host files, after apply
 
-import changes none of your host files. It records the agent files, skills and `.mcp.json` servers `nodrail.yaml` now describes in `.nodrail/adopted.json`, with a copy of each in `.nodrail/adopted/`. Then:
+import changes none of your host files. It records the agent files, skills and `.mcp.json` servers `nodrail.yaml` now describes in `.nodrail/adopted.json`, with a copy of each in `.nodrail/adopted/`. The record is version 2 once it holds a link that leads outside the project; an older nodrail then refuses it. Then:
 
 - `plan` marks each of those agent files `~`: apply rewrites it from `nodrail.yaml`, with a header naming its source. Its fields and instructions stay the same. The skills it copied are `=`, unchanged. No file is `!` because import took it over.
 - `apply` writes them, and owns them from then on.
 - `destroy` puts each file and server entry back as it was before import, from its copy.
+
+### Links you keep
+
+When `.claude/agents/*.md` link to agent files you keep elsewhere, such as a folder beside the project shared with other tools, you can keep the links. Add this to `nodrail.yaml`, then run `nodrail policy lock`:
+
+```yaml
+links: write-through
+```
+
+`apply` then writes each agent file through its link, in place, to the file the link led to when you imported it. The first time, it keeps a copy of that file in `.nodrail/adopted/`. `destroy` puts the file's content back exactly, and the link stays. An agent that leaves the team gets its file's content back the same way, and nodrail lets go of the link. `plan` marks each such file `~` and names the file it writes.
+
+That file is outside the project: when it is shared, such as one in your user folders or a folder other projects link to, writing it changes it for every project and tool that uses it. And `apply` trusts the project's `.nodrail/adopted.json` for where each link led, as it trusts the project's hooks: review a change to either as you would a change to code.
+
+It writes through a link only while the link still leads to the file recorded at import. A link that now leads anywhere else is `!`, and nothing is written there: point the link back, or import again with `--force` to take it over. A file the link leads to that changed since import, or that you can't write, is `!` too. A file edited after `apply` wrote it is kept by `destroy`, with its copy from before. A link inside the project is still replaced, since what it leads to may be a file `nodrail.yaml` reads. Once `apply` has written through a link, going back to `links: replace` (the default) is `!` until you run `nodrail destroy`, so the file it wrote is never left behind.
 
 A file in a host's own agents folder that apply would write elsewhere, such as an agent file whose name isn't its agent's name, stays where it is, and import says the host would see both until you remove it. A file outside the hosts' folders, such as one in `skills/agents/`, isn't read by any host, so it isn't listed.

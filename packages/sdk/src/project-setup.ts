@@ -71,6 +71,7 @@ function readSettings(setup: ProjectSetup, manifest: ProjectManifest) {
   setup.connect = manifest.connect ?? null;
   setup.issuePattern = manifest.runs?.issue_pattern ?? null;
   setup.issuesOff = manifest.runs?.issues === false;
+  setup.links = manifest.links ?? "replace";
   setup.observe = {
     names: manifest.observe?.names ?? false,
     sessionStart: manifest.observe?.sessionStart ?? true,

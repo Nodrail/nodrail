@@ -42,6 +42,8 @@ export type ImportPlan = {
   skipped: string[];
   /** Notes on choices made, such as which host a field was taken from. */
   notes: string[];
+  /** Each file read from outside the project, and where it is. */
+  outside: string[];
   /**
    * The host files and `.mcp.json` entries nodrail.yaml now describes:
    * apply may replace them while they are as they were; destroy puts them
@@ -328,6 +330,7 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
     problems: [...found.unreadable],
     skipped: [...found.skipped],
     notes: [...found.notes],
+    outside: [...found.outside],
     adoption: {
       adopted: { adopted: 1, files: {}, mcpServers: {} },
       places: [],
@@ -358,6 +361,7 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
       refs.set(skill.name, fromIntoFolder(into, skill.real!));
     else {
       refs.set(skill.name, `./skills/${skill.name}`);
+      plan.losses.push(...skill.losses);
       for (const file of skill.files)
         write(
           `${into}/skills/${skill.name}/${file.path}`,
