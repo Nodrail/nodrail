@@ -5,6 +5,7 @@
 // those of its repository: it keeps them as lease files (issue-leases.ts),
 // so a second session on an issue is refused, or warned, without Cloud.
 import { nonEmptyText, type HookResult } from "./actions.ts";
+import { randomUUID } from "node:crypto";
 import {
   COORDINATION_NEEDS_CONNECTION,
   runLimitReason,
@@ -17,6 +18,11 @@ import {
   releaseIssueLeases,
   type FullIssueLimit,
 } from "./issue-leases.ts";
+import {
+  releaseDispatchSession,
+  rollbackDispatchAttempt,
+} from "./dispatch-leases.ts";
+import { groupedDispatchLimit } from "./grouped-dispatch.ts";
 import { currentIssue, type IssueSettings } from "./hook-issue.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import { parseEvent } from "./local-hook.ts";
@@ -30,12 +36,15 @@ export type RunLimitAnswer = {
   refusal?: string;
   denial?: HostDenial;
   warning?: string;
+  /** Private rollback handles carried into policy evaluation. */
+  dispatchClaims?: string[];
 };
 
 /** Where the hook is: its policy, whether a control plane counts runs, and its settings. */
 export type RunLimitPlace = {
   document: PolicyDocument;
   connected: boolean;
+  host?: string;
   env?: Environment;
   /**
    * nodrail.yaml's `runs:`: how a branch's issue key is read, or none.
@@ -72,11 +81,21 @@ const said = (
 /** The first refusal, else every warning, one per line. */
 function combined(answers: RunLimitAnswer[]): RunLimitAnswer {
   const refused = answers.find((answer) => answer.refusal);
-  if (refused) return refused;
+  const dispatchClaims = [
+    ...new Set(answers.flatMap((answer) => answer.dispatchClaims ?? [])),
+  ];
+  if (refused)
+    return {
+      ...refused,
+      ...(dispatchClaims.length ? { dispatchClaims } : {}),
+    };
   const warnings = answers.flatMap((answer) =>
     answer.warning ? [answer.warning] : [],
   );
-  return warnings.length ? { warning: warnings.join("\n") } : {};
+  return {
+    ...(warnings.length ? { warning: warnings.join("\n") } : {}),
+    ...(dispatchClaims.length ? { dispatchClaims } : {}),
+  };
 }
 
 /** A limit this hook can't count: refused as before, or warned of. */
@@ -119,7 +138,7 @@ function stoppedIn(ledger: string) {
 function issueLimits(
   event: Record<string, unknown>,
   limits: RunLimit[],
-  place: Required<Omit<RunLimitPlace, "document" | "connected">>,
+  place: Required<Pick<RunLimitPlace, "issues" | "env" | "now">>,
 ): RunLimitAnswer {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
@@ -219,6 +238,46 @@ function endSession(event: Record<string, unknown>, env: Environment) {
   }
 }
 
+function endGroupedDispatches(
+  event: Record<string, unknown>,
+  env: Environment,
+) {
+  const sessionId = nonEmptyText(event.session_id);
+  if (!sessionId) return;
+  try {
+    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+    releaseDispatchSession(nodrailDirectory(cwd, env), sessionId);
+  } catch {
+    // A lost completion still holds its slot; never free it on a timer.
+  }
+}
+
+function rollBackRefusedDispatch(
+  event: Record<string, unknown>,
+  answer: RunLimitAnswer,
+  env: Environment,
+  attemptId: string,
+) {
+  if (answer.refusal && answer.dispatchClaims?.includes(attemptId)) {
+    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+    try {
+      rollbackDispatchAttempt(nodrailDirectory(cwd, env), attemptId);
+    } catch {
+      // A missed rollback leaves the attempted slot counted.
+    }
+  }
+  return answer;
+}
+
+function finishSession(
+  event: Record<string, unknown>,
+  perIssue: RunLimit[],
+  env: Environment,
+) {
+  if (perIssue.length) endSession(event, env);
+  endGroupedDispatches(event, env);
+}
+
 /**
  * Run limits for a hook without a control plane, asked before the rules on
  * every sign of life of a session (a call, its start, a prompt, a notice,
@@ -238,15 +297,33 @@ export function runLimitGate(
   const env = place.env ?? process.env;
   const perIssue = limits.filter((limit) => limit.across === "issue");
   if (name === "SessionEnd") {
-    if (perIssue.length) endSession(event!, env);
+    finishSession(event!, perIssue, env);
     return {};
   }
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
   // Those it can't count say so to calls only, as they always have.
   const answers =
     name === "PreToolUse"
-      ? limits.filter((limit) => limit.across !== "issue").map(uncounted)
+      ? limits
+          .filter((limit) => limit.across !== "issue" && !limit.group_by)
+          .map(uncounted)
       : [];
+  const attemptId = name === "PreToolUse" ? randomUUID() : null;
+  if (name === "PreToolUse")
+    answers.push(
+      ...limits.flatMap((limit) =>
+        limit.group_by
+          ? [
+              groupedDispatchLimit(event, place.document, limit, {
+                env,
+                host: place.host,
+                now: place.now ?? new Date(),
+                attemptId: attemptId!,
+              }),
+            ]
+          : [],
+      ),
+    );
   if (perIssue.length)
     answers.push(
       issueLimits(event, perIssue, {
@@ -255,18 +332,22 @@ export function runLimitGate(
         now: place.now ?? new Date(),
       }),
     );
-  return combined(answers);
+  const answer = combined(answers);
+  return name === "PreToolUse"
+    ? rollBackRefusedDispatch(event!, answer, env, attemptId!)
+    : answer;
 }
 
 /** Where a hook's run limits are asked: its policy, clock and issue settings. */
 export const runLimitPlace = (
   run: { document: PolicyDocument; now: Date },
-  options: IssueSettings,
+  options: IssueSettings & { host?: string; keyHost?: string },
   connected: boolean,
   env: Environment,
 ): RunLimitPlace => ({
   document: run.document,
   connected,
+  host: options.keyHost ?? options.host,
   env,
   issues: {
     issuePattern: options.issuePattern ?? null,
@@ -286,16 +367,22 @@ export function withRunLimits<
     accessWarning?: string;
   },
 >(access: T, gate: RunLimitAnswer): T {
+  const claims = gate.dispatchClaims
+    ? { dispatchClaims: gate.dispatchClaims }
+    : {};
   if (gate.refusal)
     return {
       ...access,
+      ...claims,
       accessRefusal: gate.refusal,
       ...(gate.denial ? { accessDenial: gate.denial } : {}),
     };
   const warning = [access.accessWarning, gate.warning]
     .filter(Boolean)
     .join("\n");
-  return warning ? { ...access, accessWarning: warning } : access;
+  return warning
+    ? { ...access, ...claims, accessWarning: warning }
+    : { ...access, ...claims };
 }
 
 /** A call a full run limit only warns of: it goes ahead, told so. */

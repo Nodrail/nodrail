@@ -62,6 +62,13 @@ full limit that only warns answers as `run_limit_warning`; a hook from
 before this revision can't read a policy that has either, so it fails
 closed. No migration: a limit per issue counts `active_sessions.issue_key`.
 
+Cloud admission replies with `unsupported_group_by` for grouped limits because
+it lacks validated dispatch fields and completion events. It reports the rule
+as uncounted in `mode: warn`. Local Claude Code supports project-scoped
+synchronous `Agent` and `Task` calls grouped by a validated, reportable scalar
+brief field. The recorded lifetime spans admission through the matching tool
+outcome or parent `SessionEnd`.
+
 ## Receipt text (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
 
 From this release a hook sends a declared receipt as it read it

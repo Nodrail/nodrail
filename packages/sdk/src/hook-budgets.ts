@@ -15,8 +15,8 @@ import {
 } from "./local-hook.ts";
 import { readingFields } from "./outcome-readings.ts";
 import { BUDGET_LABELS, limitsOf } from "./policies.ts";
-import { runPlacement, stepOf } from "./run-hook.ts";
-import type { Environment } from "./run-key.ts";
+import { stepOf } from "./run-hook.ts";
+import { runPlacement, type Environment } from "./run-key.ts";
 
 const response = z.object({
   expires_at: z.iso.datetime({ offset: true }).nullable(),

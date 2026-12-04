@@ -36,6 +36,7 @@ export type Values = {
   verdict?: string;
   since?: string;
   "token-stdin"?: boolean;
+  "confirm-ended"?: boolean;
   reason?: string;
   "usage-telemetry"?: boolean;
   "no-usage-telemetry"?: boolean;

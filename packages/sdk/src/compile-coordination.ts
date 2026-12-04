@@ -7,6 +7,7 @@ import {
   MAX_LOCK_GLOBS,
   pathLock,
   runLimit,
+  runLimitGroupBy,
   runLimitModes,
   runLimitScopes,
   type PathLock,
@@ -28,6 +29,7 @@ const runLimitFields = {
   across: z.enum(runLimitScopes).optional(),
   mode: z.enum(runLimitModes).optional(),
   require_issue: z.boolean().optional(),
+  group_by: runLimitGroupBy.optional(),
 };
 
 const pathLockFields = {
@@ -139,6 +141,11 @@ function compileRunLimit(
       [["require_issue"]],
       "require_issue is for a limit across: issue, which counts runs per issue.",
     );
+  if (entry.group_by && across === "issue")
+    return fail(
+      [["group_by"]],
+      "group_by selects a brief field within a project or environment limit.",
+    );
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
   // Defaults are left out, so a limit without them compiles as before.
   const output = {
@@ -148,6 +155,7 @@ function compileRunLimit(
     across,
     ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
     ...(entry.require_issue ? { require_issue: true as const } : {}),
+    ...(entry.group_by ? { group_by: entry.group_by } : {}),
   };
   const parsed = runLimit.safeParse(output);
   if (!parsed.success)
