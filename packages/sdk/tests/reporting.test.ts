@@ -10,7 +10,12 @@ import { describe, expect, test } from "vitest";
 import { decodeSpans } from "../src/otlp-decode";
 import type { SpanRecord } from "../src/otlp";
 import { deliveryOf } from "../src/otlp-response";
-import { policyRevision, runEventSpan, runRef } from "../src/reporting-spans";
+import {
+  policyRevision,
+  receiptContractSpan,
+  runEventSpan,
+  runRef,
+} from "../src/reporting-spans";
 import { sessionRef } from "../src/session-ref";
 import { runHook } from "../src/run-hook";
 import type { RunEvent } from "../src/runs";
@@ -249,9 +254,253 @@ describe("the sender, honest about delivery", () => {
       },
     );
   });
+
+  test("receipt reporting opts into schema 3; schema 2 stays the default", async () => {
+    const { file, folder } = queued(1, { receipts: true });
+    const { sent, send } = receiver(() => json({}));
+    await sendSpool(folder, file, {}, send);
+    expect(
+      decodeSpans(sent[0]!.body, "application/json")[0]!.resource,
+    ).toMatchObject({
+      "nodrail.schema": "3",
+    });
+  });
 });
 
 describe("what a run reports", () => {
+  test("receipt events use the pinned projection and keep local text local", () => {
+    const shape = {
+      for: null,
+      properties: {
+        verdict: {
+          type: "enum" as const,
+          values: ["pass", "fail"],
+          optional: false,
+          for: null,
+          report: null,
+          classification: null,
+          role: "verdict" as const,
+        },
+        summary: {
+          type: "string" as const,
+          min: 0,
+          max: 200,
+          optional: true,
+          for: null,
+          report: true,
+          classification: null,
+          role: null,
+          share: "cloud" as const,
+        },
+        local_note: {
+          type: "string" as const,
+          min: 0,
+          max: 200,
+          optional: true,
+          for: null,
+          report: true,
+          classification: null,
+          role: null,
+        },
+        secret: {
+          type: "string" as const,
+          min: 0,
+          max: 200,
+          optional: true,
+          for: null,
+          report: true,
+          classification: "secret" as const,
+          role: null,
+        },
+      },
+    };
+    const contract = {
+      name: "review",
+      format: "fenced" as const,
+      header: null,
+      contract: `sha256:${"a".repeat(64)}`,
+      shape,
+    };
+    const event = {
+      type: "step.finished" as const,
+      step: "review-1",
+      agent: "reviewer",
+      at: "2026-11-20T10:00:00.000Z",
+      verdict: "pass",
+      findings: [],
+      usage: {},
+      receipt: {
+        name: "review",
+        contract: contract.contract,
+        state: "valid" as const,
+        via: "stop" as const,
+        value: {
+          verdict: "pass",
+          summary: "token=verysecret",
+          local_note: "do not share",
+          secret: "classified",
+          undeclared: "agent-added",
+        },
+        findings: null,
+        issues: [],
+        reason: null,
+      },
+    } satisfies Extract<RunEvent, { type: "step.finished" }>;
+    const projected = receiptContractSpan({
+      run: "issue-1234",
+      event,
+      contract,
+      host: "claude-code",
+      machine: "b".repeat(32),
+    });
+    expect(projected?.name).toBe("nodrail.contract.event");
+    expect(projected?.attributes).toMatchObject({
+      "nodrail.run": runRef("issue-1234"),
+      "nodrail.agent": "reviewer",
+      "nodrail.step": "review-1",
+      "nodrail.contract.name": "review",
+      "nodrail.contract.digest": contract.contract,
+      "nodrail.contract.surface": "receipt",
+      "nodrail.contract.capture": "captured",
+      "nodrail.contract.validation": "valid",
+      "nodrail.contract.producer": "agent-reported",
+    });
+    expect(
+      JSON.parse(projected!.attributes["nodrail.contract.payload"]!),
+    ).toEqual({
+      verdict: "pass",
+    });
+    expect(JSON.stringify(projected)).not.toContain("verysecret");
+    expect(JSON.stringify(projected)).not.toContain("do not share");
+    expect(JSON.stringify(projected)).not.toContain("classified");
+    expect(JSON.stringify(projected)).not.toContain("agent-added");
+  });
+
+  test("missing receipts report state without a payload", () => {
+    const contract = {
+      name: "review",
+      format: "fenced" as const,
+      header: null,
+      contract: `sha256:${"a".repeat(64)}`,
+      shape: { for: null, properties: {} },
+    };
+    const event = {
+      type: "step.finished" as const,
+      step: "review-1",
+      agent: "reviewer",
+      at: "2026-11-20T10:00:00.000Z",
+      verdict: null,
+      findings: [],
+      usage: {},
+      receipt: {
+        name: "review",
+        contract: contract.contract,
+        state: "missing" as const,
+        via: "stop" as const,
+        value: null,
+        findings: null,
+        issues: [],
+        reason: "local explanation stays local",
+      },
+    } satisfies Extract<RunEvent, { type: "step.finished" }>;
+    const span = receiptContractSpan({
+      run: "r",
+      event,
+      contract,
+      host: "claude-code",
+      machine: "c".repeat(32),
+    });
+    expect(span?.attributes["nodrail.contract.capture"]).toBe("missing");
+    expect(span?.attributes["nodrail.contract.projection"]).toBeUndefined();
+    expect(span?.attributes["nodrail.contract.payload"]).toBeUndefined();
+    expect(JSON.stringify(span)).not.toContain("local explanation");
+  });
+
+  test("invalid receipts report only bounded issue metadata, never rejected text", () => {
+    const contract = {
+      name: "review",
+      format: "fenced" as const,
+      header: null,
+      contract: `sha256:${"a".repeat(64)}`,
+      shape: { for: null, properties: {} },
+    };
+    const event = {
+      type: "step.finished" as const,
+      step: "review-1",
+      agent: "reviewer",
+      at: "2026-11-20T10:00:00.000Z",
+      verdict: null,
+      findings: [],
+      usage: {},
+      receipt: {
+        name: "review",
+        contract: contract.contract,
+        state: "invalid" as const,
+        via: "stop" as const,
+        value: null,
+        findings: null,
+        issues: [{ path: "agent-added-secret", code: "type" }],
+        reason: "raw rejected content stays local",
+      },
+    } satisfies Extract<RunEvent, { type: "step.finished" }>;
+    const span = receiptContractSpan({
+      run: "r",
+      event,
+      contract,
+      host: "claude-code",
+      machine: "c".repeat(32),
+    });
+    expect(span?.attributes).toMatchObject({
+      "nodrail.contract.capture": "captured",
+      "nodrail.contract.validation": "invalid",
+      "nodrail.contract.issue_count": "1",
+    });
+    expect(JSON.parse(span!.attributes["nodrail.contract.issues"]!)).toEqual([
+      { path: "(value)", code: "type" },
+    ]);
+    expect(span?.attributes["nodrail.contract.payload"]).toBeUndefined();
+    expect(JSON.stringify(span)).not.toContain("agent-added-secret");
+    expect(JSON.stringify(span)).not.toContain("raw rejected content");
+  });
+
+  test("a valid receipt with a mismatched pinned contract is not reported", () => {
+    const contract = {
+      name: "review",
+      format: "fenced" as const,
+      header: null,
+      contract: `sha256:${"a".repeat(64)}`,
+      shape: { for: null, properties: {} },
+    };
+    const event = {
+      type: "step.finished" as const,
+      step: "review-1",
+      agent: "reviewer",
+      at: "2026-11-20T10:00:00.000Z",
+      verdict: null,
+      findings: [],
+      usage: {},
+      receipt: {
+        name: "review",
+        contract: `sha256:${"b".repeat(64)}`,
+        state: "valid" as const,
+        via: "stop" as const,
+        value: {},
+        findings: null,
+        issues: [],
+        reason: null,
+      },
+    } satisfies Extract<RunEvent, { type: "step.finished" }>;
+    expect(
+      receiptContractSpan({
+        run: "r",
+        event,
+        contract,
+        host: "claude-code",
+        machine: "c".repeat(32),
+      }),
+    ).toBeNull();
+  });
+
   test("a finished step: its verdict and counts, never its findings' text", () => {
     const reported = runEventSpan({
       run: "acme/feature-x",

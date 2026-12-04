@@ -34,8 +34,7 @@ import {
 } from "./hook-touches.ts";
 import { hookEvidence } from "./hook-evidence.ts";
 import { hasIssueRunLimit } from "./hook-issue.ts";
-import { reporterOf, sessionOf, sinkOf } from "./hook-reporting.ts";
-import { policyDigestWarning } from "./hook-policy-digest.ts";
+import { reportingHooks, reportingSink } from "./hook-reporting.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
 import { readRun } from "./ledger.ts";
 import {
@@ -78,13 +77,6 @@ export function hookOptions(run: HookRun, guards: Guards) {
   };
 }
 
-function warnPolicySkew(run: HookRun, io: HookIo) {
-  if (run.values.report && run.policyDigest && run.paths[0]) {
-    const warning = policyDigestWarning(run.paths[0], run.policyDigest);
-    if (warning) io.writeError(warning);
-  }
-}
-
 export async function evaluateHook(
   run: HookRun,
   io: HookIo,
@@ -103,12 +95,10 @@ export async function evaluateHook(
     connected,
   } = input;
   const { evidence, digest, watch = false } = connected ?? {};
-  const sink = sinkOf(run, io, input.settings, evidence?.token);
-  warnPolicySkew(run, io);
-  sink?.inventory?.();
+  const sink = reportingSink(run, io, input.settings, evidence?.token);
   const base = {
     ...hookOptions(run, guards),
-    ...reporterOf(run, io, sink, sessionOf(input.event.stdin)),
+    ...reportingHooks(run, io, sink, input),
     keyHost: copilot ? "copilot" : undefined,
   };
   const runs = run.document.version !== 1 || digest !== undefined || watch;

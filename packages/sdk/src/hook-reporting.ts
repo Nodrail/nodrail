@@ -3,13 +3,19 @@ import type { HookRun, HookIo } from "./hook-command.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import { telemetryObserver, type Observed } from "./hook-telemetry.ts";
 import type { LocalHookOptions } from "./local-hook.ts";
+import { policyDigestWarning } from "./hook-policy-digest.ts";
 
 /** The host as the hook reports it: Copilot's calls are judged as Claude Code's. */
 export const hostName = (host: string | undefined) =>
   host === "codex" || host === "copilot" ? host : "claude-code";
 
 /** What telemetry and the `--report` sink both start from, for a file. */
-const reportingFrom = (run: HookRun, io: HookIo, file: string) => ({
+const reportingFrom = (
+  run: HookRun,
+  io: HookIo,
+  file: string,
+  settings?: HookConnection | null,
+) => ({
   file,
   host: hostName(run.values.host),
   document: run.document,
@@ -18,6 +24,7 @@ const reportingFrom = (run: HookRun, io: HookIo, file: string) => ({
   home: io.home,
   self: io.self ?? [process.argv[1] ?? ""],
   warn: (text: string) => io.writeError(text),
+  connectedSink: settings?.decide === "cloud",
 });
 
 /**
@@ -35,7 +42,7 @@ export function sinkOf(
   const sink =
     report && (settings?.decide !== "cloud" || token)
       ? decisionSink({
-          ...reportingFrom(run, io, report),
+          ...reportingFrom(run, io, report, settings),
           env: io.env,
           includeArguments:
             settings?.decide === "cloud" && settings.report_arguments,
@@ -50,6 +57,21 @@ export function sinkOf(
   return sink;
 }
 
+export function reportingSink(
+  run: HookRun,
+  io: HookIo,
+  settings: HookConnection | null,
+  token?: string,
+) {
+  const sink = sinkOf(run, io, settings, token);
+  if (run.values.report && run.policyDigest && run.paths[0]) {
+    const warning = policyDigestWarning(run.paths[0], run.policyDigest);
+    if (warning) io.writeError(warning);
+  }
+  sink?.inventory?.();
+  return sink;
+}
+
 /** The host event's session id, when it names one. */
 export function sessionOf(stdin: string): string | null {
   try {
@@ -61,6 +83,11 @@ export function sessionOf(stdin: string): string | null {
   }
 }
 
+export const reporterOptions = (
+  settings: HookConnection | null,
+  stdin: string,
+) => ({ settings, session: sessionOf(stdin) });
+
 /**
  * Telemetry's observer and run reporter, and the sink's observer, or none.
  * Run events carry the event's session (hashed), so the session's measured
@@ -70,11 +97,15 @@ export function reporterOf(
   run: HookRun,
   io: HookIo,
   sink: DecisionSink | null,
-  session: string | null = null,
+  options: { settings: HookConnection | null; session?: string | null },
 ) {
+  const { settings, session = null } = options;
   const { telemetry } = run.values;
   const reporter = telemetry
-    ? telemetryObserver(reportingFrom(run, io, telemetry))
+    ? telemetryObserver({
+        ...reportingFrom(run, io, telemetry, settings),
+        connectedSink: settings?.decide === "cloud" && sink !== null,
+      })
     : null;
   const observers = [reporter?.observe, sink?.observe].filter(
     (observe): observe is NonNullable<typeof observe> => Boolean(observe),
@@ -102,4 +133,18 @@ export function reporterOf(
       : null,
     report,
   };
+}
+
+export function reportingHooks(
+  run: HookRun,
+  io: HookIo,
+  sink: DecisionSink | null,
+  source: { settings: HookConnection | null; event: { stdin: string } },
+) {
+  return reporterOf(
+    run,
+    io,
+    sink,
+    reporterOptions(source.settings, source.event.stdin),
+  );
 }

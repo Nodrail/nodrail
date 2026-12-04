@@ -355,7 +355,7 @@ export function stillSending(folder: string) {
   }
 }
 
-/** The schema the spans follow (reporting contract v2). */
+/** The schema the spans follow; receipt projections are an explicit v3 opt-in. */
 export const REPORTING_SCHEMA = "2";
 
 type TelemetryConfig = ReturnType<typeof telemetryFile.parse>;
@@ -363,7 +363,7 @@ type TelemetryConfig = ReturnType<typeof telemetryFile.parse>;
 /** Who sends: the schema, and the project by name and by stable id. */
 const resourceOf = (config: TelemetryConfig): Record<string, string> => ({
   "service.name": "nodrail",
-  "nodrail.schema": REPORTING_SCHEMA,
+  "nodrail.schema": config.traces.receipts ? "3" : REPORTING_SCHEMA,
   "nodrail.project": config.project,
   ...(config.projectId ? { "nodrail.project.id": config.projectId } : {}),
 });

@@ -37,6 +37,13 @@ export function ScorecardInsight({
           Group scorecard
         </button>
       </form>
+      {scorecard.fieldCoverage && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          {scorecard.fieldCoverage.attributed} of{" "}
+          {scorecard.fieldCoverage.executions} executions have a value for this
+          field.
+        </p>
+      )}
       <InsightTable
         label="Agent scorecard"
         empty={
@@ -51,8 +58,9 @@ export function ScorecardInsight({
           "Steps",
           "First pass",
           "Gate holds",
-          "Spend",
-          ...(scorecard.field ? [] : ["Per merged PR", "Per surviving PR"]),
+          ...(scorecard.field
+            ? []
+            : ["Spend", "Per merged PR", "Per surviving PR"]),
         ]}
       >
         {scorecard.rows.map(
@@ -68,14 +76,20 @@ export function ScorecardInsight({
           }) => (
             <tr key={JSON.stringify(key)}>
               <td>
-                <DataTitle>{key ?? "Unattributed"}</DataTitle>
+                <DataTitle>
+                  {key === null
+                    ? "Unattributed"
+                    : scorecard.field
+                      ? JSON.stringify(key)
+                      : String(key)}
+                </DataTitle>
               </td>
               <td>{agents}</td>
               <td>{executions}</td>
               <td>{steps}</td>
               <td>{shareLabel(firstPass)}</td>
               <td>{shareLabel({ count: gate.held, of: gate.evaluated })}</td>
-              <td>{usd(measuredUsage?.costUsd)}</td>
+              {!scorecard.field && <td>{usd(measuredUsage?.costUsd)}</td>}
               {!scorecard.field && <td>{usd(outcomes?.costPerMergedUsd)}</td>}
               {!scorecard.field && (
                 <td>{usd(outcomes?.costPerSurvivingUsd)}</td>

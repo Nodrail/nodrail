@@ -13,7 +13,12 @@ import {
 import { telemetryFile } from "./telemetry-schema.ts";
 import type { SpanRecord } from "./otlp.ts";
 import { telemetryId } from "./machine-id.ts";
-import { policyRevision, runEventSpan, runRef } from "./reporting-spans.ts";
+import {
+  policyRevision,
+  receiptContractSpan,
+  runEventSpan,
+  runRef,
+} from "./reporting-spans.ts";
 import type { RunEvent } from "./runs.ts";
 import type { IssueReport } from "./hook-issue.ts";
 
@@ -82,7 +87,37 @@ export type HookReporting = {
   self: readonly string[];
   warn: (text: string) => void;
   home?: string;
+  /** A connected sink owns the receipt event; avoid a duplicate reported row. */
+  connectedSink?: boolean;
 };
+
+function telemetryLocation(input: HookReporting) {
+  try {
+    const config = telemetryFile.parse(
+      JSON.parse(readFileSync(input.file, "utf8")),
+    );
+    return {
+      folder: spoolFolder(input.home ?? homedir(), input.file),
+      reportReceipts: config.traces.receipts === true,
+    };
+  } catch (error) {
+    input.warn(
+      `Nodrail: telemetry is off: can't read ${input.file}: ${(error as Error).message}\n`,
+    );
+    return null;
+  }
+}
+
+function machineFor(input: HookReporting) {
+  try {
+    return telemetryId(input.home ?? homedir());
+  } catch (error) {
+    input.warn(
+      `Nodrail: telemetry is off: can't keep this machine's id in ~/.nodrail: ${(error as Error).message}\n`,
+    );
+    return null;
+  }
+}
 
 /**
  * The hook's observer for `--telemetry <file>`: each decision becomes a span
@@ -90,28 +125,11 @@ export type HookReporting = {
  * decision: a file that can't be read only turns it off, with a warning.
  */
 export function telemetryObserver(input: HookReporting): Reporter | null {
-  let folder: string;
-  let machine: string;
-  // Reporting never decides: anything that keeps it from starting, the
-  // machine id's folder included, turns it off with a warning, and the
-  // policy's answer stands.
-  try {
-    telemetryFile.parse(JSON.parse(readFileSync(input.file, "utf8")));
-    folder = spoolFolder(input.home ?? homedir(), input.file);
-  } catch (error) {
-    input.warn(
-      `Nodrail: telemetry is off: can't read ${input.file}: ${(error as Error).message}\n`,
-    );
-    return null;
-  }
-  try {
-    machine = telemetryId(input.home ?? homedir());
-  } catch (error) {
-    input.warn(
-      `Nodrail: telemetry is off: can't keep this machine's id in ~/.nodrail: ${(error as Error).message}\n`,
-    );
-    return null;
-  }
+  const location = telemetryLocation(input);
+  if (!location) return null;
+  const machine = machineFor(input);
+  if (!machine) return null;
+  const { folder, reportReceipts } = location;
   const revision = createHash("sha256")
     .update(JSON.stringify(input.document))
     .digest("hex")
@@ -125,6 +143,25 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
     } catch (error) {
       input.warn(`Nodrail: telemetry failed: ${(error as Error).message}\n`);
     }
+  };
+  const reportReceipt = (run: string, event: RunEvent) => {
+    if (
+      !reportReceipts ||
+      input.connectedSink ||
+      event.type !== "step.finished" ||
+      !("receipts" in input.document)
+    )
+      return;
+    const contract = input.document.receipts[event.agent];
+    if (!contract) return;
+    const span = receiptContractSpan({
+      run,
+      event,
+      contract,
+      host: input.host,
+      machine,
+    });
+    if (span) queue(span);
   };
   return {
     observe: (observed) => {
@@ -149,9 +186,11 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
         }),
       );
     },
-    report: (run, event, session, issue) =>
+    report: (run, event, session, issue) => {
       queue(
         runEventSpan({ run, event, host: input.host, machine, session, issue }),
-      ),
+      );
+      reportReceipt(run, event);
+    },
   };
 }
