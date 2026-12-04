@@ -22,7 +22,9 @@ Lock the project and apply it. Have the project operator configure the MCP
 server for this checkout using `nodrail mcp --allow-checks`, starting it in
 the project root. Permit the tool only for the agents that need to run checks.
 The recipe gates pushes but grants none: add a narrowly scoped push allow rule
-for the agent that publishes the issue branch.
+for the agent that publishes the issue branch. Keep that publishing/entry agent
+separate from `dev`; the push gate's `since: dev` baseline advances on every
+call by `dev`, including a denied push attempt.
 The operator should run in an environment that isolates filesystem and network
 access when the checkout or its scripts are untrusted. Checks execute project
 code with the MCP process's user permissions.
