@@ -236,6 +236,8 @@ export type ProjectSetup = {
   observe: { names: boolean; sessionStart: boolean };
   /** The Nodrail this project is connected to, or null when none. */
   connect: Connect | null;
+  /** What apply does with a host file import took over as a link. */
+  links: "replace" | "write-through";
   /** The resource files, in the order they were read. */
   files: string[];
 };
@@ -258,6 +260,7 @@ export const emptySetup = (): ProjectSetup => ({
   tested: null,
   observe: { names: false, sessionStart: true },
   connect: null,
+  links: "replace",
   files: [],
 });
 

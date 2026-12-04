@@ -1,5 +1,5 @@
-import { lstatSync, realpathSync } from "node:fs";
-import { dirname, join, relative, sep } from "node:path";
+import { lstatSync, readdirSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { CliError } from "../io.ts";
 import {
@@ -17,11 +17,23 @@ import {
   pointedFiles,
   readSource,
   realRoot,
+  regularFile,
   showPath,
+  skipping,
   walk,
   type Roots,
+  type Skipped,
   type SourceFile,
 } from "./sources.ts";
+import {
+  AGENT_SUFFIX,
+  agentHost,
+  agentPlace,
+  isAgentOf,
+  PROJECT,
+} from "./places.ts";
+
+export { agentPlace };
 
 /** A skill folder found, with its files by path inside it. */
 export type FoundSkill = {
@@ -32,6 +44,8 @@ export type FoundSkill = {
   /** Its real folder in the project, links followed, or null when outside. */
   real: string | null;
   files: { path: string; content: Buffer }[];
+  /** Files it holds that can't be copied, said whole. */
+  losses: string[];
 };
 
 /** A host file read and left as it is, which hosts keep reading. */
@@ -46,10 +60,15 @@ export type Found = {
   kept: KeptFile[];
   /** Files that can't be read as what they were taken for. */
   unreadable: string[];
-  /** Markdown files beside the agents that aren't agents, such as notes. */
+  /**
+   * Files left out, each with why: Markdown beside the agents that isn't an
+   * agent, such as notes; a link not followed; a file over 1 MB.
+   */
   skipped: string[];
   /** What import read through a link, and what that means for apply. */
   notes: string[];
+  /** Each file read from outside the project, as shown, and where it is. */
+  outside: string[];
   /** Codex's project config, when it holds more than MCP servers. */
   codexConfigOther: { from: string; keys: string[] } | null;
 };
@@ -64,45 +83,16 @@ export type ImportSources = {
   mcp: string[];
   /** Also the person's own user-level agents and skills. */
   user: boolean;
+  /**
+   * Follow an agent file a host's own agents folder links to outside the
+   * project, read only: the link itself, not a folder or a skill's files.
+   */
+  followLinks?: boolean;
 };
 
-/** Each host's project places, as the hosts document them. */
-const PROJECT = {
-  "claude-code": {
-    agents: ".claude/agents",
-    skills: ".claude/skills",
-    mcp: ".mcp.json",
-    kept: ["CLAUDE.md", ".claude/CLAUDE.md"],
-  },
-  codex: {
-    agents: ".codex/agents",
-    skills: ".agents/skills",
-    mcp: ".codex/config.toml",
-    kept: ["AGENTS.md", "AGENTS.override.md"],
-  },
-  copilot: {
-    agents: ".github/agents",
-    skills: ".github/skills",
-    mcp: ".github/mcp.json",
-    kept: [".github/copilot-instructions.md"],
-  },
-} as const;
-
-/** The project file apply writes an agent to, on its host. */
-export const agentPlace = (host: Runtime, name: string) =>
-  host === "claude-code"
-    ? `.claude/agents/${name}.md`
-    : host === "codex"
-      ? `.codex/agents/${name}.toml`
-      : `.github/agents/${name}.agent.md`;
-
-/** Which host's agent a file is, by its name. */
-function agentHost(path: string): Runtime | null {
-  if (path.endsWith(".agent.md")) return "copilot";
-  if (path.endsWith(".md")) return "claude-code";
-  if (path.endsWith(".toml")) return "codex";
-  return null;
-}
+/** What to do about a link out of a host's agents folder. */
+const FOLLOW_HINT =
+  "To read it where it leads, run nodrail import --follow-links";
 
 const READERS = {
   "claude-code": claudeAgent,
@@ -115,10 +105,6 @@ const ORDER: Runtime[] = ["claude-code", "codex", "copilot"];
 const isInside = (full: string, root: string) =>
   full === root || full.startsWith(`${root}/`) || full.startsWith(`${root}\\`);
 
-/** Whether a file in a host's agents folder is that host's agent. */
-const isAgentOf = (host: Runtime, file: string) =>
-  host === "copilot" ? file.endsWith(".md") : agentHost(file) === host;
-
 /** What one `nodrail import` has read so far; each file read once. */
 class Discovery {
   readonly found: Found = {
@@ -130,6 +116,7 @@ class Discovery {
     unreadable: [],
     skipped: [],
     notes: [],
+    outside: [],
     codexConfigOther: null,
   };
   private readonly seen = new Set<string>();
@@ -140,6 +127,78 @@ class Discovery {
   constructor(private readonly input: ImportSources) {
     this.real = realRoot(input.root);
     this.roots = [this.real];
+  }
+
+  /**
+   * Whether a path is a host's own agent file, as a link itself in that
+   * host's agents folder: the only link `--follow-links` follows out.
+   */
+  private agentLink(host: Runtime, full: string) {
+    const folder = PROJECT[host].agents;
+    const name = full.slice(join(this.input.root, folder).length + 1);
+    return (
+      dirname(full) === join(this.input.root, folder) &&
+      /^[^/\\]+$/.test(name) &&
+      name.endsWith(AGENT_SUFFIX[host]) &&
+      !this.linked(dirname(full), folder)
+    );
+  }
+
+  /**
+   * The roots an agents folder is read with: with `--follow-links`, also
+   * each regular file its own agent links lead to, and nothing beside.
+   */
+  private agentRoots(host: Runtime, folder: string): Roots {
+    if (!this.input.followLinks) return this.roots;
+    const files = readdirSync(folder).flatMap((entry) => {
+      const full = join(folder, entry);
+      if (!lstatSync(full).isSymbolicLink() || !this.agentLink(host, full))
+        return [];
+      try {
+        const real = realpathSync(full);
+        return regularFile(real) ? [real] : [];
+      } catch {
+        return [];
+      }
+    });
+    return [...this.roots, ...files];
+  }
+
+  /** Says each file read from outside the project, and where it is. */
+  private outsideRead(full: string) {
+    const real = realpathSync(full);
+    if (this.realIn(full) !== null) return;
+    const shown = this.shown(full);
+    const where = this.where(real);
+    const line = shown === where ? shown : `${shown}, from ${where}`;
+    if (!this.found.outside.includes(line)) this.found.outside.push(line);
+  }
+
+  /** A file in a skill left out, listed once, saying links out stay out. */
+  private readonly skillSkip = (skipped: Skipped) =>
+    this.skip(
+      skipped.reason === "outside"
+        ? skipped.hinted(
+            "A skill's files are read only from where the skill is, also with --follow-links",
+          )
+        : skipped,
+    );
+
+  /** A file left out, listed once with why. */
+  private readonly skip = (skipped: Skipped) => {
+    const line = skipped.shown(this.shown);
+    if (!this.found.skipped.includes(line)) this.found.skipped.push(line);
+  };
+
+  /** What is at a path; null, and listed, when it is a link not followed. */
+  private kind(full: string, roots: Roots = this.roots) {
+    return skipping(
+      () => kindAt(full, roots),
+      (skipped) => {
+        this.skip(skipped);
+        return null;
+      },
+    );
   }
 
   /** Whether a project path is reached through a link, at any step. */
@@ -163,7 +222,20 @@ class Discovery {
     );
   }
 
-  shown = (full: string) => showPath(full, this.input.root, this.input.home);
+  /** A real path outside, from home or the project; whole on another drive. */
+  private where(real: string) {
+    const [shown, from] = [this.shown(real), relative(this.real, real)];
+    if (!isAbsolute(shown) || isAbsolute(from)) return shown;
+    return from.split(sep).join("/");
+  }
+
+  /** How a path is shown: from the project as given, or as its real path. */
+  shown = (full: string) => {
+    const shown = showPath(full, this.input.root, this.input.home);
+    return isAbsolute(shown)
+      ? showPath(full, this.real, this.input.home)
+      : shown;
+  };
 
   host(name: Runtime) {
     if (!this.found.hosts.includes(name)) this.found.hosts.push(name);
@@ -189,13 +261,15 @@ class Discovery {
     if (agent.place !== null && this.lastIsLink(full, agent.place))
       // A link itself is taken over: apply replaces it, destroy puts it back.
       this.found.notes.push(
-        `${place} is a link to ${agent.real}: apply replaces the link with the file it writes, and nodrail destroy puts the link back. Edit ${agent.real}, not ${place}`,
+        agent.real === null
+          ? `${place} is a link to ${this.where(realpathSync(full))}, outside the project, read with --follow-links: apply replaces the link with the file it writes, and nodrail destroy puts the link back. With links: write-through in nodrail.yaml, apply writes through the link to that file instead, and destroy puts its content back`
+          : `${place} is a link to ${agent.real}: apply replaces the link with the file it writes, and nodrail destroy puts the link back. Edit ${agent.real}, not ${place}`,
       );
     else if (agent.place !== null && this.linked(full, agent.place)) {
-      // apply never writes through a link: the file stays the person's.
+      // apply never writes through a linked folder: the file stays theirs.
       agent.place = null;
       this.found.notes.push(
-        `${place} is reached through a linked folder, to ${showPath(realpathSync(full), this.real, this.input.home)}. apply never writes through a link, so plan lists it as a conflict until you remove the link; ${agent.name} is imported from what it leads to`,
+        `${place} is reached through a linked folder, to ${showPath(realpathSync(full), this.real, this.input.home)}. apply doesn't write through a linked folder, so plan lists it as a conflict until you remove the link; ${agent.name} is imported from what it leads to`,
       );
     }
     // Only a file the host itself reads beside apply's own is seen twice.
@@ -209,7 +283,9 @@ class Discovery {
   agent(full: string, as: Runtime | null, roots: Roots = this.roots) {
     const kind = as ?? agentHost(full);
     if (kind === null || !this.once(full)) return;
-    const agent = READERS[kind](readSource(full, this.shown(full), roots));
+    const source = this.read(full, roots);
+    if (source === null) return;
+    const agent = READERS[kind](source);
     if (typeof agent === "string") {
       this.found.unreadable.push(agent);
       return;
@@ -225,7 +301,23 @@ class Discovery {
 
   skill(folder: string, roots: Roots = this.roots) {
     if (!this.once(folder)) return;
-    const files = walk(folder, roots);
+    const losses: string[] = [];
+    const files = walk(folder, roots, this.skillSkip).flatMap((path) => {
+      const full = join(folder, path);
+      const source = skipping(
+        () => this.source(full, roots),
+        (skipped) => {
+          // A file the skill holds but can't be copied is a loss of it.
+          if (skipped.reason === "big")
+            losses.push(
+              `${skipped.shown(this.shown)}; skill ${folder.split(/[/\\]/).pop()!} is copied without it`,
+            );
+          else this.skip(skipped);
+          return null;
+        },
+      );
+      return source === null ? [] : [{ path, content: source.content }];
+    });
     // Only a host's own skills folder is one apply writes, and takes over.
     const shown = isInside(folder, this.input.root) ? this.shown(folder) : null;
     let place =
@@ -236,12 +328,12 @@ class Discovery {
     if (
       place !== null &&
       (this.linked(folder, place) ||
-        files.some((path) =>
+        files.some(({ path }) =>
           this.linked(join(folder, path), `${place}/${path}`),
         ))
     ) {
       this.found.notes.push(
-        `${place}: reached through a link. apply never writes through a link, so plan lists its files as conflicts until you remove the link`,
+        `${place}: reached through a link. apply doesn't write through a linked skill, so plan lists its files as conflicts until you remove the link`,
       );
       place = null;
     }
@@ -250,22 +342,34 @@ class Discovery {
       from: this.shown(folder),
       place,
       real: this.realIn(folder),
-      files: files.map((path) => ({
-        path,
-        content: readSource(
-          join(folder, path),
-          this.shown(join(folder, path)),
-          roots,
-        ).content,
-      })),
+      files,
+      losses,
     });
+  }
+
+  /** A file's bytes, read once; one from outside the project is said. */
+  private source(full: string, roots: Roots) {
+    const source = readSource(full, this.shown(full), roots);
+    this.outsideRead(full);
+    return source;
+  }
+
+  /** A file's bytes; null, and listed, when it is skipped. */
+  private read(full: string, roots: Roots) {
+    return skipping(
+      () => this.source(full, roots),
+      (skipped) => {
+        this.skip(skipped);
+        return null;
+      },
+    );
   }
 
   /** A skill folder itself, or a folder of skill folders. */
   skillsIn(folder: string, roots: Roots = this.roots) {
-    if (kindAt(join(folder, "SKILL.md"), roots) === "file")
+    if (this.kind(join(folder, "SKILL.md"), roots) === "file")
       return this.skill(folder, roots);
-    for (const file of walk(folder, roots))
+    for (const file of walk(folder, roots, this.skillSkip))
       if (/^[^/]+\/SKILL\.md$/.test(file))
         this.skill(join(folder, file.split("/")[0]!), roots);
   }
@@ -289,22 +393,28 @@ class Discovery {
     const places = PROJECT[name];
     const root = this.input.root;
     const agents = join(root, places.agents);
-    if (kindAt(agents, this.roots) === "folder")
-      for (const file of walk(agents, this.roots))
-        if (isAgentOf(name, file)) this.agent(join(agents, file), name);
-    if (kindAt(join(root, places.skills), this.roots) === "folder") {
+    if (this.kind(agents) === "folder") {
+      const roots = this.agentRoots(name, agents);
+      // Only an agent file's own link out is one --follow-links reads.
+      const skip = (skipped: Skipped) =>
+        this.skip(
+          skipped.real !== null && this.agentLink(name, skipped.full)
+            ? skipped.hinted(FOLLOW_HINT)
+            : skipped,
+        );
+      for (const file of walk(agents, roots, skip))
+        if (isAgentOf(name, file)) this.agent(join(agents, file), name, roots);
+    }
+    if (this.kind(join(root, places.skills)) === "folder") {
       this.skillsIn(join(root, places.skills));
       this.host(name);
     }
-    if (kindAt(join(root, places.mcp), this.roots) === "file") {
-      this.servers(
-        readSource(join(root, places.mcp), places.mcp, this.roots),
-        name,
-      );
+    if (this.kind(join(root, places.mcp)) === "file") {
+      this.servers(this.source(join(root, places.mcp), this.roots), name);
       this.host(name);
     }
     for (const kept of places.kept)
-      if (kindAt(join(root, kept), this.roots) === "file") {
+      if (this.kind(join(root, kept)) === "file") {
         this.found.kept.push({
           from: kept,
           why: `${HOST_NAMES[name]} keeps reading it; Nodrail doesn't manage it`,
@@ -324,21 +434,23 @@ class Discovery {
       ["copilot", join(home, ".copilot/agents"), join(home, ".copilot/skills")],
     ];
     for (const [host, agents, skills] of places) {
-      if (kindAt(agents, this.roots) === "folder") {
+      if (this.kind(agents) === "folder") {
         const roots = [...this.roots, realRoot(agents)];
-        for (const file of walk(agents, roots))
+        for (const file of walk(agents, roots, this.skip))
           if (isAgentOf(host, file))
             this.agent(join(agents, file), host, roots);
       }
-      if (kindAt(skills, this.roots) === "folder")
+      if (this.kind(skills) === "folder")
         this.skillsIn(skills, [...this.roots, realRoot(skills)]);
     }
   }
 
   pointedAgents(path: string) {
-    const pointed = pointedFiles(path, this.input.root, this.roots);
+    const skipped = this.found.skipped.length;
+    const pointed = pointedFiles(path, this.input.root, this.roots, this.skip);
     const agents = pointed.files.filter((file) => agentHost(file) !== null);
-    if (agents.length === 0)
+    // What was skipped there is listed, with why, in place of this.
+    if (agents.length === 0 && this.found.skipped.length === skipped)
       throw new CliError(
         `${path}: no agent files there (.md, .agent.md or .toml).`,
       );
@@ -346,7 +458,7 @@ class Discovery {
   }
 
   pointedSkills(path: string) {
-    const pointed = pointedFiles(path, this.input.root, this.roots);
+    const pointed = pointedFiles(path, this.input.root, this.roots, this.skip);
     const folders = new Set(
       pointed.files
         .filter((file) => /(^|[/\\])SKILL\.md$/.test(file))
@@ -360,10 +472,10 @@ class Discovery {
   }
 
   pointedServers(path: string) {
-    const pointed = pointedFiles(path, this.input.root, this.roots);
+    const pointed = pointedFiles(path, this.input.root, this.roots, this.skip);
     for (const file of pointed.files)
       this.servers(
-        readSource(file, this.shown(file), pointed.roots),
+        this.source(file, pointed.roots),
         file.endsWith(".toml") ? "codex" : "claude-code",
       );
   }

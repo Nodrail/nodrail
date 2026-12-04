@@ -40,7 +40,12 @@ import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
 import { byPath } from "./team-files.ts";
 import { connectFile, connectNotes } from "./connect.ts";
-import { planFileSteps } from "./steps.ts";
+import {
+  planFileSteps,
+  type Owner,
+  type Step,
+  type StepAction,
+} from "./steps.ts";
 import { runningHere, testedCheck } from "./tested.ts";
 import {
   claudePluginNote,
@@ -62,9 +67,7 @@ import {
   type SetupState,
 } from "./state.ts";
 
-export type StepAction = "create" | "update" | "keep" | "remove" | "conflict";
-/** One file and what apply would do to it. */
-export type Step = { path: string; action: StepAction; why: string };
+export type { Step, StepAction };
 /** Something the host needs, and whether it's there. */
 /**
  * A check `plan` shows. One not ok blocks; one unverified doesn't, but says
@@ -201,7 +204,8 @@ export function planSetup(input: SetupInput): SetupPlan {
     files,
   );
   const { userUsage, settings } = claudeUsageSettings(input, host.settings);
-  const reviewed = reviewFiles(root, base, files, settings);
+  const owner = { ...base, links: setup.links };
+  const reviewed = reviewFiles(root, owner, files, settings);
   const sources = agentSources(root, setup, base.state, input.strict === true);
   return {
     ...base,
@@ -238,7 +242,7 @@ export function planSetup(input: SetupInput): SetupPlan {
 
 function reviewFiles(
   root: string,
-  base: Pick<SetupPlan, "state" | "runtime">,
+  base: Owner,
   files: DesiredFile[],
   settings: ReturnType<typeof hostSetup>["settings"],
 ) {
