@@ -355,6 +355,24 @@ export class NodrailApi {
     });
   }
 
+  scorecard(query: Query = {}) {
+    return this.call<Record<string, unknown>>("GET", "/insights/scorecard", {
+      query,
+    });
+  }
+
+  runReport(days?: number) {
+    return this.call<Record<string, unknown>>("GET", "/insights/report", {
+      query: { days },
+    });
+  }
+
+  outcomeInsights(query: Query = {}) {
+    return this.call<Record<string, unknown>>("GET", "/insights/outcomes", {
+      query,
+    });
+  }
+
   rules() {
     return this.call<{ environment: string; yaml: string }>("GET", "/rules");
   }

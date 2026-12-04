@@ -79,10 +79,13 @@ const ROADMAP_TOOLS = [
 ];
 
 const READ_TOOLS = [
+  "get_agent_scorecard",
   "get_activity_event",
   "list_receipts",
   "get_insights",
   "get_rules_yaml",
+  "get_run_report",
+  "get_outcome_insights",
   "get_run",
   "list_runs",
   "search_activity",
@@ -314,7 +317,7 @@ function ledgerFolder() {
     type: "step.finished",
     step: "s1",
     agent: "qa",
-    at: "2026-12-01T10:00:00.000Z",
+    at: new Date().toISOString(),
     verdict: "fail",
     findings: ["tests"],
     usage: {},
@@ -335,9 +338,21 @@ describe("receipts", () => {
     });
     const { client, call } = await clientOf(server);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["list_receipts"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "get_agent_scorecard",
+      "list_receipts",
+    ]);
     expect(tools[0]?.annotations).toMatchObject({ readOnlyHint: true });
     expect(notes.join("")).toContain("run ledger only");
+    const scorecard = JSON.parse(
+      (await call("get_agent_scorecard", { days: 90 })).text,
+    );
+    expect(scorecard).toMatchObject({
+      source: "local",
+      rows: [
+        { key: "qa", steps: 1, verdicts: [{ verdict: "fail", count: 1 }] },
+      ],
+    });
     const listed = JSON.parse(
       (await call("list_receipts", { agent: "qa" })).text,
     );

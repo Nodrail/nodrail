@@ -10,6 +10,7 @@ import { readForPage } from "@/features/shell/load-view";
 import { getDecisionMetrics, getRuleMetrics } from "@/server/modules/insights";
 import { getHealth } from "@/server/modules/health";
 import { getReport } from "@/server/modules/reports";
+import { getScorecard } from "@/server/modules/reports/scorecard";
 import { DecisionsGlance, RulesInsight } from "./decision-insights";
 import { HealthInsight } from "./health-insight";
 import { GatesInsight, TeamsInsight } from "./run-insights";
@@ -20,6 +21,7 @@ import { OutcomeInsight } from "@/features/outcomes/components/outcome-insight";
 import { OUTCOME_BREAKDOWNS, outcomeRangeFor } from "@/contracts/v1/outcomes";
 import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
 import { appPath } from "@/lib/product-path";
+import { ScorecardInsight } from "./scorecard-insight";
 
 export type SectionProps = {
   workspace: string;
@@ -116,6 +118,13 @@ async function Teams(props: SectionProps) {
   );
 }
 
+async function Scorecard(props: SectionProps) {
+  const scorecard = await readForPage(props.workspace, (context) =>
+    getScorecard(context, props.environment, { days: props.days, by: "agent" }),
+  );
+  return <ScorecardInsight scorecard={scorecard} />;
+}
+
 async function Spend(props: SectionProps) {
   // The same window as the sections around it, so their totals line up.
   const range = spendRangeFor(props.days);
@@ -186,6 +195,9 @@ export function InsightSections({
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={4} columns={6} />}>
         <Teams {...props} />
+      </Suspense>
+      <Suspense fallback={<SectionSkeleton columns={7} />}>
+        <Scorecard {...props} />
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={2} columns={3} />}>
         <Spend {...props} />

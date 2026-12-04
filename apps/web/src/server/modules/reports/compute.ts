@@ -451,3 +451,41 @@ export function computeReport(raw: ReportInput): ReportDto {
     topRuns: topRuns(spends),
   };
 }
+
+/** Counts holds only on calls attributed to the group. */
+export function scorecardGateCounts(
+  actions: ReportAction[],
+  gates: PolicyGate[],
+) {
+  let evaluated = 0;
+  let held = 0;
+  for (const action of actions) {
+    if (action.hold?.kind === "gate") {
+      held += 1;
+      evaluated += 1;
+    } else if (
+      action.decidedBy === "server" &&
+      gates.some((gate) => covers(gate, action))
+    ) {
+      evaluated += 1;
+    }
+  }
+  return { held, evaluated };
+}
+
+export function scorecardFirstPass(steps: ReportStep[], gates: PolicyGate[]) {
+  return checkReports(
+    steps.map((step) => ({
+      ...step,
+      agent: step.agent.toLowerCase(),
+      verdict: lower(step.verdict),
+    })),
+    requirementsByAgent(gates),
+  ).reduce(
+    (total, check) => ({
+      count: total.count + check.firstTry,
+      of: total.of + check.runs,
+    }),
+    { count: 0, of: 0 },
+  );
+}
