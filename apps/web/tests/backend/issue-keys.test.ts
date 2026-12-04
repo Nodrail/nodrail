@@ -8,6 +8,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { GET as accessRoute } from "@/app/api/v1/runtime/access/route";
+import { GET as scorecardRoute } from "@/app/api/v1/insights/scorecard/route";
 import { GET as runsRoute } from "@/app/api/v1/runs/route";
 import { withWorkspace } from "@/server/db/context";
 import { RunIssueKey9999997100000 } from "@/server/db/migrations/9999997100000-RunIssueKey";
@@ -299,6 +300,28 @@ describe("two runs on the same issue add up", () => {
       listRuns(context, "development", { issue: "ENG-404" }),
     );
     expect(none.runs).toEqual([]);
+  });
+
+  test("scorecards join an issue's completions, telemetry and pull request outcomes", async () => {
+    const reader = await readerToken(w);
+    const result = await getJson(
+      scorecardRoute,
+      "http://localhost/api/v1/insights/scorecard?by=issue&days=30",
+      reader,
+    );
+    expect(result.status).toBe(200);
+    expect(
+      result.json.rows.find((row: { key: string }) => row.key === "ENG-7"),
+    ).toMatchObject({
+      steps: 3,
+      measured_usage: { cost_usd: "2.5" },
+      outcomes: {
+        merged: 2,
+        surviving: 1,
+        cost_per_merged_usd: "1.25",
+        cost_per_surviving_usd: "2.5",
+      },
+    });
   });
 
   test("PR outcomes by issue: both PRs under it, at both runs' cost", async () => {

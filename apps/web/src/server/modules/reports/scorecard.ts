@@ -1,5 +1,7 @@
 import "server-only";
 import { z } from "zod";
+import type { PolicyGate } from "@nodrail/sdk";
+import type { RunUsageDto } from "@/contracts/v1/usage";
 import { seesWholeWorkspace } from "@/contracts/v1/access";
 import { outcomeRangeFor } from "@/contracts/v1/outcomes";
 import type { ReportWindow } from "@/contracts/v1/reports";
@@ -14,8 +16,9 @@ import { BREAKDOWN, usageBy, visible } from "@/server/modules/usage/reads";
 import { findEnvironment } from "@/server/modules/workspaces";
 import { loadRows } from "./index";
 import {
-  scorecardFirstPass,
-  scorecardGateCounts,
+  checkReports,
+  covers,
+  requirementsByAgent,
   type ReportAction,
   type ReportStep,
 } from "./compute";
@@ -69,19 +72,49 @@ type Group = {
   runs: Set<string>;
 };
 
-export async function getScorecard(
-  context: WorkspaceContext,
-  environmentSlug: string,
-  { days, by, agent }: Options,
+/** Counts holds only on calls attributed to the group. */
+function scorecardGateCounts(actions: ReportAction[], gates: PolicyGate[]) {
+  let evaluated = 0;
+  let held = 0;
+  for (const action of actions) {
+    if (action.hold?.kind === "gate") {
+      held += 1;
+      evaluated += 1;
+    } else if (
+      action.decidedBy === "server" &&
+      gates.some((gate) => covers(gate, action))
+    ) {
+      evaluated += 1;
+    }
+  }
+  return { held, evaluated };
+}
+
+function scorecardFirstPass(steps: ReportStep[], gates: PolicyGate[]) {
+  return checkReports(
+    steps.map((step) => ({
+      ...step,
+      agent: step.agent.toLowerCase(),
+      verdict: step.verdict?.toLowerCase() ?? null,
+    })),
+    requirementsByAgent(gates),
+  ).reduce(
+    (total, check) => ({
+      count: total.count + check.firstTry,
+      of: total.of + check.runs,
+    }),
+    { count: 0, of: 0 },
+  );
+}
+
+function groupRuns(
+  connected: Awaited<ReturnType<typeof loadRows>>,
+  reported: z.infer<typeof localStep>[],
+  by: Options["by"],
+  filter: string | undefined,
 ) {
-  const environment = await findEnvironment(context, environmentSlug);
-  const args = [context.workspaceId, environment.id, days];
-  const policy = await storedRunPolicy(context, environment.id);
-  const connected = await loadRows(context, args, policy.gates);
-  const reported = await reportedSteps(context, environment.id, days);
   const issues = new Map(connected.runs.map((run) => [run.id, run.issue_key]));
   const groups = new Map<string, Group>();
-  const filter = agent?.toLowerCase();
   const group = (key: string) => {
     let existing = groups.get(key);
     if (!existing) {
@@ -120,15 +153,14 @@ export async function getScorecard(
     });
   }
 
-  const scope = visible(context, 4);
-  const usage = await usageBy(
-    context,
-    by === "issue" ? BREAKDOWN.issue.key : "coalesce(lower(p.agent_name), '')",
-    `p.workspace_id = $1 AND p.environment_id = $2
-     AND p.window_end >= ${windowStart} AND ${scope.where}
-     AND ($6::text IS NULL OR lower(p.agent_name) = $6)`,
-    [...args, ...scope.params, filter ?? null],
-  );
+  return { groups, group };
+}
+
+async function scorecardOutcomes(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  { days, by, agent: filter }: Options,
+) {
   const outcomes =
     by === "issue" && filter !== undefined
       ? null
@@ -140,11 +172,78 @@ export async function getScorecard(
         );
   const byOutcome = new Map(
     (outcomes?.rows ?? []).flatMap((row) => {
-      if (row.key === "" || row.key === UNMEASURED_KEY) return [];
-      const key = by === "issue" ? row.key : row.label.toLowerCase();
+      if (row.key === UNMEASURED_KEY) return [];
+      const key =
+        by === "issue" || row.key === "" ? row.key : row.label.toLowerCase();
       if (by === "agent" && filter !== undefined && key !== filter) return [];
       return [[key, row] as const];
     }),
+  );
+  return { byOutcome, truncated: outcomes?.truncated ?? false };
+}
+
+type Outcome = Awaited<ReturnType<typeof outcomeInsights>>["rows"][number];
+
+function scorecardRow(
+  key: string,
+  row: Group,
+  gates: PolicyGate[],
+  { measured, shipped }: { measured?: RunUsageDto; shipped?: Outcome },
+) {
+  const verdicts = new Map<string | null, number>();
+  for (const { verdict } of row.steps) {
+    const name = verdict?.toLowerCase() ?? null;
+    verdicts.set(name, (verdicts.get(name) ?? 0) + 1);
+  }
+  return {
+    key: key || null,
+    runs: row.runs.size,
+    steps: row.steps.length,
+    verdicts: [...verdicts].map(([verdict, count]) => ({
+      verdict,
+      count,
+    })),
+    firstPass: scorecardFirstPass(row.steps, gates),
+    gate: scorecardGateCounts(row.actions, gates),
+    measuredUsage: measured
+      ? { costUsd: measured.costUsd, tokens: measured.tokens }
+      : null,
+    outcomes: shipped
+      ? {
+          merged: shipped.merged,
+          surviving: shipped.surviving,
+          costPerMergedUsd: shipped.costPerMergedUsd,
+          costPerSurvivingUsd: shipped.costPerSurvivingUsd,
+        }
+      : null,
+  };
+}
+
+export async function getScorecard(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  { days, by, agent }: Options,
+) {
+  const environment = await findEnvironment(context, environmentSlug);
+  const args = [context.workspaceId, environment.id, days];
+  const policy = await storedRunPolicy(context, environment.id);
+  const connected = await loadRows(context, args, policy.gates);
+  const reported = await reportedSteps(context, environment.id, days);
+  const filter = agent?.toLowerCase();
+  const { groups, group } = groupRuns(connected, reported, by, filter);
+  const scope = visible(context, 4);
+  const usage = await usageBy(
+    context,
+    by === "issue" ? BREAKDOWN.issue.key : "coalesce(lower(p.agent_name), '')",
+    `p.workspace_id = $1 AND p.environment_id = $2
+     AND p.window_end >= ${windowStart} AND ${scope.where}
+     AND ($6::text IS NULL OR lower(p.agent_name) = $6)`,
+    [...args, ...scope.params, filter ?? null],
+  );
+  const { byOutcome, truncated } = await scorecardOutcomes(
+    context,
+    environmentSlug,
+    { days, by, agent: filter },
   );
   for (const key of usage.keys()) group(key);
   for (const key of byOutcome.keys()) group(key);
@@ -153,39 +252,14 @@ export async function getScorecard(
     source: "cloud" as const,
     days,
     by,
-    outcomesTruncated: outcomes?.truncated ?? false,
+    outcomesTruncated: truncated,
     rows: [...groups.entries()]
       .sort(([a], [b]) => a.localeCompare(b))
-      .map(([key, row]) => {
-        const verdicts = new Map<string | null, number>();
-        for (const { verdict } of row.steps) {
-          const name = verdict?.toLowerCase() ?? null;
-          verdicts.set(name, (verdicts.get(name) ?? 0) + 1);
-        }
-        const measured = usage.get(key);
-        const shipped = byOutcome.get(key);
-        return {
-          key: key || null,
-          runs: row.runs.size,
-          steps: row.steps.length,
-          verdicts: [...verdicts].map(([verdict, count]) => ({
-            verdict,
-            count,
-          })),
-          firstPass: scorecardFirstPass(row.steps, policy.gates),
-          gate: scorecardGateCounts(row.actions, policy.gates),
-          measuredUsage: measured
-            ? { costUsd: measured.costUsd, tokens: measured.tokens }
-            : null,
-          outcomes: shipped
-            ? {
-                merged: shipped.merged,
-                surviving: shipped.surviving,
-                costPerMergedUsd: shipped.costPerMergedUsd,
-                costPerSurvivingUsd: shipped.costPerSurvivingUsd,
-              }
-            : null,
-        };
-      }),
+      .map(([key, row]) =>
+        scorecardRow(key, row, policy.gates, {
+          measured: usage.get(key),
+          shipped: byOutcome.get(key),
+        }),
+      ),
   };
 }

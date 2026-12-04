@@ -16,6 +16,35 @@ type Tally = {
   tokens: number | null;
 };
 
+function tallyFor(key: string | null): Tally {
+  return {
+    key,
+    runs: new Set(),
+    steps: 0,
+    verdicts: new Map(),
+    actions: 0,
+    held: 0,
+    usd: null,
+    tokens: null,
+  };
+}
+
+function recordEvent(tally: Tally, event: Extract<RunEvent, { type: "step.finished" | "action" }>) {
+  if (event.type === "step.finished") {
+    tally.steps += 1;
+    tally.verdicts.set(event.verdict, (tally.verdicts.get(event.verdict) ?? 0) + 1);
+    if (event.usage.usd !== undefined) tally.usd = (tally.usd ?? 0) + event.usage.usd;
+    if (event.usage.tokens !== undefined) tally.tokens = (tally.tokens ?? 0) + event.usage.tokens;
+    return;
+  }
+  tally.actions += 1;
+  if (event.outcome !== "allow") tally.held += 1;
+}
+
+function includeEvent(event: RunEvent, after: number, agent: string | null): event is Extract<RunEvent, { type: "step.finished" | "action" }> {
+  return isAgentEvent(event) && Date.parse(event.at) >= after && (agent === null || agentName(event.agent) === agent);
+}
+
 /** Counts finished steps, intercepted actions and receipt usage in the local ledger. */
 export function localScorecard(runs: Run[], options: Options = {}) {
   const by = options.by ?? "agent";
@@ -26,37 +55,13 @@ export function localScorecard(runs: Run[], options: Options = {}) {
   for (const { run, events } of runs) {
     const issue = by === "issue" ? (pinnedIssue(events)?.issue ?? null) : null;
     for (const event of events) {
-      if (!isAgentEvent(event) || Date.parse(event.at) < after) continue;
-      if (agent !== null && agentName(event.agent) !== agent) continue;
+      if (!includeEvent(event, after, agent)) continue;
       const key = by === "agent" ? event.agent : issue;
-      const tally: Tally = groups.get(key) ?? {
-        key,
-        runs: new Set(),
-        steps: 0,
-        verdicts: new Map(),
-        actions: 0,
-        held: 0,
-        usd: null,
-        tokens: null,
-      };
+      const tally = groups.get(key) ?? tallyFor(key);
       groups.set(key, tally);
       matchingRuns.add(run);
       tally.runs.add(run);
-      if (event.type === "step.finished") {
-        tally.steps += 1;
-        tally.verdicts.set(
-          event.verdict,
-          (tally.verdicts.get(event.verdict) ?? 0) + 1,
-        );
-        if (event.usage.usd !== undefined)
-          tally.usd = (tally.usd ?? 0) + event.usage.usd;
-        if (event.usage.tokens !== undefined)
-          tally.tokens = (tally.tokens ?? 0) + event.usage.tokens;
-      }
-      if (event.type === "action") {
-        tally.actions += 1;
-        if (event.outcome !== "allow") tally.held += 1;
-      }
+      recordEvent(tally, event);
     }
   }
   return {

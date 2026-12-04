@@ -78,7 +78,7 @@ function groupBy<T>(items: T[], key: (item: T) => string) {
 }
 
 /** Each agent a requirement names, with the verdicts and `since` agents it accepts. */
-function requirementsByAgent(gates: PolicyGate[]) {
+export function requirementsByAgent(gates: PolicyGate[]) {
   const accepted = new Map<string, Set<string>>();
   const since = new Map<string, Set<string>>();
   for (const { agent, verdicts, since: after } of gates.flatMap(
@@ -104,7 +104,7 @@ const isAccepted = (
 ) => verdict !== null && (rules.accepted.get(agent)?.has(verdict) ?? false);
 
 /** A gate covers an action the way it matches one when deciding. */
-function covers(gate: PolicyGate, action: ReportAction) {
+export function covers(gate: PolicyGate, action: ReportAction) {
   if (action.hold?.kind === "gate" && action.hold.id === gate.id) return true;
   const rule = {
     logicalRuleId: gate.id,
@@ -319,7 +319,7 @@ function reworkLoops(inRun: ReportStep[], rules: Requirements) {
 }
 
 /** Per check agent, per run: was its first verdict accepted, and any of them. */
-function checkReports(
+export function checkReports(
   steps: ReportStep[],
   rules: Requirements,
 ): CheckReportDto[] {
@@ -450,42 +450,4 @@ export function computeReport(raw: ReportInput): ReportDto {
     checks: checkReports(input.steps, rules),
     topRuns: topRuns(spends),
   };
-}
-
-/** Counts holds only on calls attributed to the group. */
-export function scorecardGateCounts(
-  actions: ReportAction[],
-  gates: PolicyGate[],
-) {
-  let evaluated = 0;
-  let held = 0;
-  for (const action of actions) {
-    if (action.hold?.kind === "gate") {
-      held += 1;
-      evaluated += 1;
-    } else if (
-      action.decidedBy === "server" &&
-      gates.some((gate) => covers(gate, action))
-    ) {
-      evaluated += 1;
-    }
-  }
-  return { held, evaluated };
-}
-
-export function scorecardFirstPass(steps: ReportStep[], gates: PolicyGate[]) {
-  return checkReports(
-    steps.map((step) => ({
-      ...step,
-      agent: step.agent.toLowerCase(),
-      verdict: lower(step.verdict),
-    })),
-    requirementsByAgent(gates),
-  ).reduce(
-    (total, check) => ({
-      count: total.count + check.firstTry,
-      of: total.of + check.runs,
-    }),
-    { count: 0, of: 0 },
-  );
 }
