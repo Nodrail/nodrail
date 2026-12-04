@@ -14,6 +14,7 @@ const other = vi.hoisted(() => ({
   holds: false,
   released: false,
   stats: 0,
+  movedWhileHeld: false,
 }));
 
 vi.mock("node:fs", async (original) => {
@@ -34,7 +35,11 @@ vi.mock("node:fs", async (original) => {
     }
     return found;
   }) as typeof fs.statSync;
-  return { ...actual, statSync };
+  const renameSync: typeof fs.renameSync = (from, to) => {
+    if (from === other.lock && other.holds) other.movedWhileHeld = true;
+    actual.renameSync(from, to);
+  };
+  return { ...actual, statSync, renameSync };
 });
 
 const { withFileLock } = await import("../src/ledger.ts");
@@ -49,6 +54,7 @@ describe("an abandoned lock taken back by two at once", () => {
     fs.utimesSync(other.lock, old, old);
     const held = withFileLock(other.lock, "busy", () => other.released);
     expect(held).toBe(true);
+    expect(other.movedWhileHeld).toBe(false);
     expect(fs.existsSync(other.lock)).toBe(false);
   });
 });

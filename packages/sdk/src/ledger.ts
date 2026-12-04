@@ -19,6 +19,7 @@ import {
   unlinkSync,
 } from "node:fs";
 import { join } from "node:path";
+import { performance } from "node:perf_hooks";
 import { runEvent, type RunEvent } from "./runs.ts";
 export { ledgerDirectory, runKey, type Environment } from "./run-key.ts";
 
@@ -151,9 +152,9 @@ const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 /**
  * Takes back a lock a dead hook left, as one taker only. A taker first
  * holds `<lock>.reclaim` (created with O_EXCL, held for a moment), and
- * there looks again: another taker may have taken the lock back and taken
- * it since. The lock is moved aside before it is looked at, so what is
- * removed is always what was found stale; one found fresh is put back.
+ * there checks the lock again before moving it. Another taker may have
+ * replaced it since the first check. Moving a fresh lock would leave the
+ * path briefly open to another caller.
  */
 function reclaim(lock: string) {
   const guard = `${lock}.reclaim`;
@@ -166,6 +167,7 @@ function reclaim(lock: string) {
     return;
   }
   try {
+    if (!stale(lock)) return;
     const aside = `${lock}.${process.pid}.${randomUUID()}.stale`;
     renameSync(lock, aside);
     if (stale(aside)) unlinkSync(aside);
@@ -222,10 +224,10 @@ export function withRunLock<T>(directory: string, run: string, work: () => T) {
  * when it stays held. The lock's folder must exist.
  */
 export function withFileLock<T>(lock: string, busy: string, work: () => T) {
-  const deadline = Date.now() + LOCK_WAIT_MS;
+  const deadline = performance.now() + LOCK_WAIT_MS;
   let held = takeLock(lock);
   while (held === null) {
-    if (Date.now() > deadline)
+    if (performance.now() > deadline)
       throw new Error(`${busy}: another hook holds ${lock}.`);
     pause(10 + Math.floor(Math.random() * 20));
     held = takeLock(lock);
