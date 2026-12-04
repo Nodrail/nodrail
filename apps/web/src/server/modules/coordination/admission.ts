@@ -9,7 +9,9 @@ import {
   pinnedRevision,
 } from "@/server/modules/runtime/policy-revision";
 import type { Beat } from "./heartbeat";
-import { RUN_LEASE, leaseEnd, runRefOf, scopeKeyOf } from "./refs";
+import { admitPerIssue } from "./issue-admission";
+import { RUN_LEASE, leaseEnd, runRefOf } from "./refs";
+import { knownWindow, lockWindow } from "./windows";
 
 // Admission for `max_active_runs`: one slot per run in each run limit's
 // window (`active-runs:<project id | environment>`), held as a budget
@@ -18,6 +20,7 @@ import { RUN_LEASE, leaseEnd, runRefOf, scopeKeyOf } from "./refs";
 // and a slot whose lease ran out is released before anyone is counted. A
 // run the registry shows active without a slot (it was working before the
 // limit was published) counts too, so a new limit holds at once.
+// A limit `across: issue` counts sessions instead (issue-admission.ts).
 
 /** What the access check answers when a run limit is full. */
 export type RunLimitRefusal = {
@@ -25,6 +28,22 @@ export type RunLimitRefusal = {
   max: number;
   active: number;
   across: RunLimit["across"];
+  /** Per issue: the issue whose live sessions fill the limit. */
+  issue?: string;
+  /** Per issue: the oldest of those sessions, which holds its place. */
+  holder?: {
+    run: string | null;
+    idle_seconds: number;
+    expires_in_seconds: number;
+  };
+  /** Per issue, with `require_issue`: the call's run has no issue key. */
+  missing_issue?: true;
+};
+
+/** Whether the run is let in: the limit that refuses it, and one that only warns. */
+export type Admission = {
+  refused: RunLimitRefusal | null;
+  warned: RunLimitRefusal | null;
 };
 
 /** The policy a host decides with: the one it pinned, or the live one. */
@@ -44,50 +63,6 @@ async function runLimitsFor(
     limits: policy?.run_limits ?? [],
     digest: revision?.source_digest ?? pinned.digest ?? "",
   };
-}
-
-const windowKey = (limit: RunLimit, context: RuntimeContext) =>
-  `active-runs:${limit.across === "project" ? scopeKeyOf(context) : "environment"}`;
-
-/** Creates the limit's window if new and locks it until the call commits. */
-async function lockWindow(context: RuntimeContext, limit: RunLimit) {
-  const { manager, workspaceId, environmentId } = context;
-  const key = windowKey(limit, context);
-  await manager.query(
-    `INSERT INTO nodrail.budget_windows
-       (workspace_id, environment_id, budget_key, window_key, per, across, unit)
-     VALUES ($1, $2, $3, $4, 'run', 'environment', 'runs')
-     ON CONFLICT (workspace_id, environment_id, budget_key, window_key) DO NOTHING`,
-    [workspaceId, environmentId, limit.id, key],
-  );
-  // An UPDATE answers with its count too: read what it returns as a query.
-  const [locked]: { id: string }[] = await manager.query(
-    `WITH touched AS (
-       UPDATE nodrail.budget_windows SET touched_at = clock_timestamp()
-       WHERE workspace_id = $1 AND environment_id = $2
-         AND budget_key = $3 AND window_key = $4
-       RETURNING id)
-     SELECT id FROM touched`,
-    [workspaceId, environmentId, limit.id, key],
-  );
-  if (!locked) throw new AppError("BUSY");
-  return locked.id;
-}
-
-/** The limit's window, when one was made, read without locking it. */
-async function knownWindow(context: RuntimeContext, limit: RunLimit) {
-  const [row]: { id: string }[] = await context.manager.query(
-    `SELECT id FROM nodrail.budget_windows
-     WHERE workspace_id = $1 AND environment_id = $2
-       AND budget_key = $3 AND window_key = $4`,
-    [
-      context.workspaceId,
-      context.environmentId,
-      limit.id,
-      windowKey(limit, context),
-    ],
-  );
-  return row?.id ?? null;
 }
 
 /** Moves the run's live slots in a window forward; whether it had any. */
@@ -304,22 +279,36 @@ async function reserveSlot(
  * Admits a run under every run limit of the host's policy, or names the
  * first one that is full. A run that holds a slot keeps it; a new one takes
  * a slot only when every limit has room, so a refused run holds none.
- * Windows are locked in id order and never waited on for long: a busy one
- * fails this check, and the hook denies with a reason the agent can retry.
+ * A full limit with `mode: warn` lets it in without a slot, and is named
+ * as a warning. Limits per issue come first: they reserve nothing. Windows
+ * are locked in id order and never waited on for long: a busy one fails
+ * this check, and the hook denies with a reason the agent can retry.
  */
 export async function admitRun(
   context: RuntimeContext,
   beat: Beat,
   pinned: { digest: string | null; workspaceRevision?: string | null },
-): Promise<RunLimitRefusal | null> {
-  if (beat.event === "SessionEnd") return null;
+): Promise<Admission> {
+  const admitted: Admission = { refused: null, warned: null };
+  if (beat.event === "SessionEnd") return admitted;
   const { limits, digest } = await runLimitsFor(context, pinned);
-  if (!limits.length) return null;
+  if (!limits.length) return admitted;
   await context.manager.query("SET LOCAL lock_timeout = '250ms'");
   const runRef = runRefOf(beat.run);
   const sorted = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const warned: RunLimitRefusal[] = [];
+  /** Whether a full limit refuses the run; one that warns is noted. */
+  const refuses = (limit: RunLimit, full: RunLimitRefusal) => {
+    if (limit.mode !== "warn") return true;
+    warned.push(full);
+    return false;
+  };
+  for (const limit of sorted.filter((item) => item.across === "issue")) {
+    const full = await admitPerIssue(context, beat, limit);
+    if (full && refuses(limit, full)) return { refused: full, warned: null };
+  }
   const open: { limit: RunLimit; windowId: string }[] = [];
-  for (const limit of sorted) {
+  for (const limit of sorted.filter((item) => item.across !== "issue")) {
     // A run that holds its slot renews it without locking the window, so
     // the calls of runs already admitted never queue behind each other.
     const known = await knownWindow(context, limit);
@@ -331,9 +320,16 @@ export async function admitRun(
       limit,
     });
     if (held) continue;
-    if (active >= limit.max)
-      return { id: limit.id, max: limit.max, active, across: limit.across };
-    open.push({ limit, windowId });
+    if (active < limit.max) open.push({ limit, windowId });
+    else {
+      const full = {
+        id: limit.id,
+        max: limit.max,
+        active,
+        across: limit.across,
+      };
+      if (refuses(limit, full)) return { refused: full, warned: null };
+    }
   }
   for (const { limit, windowId } of open)
     if (!(await rearm(context, { windowId, runRef, limit })))
@@ -342,7 +338,7 @@ export async function admitRun(
         limit,
         leaseId: await leaseFor(context, runRef, limit, digest),
       });
-  return null;
+  return { refused: null, warned: warned[0] ?? null };
 }
 
 /** Whether the host's policy (pinned, or live) has run limits. */

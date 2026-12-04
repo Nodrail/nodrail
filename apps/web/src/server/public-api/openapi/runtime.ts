@@ -13,6 +13,7 @@ import {
 import {
   heartbeatInput,
   idempotencyKey,
+  issueKey,
   permitInput,
   policyDigest,
   reportInput,
@@ -22,6 +23,7 @@ import {
 } from "@/contracts/v1/runtime";
 import { hostObservationInput } from "@/contracts/v1/runtime-inventory";
 import {
+  fullRunLimit,
   heartbeatEvents,
   runKeyText,
   sessionRef,
@@ -148,6 +150,11 @@ export const runtimeOperations = [
           .enum(heartbeatEvents)
           .optional()
           .describe("The hook event this check is a heartbeat for"),
+        issue: issueKey
+          .optional()
+          .describe(
+            "The issue the run works on (ENG-123); run limits across: issue count the live sessions of each",
+          ),
       }),
       result: z.object({
         paused: z.boolean(),
@@ -168,17 +175,16 @@ export const runtimeOperations = [
           .nullable()
           .optional()
           .describe("With `run`: the run's stop, or null while it runs"),
-        run_limit: z
-          .object({
-            id: z.string(),
-            max: z.number().int(),
-            active: z.number().int(),
-            across: z.enum(["project", "environment"]),
-          })
+        run_limit: fullRunLimit
           .nullable()
           .optional()
           .describe(
             "With run and session: the run limit that is full, or null",
+          ),
+        run_limit_warning: fullRunLimit
+          .optional()
+          .describe(
+            "With run and session: a full run limit with mode: warn; the call goes ahead",
           ),
       }),
     },

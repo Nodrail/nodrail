@@ -1,12 +1,14 @@
 // Run limits and path locks (engine level 6) in the CLI: plan refuses to
-// activate them without a control-plane connection, and apply's session
-// hooks are only for connected projects.
+// activate them without a control-plane connection (except limits per issue
+// and those that only warn), and apply's session hooks are for connected
+// projects and for limits per issue.
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
+import { missingHooks } from "../src/setup/hook-drift.ts";
 import { locked, RESOURCES } from "./support/setup-project.ts";
 
 const COORDINATED = `- required_engine_version: 6
@@ -63,6 +65,58 @@ describe("run limits and path locks", () => {
       "SessionEnd",
     ])
       expect(settings.hooks[event], event).toBeUndefined();
+  });
+
+  test("a limit per issue, or one that only warns, applies locally, with the session hooks it keeps leases by", async () => {
+    const p = await locked({
+      ...RESOURCES,
+      "policies/base.yaml": `- required_engine_version: 6
+- rule: Edit
+  tool: files
+  operation: file.edit
+  resource: { kind: file, match: any }
+  effect: allow
+- run_limit: One session per issue
+  id: solo
+  max_active_runs: 1
+  across: issue
+- run_limit: Watch the project
+  id: watched
+  max_active_runs: 3
+  mode: warn
+`,
+    });
+    const plan = await p.run("plan");
+    expect(plan.out).not.toContain(COORDINATION_NEEDS_CONNECTION);
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const settings = JSON.parse(p.read(".claude/settings.json")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    for (const event of [
+      "SessionStart",
+      "UserPromptSubmit",
+      "Notification",
+      "Stop",
+      "SessionEnd",
+    ])
+      expect(
+        settings.hooks[event]?.some(({ hooks }) =>
+          hooks.some(({ command }) => command.includes("policy hook")),
+        ),
+        event,
+      ).toBe(true);
+    // The drift check wants them all: one taken out is told.
+    const ours = Object.keys(settings.hooks).map((event) => ({
+      event,
+      matcher: "*",
+    }));
+    expect(missingHooks(p.cwd, ours)).toEqual([]);
+    expect(
+      missingHooks(
+        p.cwd,
+        ours.filter(({ event }) => event !== "SessionEnd"),
+      ),
+    ).toEqual([["SessionEnd", "is gone"]]);
   });
 
   test("the session hook sits next to the observation at start, and both are ours to take out", () => {

@@ -1,6 +1,7 @@
 import {
   guardsOf,
   limitsOf,
+  runLimitsOf,
   SESSION_HEARTBEAT_EVENTS,
   telemetryBudgetsOf,
 } from "@nodrail/sdk";
@@ -71,10 +72,12 @@ export type DesiredSettings = {
   telemetry: AgentUsage | null;
   /**
    * The same policy hook on SessionStart, UserPromptSubmit, Notification,
-   * Stop and SessionEnd, for a project connected to a control plane: the
-   * session's heartbeats, which keep it among the active runs (idle when
-   * none is a tool call for long) and give back its run slot and path locks
-   * when it ends. Never a decision: none of these events is ever refused.
+   * Stop and SessionEnd, for a project connected to a control plane, or
+   * one whose policy limits runs per issue: the session's heartbeats, which
+   * keep it among the active runs (idle when none is a tool call for long)
+   * or its local lease on its issue, and give back its run slot, path locks
+   * and lease when it ends. Never a decision: none of these events is ever
+   * refused.
    */
   session: HookGroup | null;
 };
@@ -149,6 +152,21 @@ export const usesTelemetryBudgets = (effective: string) => {
     { name: "effective.yaml", text: effective },
   ]);
   return compiled.ok && telemetryBudgetsOf(compiled.document).length > 0;
+};
+
+/**
+ * Whether the effective policy limits runs per issue (`across: issue`):
+ * without a control plane the hook keeps each session's lease on its
+ * issue, so it must see the session's heartbeats, and its end.
+ */
+export const usesIssueLimits = (effective: string) => {
+  const compiled = compilePolicies([
+    { name: "effective.yaml", text: effective },
+  ]);
+  return (
+    compiled.ok &&
+    runLimitsOf(compiled.document).some((limit) => limit.across === "issue")
+  );
 };
 
 /** How nodrail's own hook command starts, to find it among others. */
@@ -291,7 +309,10 @@ function policyHooks(
       cloud || usesOutcomes(effective)
         ? { matcher: "*", hooks: [{ type: "command", command }] }
         : null,
-    session: cloud ? { hooks: [{ type: "command", command }] } : null,
+    session:
+      cloud || usesIssueLimits(effective)
+        ? { hooks: [{ type: "command", command }] }
+        : null,
     // Told, never refused: a session start doesn't block on it either.
     start: usesTelemetryBudgets(effective)
       ? { hooks: [{ type: "command", command }] }

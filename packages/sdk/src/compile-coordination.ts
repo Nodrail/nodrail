@@ -7,6 +7,7 @@ import {
   MAX_LOCK_GLOBS,
   pathLock,
   runLimit,
+  runLimitModes,
   runLimitScopes,
   type PathLock,
   type RunLimit,
@@ -25,6 +26,8 @@ const runLimitFields = {
   ...shared,
   max_active_runs: z.number().optional(),
   across: z.enum(runLimitScopes).optional(),
+  mode: z.enum(runLimitModes).optional(),
+  require_issue: z.boolean().optional(),
 };
 
 const pathLockFields = {
@@ -130,8 +133,22 @@ function compileRunLimit(
       [["max_active_runs"]],
       `max_active_runs is a whole number from 1 to ${MAX_ACTIVE_RUNS}.`,
     );
+  const across = entry.across ?? "project";
+  if (entry.require_issue && across !== "issue")
+    return fail(
+      [["require_issue"]],
+      "require_issue is for a limit across: issue, which counts runs per issue.",
+    );
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
-  const output = { id, name: shown, max, across: entry.across ?? "project" };
+  // Defaults are left out, so a limit without them compiles as before.
+  const output = {
+    id,
+    name: shown,
+    max,
+    across,
+    ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
+    ...(entry.require_issue ? { require_issue: true as const } : {}),
+  };
   const parsed = runLimit.safeParse(output);
   if (!parsed.success)
     return fail([["id"]], "its id is lowercase letters, digits, _ and -.");

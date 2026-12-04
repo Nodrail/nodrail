@@ -51,3 +51,13 @@ step, and as `issue` in each access check.
 - With `runs:` in nodrail.yaml, apply passes `--runs` to the hook. An older
   hook doesn't take the flag and refuses every call, so update the CLI and
   the hook together.
+
+## Run limits per issue
+
+A policy with a run limit `across: issue`, or any run limit with `mode`, is
+refused by a server from before this revision, which doesn't know either:
+upgrade the server before publishing one. The access check's `run_limit`
+gains `issue`, `holder` and `missing_issue` for a limit per issue, and a
+full limit that only warns answers as `run_limit_warning`; a hook from
+before this revision can't read a policy that has either, so it fails
+closed. No migration: a limit per issue counts `active_sessions.issue_key`.
