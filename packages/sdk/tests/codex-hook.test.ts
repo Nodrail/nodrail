@@ -97,6 +97,30 @@ ${HAND_ON}- rule: Start agents on Codex
   otherwise: deny
 `;
 
+const CUSTOM_TEAM_RULES = `
+- required_engine_version: 4
+- contracts:
+    shapes:
+      delivery-review:
+        properties:
+          verdict: { values: [approved, changes-requested], role: verdict }
+    receipts:
+      approver: { shape: delivery-review }
+- rule: Start custom agents
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- gate: Approved before publishing
+  id: approved-before-publish
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: exact, value: publisher }
+  requires:
+    - { agent: approver, verdict: approved }
+  otherwise: deny
+`;
+
 function scratch(rules = RULES) {
   const repo = mkdtempSync(join(tmpdir(), "nodrail-codex-"));
   spawnSync("git", ["init", "-q", "-b", "feature/codex"], { cwd: repo });
@@ -381,6 +405,36 @@ describe(
       await s.start(second);
       await s.stop(second, receipt("ship"));
       expect(await shipping(s)).toBe("allow");
+    });
+
+    test("custom agent names and verdict values use the same Codex receipt path", async () => {
+      const { repo, file, ledger } = scratch(CUSTOM_TEAM_RULES);
+      const s = session(repo, file);
+      const approver = { id: "approval-thread", type: "approver" };
+
+      expect(hookAnswer((await s.spawn("publisher")).stdout).permissionDecision).toBe(
+        "deny",
+      );
+      await s.start(approver);
+      await s.stop(approver, receipt("approved"));
+      expect(hookAnswer((await s.spawn("publisher")).stdout).permissionDecision).toBe(
+        "allow",
+      );
+      expect(steps(ledger)).toContainEqual(
+        expect.objectContaining({
+          type: "step.finished",
+          step: "approval-thread",
+          agent: "approver",
+          verdict: "approved",
+        }),
+      );
+
+      const second = { id: "approval-thread-2", type: "approver" };
+      await s.start(second);
+      await s.stop(second, receipt("changes-requested"));
+      expect(hookAnswer((await s.spawn("publisher")).stdout).permissionDecision).toBe(
+        "deny",
+      );
     });
 
     test("a child that ended with no message has a missing receipt", async () => {
