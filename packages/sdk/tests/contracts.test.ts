@@ -134,7 +134,7 @@ describe.each(ids)("%s", (id) => {
 });
 
 test("the contracts grammar lets through exactly the keys the setup owns", () => {
-  const owned = ["kind", "imports", ...Object.keys(setupFields)].filter(
+  const owned = ["kind", "imports", "checks", ...Object.keys(setupFields)].filter(
     (key) => key !== "connections",
   );
   expect([...SETUP_KEYS].sort()).toEqual(owned.sort());
