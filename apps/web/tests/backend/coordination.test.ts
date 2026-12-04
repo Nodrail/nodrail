@@ -624,6 +624,51 @@ const onIssue = (
   event = "PreToolUse",
 ) => access(token, { ...place, event }, issue ? { issue } : {});
 
+describe("grouped run-limit capability diagnostics", () => {
+  test("a project-defined brief grouping fails closed until admission can observe it", async () => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(
+      w,
+      `- required_engine_version: 6
+- rule: Anything
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+  effect: allow
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+    );
+    const token = await issueToken(w, bot);
+    const answer = await access(token, {
+      run: "feat/customer-work",
+      session: session(),
+      event: "PreToolUse",
+    });
+    expect(answer.json.run_limit).toEqual({
+      id: "one-per-customer",
+      max: 1,
+      active: 0,
+      across: "project",
+      unsupported_group_by: "customer_ref",
+    });
+    // The unsupported selector refuses before its parent dispatch session is
+    // heartbeated. Counting that parent as the future child worker would make
+    // the advertised counter unit wrong.
+    expect(
+      await admin.query(
+        `SELECT count(*)::int AS n FROM nodrail.active_sessions
+         WHERE workspace_id = $1 AND run_ref = $2`,
+        [w.id, ref("feat/customer-work")],
+      ),
+    ).toEqual([{ n: 0 }]);
+  });
+});
+
 describe("max_active_runs across: issue", () => {
   test("a second session on the issue is refused, even on the same branch, naming the live run", async () => {
     const { w, token, second } = await perIssue();

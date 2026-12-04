@@ -44,11 +44,11 @@ import {
   toolIntegrity,
   type LocalHookOptions,
 } from "./local-hook.ts";
-import type { Environment } from "./run-key.ts";
+import { runPlacement, type Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
 import { runLimitsOf } from "./policies.ts";
 import { protectedPaths } from "./rules-guard.ts";
-import { judgeInRun, runHook, runPlacement, stepOf } from "./run-hook.ts";
+import { judgeInRun, runHook, stepOf } from "./run-hook.ts";
 import { connectedStops, unledgeredStop } from "./run-stop.ts";
 import {
   sessionEvent,

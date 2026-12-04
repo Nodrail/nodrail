@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import {
   mkdtempSync,
   readdirSync,
@@ -14,6 +15,7 @@ import {
   withWarning,
 } from "../src/hook-run-limit.ts";
 import { record } from "../src/ledger.ts";
+import { runHook } from "../src/run-hook.ts";
 import { compilePolicies } from "../src/yaml.ts";
 
 // A hook's run limits without a control plane, asked directly.
@@ -43,6 +45,15 @@ function home() {
   return root;
 }
 
+/** Local project-scoped dispatch leases require a real Git clone. */
+function gitHome() {
+  const root = home();
+  const initialized = spawnSync("git", ["init", "--quiet"], { cwd: root });
+  if (initialized.status !== 0)
+    throw new Error("could not initialize Git test repo");
+  return root;
+}
+
 const call = (cwd: string, fields: Record<string, unknown> = {}) =>
   JSON.stringify({
     hook_event_name: "PreToolUse",
@@ -54,6 +65,392 @@ const call = (cwd: string, fields: Record<string, unknown> = {}) =>
   });
 
 describe("run limits at a hook without a control plane", () => {
+  test("a grouped project limit counts synchronous Agent dispatches by a validated reported scalar", () => {
+    const cwd = gitHome();
+    const compiled = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+      },
+    ]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const place = {
+      document: compiled.document,
+      connected: false,
+      env: { HOME: cwd },
+      now: new Date("2026-01-01T00:00:00Z"),
+    };
+    const dispatch = (
+      session_id: string,
+      tool_use_id: string,
+      customer_ref: string,
+    ) =>
+      call(cwd, {
+        session_id,
+        tool_use_id,
+        tool_name: "Agent",
+        tool_input: {
+          subagent_type: "worker",
+          prompt: `Work on this.\n\n\`\`\`nodrail-brief\ncustomer_ref: ${customer_ref}\n\`\`\``,
+        },
+      });
+    expect(
+      runLimitGate(call(cwd, { tool_name: "spawn_agent" }), {
+        ...place,
+        host: "codex",
+      }).refusal,
+    ).toContain("cannot enforce grouped dispatches on codex");
+    expect(runLimitGate(call(cwd), place)).toEqual({});
+    expect(
+      runLimitGate(dispatch("s1", "call-1", "acme"), place).refusal,
+    ).toBeUndefined();
+    const full = runLimitGate(dispatch("s2", "call-2", "acme"), place);
+    expect(full.refusal).toContain("1 of 1 synchronous agent dispatches");
+    expect(
+      runLimitGate(dispatch("s3", "call-3", "other"), place).refusal,
+    ).toBeUndefined();
+    runHook(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s1",
+        tool_name: "Agent",
+        tool_use_id: "call-1",
+        cwd,
+      }),
+      { document: compiled.document, now: place.now, unmatched: "allow" },
+      place.env,
+    );
+    expect(
+      runLimitGate(dispatch("s2", "call-2", "acme"), place).refusal,
+    ).toBeUndefined();
+  });
+
+  test("an unresolved dispatch stays counted after the safety horizon until SessionEnd", () => {
+    const cwd = gitHome();
+    const compiled = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+      },
+    ]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const place = {
+      document: compiled.document,
+      connected: false,
+      env: { HOME: cwd },
+      now: new Date("2026-01-01T00:00:00Z"),
+    };
+    const dispatch = (session_id: string, tool_use_id: string) =>
+      call(cwd, {
+        session_id,
+        tool_use_id,
+        tool_name: "Agent",
+        tool_input: {
+          subagent_type: "worker",
+          prompt: `\`\`\`nodrail-brief\ncustomer_ref: acme\n\`\`\``,
+        },
+      });
+    expect(
+      runLimitGate(dispatch("s1", "call-1"), place).refusal,
+    ).toBeUndefined();
+    const afterHorizon = runLimitGate(dispatch("s2", "call-2"), {
+      ...place,
+      now: new Date("2026-01-01T00:11:00Z"),
+    });
+    expect(afterHorizon.refusal).toContain(
+      "unresolved synchronous dispatch lease",
+    );
+    expect(
+      runLimitGate(
+        JSON.stringify({
+          hook_event_name: "SessionEnd",
+          session_id: "s1",
+          cwd,
+        }),
+        place,
+      ),
+    ).toEqual({});
+    expect(
+      runLimitGate(dispatch("s2", "call-2"), place).refusal,
+    ).toBeUndefined();
+  });
+
+  test("background dispatches fail closed for a denied limit", () => {
+    const cwd = gitHome();
+    const compiled = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+      },
+    ]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const answer = runLimitGate(
+      call(cwd, {
+        tool_name: "Agent",
+        tool_use_id: "call-1",
+        tool_input: {
+          subagent_type: "worker",
+          run_in_background: true,
+          prompt: `\`\`\`nodrail-brief\ncustomer_ref: acme\n\`\`\``,
+        },
+      }),
+      { document: compiled.document, connected: false, env: { HOME: cwd } },
+    );
+    expect(answer.refusal).toContain("background Agent calls");
+  });
+
+  test("missing optional group values skip only that dispatch", () => {
+    const cwd = gitHome();
+    const compiled = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true, optional: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: skip }
+`,
+      },
+    ]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const place = {
+      document: compiled.document,
+      connected: false,
+      env: { HOME: cwd },
+      now: new Date("2026-01-01T00:00:00Z"),
+    };
+    const dispatch = (
+      session_id: string,
+      tool_use_id: string,
+      prompt: string,
+    ) =>
+      call(cwd, {
+        session_id,
+        tool_use_id,
+        tool_name: "Agent",
+        tool_input: { subagent_type: "worker", prompt },
+      });
+    expect(
+      runLimitGate(dispatch("s1", "call-1", "```nodrail-brief\n{}\n```"), place)
+        .refusal,
+    ).toBeUndefined();
+    expect(
+      runLimitGate(
+        dispatch("s2", "call-2", "```nodrail-brief\ncustomer_ref: acme\n```"),
+        place,
+      ),
+    ).toMatchObject({ dispatchClaims: expect.any(Array) });
+    expect(
+      runLimitGate(
+        dispatch("s3", "call-3", "```nodrail-brief\ncustomer_ref: acme\n```"),
+        place,
+      ).refusal,
+    ).toContain("1 of 1");
+  });
+
+  test("one dispatch can claim multiple grouped limits atomically", () => {
+    const cwd = gitHome();
+    const compiled = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: First customer dispatches
+  id: first
+  max_active_runs: 2
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+- run_limit: Second customer dispatches
+  id: second
+  max_active_runs: 2
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+      },
+    ]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const place = {
+      document: compiled.document,
+      connected: false,
+      env: { HOME: cwd },
+      now: new Date("2026-01-01T00:00:00Z"),
+    };
+    const dispatch = (session_id: string, tool_use_id: string) =>
+      call(cwd, {
+        session_id,
+        tool_use_id,
+        tool_name: "Agent",
+        tool_input: {
+          subagent_type: "worker",
+          prompt: "```nodrail-brief\ncustomer_ref: acme\n```",
+        },
+      });
+    expect(
+      runLimitGate(dispatch("s1", "call-1"), place).refusal,
+    ).toBeUndefined();
+    expect(
+      runLimitGate(dispatch("s2", "call-2"), place).refusal,
+    ).toBeUndefined();
+    expect(runLimitGate(dispatch("s3", "call-3"), place).refusal).toContain(
+      "2 of 2",
+    );
+  });
+
+  test("a repeated PreToolUse cannot release an earlier admission claim", () => {
+    const cwd = gitHome();
+    const compiled = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+      },
+    ]);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const place = {
+      document: compiled.document,
+      connected: false,
+      env: { HOME: cwd },
+      now: new Date("2026-01-01T00:00:00Z"),
+    };
+    const acceptedEvent = call(cwd, {
+      session_id: "s1",
+      tool_use_id: "call-1",
+      tool_name: "Agent",
+      tool_input: {
+        subagent_type: "worker",
+        prompt: "```nodrail-brief\ncustomer_ref: acme\n```",
+      },
+    });
+    const denied = runLimitGate(acceptedEvent, place);
+    expect(denied.dispatchClaims).toHaveLength(1);
+    const refusal = runHook(
+      acceptedEvent,
+      {
+        document: compiled.document,
+        now: place.now,
+        unmatched: "allow",
+        accessRefusal: "Team paused this agent.",
+        dispatchClaims: denied.dispatchClaims,
+      },
+      place.env,
+    );
+    expect(refusal.stdout).toContain("Team paused this agent.");
+    expect(refusal.exitCode).toBe(0);
+    const first = runLimitGate(acceptedEvent, place);
+    expect(first.dispatchClaims).toHaveLength(1);
+    const repeated = runLimitGate(acceptedEvent, place);
+    expect(repeated).toEqual({});
+    runHook(
+      acceptedEvent,
+      {
+        document: compiled.document,
+        now: place.now,
+        unmatched: "deny",
+        dispatchClaims: repeated.dispatchClaims,
+      },
+      place.env,
+    );
+    const competing = call(cwd, {
+      session_id: "s2",
+      tool_use_id: "call-2",
+      tool_name: "Agent",
+      tool_input: {
+        subagent_type: "worker",
+        prompt: "```nodrail-brief\ncustomer_ref: acme\n```",
+      },
+    });
+    expect(runLimitGate(competing, place).refusal).toContain("1 of 1");
+    runHook(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s2",
+        tool_name: "Agent",
+        tool_use_id: "call-1",
+        cwd,
+      }),
+      { document: compiled.document, now: place.now, unmatched: "allow" },
+      place.env,
+    );
+    expect(runLimitGate(competing, place).refusal).toContain("1 of 1");
+    runHook(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s1",
+        tool_name: "Agent",
+        tool_use_id: "call-1",
+        cwd,
+      }),
+      { document: compiled.document, now: place.now, unmatched: "allow" },
+      place.env,
+    );
+    expect(runLimitGate(competing, place).refusal).toBeUndefined();
+  });
+
   test("say nothing when connected, without limits, or for an event that isn't a sign of life", () => {
     const cwd = home();
     const env = { HOME: cwd, NODRAIL_ISSUE: "ENG-1" };

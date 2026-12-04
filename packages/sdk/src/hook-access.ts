@@ -33,6 +33,7 @@ const fullLimit = z.object({
     })
     .optional(),
   missing_issue: z.boolean().optional(),
+  unsupported_group_by: z.string().optional(),
 });
 
 const accessReply = z.object({

@@ -55,8 +55,7 @@ export type DesiredSettings = {
   steps: HookGroup | null;
   /**
    * The same policy hook on PostToolUse and PostToolUseFailure, which settle
-   * a call's numeric budget reservations: only when the policy has numeric
-   * budgets, which need them.
+   * a call's numeric budget reservations or local grouped dispatch claims.
    */
   settle: HookGroup | null;
   /**
@@ -73,11 +72,11 @@ export type DesiredSettings = {
   /**
    * The same policy hook on SessionStart, UserPromptSubmit, Notification,
    * Stop and SessionEnd, for a project connected to a control plane, or
-   * one whose policy limits runs per issue: the session's heartbeats, which
-   * keep it among the active runs (idle when none is a tool call for long)
-   * or its local lease on its issue, and give back its run slot, path locks
-   * and lease when it ends. Never a decision: none of these events is ever
-   * refused.
+   * one whose policy limits runs per issue or groups a project limit: the
+   * session's heartbeats, which keep it among the active runs (idle when none
+   * is a tool call for long), release dispatch claims, and give back its run
+   * slot, path locks and issue lease when it ends. Never a decision: none of
+   * these events is ever refused.
    */
   session: HookGroup | null;
 };
@@ -133,7 +132,7 @@ export const usesLimits = (effective: string) => {
  * Without the outcome events a breaker would never trip.
  */
 export const usesOutcomes = (effective: string) => {
-  if (usesLimits(effective)) return true;
+  if (usesLimits(effective) || usesGroupedProjectLimits(effective)) return true;
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
@@ -155,9 +154,8 @@ export const usesTelemetryBudgets = (effective: string) => {
 };
 
 /**
- * Whether the effective policy limits runs per issue (`across: issue`):
- * without a control plane the hook keeps each session's lease on its
- * issue, so it must see the session's heartbeats, and its end.
+ * Whether the effective policy needs session events locally: issue limits
+ * keep a lease per session, and project-group limits release claims at end.
  */
 export const usesIssueLimits = (effective: string) => {
   const compiled = compilePolicies([
@@ -165,7 +163,24 @@ export const usesIssueLimits = (effective: string) => {
   ]);
   return (
     compiled.ok &&
-    runLimitsOf(compiled.document).some((limit) => limit.across === "issue")
+    runLimitsOf(compiled.document).some(
+      (limit) =>
+        limit.across === "issue" ||
+        (limit.across === "project" && limit.group_by !== undefined),
+    )
+  );
+};
+
+/** Local grouped admissions release their in-flight dispatch at PostToolUse. */
+export const usesGroupedProjectLimits = (effective: string) => {
+  const compiled = compilePolicies([
+    { name: "effective.yaml", text: effective },
+  ]);
+  return (
+    compiled.ok &&
+    runLimitsOf(compiled.document).some(
+      (limit) => limit.across === "project" && limit.group_by !== undefined,
+    )
   );
 };
 

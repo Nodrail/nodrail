@@ -38,6 +38,7 @@ export type RunLimitRefusal = {
   };
   /** Per issue, with `require_issue`: the call's run has no issue key. */
   missing_issue?: true;
+  unsupported_group_by?: string;
 };
 
 /** Whether the run is let in: the limit that refuses it, and one that only warns. */
@@ -45,6 +46,41 @@ export type Admission = {
   refused: RunLimitRefusal | null;
   warned: RunLimitRefusal | null;
 };
+
+/** A grouped limit is reported until validated brief fields reach admission. */
+const unsupportedGroupBy = (limit: RunLimit): RunLimitRefusal => ({
+  id: limit.id,
+  max: limit.max,
+  active: 0,
+  across: limit.across,
+  unsupported_group_by: limit.group_by!.brief,
+});
+
+/** Fail closed on grouped limits until admission receives brief attributes. */
+function groupedRefusal(
+  limits: RunLimit[],
+  warned: RunLimitRefusal[],
+): RunLimitRefusal | null {
+  const grouped = limits.filter((item) => item.group_by);
+  const blocked = grouped.find((limit) => limit.mode !== "warn");
+  if (blocked) return unsupportedGroupBy(blocked);
+  warned.push(...grouped.map(unsupportedGroupBy));
+  return null;
+}
+
+/** Admit legacy per-issue limits in sequence, preserving their lock order. */
+async function issueRefusal(
+  context: RuntimeContext,
+  beat: Beat,
+  limits: RunLimit[],
+  refuses: (limit: RunLimit, full: RunLimitRefusal) => boolean,
+): Promise<RunLimitRefusal | null> {
+  for (const limit of limits.filter((item) => item.across === "issue")) {
+    const full = await admitPerIssue(context, beat, limit);
+    if (full && refuses(limit, full)) return full;
+  }
+  return null;
+}
 
 /** The policy a host decides with: the one it pinned, or the live one. */
 async function runLimitsFor(
@@ -303,12 +339,14 @@ export async function admitRun(
     warned.push(full);
     return false;
   };
-  for (const limit of sorted.filter((item) => item.across === "issue")) {
-    const full = await admitPerIssue(context, beat, limit);
-    if (full && refuses(limit, full)) return { refused: full, warned: null };
-  }
+  const groupedBlock = groupedRefusal(sorted, warned);
+  if (groupedBlock) return { refused: groupedBlock, warned: null };
+  const issueBlocked = await issueRefusal(context, beat, sorted, refuses);
+  if (issueBlocked) return { refused: issueBlocked, warned: null };
   const open: { limit: RunLimit; windowId: string }[] = [];
-  for (const limit of sorted.filter((item) => item.across !== "issue")) {
+  for (const limit of sorted.filter(
+    (item) => item.across !== "issue" && !item.group_by,
+  )) {
     // A run that holds its slot renews it without locking the window, so
     // the calls of runs already admitted never queue behind each other.
     const known = await knownWindow(context, limit);

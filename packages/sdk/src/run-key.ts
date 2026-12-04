@@ -13,6 +13,8 @@ import {
   type Issue,
 } from "./issue-key.ts";
 
+import { nonEmptyText } from "./text.ts";
+
 export type Environment = Record<string, string | undefined>;
 
 /** Run keys are at most this long, as runs take them. */
@@ -49,6 +51,21 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
   const common = git(cwd, ["rev-parse", "--git-common-dir"]);
   if (!common) return join(env.HOME || homedir(), ".nodrail");
   return join(isAbsolute(common) ? common : resolve(cwd, common), "nodrail");
+}
+
+/** Resolve the run and its on-disk location from a host event. */
+export function runPlacement(
+  event: Record<string, unknown>,
+  env: Environment,
+  { pin = true } = {},
+) {
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+  return {
+    directory: ledgerDirectory(cwd, env),
+    run: runKey(cwd, nonEmptyText(event.session_id), env, { pin }),
+    cwd,
+    env,
+  };
 }
 
 /** The run ledger: NODRAIL_LEDGER, else `runs` in the Nodrail directory. */

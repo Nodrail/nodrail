@@ -1,15 +1,19 @@
 // Run limits and path locks (engine level 6) in the CLI: plan refuses to
-// activate them without a control-plane connection (except limits per issue
-// and those that only warn), and apply's session hooks are for connected
-// projects and for limits per issue.
+// activate them without a control-plane connection (except limits per issue,
+// grouped project dispatches and those that only warn); apply installs their
+// session and outcome hooks.
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
+import { nodrailDirectory } from "@nodrail/sdk/ledger";
+import { claimDispatch } from "../../sdk/src/dispatch-leases.ts";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
 import { missingHooks } from "../src/setup/hook-drift.ts";
 import { locked, RESOURCES } from "./support/setup-project.ts";
+import { projectFolder } from "./support/project-folder.ts";
 
 const COORDINATED = `- required_engine_version: 6
 - rule: Edit
@@ -31,6 +35,45 @@ afterEach(() => {
 });
 
 describe("run limits and path locks", () => {
+  test("dispatch recovery requires confirmation and only releases the named session", async () => {
+    const p = projectFolder();
+    cleanup.push(() => {
+      rmSync(p.cwd, { recursive: true, force: true });
+      rmSync(p.home, { recursive: true, force: true });
+    });
+    execFileSync("git", ["init", "--quiet"], { cwd: p.cwd });
+    const directory = nodrailDirectory(p.cwd);
+    for (const id of ["one", "two"])
+      expect(
+        claimDispatch(directory, {
+          limit: "parallel",
+          field: "case",
+          value: 1234,
+          callId: id,
+          sessionId: id,
+          attemptId: id,
+          max: 2,
+          now: new Date(),
+        }).admitted,
+      ).toBe(true);
+
+    expect((await p.run("dispatch", "release", "one")).code).toBe(2);
+    const release = async (id: string) => {
+      const result = await p.run(
+        "dispatch",
+        "release",
+        id,
+        "--confirm-ended",
+        "--json",
+      );
+      expect(result.code, result.err).toBe(0);
+      return JSON.parse(result.out) as { released: number };
+    };
+    expect(await release("one")).toEqual({ released: 1 });
+    expect(await release("one")).toEqual({ released: 0 });
+    expect(await release("two")).toEqual({ released: 1 });
+  });
+
   test("plan refuses them locally, and apply writes nothing", async () => {
     const p = await locked({ ...RESOURCES, "policies/base.yaml": COORDINATED });
     // The lock asks for engine level 6, so an older nodrail refuses it.
@@ -117,6 +160,40 @@ describe("run limits and path locks", () => {
         ours.filter(({ event }) => event !== "SessionEnd"),
       ),
     ).toEqual([["SessionEnd", "is gone"]]);
+  });
+
+  test("a grouped local project limit installs outcome and SessionEnd hooks", async () => {
+    const p = await locked({
+      ...RESOURCES,
+      "policies/base.yaml": `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One dispatch per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+`,
+    });
+    expect((await p.run("plan")).out).not.toContain(
+      COORDINATION_NEEDS_CONNECTION,
+    );
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const settings = JSON.parse(p.read(".claude/settings.json")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    for (const event of ["PostToolUse", "PostToolUseFailure", "SessionEnd"])
+      expect(
+        settings.hooks[event]?.some(({ hooks }) =>
+          hooks.some(({ command }) => command.includes("policy hook")),
+        ),
+        event,
+      ).toBe(true);
   });
 
   test("the session hook sits next to the observation at start, and both are ours to take out", () => {

@@ -7,21 +7,15 @@ import { earlierDelivery, settle } from "./budget-ledger.ts";
 import { HANDBACK_TOOL } from "./hook-runs.ts";
 import { codexTurn, handedTurn } from "./codex-turns.ts";
 import { reported, startStep } from "./run-report.ts";
-import {
-  ledgerDirectory,
-  readRun,
-  record,
-  runKey,
-  runFile,
-  withRunLock,
-  type Environment,
-} from "./ledger.ts";
+import { readRun, record, runFile, withRunLock } from "./ledger.ts";
+import { runPlacement, type Environment } from "./run-key.ts";
 import {
   judgeToolCall,
   parseEvent,
   type LocalHookOptions,
 } from "./local-hook.ts";
 import { hasContracts } from "./policies.ts";
+import { isOutcome, isRunHookAction } from "./hook-host-event.ts";
 import { tokensOf } from "./outcome-readings.ts";
 import { resolveHookCaller } from "./hook-caller.ts";
 import {
@@ -33,6 +27,10 @@ import {
 import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { stopDenial } from "./host-denial.ts";
 import { type RunEvent } from "./runs.ts";
+import {
+  releaseDispatchOutcome,
+  rollbackDeniedDispatch,
+} from "./dispatch-leases.ts";
 import {
   hasIssueRunLimit,
   issueBeforeCall,
@@ -48,28 +46,8 @@ import {
 
 const quiet: HookResult = { exitCode: 0, stdout: "", stderr: "" };
 
-type Where = {
-  directory: string;
-  run: string | null;
-  cwd: string;
-  /** Where NODRAIL_ISSUE is read, as the run key's NODRAIL_RUN is. */
-  env: Environment;
-};
+type Where = ReturnType<typeof runPlacement>;
 type Event = Record<string, unknown>;
-
-export function runPlacement(
-  event: Event,
-  env: Environment,
-  { pin = true } = {},
-): Where {
-  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  return {
-    directory: ledgerDirectory(cwd, env),
-    run: runKey(cwd, nonEmptyText(event.session_id), env, { pin }),
-    cwd,
-    env,
-  };
-}
 
 export const stepOf = (event: Event, options?: LocalHookOptions): Step | null =>
   resolveHookCaller(event, options?.agent ?? "unnamed", options?.caller).step ??
@@ -341,6 +319,7 @@ function handback(
 function settleCall(event: Event, options: OutcomeOptions, place: Where) {
   const { run } = place;
   const key = callKey(event, options);
+  releaseDispatchOutcome(event, place);
   if (!run || !key || !existsSync(runFile(place.directory, run))) return quiet;
   const failed = event.hook_event_name === "PostToolUseFailure";
   try {
@@ -453,27 +432,28 @@ export function runHook(
 ): HookResult {
   const event = parseEvent(stdin) as Event | null;
   const name = event?.hook_event_name;
-  if (event && (name === "PostToolUse" || name === "PostToolUseFailure"))
-    return runOutcome(stdin, options, env);
+  if (event && isOutcome(stdin)) return runOutcome(stdin, options, env);
   const step = name === "SubagentStart" || name === "SubagentStop";
-  if (!event || (!step && name !== "PreToolUse"))
+  if (!event || !isRunHookAction(name, step))
     return judgeToolCall(stdin, options).result;
   let place: Where;
   try {
     place = runPlacement(event, env, { pin: !options.accessRefusal });
   } catch (error) {
-    // Where the run is kept is unknown: a call is blocked, and a step goes
-    // unrecorded, so a gate that needs it stays closed.
+    rollbackDeniedDispatch(
+      { cwd: nonEmptyText(event.cwd) ?? process.cwd(), env },
+      options.dispatchClaims,
+    );
     const reason = `Nodrail: ${(error as Error).message}`;
     return step
       ? { ...quiet, stderr: `${reason} The step isn't recorded.\n` }
       : deny(`${reason} So this action is blocked.`);
   }
-  if (options.accessRefusal)
-    return step
-      ? quiet
-      : judgeToolCall(stdin, { ...options, pausedRun: place.run }).result;
-  return step
-    ? recordStep(event, place, options)
+  if (step)
+    return options.accessRefusal ? quiet : recordStep(event, place, options);
+  const result = options.accessRefusal
+    ? judgeToolCall(stdin, { ...options, pausedRun: place.run }).result
     : decideInRun(stdin, event, options, place);
+  rollbackDeniedDispatch(place, options.dispatchClaims, result);
+  return result;
 }

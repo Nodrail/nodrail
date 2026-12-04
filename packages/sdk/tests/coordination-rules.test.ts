@@ -158,6 +158,34 @@ describe("run limits and path locks in rule files", () => {
       expect(policyDocument.safeParse(result.document).success).toBe(true);
   });
 
+  test("a declared brief field partitions a project or environment limit", () => {
+    const result = compile(`${LEVEL}- run_limit: One active task per customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: deny }
+- run_limit: One migration per repository
+  max_active_runs: 1
+  across: environment
+  group_by: { brief: migration, missing: skip }
+`);
+    expect(result.ok && runLimitsOf(result.document)).toEqual([
+      {
+        id: "one-active-task-per-customer",
+        name: "One active task per customer",
+        max: 1,
+        across: "project",
+        group_by: { brief: "customer_ref", missing: "deny" },
+      },
+      {
+        id: "one-migration-per-repository",
+        name: "One migration per repository",
+        max: 1,
+        across: "environment",
+        group_by: { brief: "migration", missing: "skip" },
+      },
+    ]);
+  });
+
   test("a document's run limit requires an issue only across an issue", () => {
     const limit = { id: "a", name: "A", max: 1, require_issue: true };
     expect(runLimit.safeParse({ ...limit, across: "issue" }).success).toBe(
@@ -181,6 +209,14 @@ describe("run limits and path locks in rule files", () => {
       "across",
     ],
     [`${LEVEL}- run_limit: R\n  max_active_runs: 1\n  mode: block\n`, "mode"],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: issue\n  group_by: { brief: issue, missing: deny }\n`,
+      "group_by selects a brief field within a project or environment limit",
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  group_by: { brief: issue, missing: ignore }\n`,
+      "group_by",
+    ],
   ])("refuses %j", (text, message) => {
     expect(issues(text).join("\n")).toContain(message);
   });

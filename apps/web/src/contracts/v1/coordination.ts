@@ -91,6 +91,10 @@ export const fullRunLimit = z.object({
     .describe(
       "With require_issue: the call's run has no issue key, so it is refused",
     ),
+  unsupported_group_by: z
+    .string()
+    .optional()
+    .describe("A declared brief-field grouping this runtime cannot enforce"),
 });
 export type FullRunLimitDto = z.infer<typeof fullRunLimit>;
 

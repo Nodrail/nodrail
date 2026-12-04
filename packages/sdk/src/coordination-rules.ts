@@ -25,6 +25,15 @@ export type RunLimitScope = (typeof runLimitScopes)[number];
 export const runLimitModes = ["deny", "warn"] as const;
 export type RunLimitMode = (typeof runLimitModes)[number];
 
+/** A declared brief field that can partition a project or environment limit. */
+export const runLimitGroupBy = z
+  .object({
+    brief: z.string().trim().min(1).max(120),
+    missing: z.enum(["deny", "skip"]),
+  })
+  .strict();
+export type RunLimitGroupBy = z.infer<typeof runLimitGroupBy>;
+
 /** Most runs a limit allows at once. */
 export const MAX_ACTIVE_RUNS = 1000;
 
@@ -44,10 +53,16 @@ export const runLimit = z
     mode: z.literal("warn").optional(),
     /** Per issue only: a run with no issue key is refused too. */
     require_issue: z.literal(true).optional(),
+    /** Partition a project or environment limit by a validated brief field. */
+    group_by: runLimitGroupBy.optional(),
   })
   .strict()
   .refine((limit) => !limit.require_issue || limit.across === "issue", {
     message: "require_issue is for a run limit across: issue",
+  })
+  .refine((limit) => !limit.group_by || limit.across !== "issue", {
+    message:
+      "group_by selects a brief field within a project or environment limit",
   });
 export type RunLimit = z.infer<typeof runLimit>;
 
@@ -162,6 +177,12 @@ export type FullRunLimit = {
   holder?: RunLimitHolder;
   /** Per issue, with `require_issue`: the run has no issue key. */
   missing_issue?: boolean;
+  /** Grouped admission is declared but unsupported by this runtime. */
+  unsupported_group_by?: string;
+  /** A local grouped limit counts synchronous dispatch calls rather than runs. */
+  unit?: "dispatches";
+  /** An outcome was not received before the dispatch's safety horizon. */
+  unknown_dispatch?: boolean;
   /**
    * Counted by the control plane: its runs are stopped in the console, not
    * with `nodrail stop` on this machine. Never on the wire.
@@ -203,12 +224,19 @@ function issueReason(limit: FullRunLimit) {
  * the warning it gives as the call goes ahead.
  */
 export const runLimitReason = (limit: FullRunLimit) => {
-  const said =
-    limit.across === "issue"
-      ? issueReason(limit)
-      : `run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}.`;
+  const said = limit.unknown_dispatch
+    ? `run limit ${limit.id} has an unresolved synchronous dispatch lease; it still counts until its parent session ends or the call outcome arrives`
+    : limit.unsupported_group_by
+      ? `run limit ${limit.id} groups by brief field ${limit.unsupported_group_by}, which this runtime cannot enforce yet`
+      : limit.across === "issue"
+        ? issueReason(limit)
+        : limit.unit === "dispatches"
+          ? `run limit ${limit.id}: ${limit.active} of ${limit.max} synchronous agent dispatches are active in ${limit.across}`
+          : `run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}.`;
   if (limit.mode === "warn")
     return `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`;
+  if (limit.unsupported_group_by)
+    return `Nodrail: ${said}. This call is blocked until the runtime supports brief-field admission.`;
   return limit.across === "issue"
     ? `Nodrail: ${said} Then retry.`
     : `Nodrail: ${said} Wait for one to finish or end an idle session, then retry.`;
