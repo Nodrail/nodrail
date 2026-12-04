@@ -1,8 +1,16 @@
 import { randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { checkValue, PAYLOAD_BYTES, projectShape } from "@nodrail/sdk/contracts";
-import { ledgerDirectory, recordEvidence, type EvidenceEvent } from "@nodrail/sdk/ledger";
+import {
+  checkValue,
+  PAYLOAD_BYTES,
+  projectShape,
+} from "@nodrail/sdk/contracts";
+import {
+  ledgerDirectory,
+  recordEvidence,
+  type EvidenceEvent,
+} from "@nodrail/sdk/ledger";
 import { workRevision } from "@nodrail/sdk/revision";
 import { declaredChecks } from "@nodrail/sdk/yaml";
 import { parse } from "yaml";
@@ -19,8 +27,19 @@ type Config = z.infer<typeof declaredChecks>[string];
 function runCommand(check: Config, local: LocalOptions) {
   const [command, ...args] = check.command;
   const env = Object.fromEntries(
-    ["PATH", "Path", "SystemRoot", "ComSpec", "TEMP", "TMP", "TMPDIR", "LANG", "CI"]
-      .flatMap((key) => local.env[key] === undefined ? [] : [[key, local.env[key]]]),
+    [
+      "PATH",
+      "Path",
+      "SystemRoot",
+      "ComSpec",
+      "TEMP",
+      "TMP",
+      "TMPDIR",
+      "LANG",
+      "CI",
+    ].flatMap((key) =>
+      local.env[key] === undefined ? [] : [[key, local.env[key]]],
+    ),
   );
   return new Promise<number>((resolve) => {
     const child = spawn(command!, args, {
@@ -37,24 +56,42 @@ function runCommand(check: Config, local: LocalOptions) {
 }
 
 /** Enabled by the person launching MCP. Tool arguments can only select a check. */
-export function registerCheckTools(server: McpServer, local: LocalOptions, home = homedir()) {
+export function registerCheckTools(
+  server: McpServer,
+  local: LocalOptions,
+  home = homedir(),
+) {
   const project = readProject(local.cwd);
   if (!project.manifest || !project.lock)
-    throw new Error("--allow-checks needs a locked Nodrail project in the server's working directory.");
+    throw new Error(
+      "--allow-checks needs a locked Nodrail project in the server's working directory.",
+    );
   const checks = declaredChecks.parse(parse(project.manifest)?.checks ?? {});
   const policy = policyHere({ cwd: local.cwd, home });
   const available = new Map(
-    Object.entries(checks).map(([name, check]) => [
-      checkName.parse(name),
-      { check, contract: contractOf(policy, name, "runtime-observed") },
-    ]),
+    Object.entries(checks).map(([name, check]) => {
+      const contract = contractOf(policy, name, "runtime-observed");
+      const result = checkValue(
+        contract.shape,
+        { status: "passed" },
+        PAYLOAD_BYTES.evidence,
+      );
+      if (result.state !== "valid")
+        throw new Error(
+          `The evidence contract for ${name} must accept { status: "passed" }.`,
+        );
+      return [name, { check, contract, value: result.value }] as const;
+    }),
   );
   if (!available.size) return;
 
   const ledger = ledgerDirectory(local.cwd, local.env);
   const unchanged = () => {
     const current = readProject(local.cwd);
-    return current.manifest === project.manifest && current.lockText === project.lockText;
+    return (
+      current.manifest === project.manifest &&
+      current.lockText === project.lockText
+    );
   };
   let running = false;
   server.registerTool(
@@ -62,13 +99,21 @@ export function registerCheckTools(server: McpServer, local: LocalOptions, home 
     {
       description: `Run a configured local check and record runtime-observed evidence for this revision. Available checks: ${[...available.keys()].join(", ")}.`,
       inputSchema: { name: checkName },
-      annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: true,
+        openWorldHint: true,
+      },
     },
     ({ name }) => {
       const selected = available.get(name);
-      if (!selected) return refused("This check is not configured for the current project.");
+      if (!selected)
+        return refused("This check is not configured for the current project.");
       if (running) return refused("A project check is already running.");
-      if (!unchanged()) return refused("The project's manifest or lock changed. Restart the check server after reviewing the changes.");
+      if (!unchanged())
+        return refused(
+          "The project's manifest or lock changed. Restart the check server after reviewing the changes.",
+        );
       return answer(async () => {
         running = true;
         try {
@@ -77,14 +122,12 @@ export function registerCheckTools(server: McpServer, local: LocalOptions, home 
           const code = await runCommand(selected.check, local);
           const finishedAt = new Date().toISOString();
           const after = workRevision(local.cwd);
-          const subject = before !== null && before === after && unchanged()
-            ? { kind: "revision" as const, digest: before }
-            : null;
-          const checked = checkValue(selected.contract.shape, { status: "passed" }, PAYLOAD_BYTES.evidence);
-          const valid = code === 0 && checked.state === "valid";
-          const issues = valid ? [] : code !== 0
-            ? [{ path: "(check)", code: "exit" }]
-            : [{ path: "(value)", code: "contract" }];
+          const subject =
+            before !== null && before === after && unchanged()
+              ? { kind: "revision" as const, digest: before }
+              : null;
+          const valid = code === 0;
+          const issues = valid ? [] : [{ path: "(check)", code: "exit" }];
           const event: EvidenceEvent = {
             type: "evidence.recorded",
             event: randomUUID(),
@@ -93,9 +136,13 @@ export function registerCheckTools(server: McpServer, local: LocalOptions, home 
             projection: projectShape(selected.contract.shape).digest,
             producer: { class: "runtime-observed", id: "runtime:check" },
             subject,
-            observed: { exit_code: code, started_at: startedAt, finished_at: finishedAt },
+            observed: {
+              exit_code: code,
+              started_at: startedAt,
+              finished_at: finishedAt,
+            },
             validation: { state: valid ? "valid" : "invalid", issues },
-            value: valid && checked.state === "valid" ? checked.value : null,
+            value: valid ? selected.value : null,
           };
           recordEvidence(ledger, event);
           return {

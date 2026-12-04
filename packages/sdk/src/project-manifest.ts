@@ -57,13 +57,18 @@ export const resourceName = z
     "Lowercase letters, digits, - and _, starting with a letter or digit",
   );
 
-export const declaredChecks = z.record(
-  resourceName,
-  z.strictObject({
-    command: z.array(z.string().min(1).max(2048)).min(1).max(64),
-    timeout_seconds: z.number().int().min(1).max(900).default(120),
-  }),
-);
+export const declaredChecks = z
+  .record(
+    z.string().regex(/^[a-z][a-z0-9-]{0,62}$/),
+    z.strictObject({
+      command: z.array(z.string().min(1).max(2048)).min(1).max(64),
+      timeout_seconds: z.number().int().min(1).max(900).default(120),
+    }),
+  )
+  .refine(
+    (checks) => Object.keys(checks).length <= 50,
+    "Declare at most 50 checks",
+  );
 
 /** A file or folder in the project, written from the file that names it. */
 export const localRef = z

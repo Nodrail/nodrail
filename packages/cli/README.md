@@ -290,6 +290,7 @@ The management API is documented at
 | [Agent usage telemetry](docs/telemetry.md)  | The opt-in, what is written where, what is sent and what Nodrail keeps    |
 | [Budgets](docs/budgets.md)                  | Numeric budgets and telemetry budgets                                     |
 | [Evidence](docs/evidence.md)                | CI results that gates read                                                |
+| [Issue runner](docs/issue-runner.md)        | Local QA and release checks that produce gate evidence                    |
 | [PR outcomes](docs/outcomes.md)             | `nodrail outcome submit` and cost per surviving PR                        |
 | [MCP server](docs/mcp.md)                   | `nodrail mcp`, its tools and which token to give it                       |
 | [Compatibility](docs/compatibility.md)      | What each host supports                                                   |

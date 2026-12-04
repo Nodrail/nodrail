@@ -29,7 +29,7 @@ describe("declared project checks", () => {
     const node = JSON.stringify(process.execPath);
     const project = projectFolder({
       "nodrail.yaml": `kind: nodrail.project/v1
-imports: ["@nodrail/issue-runner@1.0.0"]
+imports: ["@nodrail/issue-runner"]
 checks:
   qa-tests:
     command: [${node}, "-e", "process.exit(0)"]
@@ -41,33 +41,62 @@ checks:
       rmSync(project.cwd, { recursive: true, force: true });
       rmSync(project.home, { recursive: true, force: true });
     });
-    const git = (...args: string[]) => execFileSync("git", args, { cwd: project.cwd });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: project.cwd });
     git("init", "--quiet");
     const lock = await project.run("policy", "lock");
     expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
     git("add", "nodrail.yaml", "nodrail.lock.yaml");
-    git("-c", "user.name=Test", "-c", "user.email=user@example.com", "commit", "-qm", "recipe");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=user@example.com",
+      "commit",
+      "-qm",
+      "recipe",
+    );
     const options = { cwd: project.cwd, home: project.home };
     const found = await clientOf(await serverFor([], {}, options));
     expect(await found.names()).not.toContain("nodrail_run_check");
     await found.client.close();
-    const enabled = await clientOf(await serverFor(["--allow-checks"], {}, options));
+    const enabled = await clientOf(
+      await serverFor(["--allow-checks"], {}, options),
+    );
     expect(await enabled.names()).toContain("nodrail_run_check");
     const call = (name: string) => enabled.call("nodrail_run_check", { name });
     expect((await call("something-else")).isError).toBe(true);
-    expect(JSON.parse((await call("qa-tests")).text)).toMatchObject({ status: "passed", exit_code: 0 });
-    expect(JSON.parse((await call("release-checks")).text)).toMatchObject({ status: "failed", exit_code: 2 });
+    expect(JSON.parse((await call("qa-tests")).text)).toMatchObject({
+      status: "passed",
+      exit_code: 0,
+    });
+    expect(JSON.parse((await call("release-checks")).text)).toMatchObject({
+      status: "failed",
+      exit_code: 2,
+    });
     const ledger = ledgerDirectory(project.cwd, {});
-    expect(readEvidence(ledger, "qa-tests")).toMatchObject([{
-      producer: { id: "runtime:check" },
-      subject: { kind: "revision" },
-      value: { status: "passed" },
-    }]);
-    expect(readEvidence(ledger, "release-checks")).toMatchObject([{
-      validation: { state: "invalid" },
-      value: null,
-    }]);
-    project.write("nodrail.yaml", project.read("nodrail.yaml") + "\n# mutation\n");
+    expect(readEvidence(ledger, "qa-tests")).toMatchObject([
+      {
+        producer: { id: "runtime:check" },
+        subject: { kind: "revision" },
+        value: { status: "passed" },
+      },
+    ]);
+    expect(readEvidence(ledger, "release-checks")).toMatchObject([
+      {
+        validation: { state: "invalid" },
+        value: null,
+      },
+    ]);
+    const accepted = await project.run("evidence", "show", "qa-tests");
+    expect(accepted.out).toContain("met here");
+    project.write("candidate.ts", "export const version = 2;\n");
+    const stale = await project.run("evidence", "show", "qa-tests");
+    expect(stale.out).toContain("not met");
+    project.write(
+      "nodrail.yaml",
+      project.read("nodrail.yaml") + "\n# mutation\n",
+    );
     expect((await call("qa-tests")).isError).toBe(true);
     expect(readEvidence(ledger, "qa-tests")).toHaveLength(1);
     await enabled.client.close();

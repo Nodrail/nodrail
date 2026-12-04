@@ -3,7 +3,7 @@
     shapes:
       issue-check:
         properties:
-          status: { values: [passed], required: true }
+          status: { values: [passed] }
     evidence:
       qa-tests:
         shape: issue-check
@@ -26,13 +26,33 @@
   operation: agent
   resource: { kind: agent, match: exact, value: reviewer }
   requires:
-    - { evidence: qa-tests, authority: runtime-observed, subject: revision, where: { status: passed } }
+    - {
+        evidence: qa-tests,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
   otherwise: deny
 - gate: Review and checks before pushing
   id: issue-runner-push
   command: { prefix: git push }
   requires:
-    - { evidence: qa-tests, authority: runtime-observed, subject: revision, where: { status: passed } }
-    - { agent: reviewer, verdict: ship, subject: revision, since: { list: issue-builders } }
-    - { evidence: release-checks, authority: runtime-observed, subject: revision, where: { status: passed } }
+    - {
+        evidence: qa-tests,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
+    - {
+        agent: reviewer,
+        verdict: ship,
+        subject: revision,
+        since: { list: issue-builders },
+      }
+    - {
+        evidence: release-checks,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
   otherwise: deny
