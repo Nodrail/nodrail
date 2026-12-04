@@ -1,8 +1,10 @@
 // Run limits and path locks (engine level 6, document version 5): how many
 // runs may be active at once, and which repository paths only one active
-// run may change. Both are enforced only with a control-plane connection,
-// which sees every run; the hook matches path globs locally and sends only
-// rule ids and path digests. No Node modules: browsers bundle this.
+// run may change. Both are enforced with a control-plane connection, which
+// sees every run; the hook matches path globs locally and sends only rule
+// ids and path digests. A run limit per issue is also kept without one, by
+// lease files on this machine (issue-leases.ts). No Node modules: browsers
+// bundle this.
 import { z } from "zod";
 import { expandBraces, globSegment } from "./secrets.ts";
 
@@ -12,12 +14,25 @@ export const COORDINATION_ENGINE_LEVEL = 6;
 const key = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/);
 const name = z.string().trim().min(1).max(120);
 
-/** Where a run limit counts active runs: the enrolled project, or the environment. */
-export const runLimitScopes = ["project", "environment"] as const;
+/**
+ * Where a run limit counts active runs: the enrolled project, the
+ * environment, or one issue (its live sessions, whatever their branch).
+ */
+export const runLimitScopes = ["project", "environment", "issue"] as const;
 export type RunLimitScope = (typeof runLimitScopes)[number];
+
+/** What a full run limit does: deny the call (the default), or let it through with a warning. */
+export const runLimitModes = ["deny", "warn"] as const;
+export type RunLimitMode = (typeof runLimitModes)[number];
 
 /** Most runs a limit allows at once. */
 export const MAX_ACTIVE_RUNS = 1000;
+
+/**
+ * How long a session holds its place after its last sign of life: the
+ * control plane's active lease, and the local lease of a run limit per issue.
+ */
+export const ACTIVE_LEASE_SECONDS = 600;
 
 export const runLimit = z
   .object({
@@ -25,8 +40,15 @@ export const runLimit = z
     name,
     max: z.number().int().min(1).max(MAX_ACTIVE_RUNS),
     across: z.enum(runLimitScopes),
+    /** Set only to warn: a limit without it denies. */
+    mode: z.literal("warn").optional(),
+    /** Per issue only: a run with no issue key is refused too. */
+    require_issue: z.literal(true).optional(),
   })
-  .strict();
+  .strict()
+  .refine((limit) => !limit.require_issue || limit.across === "issue", {
+    message: "require_issue is for a run limit across: issue",
+  });
 export type RunLimit = z.infer<typeof runLimit>;
 
 /** Globs one path lock may hold. */
@@ -117,14 +139,80 @@ export type SessionHeartbeatEvent = (typeof SESSION_HEARTBEAT_EVENTS)[number];
 export const COORDINATION_NEEDS_CONNECTION =
   "run limits and path locks are enforced only on a control-plane-managed connection";
 
-/** The reason the hook gives when a run limit is full. */
-export const runLimitReason = (limit: {
+/**
+ * The live session a run limit per issue names: its run (null when it can't
+ * be shown, a run named by a session id), how long since its last sign of
+ * life and how long until its lease runs out, in seconds.
+ */
+export type RunLimitHolder = {
+  run: string | null;
+  idle_seconds: number;
+  expires_in_seconds: number;
+};
+
+/** A full run limit, as the hook is told of it (or works it out itself). */
+export type FullRunLimit = {
   id: string;
   max: number;
   active: number;
   across: RunLimitScope;
-}) =>
-  `Nodrail: run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}. Wait for one to finish or end an idle session, then retry.`;
+  mode?: "warn";
+  /** Per issue: the issue whose live sessions fill the limit. */
+  issue?: string;
+  holder?: RunLimitHolder;
+  /** Per issue, with `require_issue`: the run has no issue key. */
+  missing_issue?: boolean;
+  /**
+   * Counted by the control plane: its runs are stopped in the console, not
+   * with `nodrail stop` on this machine. Never on the wire.
+   */
+  connected?: boolean;
+};
+
+const ago = (seconds: number) =>
+  seconds < 60
+    ? "less than a minute ago"
+    : `${Math.round(seconds / 60)} min ago`;
+
+const within = (seconds: number) =>
+  `${Math.max(1, Math.ceil(seconds / 60))} min`;
+
+/** What a run limit per issue says: whose session holds the issue, and how to free it. */
+function issueReason(limit: FullRunLimit) {
+  if (limit.missing_issue)
+    return `run limit ${limit.id} counts runs per issue, and this run has no issue key. Set NODRAIL_ISSUE (ENG-123), work on a branch that names the issue, or name it in the brief's issue header.`;
+  const { holder } = limit;
+  const sessions = `${limit.active} of ${limit.max} live ${limit.max === 1 ? "session" : "sessions"}`;
+  const who = holder
+    ? `: ${holder.run ? `run ${holder.run}` : "another run"} was last active ${ago(holder.idle_seconds)}`
+    : "";
+  // Connected, a run is stopped in the console; on this machine, by name.
+  const stop = limit.connected
+    ? "Stop that run in the console"
+    : holder?.run
+      ? `Stop that run (nodrail stop ${holder.run} --reason <why>)`
+      : "Stop that run";
+  const free = holder
+    ? `${stop} or end its session; else its lease runs out ${within(holder.expires_in_seconds)} from now if it stays quiet.`
+    : `${stop} or end its session; else its lease runs out once it stays quiet.`;
+  return `run limit ${limit.id}: issue ${limit.issue ?? "(unknown)"} already has ${sessions}${who}. ${free}`;
+}
+
+/**
+ * The reason the hook gives when a run limit is full; with `mode: warn`,
+ * the warning it gives as the call goes ahead.
+ */
+export const runLimitReason = (limit: FullRunLimit) => {
+  const said =
+    limit.across === "issue"
+      ? issueReason(limit)
+      : `run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}.`;
+  if (limit.mode === "warn")
+    return `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`;
+  return limit.across === "issue"
+    ? `Nodrail: ${said} Then retry.`
+    : `Nodrail: ${said} Wait for one to finish or end an idle session, then retry.`;
+};
 
 /** The reason the hook gives when another active run holds a path lock. */
 export const pathLockReason = (lock: { id: string; holder: string | null }) =>

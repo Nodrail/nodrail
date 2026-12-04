@@ -54,6 +54,7 @@ export {
 } from "./policies.ts";
 // Engine level 6: run limits and path locks (document version 5).
 export {
+  ACTIVE_LEASE_SECONDS,
   COORDINATION_ENGINE_LEVEL,
   COORDINATION_NEEDS_CONNECTION,
   globMatches,
@@ -61,10 +62,15 @@ export {
   pathLock,
   pathLockReason,
   runLimit,
+  runLimitModes,
   runLimitReason,
+  runLimitScopes,
   SESSION_HEARTBEAT_EVENTS,
+  type FullRunLimit,
   type PathLock,
   type RunLimit,
+  type RunLimitHolder,
+  type RunLimitMode,
   type RunLimitScope,
   type SessionHeartbeatEvent,
 } from "./policies.ts";

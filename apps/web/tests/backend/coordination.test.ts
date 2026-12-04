@@ -592,6 +592,246 @@ describe("max_active_runs", () => {
   });
 });
 
+/** One session per issue, with these fields on the limit. */
+const PER_ISSUE = (fields = "") => `- required_engine_version: 6
+- rule: Anything
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+  effect: allow
+- run_limit: One session per issue
+  id: solo
+  max_active_runs: 1
+  across: issue
+${fields}`;
+
+async function perIssue(fields = "") {
+  const w = await createWorkspace();
+  const bot = await createAgent(w, "bot");
+  const other = await createAgent(w, "other");
+  await publish(w, PER_ISSUE(fields));
+  return {
+    w,
+    token: await issueToken(w, bot),
+    second: await issueToken(w, other),
+  };
+}
+
+const onIssue = (
+  token: string,
+  place: { run: string; session: string },
+  issue?: string,
+  event = "PreToolUse",
+) => access(token, { ...place, event }, issue ? { issue } : {});
+
+describe("max_active_runs across: issue", () => {
+  test("a second session on the issue is refused, even on the same branch, naming the live run", async () => {
+    const { w, token, second } = await perIssue();
+    await dispatch(token, "dev", { key: "feat/ENG-1-login" });
+    const a = { run: "feat/ENG-1-login", session: session() };
+    const b = { run: "feat/ENG-1-login", session: session() };
+    expect(
+      (await onIssue(token, a, "ENG-1", "SessionStart")).json,
+    ).toMatchObject({ run_limit: null });
+    await elapse(w, 3);
+    const refused = await onIssue(second, b, "ENG-1");
+    expect(refused.json.run_limit).toEqual({
+      id: "solo",
+      max: 1,
+      active: 1,
+      across: "issue",
+      issue: "ENG-1",
+      holder: {
+        run: "feat/ENG-1-login",
+        idle_seconds: expect.any(Number),
+        expires_in_seconds: expect.any(Number),
+      },
+    });
+    const { holder } = refused.json.run_limit as unknown as {
+      holder: { idle_seconds: number; expires_in_seconds: number };
+    };
+    expect(holder.idle_seconds).toBeGreaterThanOrEqual(179);
+    expect(holder.idle_seconds).toBeLessThan(240);
+    expect(holder.expires_in_seconds).toBeGreaterThan(400);
+    expect(holder.expires_in_seconds).toBeLessThanOrEqual(421);
+    // The holder goes on, again and again; the refused session isn't listed.
+    for (let call = 0; call < 2; call++)
+      expect((await onIssue(token, a, "ENG-1")).json.run_limit).toBeNull();
+    expect((await onIssue(second, b, "ENG-1")).json.run_limit).toMatchObject({
+      active: 1,
+    });
+    expect(
+      await admin.query(
+        `SELECT count(*)::int AS n FROM nodrail.active_sessions
+         WHERE workspace_id = $1 AND issue_key = 'ENG-1'`,
+        [w.id],
+      ),
+    ).toEqual([{ n: 1 }]);
+    // Once it ends, the next session takes the issue.
+    await onIssue(token, a, "ENG-1", "SessionEnd");
+    expect((await onIssue(second, b, "ENG-1")).json.run_limit).toBeNull();
+    expect((await onIssue(token, a, "ENG-1")).json.run_limit).toMatchObject({
+      issue: "ENG-1",
+      active: 1,
+    });
+  });
+
+  test("two new sessions at once can't both take the issue's last place", async () => {
+    const { token, second } = await perIssue();
+    const answers = await Promise.all(
+      Array.from({ length: 20 }, (_, index) =>
+        onIssue(
+          index % 2 ? second : token,
+          { run: "feat/race", session: session() },
+          "ENG-8",
+        ),
+      ),
+    );
+    // Each is let in, refused, or (its window busy) told to retry.
+    const admitted = answers.filter(
+      ({ status, json }) => status === 200 && json.run_limit === null,
+    );
+    expect(admitted).toHaveLength(1);
+    for (const { status, json } of answers)
+      if (status === 200 && json.run_limit)
+        expect(json.run_limit).toMatchObject({ issue: "ENG-8", active: 1 });
+  });
+
+  test("a session whose lease ran out lets the next one in, and is then refused itself", async () => {
+    const { w, token } = await perIssue();
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    await onIssue(token, a, "ENG-2");
+    // An unrecorded run is named by its digest.
+    expect((await onIssue(token, b, "ENG-2")).json.run_limit).toMatchObject({
+      holder: { run: ref(a.run) },
+    });
+    await elapse(w, 11);
+    expect((await onIssue(token, b, "ENG-2")).json.run_limit).toBeNull();
+    expect((await onIssue(token, a, "ENG-2")).json.run_limit).toMatchObject({
+      holder: { run: ref(b.run) },
+    });
+  });
+
+  test("a stopped run lets go of its issue", async () => {
+    const { w, token } = await perIssue();
+    await dispatch(token, "dev", { key: "feat/a" });
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    await onIssue(token, a, "ENG-3");
+    expect((await onIssue(token, b, "ENG-3")).json.run_limit).not.toBeNull();
+    await admin.query(
+      `UPDATE nodrail.runs SET stopped_at = now(), stop_reason = 'duplicate',
+         stopped_by = $2
+       WHERE workspace_id = $1 AND key = 'feat/a'`,
+      [w.id, w.owner.userId],
+    );
+    expect((await onIssue(token, b, "ENG-3")).json.run_limit).toBeNull();
+  });
+
+  test("other issues and runs with no issue key aren't limited", async () => {
+    const { w, token } = await perIssue();
+    await onIssue(token, { run: "feat/a", session: session() }, "ENG-4");
+    expect(
+      (await onIssue(token, { run: "feat/b", session: session() }, "ENG-5"))
+        .json.run_limit,
+    ).toBeNull();
+    for (let n = 0; n < 2; n++)
+      expect(
+        (await onIssue(token, { run: "feat/c", session: session() })).json
+          .run_limit,
+      ).toBeNull();
+    // Nothing is reserved: the registry is the count.
+    expect(
+      await admin.query(
+        "SELECT 1 FROM nodrail.budget_reservations WHERE workspace_id = $1",
+        [w.id],
+      ),
+    ).toEqual([]);
+  });
+
+  test("require_issue refuses a run with no issue key", async () => {
+    const { token } = await perIssue("  require_issue: true\n");
+    const place = { run: "feat/a", session: session() };
+    expect((await onIssue(token, place)).json.run_limit).toEqual({
+      id: "solo",
+      max: 1,
+      active: 0,
+      across: "issue",
+      missing_issue: true,
+    });
+    expect((await onIssue(token, place, "ENG-6")).json.run_limit).toBeNull();
+  });
+
+  test("with mode: warn the second session goes ahead, told so, and is active", async () => {
+    const { w, token } = await perIssue("  mode: warn\n");
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/a", session: session() };
+    await onIssue(token, a, "ENG-7");
+    const warned = await onIssue(token, b, "ENG-7");
+    expect(warned.json).toMatchObject({
+      run_limit: null,
+      run_limit_warning: {
+        id: "solo",
+        across: "issue",
+        issue: "ENG-7",
+        active: 1,
+      },
+    });
+    expect(
+      await admin.query(
+        `SELECT count(*)::int AS n FROM nodrail.active_sessions
+         WHERE workspace_id = $1 AND issue_key = 'ENG-7' AND ended_at IS NULL`,
+        [w.id],
+      ),
+    ).toEqual([{ n: 2 }]);
+    // The first is still the one ahead: it isn't warned.
+    expect((await onIssue(token, a, "ENG-7")).json).not.toHaveProperty(
+      "run_limit_warning",
+    );
+  });
+
+  test("a full limit across the environment that only warns lets a run in without a slot", async () => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(
+      w,
+      POLICY(1).replace(
+        "  across: environment\n",
+        "  across: environment\n  mode: warn\n",
+      ),
+    );
+    const token = await issueToken(w, bot);
+    await access(token, {
+      run: "feat/a",
+      session: session(),
+      event: "PreToolUse",
+    });
+    const warned = await access(token, {
+      run: "feat/b",
+      session: session(),
+      event: "PreToolUse",
+    });
+    expect(warned.json).toMatchObject({
+      run_limit: null,
+      run_limit_warning: {
+        id: "runs",
+        max: 1,
+        active: 1,
+        across: "environment",
+      },
+    });
+    expect(
+      await admin.query(
+        `SELECT l.call_key FROM nodrail.budget_reservations r
+         JOIN nodrail.budget_leases l ON l.id = r.lease_id
+         WHERE r.workspace_id = $1 AND r.state = 'reserved'`,
+        [w.id],
+      ),
+    ).toEqual([{ call_key: `run:${ref("feat/a")}` }]);
+  });
+});
+
 /** Two runs of the coordinated workspace, the first one dispatched by its key. */
 async function twoRuns() {
   const world = await coordinated(5);

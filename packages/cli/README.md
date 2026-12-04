@@ -76,7 +76,7 @@ with a reason the agent can act on:
 | Entry                             | What it does                                                                                                     | Guide                                                                       |
 | --------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
 | `guard` (`repeats`, `failures`)   | Denies the same call repeated with the same input, or one that keeps failing; `then: stop_run` stops the run too | [Loop guards](../sdk/docs/rules.md#loop-guards)                             |
-| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment                                                       | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment, or the sessions on one issue; can only warn          | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
 | `path_lock` (`exclusive_paths`)   | Lets one active run at a time change matching files                                                              | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
 | `budget` with `source: telemetry` | Limits measured spend or tokens per run or day, for a run, the environment or a person                           | [Telemetry budgets](docs/budgets.md#telemetry-budgets)                      |
 

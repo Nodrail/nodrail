@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { hookCommand } from "../src/hook-command.ts";
+import { stopInLedger } from "../src/run-stop.ts";
 import { compilePolicies } from "../src/yaml.ts";
 import { homeAt } from "./run-cli.ts";
 import {
@@ -128,17 +129,20 @@ function setup(
     HOST_TOKEN: "test-token",
     NODRAIL_URL: HOOK_DESTINATION.url,
   };
-  const run = async (input: Record<string, unknown>) => {
+  const run = async (
+    input: Record<string, unknown>,
+    at: { env?: Record<string, string>; now?: Date } = {},
+  ) => {
     let stdout = "";
     let stderr = "";
     const code = await hookCommand(
       {
         values: options.mode ? { connect: file } : { report: file },
-        now: new Date(),
+        now: at.now ?? new Date(),
         paths: [rules],
       },
       {
-        env,
+        env: { ...env, ...at.env },
         self: [join(root, "detached-sender.test.mjs")],
         readStdin: async () =>
           JSON.stringify({ session_id: "session-1", cwd: root, ...input }),
@@ -153,17 +157,25 @@ function setup(
     );
     return { code, stdout, stderr };
   };
-  const edit = (path: string, id = "t1") =>
-    run({
-      hook_event_name: "PreToolUse",
-      tool_use_id: id,
-      tool_name: "Edit",
-      tool_input: {
-        file_path: join(root, path),
-        old_string: "a",
-        new_string: "private content",
+  const edit = (
+    path: string,
+    id = "t1",
+    at: Parameters<typeof run>[1] & { session?: string } = {},
+  ) =>
+    run(
+      {
+        hook_event_name: "PreToolUse",
+        tool_use_id: id,
+        tool_name: "Edit",
+        tool_input: {
+          file_path: join(root, path),
+          old_string: "a",
+          new_string: "private content",
+        },
+        ...(at.session ? { session_id: at.session } : {}),
       },
-    });
+      at,
+    );
   return { root, run, edit, sent, send };
 }
 
@@ -483,5 +495,254 @@ describe("a hook without a control plane", () => {
       stdout: "",
       stderr: "",
     });
+  });
+});
+
+/** One session per issue, as the adopter's SOLO warning has it. */
+const PER_ISSUE = (fields = "") => `- run_limit: One session per issue
+  id: solo
+  max_active_runs: 1
+  across: issue
+${fields}`;
+
+/** Two sessions of the same run (the same branch) on issue ENG-1. */
+const ENG_1 = { env: { NODRAIL_ISSUE: "ENG-1" } };
+const second = { ...ENG_1, session: "session-2" };
+
+describe("a run limit per issue without a control plane", () => {
+  test("a second session on the issue is denied, naming the live run and how to free it", async () => {
+    const { edit, sent } = setup({ extra: PER_ISSUE() });
+    expect((await edit("src/app.ts", "t1", ENG_1)).stdout).toBe("");
+    // The first session's next calls renew its lease, and go on.
+    expect((await edit("src/app.ts", "t2", ENG_1)).stdout).toBe("");
+    expect(reason((await edit("src/app.ts", "t3", second)).stdout)).toMatch(
+      /^Nodrail: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme\/app\/feat-a was last active less than a minute ago\. Stop that run \(nodrail stop acme\/app\/feat-a --reason <why>\) or end its session; else its lease runs out 10 min from now if it stays quiet\. Then retry\.$/,
+    );
+    // Still the first session's: it goes on.
+    expect((await edit("src/app.ts", "t4", ENG_1)).stdout).toBe("");
+    // Nothing is asked of a control plane.
+    expect(sent).toEqual([]);
+  });
+
+  test("with mode: warn the second session goes ahead, told so", async () => {
+    const { edit } = setup({ extra: PER_ISSUE("  mode: warn\n") });
+    await edit("src/app.ts", "t1", ENG_1);
+    const warned = await edit("src/app.ts", "t2", second);
+    expect(warned.stdout).toBe("");
+    expect(warned.stderr).toContain(
+      "Nodrail: warning: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme/app/feat-a",
+    );
+    expect(warned.stderr).toContain(
+      "This call goes ahead: the limit only warns.",
+    );
+  });
+
+  test("a lease that ran out is taken over; the old session is then refused", async () => {
+    const { edit } = setup({ extra: PER_ISSUE() });
+    const start = Date.now();
+    await edit("src/app.ts", "t1", { ...ENG_1, now: new Date(start) });
+    const later = new Date(start + 11 * 60_000);
+    expect(
+      (await edit("src/app.ts", "t2", { ...second, now: later })).stdout,
+    ).toBe("");
+    expect(
+      reason((await edit("src/app.ts", "t3", { ...ENG_1, now: later })).stdout),
+    ).toContain("issue ENG-1 already has 1 of 1 live session");
+  });
+
+  test("other issues, and runs with no issue key, aren't limited", async () => {
+    const { edit } = setup({ extra: PER_ISSUE() });
+    await edit("src/app.ts", "t1", ENG_1);
+    // A run pins its issue: another issue is another run's.
+    expect(
+      (
+        await edit("src/app.ts", "t2", {
+          session: "session-2",
+          env: { NODRAIL_ISSUE: "ENG-2", NODRAIL_RUN: "acme/app/feat-b" },
+        })
+      ).stdout,
+    ).toBe("");
+    // The repository's branch names no issue: nothing to count.
+    for (const session of ["session-3", "session-4"])
+      expect(
+        (
+          await edit("src/app.ts", "t3", {
+            session,
+            env: { NODRAIL_RUN: "acme/app/plain" },
+          })
+        ).stdout,
+      ).toBe("");
+  });
+
+  test("with require_issue a run with no issue key is denied", async () => {
+    const { edit } = setup({ extra: PER_ISSUE("  require_issue: true\n") });
+    expect(reason((await edit("src/app.ts")).stdout)).toBe(
+      "Nodrail: run limit solo counts runs per issue, and this run has no issue key. Set NODRAIL_ISSUE (ENG-123), work on a branch that names the issue, or name it in the brief's issue header. Then retry.",
+    );
+    expect((await edit("src/app.ts", "t2", ENG_1)).stdout).toBe("");
+  });
+
+  test("the issue's key is read from the branch", async () => {
+    const { edit, root } = setup({ extra: PER_ISSUE() });
+    spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/ENG-7-fix"], {
+      cwd: root,
+    });
+    await edit("src/app.ts");
+    expect(
+      reason((await edit("src/app.ts", "t2", { session: "session-2" })).stdout),
+    ).toContain("issue ENG-7 already has 1 of 1 live session");
+  });
+
+  test("SessionEnd gives the lease back at once; a start told the issue is taken", async () => {
+    const { edit, run } = setup({ extra: PER_ISSUE() });
+    const start = await run({ hook_event_name: "SessionStart" }, ENG_1);
+    expect(start).toEqual({ code: 0, stdout: "", stderr: "" });
+    const told = await run(
+      { hook_event_name: "SessionStart", session_id: "session-2" },
+      ENG_1,
+    );
+    expect(
+      JSON.parse(told.stdout).hookSpecificOutput.additionalContext,
+    ).toContain("issue ENG-1 already has 1 of 1 live session");
+    expect(reason((await edit("src/app.ts", "t1", second)).stdout)).toContain(
+      "issue ENG-1",
+    );
+    expect(
+      await run({ hook_event_name: "SessionEnd", reason: "exit" }, ENG_1),
+    ).toEqual({ code: 0, stdout: "", stderr: "" });
+    expect((await edit("src/app.ts", "t2", second)).stdout).toBe("");
+  });
+
+  test("a session that moves to another issue gives its old one back at once", async () => {
+    const { edit } = setup({ extra: PER_ISSUE() });
+    await edit("src/app.ts", "t1", {
+      env: { NODRAIL_ISSUE: "ENG-1", NODRAIL_RUN: "acme/app/one" },
+    });
+    const other = {
+      session: "session-2",
+      env: { NODRAIL_ISSUE: "ENG-1", NODRAIL_RUN: "acme/app/other" },
+    };
+    expect(reason((await edit("src/app.ts", "t2", other)).stdout)).toContain(
+      "issue ENG-1",
+    );
+    // The first session now works in a run on ENG-2.
+    expect(
+      (
+        await edit("src/app.ts", "t3", {
+          env: { NODRAIL_ISSUE: "ENG-2", NODRAIL_RUN: "acme/app/two" },
+        })
+      ).stdout,
+    ).toBe("");
+    expect((await edit("src/app.ts", "t4", other)).stdout).toBe("");
+  });
+
+  test("a stopped run lets go of its issue", async () => {
+    const { edit, root } = setup({ extra: PER_ISSUE() });
+    const one = {
+      env: { NODRAIL_ISSUE: "ENG-1", NODRAIL_RUN: "acme/app/one" },
+    };
+    const two = {
+      session: "session-2",
+      env: { NODRAIL_ISSUE: "ENG-1", NODRAIL_RUN: "acme/app/two" },
+    };
+    await edit("src/app.ts", "t1", one);
+    expect(reason((await edit("src/app.ts", "t2", two)).stdout)).toContain(
+      "run acme/app/one",
+    );
+    stopInLedger(join(root, "runs"), "acme/app/one", {
+      reason: "duplicate work",
+      at: new Date(),
+    });
+    expect((await edit("src/app.ts", "t3", two)).stdout).toBe("");
+  });
+
+  test("a limit across the project still denies every call; one that warns says it isn't counted", async () => {
+    const { edit } = setup({
+      extra: `${RUN_LIMIT}- run_limit: Watch the environment
+  id: watched
+  max_active_runs: 3
+  across: environment
+  mode: warn
+`,
+    });
+    expect(reason((await edit("src/app.ts")).stdout)).toBe(
+      "Nodrail: run limits and path locks are enforced only on a control-plane-managed connection.",
+    );
+    const warned = setup({
+      extra: `- run_limit: Watch the environment
+  id: watched
+  max_active_runs: 3
+  across: environment
+  mode: warn
+`,
+    });
+    const answer = await warned.edit("src/app.ts");
+    expect(answer.stdout).toBe("");
+    expect(answer.stderr).toContain(
+      "Nodrail: warning: run limit watched isn't counted here: run limits and path locks are enforced only on a control-plane-managed connection.",
+    );
+  });
+});
+
+describe("a run limit per issue on a connected hook", () => {
+  test("sends the issue; a full limit names the live run, and one that warns lets the call through", async () => {
+    const holder = {
+      run: "acme/app/feat-a",
+      idle_seconds: 150,
+      expires_in_seconds: 450,
+    };
+    const { edit, sent } = setup({
+      mode: "on",
+      extra: PER_ISSUE(),
+      reply: answering("/access", (url) =>
+        url.searchParams.get("session") === sha("session-2").slice(0, 32)
+          ? accessAnswer({
+              run_limit: {
+                id: "solo",
+                max: 1,
+                active: 1,
+                across: "issue",
+                issue: "ENG-1",
+                holder,
+              },
+            })
+          : accessAnswer({
+              run_limit_warning: {
+                id: "solo",
+                max: 1,
+                active: 1,
+                across: "issue",
+                issue: "ENG-1",
+                holder,
+              },
+            }),
+      ),
+    });
+    expect(reason((await edit("src/app.ts", "t1", second)).stdout)).toBe(
+      "Nodrail: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme/app/feat-a was last active 3 min ago. Stop that run in the console or end its session; else its lease runs out 8 min from now if it stays quiet. Then retry.",
+    );
+    const warned = await edit("src/app.ts", "t2", ENG_1);
+    expect(warned.stdout).toBe("");
+    expect(warned.stderr).toContain(
+      "Nodrail: warning: run limit solo: issue ENG-1 already has 1 of 1 live session",
+    );
+    expect(
+      sent
+        .filter(({ path }) => path.endsWith("/access"))
+        .map(({ query }) => query.get("issue")),
+    ).toEqual(["ENG-1", "ENG-1"]);
+  });
+
+  test("a key read from the branch with the default pattern is sent too, so the control plane counts it", async () => {
+    const { edit, root, sent } = setup({ mode: "on", extra: PER_ISSUE() });
+    spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/ENG-9-fix"], {
+      cwd: root,
+    });
+    await edit("src/app.ts", "t1", { env: { NODRAIL_RUN: "acme/app/b" } });
+    expect(
+      sent
+        .filter(({ path }) => path.endsWith("/access"))
+        .map(({ query }) => query.get("issue")),
+    ).toEqual(["ENG-9"]);
   });
 });

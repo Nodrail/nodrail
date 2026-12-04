@@ -18,6 +18,23 @@ import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
 
+/** A full run limit, as the access check answers it. */
+const fullLimit = z.object({
+  id: z.string(),
+  max: z.number().int().positive(),
+  active: z.number().int().nonnegative(),
+  across: z.enum(runLimitScopes),
+  issue: z.string().optional(),
+  holder: z
+    .object({
+      run: z.string().nullable(),
+      idle_seconds: z.number().nonnegative(),
+      expires_in_seconds: z.number().nonnegative(),
+    })
+    .optional(),
+  missing_issue: z.boolean().optional(),
+});
+
 const accessReply = z.object({
   agent: z.string().min(1),
   paused: z.boolean(),
@@ -37,15 +54,9 @@ const accessReply = z.object({
     })
     .nullable()
     .optional(),
-  run_limit: z
-    .object({
-      id: z.string(),
-      max: z.number().int().positive(),
-      active: z.number().int().nonnegative(),
-      across: z.enum(runLimitScopes),
-    })
-    .nullable()
-    .optional(),
+  run_limit: fullLimit.nullable().optional(),
+  /** A full run limit with `mode: warn`: the call goes ahead, told so. */
+  run_limit_warning: fullLimit.nullable().optional(),
 });
 /**
  * Which host asks, the environment its run key is read from, and whether
@@ -97,6 +108,8 @@ export function accessChecks(
     caller?: string;
     accessRefusal?: string;
     accessDenial?: HostDenial;
+    /** A run limit that only warns is full: said, never refused. */
+    accessWarning?: string;
     pausedAgents?: string[];
     admission?: { id: string; call: string };
   }> => {
@@ -187,12 +200,24 @@ async function checkAccess(
   }
 }
 
+/** What a full run limit that only warns says, as the call goes ahead. */
+const warningOf = (access: AccessReply) =>
+  access.run_limit_warning
+    ? {
+        accessWarning: runLimitReason({
+          ...access.run_limit_warning,
+          mode: "warn",
+          connected: true,
+        }),
+      }
+    : {};
+
 /** Why the call is refused, if it is: a full run limit first, then a pause. */
 function refusalOf(access: AccessReply) {
   if (access.run_limit) {
     const { id, active, max } = access.run_limit;
     return {
-      accessRefusal: runLimitReason(access.run_limit),
+      accessRefusal: runLimitReason({ ...access.run_limit, connected: true }),
       accessDenial: { kind: "run_limit", id, active, max } as HostDenial,
     };
   }
@@ -233,5 +258,10 @@ function accessResult(
       accessRefusal: stopRefusal(run, access.run_stopped),
       accessDenial: stopDenial(access.run_stopped),
     };
-  return { caller: access.agent, ...admission, ...refusalOf(access) };
+  return {
+    caller: access.agent,
+    ...admission,
+    ...warningOf(access),
+    ...refusalOf(access),
+  };
 }
