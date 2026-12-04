@@ -317,7 +317,7 @@ function ledgerFolder() {
     type: "step.finished",
     step: "s1",
     agent: "qa",
-    at: new Date().toISOString(),
+    at: "2026-12-01T10:00:00.000Z",
     verdict: "fail",
     findings: ["tests"],
     usage: {},
