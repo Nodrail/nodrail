@@ -18,6 +18,7 @@ function installed(
   enforce: "on" | "watch" = "on",
   projectId?: string,
   manifestUrl?: string,
+  connectExtra: object = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "nodrail-installed-"));
   const home = join(root, "host");
@@ -40,6 +41,7 @@ function installed(
       environment: "dev",
       credential,
       enforce,
+      ...connectExtra,
     },
   });
   const config = {
@@ -84,6 +86,25 @@ describe("connected policy", () => {
     // Change both projections without regenerating the lock.
     writeFileSync(join(setup.root, "nodrail.yaml"), "connect: {}");
     expect(() => readHookConnection(setup.file)).toThrow("manifest differs");
+  });
+
+  test("receipt text is shared only as the locked manifest says, never as the applied file says", () => {
+    expect(readHookConnection(installed().file)).not.toHaveProperty(
+      "receipt_text",
+      "cloud",
+    );
+    const shared = installed("on", undefined, undefined, {
+      receipt_text: "cloud",
+    });
+    expect(readHookConnection(shared.file)).toMatchObject({
+      receipt_text: "cloud",
+    });
+    const local = installed();
+    local.writeConfig({ receipt_text: "cloud" });
+    expect(readHookConnection(local.file)).not.toHaveProperty(
+      "receipt_text",
+      "cloud",
+    );
   });
 
   test("compares the canonical origin from the locked manifest and applied hook", () => {

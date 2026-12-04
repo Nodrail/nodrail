@@ -154,7 +154,8 @@ describe("a finished step with a declared receipt", () => {
       capture: "captured",
       validation: "valid",
       verdict: "ship",
-      payload: { verdict: "ship", notes: "fine" },
+      // notes is reported, but it is free text the contract keeps local.
+      payload: { verdict: "ship" },
       redacted: ["findings", "token"],
       step: id,
     });

@@ -48,6 +48,7 @@ export type PropertyDecl = {
   role?: (typeof ROLES)[number];
   report?: boolean;
   classification?: (typeof CLASSIFICATIONS)[number];
+  share?: "local" | "cloud";
 };
 
 const propertiesOf = (item: z.ZodType<PropertyDecl>) =>
@@ -94,6 +95,7 @@ export const propertyDecl: z.ZodType<PropertyDecl> = z.lazy(() =>
     role: z.enum(ROLES).optional(),
     report: z.boolean().optional(),
     classification: z.enum(CLASSIFICATIONS).optional(),
+    share: z.enum(["local", "cloud"]).optional(),
   }),
 );
 

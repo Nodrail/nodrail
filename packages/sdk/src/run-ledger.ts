@@ -76,6 +76,14 @@ export {
   type RemoteConfig,
 } from "./evidence-remote.ts";
 export {
+  DEFAULT_RECEIPTS,
+  MAX_RECEIPTS,
+  listReceipts,
+  parseSince,
+  type ListedReceipt,
+  type ReceiptFilters,
+} from "./receipt-list.ts";
+export {
   describeEvidence,
   evidenceShortfall,
   type EvidenceReader,

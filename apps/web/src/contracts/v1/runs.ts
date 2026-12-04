@@ -12,6 +12,7 @@ import type { RunStopDto } from "./stops";
 import { outcomeLabels } from "./glossary";
 import type { PrOutcomeDto } from "./outcomes";
 import type { RunUsageDto } from "./usage";
+import type { ListedReceipt } from "@nodrail/sdk/ledger";
 
 /** What held an action back: a gate still missing steps, or a used-up budget. */
 export type RunHoldDto = {
@@ -340,4 +341,37 @@ export const metricLabels: Record<BudgetDto["metric"], string> = {
   tool_calls: "Tool calls",
   tokens: "Tokens",
   usd: "Spend (USD)",
+};
+
+/** How a receipt list reads a span back from now: `30m`, `24h`, `7d`; at most a year. */
+export const RECEIPT_SINCE = /^(\d{1,3})([mhd])$/;
+
+const SINCE_UNITS = { m: 60, h: 3_600, d: 86_400 } as const;
+
+/** A `RECEIPT_SINCE` span in seconds. */
+export function sinceSeconds(text: string) {
+  const [, count, unit] = RECEIPT_SINCE.exec(text) ?? [];
+  return Number(count) * SINCE_UNITS[unit as keyof typeof SINCE_UNITS];
+}
+
+/**
+ * A finished step's receipt, as Cloud kept it: the verdict, findings and
+ * usage; a declared receipt's state, contract and value. The value holds no
+ * classified value and no free text but what the contract marks
+ * `share: cloud` (a connected project's hook sends it only when the
+ * project shares); a step kept before Cloud dropped unshared text, and not
+ * yet scrubbed, shows no value at all. A fixed receipt's notes
+ * (`reason`, `lesson`) never reach Cloud.
+ */
+export type ReceiptListItemDto = Omit<
+  ListedReceipt,
+  "at" | "reason" | "lesson"
+> & {
+  runId: string;
+  finishedAt: Date;
+  /**
+   * The hook read it with an out-of-date contract: it counts for nothing,
+   * and shows "contract out of date".
+   */
+  stale: boolean;
 };

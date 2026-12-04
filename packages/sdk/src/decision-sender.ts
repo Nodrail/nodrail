@@ -11,7 +11,13 @@ import {
   type Queued,
   type QueuedDecision,
   type QueuedOutcome,
+  type QueuedStep,
 } from "./decision-report.ts";
+import {
+  refusedForm,
+  rememberFallback,
+  usesFallback,
+} from "./sender-fallbacks.ts";
 import { decisionDestination } from "./decision-destination.ts";
 import {
   issueMemory,
@@ -53,6 +59,8 @@ type Sender = {
    * keys): items go without it. Learned from a refusal; see withoutIssue.
    */
   issues: IssueMemory;
+  /** The queue's folder, where refused features are remembered. */
+  folder: string;
 };
 
 async function post(sender: Sender, path: string, body: unknown) {
@@ -81,6 +89,7 @@ async function post(sender: Sender, path: string, body: unknown) {
   const code = (json as { error?: { code?: unknown } } | null)?.error?.code;
   return {
     ok: response.ok,
+    status: response.status,
     json,
     code: typeof code === "string" ? code : `HTTP_${response.status}`,
   };
@@ -180,7 +189,7 @@ async function resendWithoutIssue(
 }
 
 /** A step: without its issue when the control plane doesn't take one. */
-async function sendStep(sender: Sender, item: Record<string, unknown>) {
+async function postStepForm(sender: Sender, item: Record<string, unknown>) {
   const dropped = sender.issues.dropped();
   let answer = await post(
     sender,
@@ -191,11 +200,7 @@ async function sendStep(sender: Sender, item: Record<string, unknown>) {
     answer = await post(sender, "/steps", withoutIssue(item));
     if (answer.ok) sender.issues.drop();
   }
-  if (answer.ok) sender.counts.sent += 1;
-  else {
-    sender.counts.rejected += 1;
-    sender.counts.lastRejection = answer.code;
-  }
+  return answer;
 }
 
 /** A decision as it is sent without call arguments: no resource, parameters or reason. */
@@ -203,6 +208,25 @@ export function redactDecision(item: QueuedDecision["item"]) {
   const { params: _params, resource, reason: _reason, ...safe } = item;
   const kind = (resource as { kind?: unknown } | null)?.kind;
   return { ...safe, params: {}, resource: { kind, id: "redacted" } };
+}
+
+/**
+ * A step, in the form the control plane takes: a declared receipt checked
+ * by the hook, or, where an older control plane refuses that form, the
+ * step's fallback, which carries the verdict, findings and usage and no
+ * text. An older server's refusal names no field, but the fallback
+ * differs only in its receipt: so the refusal is remembered only when the
+ * fallback then goes through, and later steps go in that form first.
+ */
+async function postStep(sender: Sender, entry: QueuedStep) {
+  const { fallback } = entry;
+  if (fallback && usesFallback(sender.folder, "checked-receipt"))
+    return postStepForm(sender, fallback);
+  const answer = await postStepForm(sender, entry.item);
+  if (!fallback || answer.ok || !refusedForm(answer)) return answer;
+  const older = await postStepForm(sender, fallback);
+  if (older.ok) rememberFallback(sender.folder, "checked-receipt");
+  return older;
 }
 
 /** Keep each recorded step in order with the decisions around it. */
@@ -220,7 +244,12 @@ async function sendHistory(sender: Sender, entries: Queued[]) {
     if (entry.type !== "step") continue;
     await sendDecisions(sender, decisions);
     decisions = [];
-    await sendStep(sender, entry.item);
+    const answer = await postStep(sender, entry);
+    if (answer.ok) sender.counts.sent += 1;
+    else {
+      sender.counts.rejected += 1;
+      sender.counts.lastRejection = answer.code;
+    }
   }
   await sendDecisions(sender, decisions);
   return digest;
@@ -369,6 +398,7 @@ export async function sendDecisionQueue(
       includeArguments:
         settings?.decide === "cloud" && settings.report_arguments,
       issues: issueMemory(folder),
+      folder,
     };
     let waiting = batches(folder);
     while (waiting.length > 0 && Date.now() < until) {

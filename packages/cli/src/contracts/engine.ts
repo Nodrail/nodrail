@@ -7,6 +7,7 @@ export {
   compileContracts,
   CONTRACTS_ENGINE_LEVEL,
   findingsCount,
+  isText,
   lockSection,
   projectShape,
   projectValue,

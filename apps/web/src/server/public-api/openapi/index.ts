@@ -178,6 +178,15 @@ function describe(entry: Operation) {
           ...(entry.protobuf ? protobuf : {}),
         },
       },
+      ...Object.fromEntries(
+        Object.entries(entry.errors ?? {}).map(([status, description]) => [
+          status,
+          {
+            description,
+            content: jsonContent(error, `${at}/responses/${status}`, "output"),
+          },
+        ]),
+      ),
       ...(auth === "public"
         ? {}
         : {

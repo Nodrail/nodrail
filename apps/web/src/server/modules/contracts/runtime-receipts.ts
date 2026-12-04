@@ -13,12 +13,19 @@ import {
 import { CLOUD_SOURCE_LABEL } from "@/contracts/v1/reporting";
 import {
   CONTRACT_DIALECT,
+  cloudValue,
+  isDeclaredPath,
+  readCheckedReceipt,
   readContractReceipt,
+  type CheckedReceipt,
   type ReceiptContract,
   type ReceiptReading,
   type ResolvedProperty,
 } from "@/contracts/v1/shapes-engine";
-import type { RuntimeContext } from "@/server/db/context";
+import { z } from "zod";
+import { resolvedShape } from "@/contracts/v1/resolved-shape";
+import { parseRows, type RuntimeContext } from "@/server/db/context";
+import { OUT_OF_DATE, reasonFrom } from "@/server/db/receipt-scrub";
 import type { ReceiptRecord } from "@/server/modules/runs/history";
 import {
   disclosedIssuePath,
@@ -33,15 +40,20 @@ import {
  * by the server with the agent's receipt contract from the live policy, by
  * the engine's own reader, so the gate that checks it and the hook that
  * sent it agree. What the run keeps is the record the engine's gates read,
- * minus classified values; what views keep is an authoritative event with
- * only the projection.
+ * minus classified values and minus free text the contract doesn't share
+ * (`cloudValue`); what views keep is an authoritative event with only the
+ * projection of that.
  */
 
 /** Where the runtime captured the final message. */
 export type Capture = ReceiptRecord["via"];
 
-/** What a hook sent: the block as written, a reading of its own, or nothing. */
-export type SentReceipt = { text: string } | object | undefined;
+/**
+ * What a hook sent: the block as written, a declared receipt it checked,
+ * a reading of its own, or nothing.
+ */
+export type SentReceipt =
+  { text: string } | { checked: CheckedReceipt } | object | undefined;
 
 const NO_MESSAGE: ReceiptReading = {
   state: "missing",
@@ -52,8 +64,9 @@ const NO_MESSAGE: ReceiptReading = {
 
 /**
  * The receipt read against the contract, for the agent the runtime saw
- * dispatched. Only the block as written can be checked: a hook's own
- * reading of a declared receipt is refused, never trusted.
+ * dispatched: the block as written, or the value a hook checked, which is
+ * validated again here. Any other reading of a hook's own is refused,
+ * never trusted.
  */
 export function readDeclaredReceipt(
   sent: SentReceipt,
@@ -62,12 +75,62 @@ export function readDeclaredReceipt(
 ): ReceiptReading {
   if (!sent) return NO_MESSAGE;
   if ("text" in sent) return readContractReceipt(sent.text, contract, agent);
+  if ("checked" in sent) return readCheckedReceipt(sent.checked, contract);
+  // The hook read it without this contract: its project is out of date.
   return {
     state: "invalid",
     format: contract.format,
-    reason: `${agent} has a declared receipt contract: send the receipt block as written, so Cloud reads it`,
-    issues: [{ path: "(value)", code: "parse" }],
+    reason: OUT_OF_DATE,
+    issues: [{ path: "(value)", code: "contract" }],
   };
+}
+
+/** What a receipt read with an out-of-date contract is shown as. */
+export const outOfDate = (contract: ReceiptContract): ReceiptReading => ({
+  state: "invalid",
+  format: contract.format,
+  reason: OUT_OF_DATE,
+  issues: [{ path: "(value)", code: "contract" }],
+});
+
+/**
+ * Whether the hook read the receipt with another contract than Cloud's,
+ * or with none for an agent Cloud has one for. No resend fixes that: the
+ * project's setup is out of date.
+ */
+export function staleReceipt(
+  sent: SentReceipt,
+  contract: ReceiptContract,
+): boolean {
+  if (!sent || "text" in sent) return false;
+  if ("checked" in sent) return sent.checked.contract !== contract.contract;
+  return true;
+}
+
+const revisionRow = z.object({ schema: resolvedShape });
+
+/**
+ * The contract a checked receipt names, when the hook read it with an
+ * earlier revision this workspace still keeps: the same binding, read with
+ * that revision's shape. Null when Cloud has no such revision.
+ */
+export async function namedRevision(
+  context: Pick<RuntimeContext, "manager" | "workspaceId">,
+  sent: SentReceipt,
+  contract: ReceiptContract,
+): Promise<ReceiptContract | null> {
+  if (!sent || !("checked" in sent)) return null;
+  const digest = sent.checked.contract;
+  if (digest === contract.contract) return null;
+  const [row] = parseRows(
+    revisionRow,
+    await context.manager.query(
+      `SELECT schema FROM nodrail.contract_revisions
+       WHERE workspace_id = $1 AND surface = 'receipt' AND digest = $2`,
+      [context.workspaceId, digest],
+    ),
+  );
+  return row ? { ...contract, contract: digest, shape: row.schema } : null;
 }
 
 /**
@@ -101,9 +164,38 @@ const projectionOf = (contract: ReceiptContract) =>
 const disclosed = disclosedIssuePath;
 
 /**
+ * Whether the hook's project shares receipt text: only a checked receipt
+ * can say so, since only a hook that read the contract, and the project's
+ * `receipt_text`, sends one. A block as written (a hook from before
+ * checked receipts) says nothing of the project's choice, so none of its
+ * text is kept.
+ */
+export const sharesText = (sent: SentReceipt) =>
+  typeof sent === "object" && sent !== null && "checked" in sent;
+
+/**
+ * A reading as Cloud keeps it: a valid value without classified values and
+ * without free text the contract doesn't mark `share: cloud`; shared text
+ * is redacted and capped (`cloudValue`), and kept only from a checked
+ * receipt (`sharesText`). Cloud enforces the contract's marks; the
+ * project's opt-in is the hook's to apply. Whatever the hook sent, nothing
+ * else is kept, and a gate's `where` reads what is.
+ */
+export function keptReading(
+  reading: ReceiptReading,
+  contract: ReceiptContract,
+  text: boolean,
+): ReceiptReading {
+  return reading.state === "valid"
+    ? { ...reading, value: cloudValue(contract.shape, reading.value, text) }
+    : reading;
+}
+
+/**
  * The record a finished step keeps: the engine's `ReceiptRecord`, its
- * value without classified properties (a gate's `where` on one stays
- * unmet in Cloud), its issues with only declared paths.
+ * value as `keptReading` leaves it (a gate's `where` on a classified or
+ * unshared text value stays unmet in Cloud), its issues with only declared
+ * paths.
  */
 export function receiptRecord(
   reading: ReceiptReading,
@@ -117,18 +209,44 @@ export function receiptRecord(
     contract: contract.contract,
     state: reading.state,
     via,
-    value: valid
-      ? unclassified(contract.shape.properties, reading.value)
-      : null,
+    value: valid ? reading.value : null,
     findings: valid ? reading.findings : null,
     issues: valid
       ? []
-      : reading.issues.slice(0, MAX_STORED_ISSUES).map((issue) => ({
-          path: disclosed(projection, issue.path) ?? "(value)",
-          code: issue.code.slice(0, 40),
-        })),
-    reason: valid ? null : reading.reason.slice(0, 1000),
+      : safeIssuesOf(reading, (path) => disclosed(projection, path)),
+    reason: issueReason(reading, (path) => disclosed(projection, path)),
   };
+}
+
+/** A code the engine names, or `other`: never anything a value said. */
+const safeCode = (code: string) =>
+  safeValidationIssue.shape.code.parse(code) as string;
+
+/** A reading's issues by the paths `name` lets through, and safe codes. */
+function safeIssuesOf(
+  reading: ReceiptReading,
+  name: (path: string) => string | null | undefined,
+) {
+  return reading.state === "valid"
+    ? []
+    : reading.issues.slice(0, MAX_STORED_ISSUES).map((issue) => ({
+        path: name(issue.path) ?? "(value)",
+        code: safeCode(issue.code),
+      }));
+}
+
+/**
+ * Why a receipt isn't usable, from paths and codes only: never the
+ * engine's prose, which can quote a key or an agent name the agent wrote.
+ * Kept with the run, a path is one the projection discloses; answered to
+ * the hook, so the agent can fix it, one the contract declares.
+ */
+export function issueReason(
+  reading: ReceiptReading,
+  name: (path: string) => string | null | undefined,
+) {
+  if (reading.state === "valid") return null;
+  return reasonFrom(reading.state, safeIssuesOf(reading, name));
 }
 
 /** Two finishes say the same when their readings are equal, wherever captured. */
@@ -243,8 +361,17 @@ export async function keepReceiptEvent(
     agent: where.agent,
     step: where.step,
     actionDigest: null,
-    kept: keptFrom(reading, projection),
+    kept: keptFrom(reading, projection, "receipt"),
     execution: null,
     delivered: null,
   });
 }
+
+/** Why a receipt isn't usable, as the hook is answered: by declared path. */
+export const answerReason = (
+  reading: ReceiptReading,
+  contract: ReceiptContract,
+) =>
+  issueReason(reading, (path) =>
+    isDeclaredPath(contract.shape, path) ? path : null,
+  );

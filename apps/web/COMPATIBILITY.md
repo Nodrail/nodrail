@@ -61,3 +61,61 @@ gains `issue`, `holder` and `missing_issue` for a limit per issue, and a
 full limit that only warns answers as `run_limit_warning`; a hook from
 before this revision can't read a policy that has either, so it fails
 closed. No migration: a limit per issue counts `active_sessions.issue_key`.
+
+## Receipt text (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
+
+From this release a hook sends a declared receipt as it read it
+(`receipt.checked` on `POST /api/v1/runtime/steps`) instead of the block as
+written, and a contract may mark text `share: cloud`. The server that
+accepts both is the one built from this release, with its migrations
+(`ScrubReceiptText` takes unshared text out of rows kept before, and indexes
+finished steps for `GET /api/v1/runs/receipts`). Against an older server:
+
+| Who                                   | What happens                                                                                                                                                                                                                                           |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A connected hook's decision reporting | The server refuses `receipt.checked` (`INVALID_INPUT`); the sender sends the step again with its verdict, findings and usage and no text, and sends that form first for 24 hours. A declared receipt then shows there as a reading the server refused. |
+| The `@nodrail/sdk/hooks` Cloud hook   | With receipt contracts in `.nodrail/contracts.json`, the server refuses the step: it isn't recorded, and a gate waiting for it stays closed. Upgrade the server first.                                                                                 |
+| Publishing a contract with `share`    | Refused: an older server's contract schema doesn't know the key.                                                                                                                                                                                       |
+
+An SDK older than this one refuses what this one writes: a compiled document
+whose contract says `share`, and a run ledger line with a fixed receipt's
+`reason` or `lesson`. Downgrading the hook in a project whose ledger already
+has such a line makes that run unreadable, so its gates and budgets fail
+closed until a new run starts (`NODRAIL_RUN`).
+
+A hook from before this release still sends a receipt block as written;
+this server reads it to judge it and keeps none of its free text, shared or
+not, since it can't see the project's choice.
+
+The Cloud hook needs no `nodrail apply` to read declared receipts: without
+the agent's contract in `.nodrail/contracts.json` it asks this server for
+it (`GET /api/v1/runtime/receipt-contract`, under the scopes that record a
+step), keeps a copy in Nodrail's own folder, one per Cloud and credential,
+and reads the receipt with it. An enrolled installation gets `NOT_FOUND`
+there, since its policy is pinned by digest: its hook reads
+`.nodrail/contracts.json`, which `nodrail apply` writes. The copy only says how to read:
+this server pins the digest and checks the value again, so a changed copy
+can't make a receipt count. Running `nodrail apply` is still recommended:
+only the contracts file carries `receipt_text: cloud`, so without it no
+receipt text is shared, and the hook asks the server once more per agent.
+
+### Deploying it
+
+1. Run the migrations. `ScrubReceiptText` takes unshared text, and the prose
+   of refusal reasons, out of every receipt step an older server kept and
+   every receipt event received before the migration started, 500 rows at
+   a time with short lock waits, and logs how many rows it changed and how
+   many of those had neither their contract revision nor their projection
+   left (those keep only their verdict and values that aren't text).
+2. Switch traffic to the new server, and note the time it took over all of
+   it: the cutover.
+3. Off-peak, run the same scrub once more with that time, for what an older
+   server kept between the migration and the cutover:
+
+   ```sh
+   MIGRATION_DATABASE_URL=<the owner's URL> node --import tsx scripts/scrub-receipt-text.ts --before <cutover, such as 2026-12-02T10:00:00Z>
+   ```
+
+   `--before` is required: receipt events from that time on are the new
+   server's and are never touched. Steps are told apart by the mark the new
+   server writes. Run again with the same time, it changes nothing.

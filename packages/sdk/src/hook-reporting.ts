@@ -39,6 +39,8 @@ export function sinkOf(
           env: io.env,
           includeArguments:
             settings?.decide === "cloud" && settings.report_arguments,
+          shareText:
+            settings?.decide === "cloud" && settings.receipt_text === "cloud",
           verified:
             settings?.decide === "cloud"
               ? { config: settings, token }

@@ -48,6 +48,12 @@ export const connectField = z
     credential: secretRef.optional(),
     /** Include the redacted descriptor and policy explanation in decision reports. */
     report_arguments: z.boolean().optional(),
+    /**
+     * Receipt free text: `local` (the default) keeps every word an agent
+     * writes in a receipt on this machine; `cloud` also sends the text a
+     * receipt contract marks `share: cloud`, redacted and capped.
+     */
+    receipt_text: z.enum(["local", "cloud"]).optional(),
   })
   .strict()
   .refine((connect) => connect.decide !== "cloud" || connect.workspace, {
