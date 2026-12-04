@@ -7,6 +7,35 @@ import { InsightSection, InsightTable } from "./insight-parts";
 const usd = (cost: string | null | undefined) =>
   cost == null ? "—" : `$${cost}`;
 
+function ScorecardGrouping({
+  field,
+  days,
+}: {
+  field: string | null;
+  days: ReportWindow;
+}) {
+  return (
+    <form method="get" className="mb-3 flex flex-wrap items-end gap-2">
+      <input type="hidden" name="days" value={days} />
+      <label className="grid gap-1 text-sm">
+        Reportable field path
+        <input
+          name="field"
+          defaultValue={field ?? ""}
+          placeholder="team or ticket.id"
+          className="h-9 min-w-56 rounded-md border border-border bg-background px-2"
+        />
+      </label>
+      <button
+        className="h-9 rounded-md border border-border px-3 text-sm"
+        type="submit"
+      >
+        Group scorecard
+      </button>
+    </form>
+  );
+}
+
 export function ScorecardInsight({
   scorecard,
   days,
@@ -19,24 +48,7 @@ export function ScorecardInsight({
       question="Agent scorecard"
       description="Executions and distinct agents are counted separately. First verdicts are compared with the current gate requirements."
     >
-      <form method="get" className="mb-3 flex flex-wrap items-end gap-2">
-        <input type="hidden" name="days" value={days} />
-        <label className="grid gap-1 text-sm">
-          Reportable field path
-          <input
-            name="field"
-            defaultValue={scorecard.field ?? ""}
-            placeholder="team or ticket.id"
-            className="h-9 min-w-56 rounded-md border border-border bg-background px-2"
-          />
-        </label>
-        <button
-          className="h-9 rounded-md border border-border px-3 text-sm"
-          type="submit"
-        >
-          Group scorecard
-        </button>
-      </form>
+      <ScorecardGrouping field={scorecard.field} days={days} />
       {scorecard.fieldCoverage && (
         <p className="mb-3 text-sm text-muted-foreground">
           {scorecard.fieldCoverage.attributed} of{" "}
