@@ -380,7 +380,7 @@ function sinkFor(shareText: boolean | undefined) {
     home: dir,
     shareText,
   })!;
-  const finish = (body: string) => {
+  const finish = (body: string, issue?: string) => {
     const event = finishedEvent({
       document: result.document,
       step: { id: "s1", agent: "reviewer" },
@@ -389,7 +389,7 @@ function sinkFor(shareText: boolean | undefined) {
       at: new Date().toISOString(),
       cwd: dir,
     });
-    sink.step("run-1", event, { message: body, via: "stop" });
+    sink.step("run-1", event, { message: body, via: "stop" }, issue);
     return event;
   };
   const entries = () => Promise.resolve(queued(folder) as Queued[]);
@@ -627,13 +627,17 @@ describe("what Cloud checks again, and what it lets go", () => {
 
 describe("an older control plane", () => {
   /** A server that refuses checked receipts, as origin/main's stepInput does. */
-  function olderServer(accepts = false) {
+  function olderServer(accepts = false, acceptsIssue = true) {
     const seen: Record<string, unknown>[] = [];
     const send = (async (url: string, init: RequestInit) => {
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
       if (new URL(url).pathname.endsWith("/steps")) seen.push(body);
       const receipt = body.receipt as Record<string, unknown> | undefined;
-      if (!accepts && receipt && "checked" in receipt)
+      const run = body.run as Record<string, unknown> | undefined;
+      if (
+        (!accepts && receipt && "checked" in receipt) ||
+        (!acceptsIssue && run?.issue)
+      )
         return Response.json(
           { error: { code: "INVALID_INPUT" } },
           { status: 422 },
@@ -671,6 +675,24 @@ describe("an older control plane", () => {
       )) as unknown as typeof fetch;
     await sendDecisionQueue(at.folder, at.file, at.env, refuseAll);
     expect(usesFallback(at.folder, "checked-receipt")).toBe(false);
+  });
+
+  test("learns both fallbacks from a server before issue keys and checked receipts", async () => {
+    const at = sinkFor(true);
+    const server = olderServer(false, false);
+    at.finish(RECEIPT, "ENG-42");
+    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
+    expect(server.seen.at(-1)).toMatchObject({
+      run: { key: "run-1" },
+      receipt: { verdict: "ship", findings: [], usage: {} },
+    });
+    expect(server.seen.at(-1)?.run).not.toHaveProperty("issue");
+    expect(readStatus(at.folder)).toMatchObject({ rejected: 0 });
+
+    const count = server.seen.length;
+    at.finish(RECEIPT, "ENG-43");
+    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
+    expect(server.seen.slice(count)).toEqual([server.seen[count - 1]]);
   });
 
   test("a current one gets the checked form only", async () => {
