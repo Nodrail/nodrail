@@ -374,7 +374,7 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
       if (item) queue({ type: "decision", item });
     },
     step: (run, event, details, issue) => {
-      const step = stepItem(run, event, stepInput, details, issue);
+      const step = stepItem(run, event, { ...stepInput, issue }, details);
       if (step) queue({ type: "step", ...step });
     },
     outcome: (stdin) => queueOutcome(stdin, input, folder, queue),

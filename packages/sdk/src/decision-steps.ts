@@ -55,13 +55,13 @@ export function stepItem(
     document: PolicyDocument;
     /** The project shares receipt text marked `share: cloud`. */
     shareText: boolean;
+    issue?: string | null;
   },
   details?: StepReport,
-  issue?: string | null,
 ): Pick<QueuedStep, "item" | "fallback"> | null {
   if (event.type !== "step.started" && event.type !== "step.finished")
     return null;
-  const key = issueKeyOf(issue);
+  const key = issueKeyOf(input.issue);
   const item = {
     run: { key: run, ...(key ? { issue: key } : {}) },
     agent: event.agent,
