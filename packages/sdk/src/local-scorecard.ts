@@ -29,20 +29,36 @@ function tallyFor(key: string | null): Tally {
   };
 }
 
-function recordEvent(tally: Tally, event: Extract<RunEvent, { type: "step.finished" | "action" }>) {
+function recordEvent(
+  tally: Tally,
+  event: Extract<RunEvent, { type: "step.finished" | "action" }>,
+) {
   if (event.type === "step.finished") {
     tally.steps += 1;
-    tally.verdicts.set(event.verdict, (tally.verdicts.get(event.verdict) ?? 0) + 1);
-    if (event.usage.usd !== undefined) tally.usd = (tally.usd ?? 0) + event.usage.usd;
-    if (event.usage.tokens !== undefined) tally.tokens = (tally.tokens ?? 0) + event.usage.tokens;
+    tally.verdicts.set(
+      event.verdict,
+      (tally.verdicts.get(event.verdict) ?? 0) + 1,
+    );
+    if (event.usage.usd !== undefined)
+      tally.usd = (tally.usd ?? 0) + event.usage.usd;
+    if (event.usage.tokens !== undefined)
+      tally.tokens = (tally.tokens ?? 0) + event.usage.tokens;
     return;
   }
   tally.actions += 1;
   if (event.outcome !== "allow") tally.held += 1;
 }
 
-function includeEvent(event: RunEvent, after: number, agent: string | null): event is Extract<RunEvent, { type: "step.finished" | "action" }> {
-  return isAgentEvent(event) && Date.parse(event.at) >= after && (agent === null || agentName(event.agent) === agent);
+function includeEvent(
+  event: RunEvent,
+  after: number,
+  agent: string | null,
+): event is Extract<RunEvent, { type: "step.finished" | "action" }> {
+  return (
+    isAgentEvent(event) &&
+    Date.parse(event.at) >= after &&
+    (agent === null || agentName(event.agent) === agent)
+  );
 }
 
 /** Counts finished steps, intercepted actions and receipt usage in the local ledger. */

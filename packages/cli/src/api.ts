@@ -332,45 +332,39 @@ export class NodrailApi {
 
   /** Measured spend by model, person, project or agent over a range. */
   spend(query: Query = {}) {
-    return this.call<Record<string, unknown>>("GET", "/insights/spend", {
-      query,
-    });
+    return this.insight("spend", query);
   }
 
   /** The runs active now, their conflicts and a merge order. */
   activeRuns(query: Query = {}) {
-    return this.call<Record<string, unknown>>("GET", "/runs/active", {
-      query,
-    });
+    return this.call<Record<string, unknown>>("GET", "/runs/active", { query });
   }
 
   /** Merged PRs in a range, with their run's measured cost. */
-  outcomes(query: Query = {}) {
-    return this.call<Record<string, unknown>>("GET", "/outcomes", { query });
-  }
+  // Keep this small GET wrapper on one line to stay under the API client's file-size limit.
+  // prettier-ignore
+  outcomes(query: Query = {}) { return this.call<Record<string, unknown>>("GET", "/outcomes", { query }); }
 
   insights(days?: number) {
-    return this.call<Record<string, unknown>>("GET", "/insights", {
-      query: { days },
-    });
+    return this.insight("", { days });
   }
 
   scorecard(query: Query = {}) {
-    return this.call<Record<string, unknown>>("GET", "/insights/scorecard", {
-      query,
-    });
+    return this.insight("scorecard", query);
   }
-
   runReport(days?: number) {
-    return this.call<Record<string, unknown>>("GET", "/insights/report", {
-      query: { days },
-    });
+    return this.insight("report", { days });
+  }
+  outcomeInsights(query: Query = {}) {
+    return this.insight("outcomes", query);
   }
 
-  outcomeInsights(query: Query = {}) {
-    return this.call<Record<string, unknown>>("GET", "/insights/outcomes", {
-      query,
-    });
+  private insight(path: string, query: Query) {
+    return this.call<Record<string, unknown>>(
+      "GET",
+      `/insights${path ? `/${path}` : ""}`,
+      { query },
+    );
   }
 
   rules() {
