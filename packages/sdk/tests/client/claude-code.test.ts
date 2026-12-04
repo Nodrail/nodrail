@@ -429,7 +429,7 @@ describe("runs and steps", () => {
     });
   });
 
-  test("a subagent starting and stopping are steps, with the receipt block", async () => {
+  test("a subagent starting and stopping are steps, with the receipt as read", async () => {
     const server = fakeNodrail();
     const step = { agent_id: "a1", agent_type: "qa" };
     for (const payload of [
@@ -443,7 +443,7 @@ describe("runs and steps", () => {
       await expect(
         runHook(event(payload), env, { fetch: server.fetch }),
       ).resolves.toEqual({ stdout: "", stderr: "", exitCode: 0 });
-    expect(server.requests.map((r) => r.body)).toEqual([
+    expect(server.sent().map((r) => r.body)).toEqual([
       {
         run: { key: "session:s1" },
         step: { id: "a1", agent: "qa" },
@@ -455,7 +455,7 @@ describe("runs and steps", () => {
         step: { id: "a1", agent: "qa" },
         agent: "qa",
         event: "finished",
-        receipt: { text: receipt },
+        receipt: { verdict: "pass", findings: [], usage: {} },
       },
     ]);
   });

@@ -10,6 +10,7 @@ import { contractSurfaces } from "./declared-contracts";
 import { POLICY_FILE_MAX_BYTES } from "./policies";
 import { SPEND_BREAKDOWNS, SPEND_RANGES } from "./usage";
 import { OUTCOME_BREAKDOWNS, OUTCOME_RANGES } from "./outcomes";
+import { RECEIPT_SINCE, sinceSeconds } from "./runs";
 import { issueKey } from "./runtime";
 
 /**
@@ -77,6 +78,22 @@ export const runsApiQuery = apiQuery({
   ...search,
   /** Runs working on this issue (`ENG-123`). */
   issue: issueKey.optional(),
+  cursor,
+  limit,
+});
+
+/** Finished steps' receipts, newest first; the same filters as `nodrail runs receipts`. */
+export const receiptsApiQuery = apiQuery({
+  agent: search.agent,
+  verdict: z
+    .string()
+    .regex(/^[a-z0-9_-]{1,32}$/, "A verdict, or none")
+    .optional(),
+  since: z
+    .string()
+    .regex(RECEIPT_SINCE, "A span such as 30m, 24h or 7d")
+    .refine((text) => sinceSeconds(text) <= 366 * 86_400, "At most a year")
+    .optional(),
   cursor,
   limit,
 });

@@ -141,6 +141,7 @@ export const issueLabels: Record<IssueCode, string> = {
   "not-final": "not the last block of the message",
   identity: "names another agent",
   size: "over the size limit",
+  contract: "contract out of date",
   other: "doesn't match",
 };
 

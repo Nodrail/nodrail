@@ -24,6 +24,8 @@ export type Operation = {
   headers?: Record<string, z.ZodType>;
   protobuf?: boolean;
   html?: boolean;
+  /** Errors worth naming, by status: the code and when it comes. */
+  errors?: Record<string, string>;
 };
 
 export function operation(

@@ -116,21 +116,32 @@ function evidenceConfig(
   };
 }
 
-/** The briefs and inputs a version 3 or later document pins, or null without any. */
-function contractsFile(effective: string): DesiredFile | null {
+/**
+ * The brief, input and receipt contracts a version 3 or later document
+ * pins, and whether the project shares receipt text; null without any.
+ */
+function contractsFile(
+  effective: string,
+  receiptText: string | undefined,
+): DesiredFile | null {
   const document = effectiveDocument(effective);
   if (!document || !hasContracts(document)) return null;
   const { briefs, inputs } = document;
-  if (!briefs && !inputs) return null;
+  const receipts = Object.keys(document.receipts).length
+    ? document.receipts
+    : undefined;
+  if (!briefs && !inputs && !receipts) return null;
   const body = {
     version: 1,
     ...(briefs ? { briefs } : {}),
     ...(inputs ? { inputs } : {}),
+    ...(receipts ? { receipts } : {}),
+    ...(receipts && receiptText === "cloud" ? { receipt_text: "cloud" } : {}),
   };
   return {
     path: CONTRACTS_FILE,
     content: Buffer.from(`${JSON.stringify(body, null, 2)}\n`),
-    why: "the brief and input contracts the Cloud hook reads, to send briefs and classified inputs as Cloud's rules read them",
+    why: "the brief, input and receipt contracts the Cloud hook reads, to send briefs, classified inputs and receipts as Cloud's rules read them",
   };
 }
 
@@ -139,13 +150,13 @@ export function accountableFiles(input: {
   root: string;
   effective: string;
   env?: Env;
-  setup?: { connect: { decide: string } | null };
+  setup?: { connect: { decide: string; receipt_text?: string } | null };
 }): DesiredFile[] {
   return [
     input.setup?.connect
       ? null
       : evidenceConfig(input.root, input.effective, input.env ?? {}),
-    contractsFile(input.effective),
+    contractsFile(input.effective, input.setup?.connect?.receipt_text),
   ].filter((file): file is DesiredFile => file !== null);
 }
 

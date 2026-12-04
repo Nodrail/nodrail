@@ -9,7 +9,7 @@ import {
   type ResolvedProperty,
   type ResolvedShape,
 } from "./engine.ts";
-import { reportedPaths, unreportedNotes } from "./paths.ts";
+import { reportedPaths, unreportedNotes, unsharedNotes } from "./paths.ts";
 
 /** The contracts as the lock keeps them, beside the engine's digests. */
 export type ContractsBaseline = {
@@ -359,9 +359,11 @@ export function changeLines(changes: ContractChange[], against: string) {
 export function bindingNotes({
   contracts,
   items,
+  setup,
 }: {
   contracts: CompiledContracts | null;
   items: unknown[];
+  setup?: { connect: { receipt_text?: string } | null };
 }) {
   if (contracts === null) return [];
   const agents = Object.entries(contracts.agents).flatMap(([name, agent]) => {
@@ -386,5 +388,6 @@ export function bindingNotes({
         ]
       : []),
     ...unreportedNotes(contracts, items),
+    ...unsharedNotes(contracts, items, setup?.connect),
   ];
 }

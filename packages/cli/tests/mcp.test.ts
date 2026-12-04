@@ -1,4 +1,4 @@
-import { mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -6,6 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Scope } from "../src/api.ts";
 import { describe, expect, test } from "vitest";
+import { ledgerDirectory, record } from "@nodrail/sdk/ledger";
 import { serverFor } from "../src/mcp/main.ts";
 import { CURRENT_YAML, RUN_ID, TOKEN, fakeApi } from "./support/fake-api.ts";
 
@@ -21,6 +22,36 @@ type Setup = {
 
 const emptyHome = () => mkdtempSync(join(tmpdir(), "nodrail-mcp-"));
 
+/** A client on the server, asking the person as `elicit` says. */
+async function clientOf(
+  server: Awaited<ReturnType<typeof serverFor>>,
+  elicit?: Setup["elicit"],
+) {
+  const client = new Client(
+    { name: "test", version: "1" },
+    { capabilities: elicit ? { elicitation: {} } : {} },
+  );
+  const asked: string[] = [];
+  if (elicit)
+    client.setRequestHandler(ElicitRequestSchema, (request) => {
+      asked.push(String(request.params.message));
+      return elicit === "accept"
+        ? { action: "accept", content: { confirm: true } }
+        : { action: "decline" };
+    });
+  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
+  await server.connect(serverSide);
+  await client.connect(clientSide);
+  const names = async () =>
+    (await client.listTools()).tools.map((tool) => tool.name).sort();
+  const call = async (name: string, args: Record<string, unknown> = {}) => {
+    const result = await client.callTool({ name, arguments: args });
+    const [first] = result.content as { type: string; text: string }[];
+    return { isError: Boolean(result.isError), text: first?.text ?? "" };
+  };
+  return { client, names, call, asked };
+}
+
 async function connect(setup: Setup = {}) {
   const api = fakeApi({
     scopes: setup.scopes,
@@ -35,29 +66,7 @@ async function connect(setup: Setup = {}) {
       home: emptyHome(),
     },
   );
-  const client = new Client(
-    { name: "test", version: "1" },
-    { capabilities: setup.elicit ? { elicitation: {} } : {} },
-  );
-  const asked: string[] = [];
-  if (setup.elicit)
-    client.setRequestHandler(ElicitRequestSchema, (request) => {
-      asked.push(String(request.params.message));
-      return setup.elicit === "accept"
-        ? { action: "accept", content: { confirm: true } }
-        : { action: "decline" };
-    });
-  const [clientSide, serverSide] = InMemoryTransport.createLinkedPair();
-  await server.connect(serverSide);
-  await client.connect(clientSide);
-  const names = async () =>
-    (await client.listTools()).tools.map((tool) => tool.name).sort();
-  const call = async (name: string, args: Record<string, unknown> = {}) => {
-    const result = await client.callTool({ name, arguments: args });
-    const [first] = result.content as { type: string; text: string }[];
-    return { isError: Boolean(result.isError), text: first?.text ?? "" };
-  };
-  return { api, client, names, call, asked };
+  return { api, ...(await clientOf(server, setup.elicit)) };
 }
 
 /** The one console's reads (M6). */
@@ -71,6 +80,7 @@ const ROADMAP_TOOLS = [
 
 const READ_TOOLS = [
   "get_activity_event",
+  "list_receipts",
   "get_insights",
   "get_rules_yaml",
   "get_run",
@@ -291,13 +301,101 @@ describe("publishing", () => {
   });
 });
 
-describe("starting", () => {
-  test("needs a token", async () => {
-    await expect(serverFor([], {}, { home: emptyHome() })).rejects.toThrow(
-      "No Nodrail token",
+/**
+ * A run ledger with one fixed receipt, as the local hook writes it, in a
+ * folder of its own (NODRAIL_LEDGER): never the person's ~/.nodrail.
+ */
+function ledgerFolder() {
+  const cwd = mkdtempSync(join(tmpdir(), "nodrail-mcp-ledger-"));
+  const env = { NODRAIL_LEDGER: join(cwd, "runs"), HOME: cwd };
+  const directory = ledgerDirectory(cwd, env);
+  mkdirSync(directory, { recursive: true });
+  record(directory, "acme/app/feat-a", {
+    type: "step.finished",
+    step: "s1",
+    agent: "qa",
+    at: "2026-12-01T10:00:00.000Z",
+    verdict: "fail",
+    findings: ["tests"],
+    usage: {},
+    reason: "two tests time out on CI",
+    lesson: "run the slow suite before handing back",
+  });
+  return { cwd, env };
+}
+
+describe("receipts", () => {
+  test("without a token, only this machine's ledger is served, with its notes", async () => {
+    const notes: string[] = [];
+    const { cwd, env } = ledgerFolder();
+    const server = await serverFor([], env, {
+      home: emptyHome(),
+      cwd,
+      note: (text) => notes.push(text),
+    });
+    const { client, call } = await clientOf(server);
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual(["list_receipts"]);
+    expect(tools[0]?.annotations).toMatchObject({ readOnlyHint: true });
+    expect(notes.join("")).toContain("run ledger only");
+    const listed = JSON.parse(
+      (await call("list_receipts", { agent: "qa" })).text,
+    );
+    expect(listed.items).toMatchObject([
+      {
+        run: "acme/app/feat-a",
+        verdict: "fail",
+        reason: "two tests time out on CI",
+        lesson: "run the slow suite before handing back",
+      },
+    ]);
+    const none = JSON.parse(
+      (await call("list_receipts", { verdict: "pass" })).text,
+    );
+    expect(none.items).toEqual([]);
+    const cloud = await call("list_receipts", { source: "cloud" });
+    expect(cloud.isError).toBe(true);
+    expect(cloud.text).toContain("need a token");
+    expect((await call("list_receipts", { since: "a week" })).isError).toBe(
+      true,
     );
   });
 
+  test("publishing still needs a token", async () => {
+    await expect(
+      serverFor(["--allow-publish"], {}, { home: emptyHome() }),
+    ).rejects.toThrow("needs a Nodrail token");
+  });
+
+  test("with a token, Cloud's by default and the ledger on request", async () => {
+    const api = fakeApi();
+    const { cwd, env } = ledgerFolder();
+    const server = await serverFor(
+      [],
+      { ...env, NODRAIL_TOKEN: TOKEN },
+      { home: emptyHome(), fetch: api.fetch, cwd },
+    );
+    const { call } = await clientOf(server);
+    const cloud = JSON.parse(
+      (await call("list_receipts", { agent: "qa", since: "7d", limit: 5 }))
+        .text,
+    );
+    expect(cloud.items[0]).toMatchObject({ agent: "qa", value: null });
+    expect(api.seen.at(-1)).toMatchObject({
+      method: "GET",
+      path: "/runs/receipts",
+      query: { agent: "qa", since: "7d", limit: "5" },
+    });
+    const local = JSON.parse(
+      (await call("list_receipts", { source: "local" })).text,
+    );
+    expect(local.items[0]).toMatchObject({
+      reason: "two tests time out on CI",
+    });
+  });
+});
+
+describe("starting", () => {
   test("a refused token stops it", async () => {
     await expect(
       serverFor(

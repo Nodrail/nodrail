@@ -57,13 +57,23 @@ export {
   type ValueIssue,
 } from "./validate.ts";
 export {
+  checkedReceipt,
+  readCheckedReceipt,
   readContractReceipt,
   receiptContracts,
+  type CheckedReceipt,
   type HeaderOptions,
   type ReceiptContract,
   type ReceiptIssue,
   type ReceiptReading,
 } from "./receipt.ts";
+export {
+  SHARED_TEXT,
+  beyondWithheld,
+  cloudValue,
+  isDeclaredPath,
+  isText,
+} from "./share.ts";
 export {
   anyHeader,
   headerMatcher,
@@ -102,6 +112,7 @@ export {
   type InputIssue,
 } from "./inputs.ts";
 export { agentResource, briefDecl, type BriefDecl } from "./grammar-agent.ts";
+export { checkedReceiptInput } from "../receipt-input.ts";
 export {
   contractCheck,
   mediatedCall,

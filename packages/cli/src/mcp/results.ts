@@ -1,6 +1,12 @@
 import type { Me, NodrailApi } from "../api.ts";
 import { ApiError } from "../api.ts";
 
+/** Where tools that read this machine look: the project folder and its environment. */
+export type LocalOptions = {
+  cwd: string;
+  env: Record<string, string | undefined>;
+};
+
 export type ServerOptions = {
   api: NodrailApi;
   /** The token's GET /me, read once at start. */
@@ -12,6 +18,8 @@ export type ServerOptions = {
    * the person through MCP, relying on the client's own per-call prompt.
    */
   clientConfirms?: boolean;
+  /** For the tools that read this machine's run ledger. */
+  local?: LocalOptions;
 };
 
 export type Result = {

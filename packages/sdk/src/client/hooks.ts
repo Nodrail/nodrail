@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import {
   allowQuietly,
@@ -14,7 +15,6 @@ import {
   deferToAppliedHook,
   resolveHookCaller,
   HANDBACK_TOOL,
-  receiptText,
   runKey,
 } from "../hook-runs.ts";
 import { blockedText } from "./blocked-text.ts";
@@ -22,6 +22,8 @@ import { resolveConnection, type Environment } from "./connection.ts";
 import { localReadTools } from "./setup.ts";
 import { revisionAt } from "./subject.ts";
 import { hookContractFields } from "./hook-contracts.ts";
+import { refusedReceipt, withNote } from "./receipt-answers.ts";
+import { finishStep } from "./receipt-step.ts";
 // Not ./index.ts: the hook bundles only the client, never the SDK.
 import { authorize } from "./authorize.ts";
 import {
@@ -281,36 +283,38 @@ async function onStep(
     agent: callerCandidate(event),
     event: "started",
   };
-  if (event.hook_event_name === "SubagentStop") {
-    body.event = "finished";
-    const block = receiptOf(text(event.last_assistant_message), step.agent);
-    if (block) body.receipt = { text: block };
+  if (event.hook_event_name !== "SubagentStop") {
+    try {
+      await client.step(body);
+    } catch {
+      // Without a record the step has no verdict; nothing else changes.
+    }
+    return allowQuietly;
   }
-  try {
-    await client.step(body);
-  } catch {
-    // Without a record the step has no verdict; nothing else changes.
-  }
-  return allowQuietly;
+  const { note } = await finishStep(
+    client,
+    { ...body, event: "finished" },
+    text(event.last_assistant_message) ?? "",
+    whereOf(event, env),
+  );
+  return withNote(allowQuietly, note);
 }
 
 /**
- * The receipt block that ends a message, fenced or a flat `RECEIPT <agent>`
- * header block, read from the end only; over 8 KiB is no receipt. Cloud
- * reads it against the agent's declared contract.
+ * Where a receipt is read: the event's folder, the hook's environment, and
+ * whose contract copies, by a short hash of the Cloud and credential.
  */
-const receiptOf = (message: string | null | undefined, agent: string) =>
-  receiptText(message ?? "", agent);
-
-/** What Cloud said of a receipt it read: refused, with a reason it is safe to show. */
-function refusedReceipt(answer: unknown): string | null {
-  if (typeof answer !== "object" || answer === null) return null;
-  const { receipt } = answer as { receipt?: unknown };
-  if (typeof receipt !== "object" || receipt === null) return null;
-  const { state, reason } = receipt as { state?: unknown; reason?: unknown };
-  if (state !== "invalid" && state !== "missing") return null;
-  return typeof reason === "string" && reason ? reason.slice(0, 500) : state;
-}
+const whereOf = (event: HookEvent, env: Environment) => {
+  const { url, credential } = resolveConnection(env);
+  return {
+    cwd: text(event.cwd) ?? process.cwd(),
+    env,
+    cache: createHash("sha256")
+      .update(`${url}\n${credential ?? ""}`)
+      .digest("hex")
+      .slice(0, 16),
+  };
+};
 
 /**
  * A subagent handing back its report (Claude Code `auto` permission mode):
@@ -327,6 +331,7 @@ async function onHandback(
 ): Promise<HookResult> {
   const started = Date.now();
   const client = clientFrom(env, deps);
+  let note: string | null = null;
   let run: RunRef | undefined;
   try {
     run = runOf(event, env);
@@ -337,33 +342,33 @@ async function onHandback(
   if (client && run && step) {
     const input = event.tool_input as { message?: unknown } | null;
     const message = typeof input?.message === "string" ? input.message : "";
-    const block = receiptOf(message, step.agent);
-    const body: StepEvent = {
-      run: { key: run.key },
-      step,
-      agent: callerCandidate(event),
-      event: "finished",
-      ...(block ? { receipt: { text: block } } : {}),
-    };
-    let answer: unknown = null;
-    try {
-      answer = await client.step(body);
-    } catch {
-      // Unrecorded, the step has no verdict, and a gate that needs it stays closed.
-    }
+    const finished = await finishStep(
+      client,
+      {
+        run: { key: run.key },
+        step,
+        agent: callerCandidate(event),
+        event: "finished",
+      },
+      message,
+      whereOf(event, env),
+    );
+    const { answer } = finished;
     const refused = refusedReceipt(answer);
     if (refused)
       return deny(
         `Nodrail: your receipt can't be accepted: ${refused}. Hand back again with the same report, ending with a receipt that follows your contract.`,
       );
+    note = finished.note;
   }
   // Recording took part of the hook's time: the decision gets what is left.
   const deadlineMs =
     (deps.deadlineMs ?? HOOK_DEADLINE_MS) - (Date.now() - started);
-  return beforeTool(event, env, {
+  const decided = await beforeTool(event, env, {
     ...deps,
     deadlineMs: Math.max(0, deadlineMs),
   });
+  return withNote(decided, note);
 }
 
 const notice = (message: string): HookResult => ({

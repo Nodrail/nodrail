@@ -4,6 +4,7 @@
 import type { PropertyDecl, ShapeDecl } from "./grammar.ts";
 import { LIMITS, isDate } from "./limits.ts";
 import { checkRoles } from "./roles.ts";
+import { isText } from "./share.ts";
 import type {
   ContractIssue,
   PropertyType,
@@ -136,7 +137,7 @@ export function resolveProperty(
 ): ResolvedProperty | null {
   if (item) {
     const extra = (
-      ["optional", "role", "report", "classification"] as const
+      ["optional", "role", "report", "classification", "share"] as const
     ).find((key) => decl[key] !== undefined);
     if (extra) {
       report(
@@ -157,13 +158,14 @@ export function resolveProperty(
     report: decl.report ?? null,
     classification: decl.classification ?? null,
     role: decl.role ?? null,
+    ...(decl.share === "cloud" ? { share: "cloud" as const } : {}),
   };
   return shaped(decl, { type, range, common }, at, report);
 }
 
 type Common = Pick<
   ResolvedProperty,
-  "optional" | "for" | "report" | "classification" | "role"
+  "optional" | "for" | "report" | "classification" | "role" | "share"
 >;
 type Parts = { type: PropertyType; range: Bounds; common: Common };
 
@@ -304,27 +306,55 @@ function checkLimits(shape: ResolvedShape, at: Path, report: Report) {
     );
 }
 
+/** Each property with its path and whether it, or an ancestor, is classified. */
+function visitHidden(
+  properties: Record<string, ResolvedProperty>,
+  at: Path,
+  visit: (property: ResolvedProperty, here: Path, hidden: boolean) => void,
+  classified = false,
+) {
+  for (const [name, property] of Object.entries(properties)) {
+    const here = [...at, name];
+    const hidden = classified || property.classification !== null;
+    visit(property, here, hidden);
+    const inner = property.type === "list" ? property.of : property;
+    if (inner.type === "object")
+      visitHidden(inner.properties, here, visit, hidden);
+  }
+}
+
 /** Reporting can't reach a classified value, and saying so is an error, not ignored. */
 function checkReporting(shape: ResolvedShape, at: Path, report: Report) {
-  const visit = (
-    properties: Record<string, ResolvedProperty>,
-    classified: boolean,
-    path: Path,
-  ) => {
-    for (const [name, property] of Object.entries(properties)) {
-      const here = [...path, name];
-      const hidden = classified || property.classification !== null;
-      if (hidden && property.report === true)
-        report(
-          "report-classified",
-          [...here, "report"],
-          "A secret or pii value is never reported; drop report: true",
-        );
-      const inner = property.type === "list" ? property.of : property;
-      if (inner.type === "object") visit(inner.properties, hidden, here);
-    }
-  };
-  visit(shape.properties, false, at);
+  visitHidden(shape.properties, at, (property, here, hidden) => {
+    if (hidden && property.report === true)
+      report(
+        "report-classified",
+        [...here, "report"],
+        "A secret or pii value is never reported; drop report: true",
+      );
+  });
+}
+
+/**
+ * `share: cloud` is for free text only, a string or a list of strings, and
+ * never reaches a classified value: saying otherwise is an error.
+ */
+function checkSharing(shape: ResolvedShape, at: Path, report: Report) {
+  visitHidden(shape.properties, at, (property, here, hidden) => {
+    if (property.share !== "cloud") return;
+    if (!isText(property))
+      report(
+        "share-type",
+        [...here, "share"],
+        "share: cloud goes on free text: a string or a list of strings",
+      );
+    else if (hidden)
+      report(
+        "share-classified",
+        [...here, "share"],
+        "A secret or pii value never leaves the machine; drop share: cloud",
+      );
+  });
 }
 
 /** Every shape, with `extends` merged one level deep. */
@@ -374,6 +404,7 @@ export function resolveShapes(
     checkLimits(shape, [...at, "properties"], local);
     checkRoles(shape, [...at, "properties"], local);
     checkReporting(shape, [...at, "properties"], local);
+    checkSharing(shape, [...at, "properties"], local);
     if (!failed) shapes.set(name, shape);
   }
   return shapes;

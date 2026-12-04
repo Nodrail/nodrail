@@ -123,6 +123,30 @@ inEachMode(() => {
       });
     });
 
+    test("reported text the contract doesn't share is not kept", async () => {
+      const before = (await rows(w)).length;
+      await send(
+        token,
+        [
+          receipt({
+            "nodrail.contract.payload": JSON.stringify({
+              verdict: "ship",
+              lesson: "Acme's launch slipped",
+              findings: { blocker: 0, major: 1 },
+            }),
+          }),
+        ],
+        asJson,
+      );
+      const added = (await rows(w)).slice(before);
+      expect(added[0]).toMatchObject({
+        projection_validation: "valid",
+        verdict: "ship",
+        payload: { verdict: "ship", findings: { blocker: 0, major: 1 } },
+      });
+      expect(JSON.stringify(added)).not.toContain("Acme");
+    });
+
     test("values that don't match the projection are not kept", async () => {
       const before = (await rows(w)).length;
       await send(

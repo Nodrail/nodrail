@@ -166,6 +166,20 @@ export function fakeApi(options: Options = {}) {
       status: 200,
       body: { runs: [], conflicts: [], merge_order: [] },
     }),
+    "GET /runs/receipts": () => ({
+      status: 200,
+      body: {
+        items: [
+          {
+            run: "acme/app/feat-a",
+            agent: "qa",
+            verdict: "pass",
+            value: null,
+          },
+        ],
+        next_cursor: null,
+      },
+    }),
     "GET /outcomes": () => ({
       status: 200,
       body: { range: "30d", outcomes: [] },

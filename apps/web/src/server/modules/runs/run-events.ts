@@ -18,6 +18,16 @@ export type ReceiptRecord = NonNullable<
 /** Past this, a run is too long to decide on; the integration starts another. */
 export const MAX_EVENTS = 20_000;
 
+/** A finished step's receipt, as run_steps keeps it. */
+export const storedReceipt = z.object({
+  findings: z.array(z.string()).optional(),
+  usage: z
+    .object({ tokens: z.number().optional(), usd: z.number().optional() })
+    .optional(),
+  /** Read against a declared receipt contract, as the engine records it. */
+  contract: z.custom<ReceiptRecord>().optional(),
+});
+
 const eventRow = z.object({
   kind: z.enum(["started", "action", "finished", "result"]),
   id: z.string().nullable(),
@@ -26,16 +36,7 @@ const eventRow = z.object({
   step_key: z.string().nullable(),
   agent: z.string().nullable(),
   verdict: z.string().nullable(),
-  receipt: z
-    .object({
-      findings: z.array(z.string()).optional(),
-      usage: z
-        .object({ tokens: z.number().optional(), usd: z.number().optional() })
-        .optional(),
-      /** Read against a declared receipt contract, as the engine records it. */
-      contract: z.custom<ReceiptRecord>().optional(),
-    })
-    .nullable(),
+  receipt: storedReceipt.nullable(),
   tool_key: z.string().nullable(),
   operation_key: z.string().nullable(),
   initial_evaluation: z.string().nullable(),

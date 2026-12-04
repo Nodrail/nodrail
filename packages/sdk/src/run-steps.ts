@@ -78,6 +78,21 @@ export type Finishing = {
   cwd: string;
 };
 
+/**
+ * What a receipt without a contract gives the step, read by the fixed
+ * parser. The agent's notes stay in this ledger: no sink sends them on.
+ */
+function fixedFinish(message: string | null) {
+  const receipt = parseReceipt(nonEmptyText(message) ?? "");
+  return {
+    verdict: receipt?.verdict ?? null,
+    findings: receipt?.findings ?? [],
+    usage: receipt?.usage ?? {},
+    ...(receipt?.reason ? { reason: receipt.reason } : {}),
+    ...(receipt?.lesson ? { lesson: receipt.lesson } : {}),
+  };
+}
+
 /** The step.finished event for a step that ended with `message`. */
 export function finishedEvent(input: Finishing): Finished {
   const { document, step, message, via, at, cwd } = input;
@@ -93,16 +108,7 @@ export function finishedEvent(input: Finishing): Finished {
   const contract = hasContracts(document)
     ? document.receipts[step.agent]
     : undefined;
-  if (!contract) {
-    const receipt = parseReceipt(nonEmptyText(message) ?? "");
-    return {
-      ...base,
-      verdict: receipt?.verdict ?? null,
-      findings: receipt?.findings ?? [],
-      usage: receipt?.usage ?? {},
-      ...subject,
-    };
-  }
+  if (!contract) return { ...base, ...fixedFinish(message), ...subject };
   const reading =
     message === null
       ? NOTHING

@@ -6,12 +6,18 @@
 // The engine reads both exactly as the local hook does; nothing here judges.
 import {
   checkContracts,
+  checkedReceipt,
   projectShape,
   projectValue,
+  readContractReceipt,
   type BriefContract,
+  type CheckedReceipt,
   type InputContract,
+  type ReceiptContract,
 } from "../shapes/index.ts";
 import type { PolicyDocument } from "../engine.ts";
+import { parseReceipt } from "../receipts.ts";
+import { receiptContract } from "../contract-document.ts";
 import type { ToolInput } from "../actions.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 
@@ -22,6 +28,10 @@ import type { ActionDescriptor } from "./protocol.ts";
 export type CallContracts = {
   briefs?: Record<string, BriefContract>;
   inputs?: Record<string, InputContract>;
+  /** Each agent's receipt contract, so a finish is sent as checked here. */
+  receipts?: Record<string, ReceiptContract>;
+  /** `connect.receipt_text: cloud`: text marked `share: cloud` may go. */
+  receipt_text?: "local" | "cloud";
 };
 
 export type ContractFields = { action: ActionDescriptor } | { refusal: string };
@@ -72,4 +82,67 @@ export function withContractFields(
       } as ActionDescriptor["params"],
     },
   };
+}
+
+/**
+ * A finished step's receipt as the Cloud hook sends it when it has the
+ * agent's contract: read here, with only what may leave the machine
+ * (`checkedReceipt`), never the block as written.
+ */
+export function checkedReceiptFor(
+  message: string,
+  contract: ReceiptContract,
+  agent: string,
+  text: boolean,
+): CheckedReceipt {
+  const reading = readContractReceipt(message, contract, agent);
+  const valid = reading.state === "valid";
+  return checkedReceipt(
+    {
+      contract: contract.contract,
+      state: reading.state,
+      value: valid ? reading.value : null,
+      issues: valid ? [] : reading.issues,
+    },
+    contract.shape,
+    text,
+  );
+}
+
+/**
+ * A receipt with no declared contract, as the Cloud hook sends it: read
+ * here by the fixed parser, its verdict, findings and usage only. Its
+ * `reason`, `lesson` and every other word stay on the machine.
+ */
+export function fixedReceiptFor(message: string) {
+  const read = parseReceipt(message);
+  return {
+    verdict: read?.verdict ?? null,
+    findings: read?.findings ?? [],
+    usage: read?.usage ?? {},
+  };
+}
+
+/**
+ * A finished step's receipt as the Cloud hook sends it, read here: checked
+ * against the agent's contract when the hook has it, else as a fixed one.
+ */
+export const receiptFor = (
+  message: string,
+  contract: ReceiptContract | undefined,
+  agent: string,
+  text: boolean,
+) =>
+  contract
+    ? { checked: checkedReceiptFor(message, contract, agent, text) }
+    : fixedReceiptFor(message);
+
+/**
+ * A receipt contract as Cloud or a cache gave it, checked to be one; null
+ * when it isn't. A copy only says how to read: Cloud still pins the digest
+ * and checks the value again, so a changed copy can't make a receipt count.
+ */
+export function contractFrom(raw: unknown): ReceiptContract | null {
+  const parsed = receiptContract.safeParse(raw);
+  return parsed.success ? (parsed.data as ReceiptContract) : null;
 }

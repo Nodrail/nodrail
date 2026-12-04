@@ -10,10 +10,16 @@ import type {
 import { AppError, parseInput, type RuntimeContext } from "@/server/db/context";
 import { consumeStep } from "@/server/modules/billing/metering";
 import {
+  answerReason,
   keepReceiptEvent,
+  outOfDate,
+  keptReading,
+  namedRevision,
   readDeclaredReceipt,
   receiptRecord,
   sameReading,
+  sharesText,
+  staleReceipt,
   usable,
   type Capture,
 } from "@/server/modules/contracts/runtime-receipts";
@@ -23,6 +29,7 @@ import {
   requirePolicyOwnership,
 } from "@/server/modules/runtime/policy-revision";
 import { touch } from "@/server/modules/runtime/touch";
+import { SHARED_ONLY } from "./receipts";
 import {
   liveRunPolicy,
   liveRunPolicyIn,
@@ -186,35 +193,85 @@ type Read = {
     findings: string[];
     usage: { tokens?: number; usd?: number };
     contract?: ReceiptRecord;
+    /** The contract's value holds only shared text: lists may show it. */
+    text?: typeof SHARED_ONLY;
+    /** Read with an out-of-date contract: shown so, and replaceable. */
+    stale?: true;
   };
   declared: { contract: ReceiptContract; reading: ReceiptReading } | null;
+  /** The hook read it with another contract, or none: setup is out of date. */
+  stale?: boolean;
 };
 
 /**
- * A hook sends the block as written; it is read here. An agent with a
- * declared receipt contract in the live policy is read against it by the
- * engine's reader; any other by the fixed parser, as before.
+ * The contract a declared receipt is read with: Cloud's, or the earlier
+ * revision a hook with an out-of-date setup checked it against, when Cloud
+ * still keeps it. Either way an out-of-date read is marked, so the gate
+ * stays closed (it asks for Cloud's revision) and the hook tells the
+ * person to run nodrail apply instead of asking the agent to resend.
+ */
+async function declaredContract(
+  context: RuntimeContext,
+  sent: Receipt | undefined,
+  contract: ReceiptContract | undefined,
+) {
+  if (!contract) return null;
+  const stale = staleReceipt(sent, contract);
+  const earlier = stale ? await namedRevision(context, sent, contract) : null;
+  return { contract: earlier ?? contract, stale };
+}
+
+/** A fixed receipt: the block read by the fixed parser, or the caller's reading. */
+function fixedReading(sent: Receipt | undefined) {
+  if (!sent || "checked" in sent) return null;
+  return "text" in sent ? parseReceipt(sent.text) : sent;
+}
+
+/**
+ * A hook sends the block as written, or a declared receipt it checked; it
+ * is read here. An agent with a declared receipt contract in the live
+ * policy is read against it by the engine's reader, and only what
+ * `keptReading` leaves is kept; any other by the fixed parser, as before,
+ * keeping its verdict, findings and usage, never its notes.
  */
 function readReceipt(
   sent: Receipt | undefined,
   agent: string,
-  contract: ReceiptContract | undefined,
+  declared: { contract: ReceiptContract; stale: boolean } | null,
   via: Capture,
 ): Read {
-  if (contract) {
-    const reading = readDeclaredReceipt(sent, contract, agent);
+  if (declared) {
+    const { contract, stale } = declared;
+    const reading = keptReading(
+      readDeclaredReceipt(sent, contract, agent),
+      contract,
+      sharesText(sent),
+    );
     const valid = reading.state === "valid";
     return {
-      verdict: valid ? reading.verdict : null,
+      // Read with another revision, its verdict counts for nothing.
+      verdict: valid && !stale ? reading.verdict : null,
       receipt: {
         findings: [],
         usage: valid ? reading.usage : {},
         contract: receiptRecord(reading, contract, via),
+        text: SHARED_ONLY,
+        ...(stale ? { stale: true as const } : {}),
       },
       declared: { contract, reading },
+      stale,
     };
   }
-  const read = sent && "text" in sent ? parseReceipt(sent.text) : sent;
+  // A checked receipt for an agent with no contract now: the hook's
+  // contract is out of date. It counts for nothing and may be replaced.
+  if (sent && "checked" in sent)
+    return {
+      verdict: null,
+      receipt: { findings: [], usage: {}, stale: true },
+      declared: null,
+      stale: true,
+    };
+  const read = fixedReading(sent);
   return {
     verdict: read?.verdict ?? null,
     receipt: { findings: read?.findings ?? [], usage: read?.usage ?? {} },
@@ -225,18 +282,35 @@ function readReceipt(
 /** What a finish answers: a declared receipt's state, and why it isn't usable. */
 export type StepAnswer = {
   recorded: true;
-  receipt?: { state: ReceiptReading["state"]; reason: string | null };
+  receipt?: {
+    state: ReceiptReading["state"];
+    reason: string | null;
+    /** Read with an out-of-date contract: the person runs nodrail apply. */
+    stale?: true;
+  };
 };
 
 const answerOf = (read: Read): StepAnswer => {
-  const record = read.receipt.contract;
-  return record
+  if (read.declared)
+    return {
+      recorded: true,
+      receipt: {
+        state: read.declared.reading.state,
+        reason: answerReason(read.declared.reading, read.declared.contract),
+        ...(read.stale ? { stale: true as const } : {}),
+      },
+    };
+  return read.stale
     ? {
         recorded: true,
-        receipt: { state: record.state, reason: record.reason },
+        receipt: { state: "invalid", reason: NO_CONTRACT, stale: true },
       }
     : { recorded: true };
 };
+
+/** What a checked receipt for an agent with no contract is answered. */
+const NO_CONTRACT =
+  "this agent has no receipt contract now: the hook's is out of date";
 
 type Stored = { verdict: string | null; receipt: object };
 
@@ -270,12 +344,27 @@ async function writeFinish(
        AND ${
          replace
            ? `finished_at IS NOT NULL
-              AND receipt->'contract'->>'state' IN ('invalid', 'missing')`
+              AND (receipt->'contract'->>'state' IN ('invalid', 'missing')
+                   OR receipt->>'stale' = 'true')`
            : "finished_at IS NULL"
        }`,
     [...where, read.verdict, JSON.stringify(read.receipt)],
   );
   return written > 0;
+}
+
+/**
+ * Whether a declared finish may replace the one kept: only one the gate
+ * can't use, invalid, missing, or read with an out-of-date contract.
+ */
+function replaceable(first: Stored, read: Read) {
+  const kept = first.receipt as Read["receipt"];
+  if (kept.stale === true) return true;
+  return (
+    read.declared !== null &&
+    kept.contract !== undefined &&
+    !usable(kept.contract)
+  );
 }
 
 /**
@@ -325,7 +414,7 @@ export async function recordStep(
   const read = readReceipt(
     input.receipt,
     agent,
-    policy?.receipts?.[agent],
+    await declaredContract(context, input.receipt, policy?.receipts?.[agent]),
     input.via ?? "stop",
   );
   // Only the first finish writes; a repeat, even a concurrent one, compares.
@@ -334,11 +423,8 @@ export async function recordStep(
   if (!written) {
     const first = await ensureStep(context, place.runId, input.step);
     if (!sameFinish(first, read)) {
-      const stored = (first.receipt as Read["receipt"]).contract;
       written =
-        read.declared !== null &&
-        stored !== undefined &&
-        !usable(stored) &&
+        replaceable(first, read) &&
         (await writeFinish(context, where, read, true));
       if (!written) throw new AppError("IDEMPOTENCY_CONFLICT");
     }
@@ -347,7 +433,33 @@ export async function recordStep(
     await keepReceiptEvent(
       context,
       { runId: place.runId, step: input.step.id, agent },
-      { ...read.declared, record: read.receipt.contract },
+      {
+        ...read.declared,
+        // Read with an out-of-date contract, the event says so, never a verdict.
+        reading: read.stale
+          ? outOfDate(read.declared.contract)
+          : read.declared.reading,
+        record: read.receipt.contract,
+      },
     );
   return answerOf(read);
+}
+
+/**
+ * The receipt contract Cloud reads `agent`'s receipts with now, for a hook
+ * that has no current copy. Null when the agent has none.
+ */
+export async function receiptContractFor(
+  context: RuntimeContext,
+  agent: string | null,
+) {
+  if (!agent || !/^[a-z0-9][a-z0-9_-]{0,62}$/.test(agent))
+    throw new AppError("INVALID_INPUT");
+  // The machine asks, for the agent whose steps it records.
+  const policy = await runPolicyForStep(await runtimeCaller(context));
+  const found = policy?.receipts?.[agent];
+  if (!found) return { contract: null };
+  // What a hook reads a receipt with, and nothing else of the policy.
+  const { name, format, header, contract, shape } = found;
+  return { contract: { name, format, header, contract, shape } };
 }

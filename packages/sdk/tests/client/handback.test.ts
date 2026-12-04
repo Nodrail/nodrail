@@ -1,6 +1,7 @@
-// Receipts on the Cloud hook: the header bridge's block is sent as written,
-// and a SubagentHandback (Claude Code `auto` mode) finishes its step, with a
-// refused receipt denied so the subagent resends.
+// Receipts on the Cloud hook: never sent as written. Without the agent's
+// contract a header block can't be read, so its finish carries nothing
+// read and none of its words; a SubagentHandback (Claude Code `auto` mode)
+// finishes its step, with a refused receipt denied so the subagent resends.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -42,7 +43,7 @@ const handback = (message: string) =>
   });
 
 describe("receipts on the Cloud hook", () => {
-  test("a stop ending with a header block sends that block", async () => {
+  test("a stop ending with a header block, with no contract here, sends none of its words", async () => {
     const fake = server();
     await runHook(
       JSON.stringify({
@@ -55,13 +56,14 @@ describe("receipts on the Cloud hook", () => {
       env,
       { fetch: fake.fetch },
     );
-    expect(fake.requests[0]?.body).toMatchObject({
+    expect(fake.sent()[0]?.body).toMatchObject({
       event: "finished",
-      receipt: { text: HEADER.trimEnd() },
+      receipt: { verdict: null, findings: [], usage: {} },
     });
+    expect(JSON.stringify(fake.sent()[0]?.body)).not.toContain("ENG-1");
   });
 
-  test("a title joined to the agent (RECEIPT-qa) is sent too", async () => {
+  test("a title joined to the agent (RECEIPT-qa) counts as a receipt too", async () => {
     const fake = server();
     const joined = "RECEIPT-qa\nresult: PASS\nissue: ENG-1";
     await runHook(
@@ -75,10 +77,11 @@ describe("receipts on the Cloud hook", () => {
       env,
       { fetch: fake.fetch },
     );
-    expect(fake.requests[0]?.body).toMatchObject({
+    expect(fake.sent()[0]?.body).toMatchObject({
       event: "finished",
-      receipt: { text: joined },
+      receipt: { verdict: null, findings: [], usage: {} },
     });
+    expect(JSON.stringify(fake.sent()[0]?.body)).not.toContain("ENG-1");
   });
 
   test("a hand-back finishes the step, then is decided like any call", async () => {
@@ -87,15 +90,15 @@ describe("receipts on the Cloud hook", () => {
       fetch: fake.fetch,
     });
     expect(result.stdout).toBe("");
-    expect(fake.requests.map((r) => r.path)).toEqual([
+    expect(fake.sent().map((r) => r.path)).toEqual([
       "/steps",
       "/actions",
       expect.stringContaining("/actions/"),
     ]);
-    expect(fake.requests[0]?.body).toMatchObject({
+    expect(fake.sent()[0]?.body).toMatchObject({
       step: { id: "a1", agent: "qa" },
       event: "finished",
-      receipt: { text: HEADER.trimEnd() },
+      receipt: { verdict: null, findings: [], usage: {} },
     });
   });
 
@@ -112,8 +115,8 @@ describe("receipts on the Cloud hook", () => {
       expect(result.stdout).toContain(
         "your receipt can't be accepted: missing",
       );
-      expect(fake.requests.map((request) => request.path)).toEqual(["/steps"]);
-      expect(fake.requests[0]?.body).not.toHaveProperty("receipt");
+      expect(fake.sent().map((request) => request.path)).toEqual(["/steps"]);
+      expect(fake.sent()[0]?.body).not.toHaveProperty("receipt");
     },
   );
 
@@ -133,6 +136,6 @@ describe("receipts on the Cloud hook", () => {
         ),
       },
     });
-    expect(fake.requests.map((r) => r.path)).toEqual(["/steps"]);
+    expect(fake.sent().map((r) => r.path)).toEqual(["/steps"]);
   });
 });
