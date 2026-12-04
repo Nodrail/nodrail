@@ -309,7 +309,6 @@ describe("the whole catalog", () => {
   test("has these modules", () => {
     expect(ids).toEqual([
       "@nodrail/dependency-updates",
-      "@nodrail/issue-runner",
       "@nodrail/merge-reviewed-pr",
       "@nodrail/open-reviewed-pr",
       "@nodrail/read-only",

@@ -25,16 +25,124 @@ type Setup = {
 const emptyHome = () => mkdtempSync(join(tmpdir(), "nodrail-mcp-"));
 
 describe("declared project checks", () => {
+  test("a different project can bind its own check name to its own gate", async () => {
+    const node = JSON.stringify(process.execPath);
+    const project = projectFolder({
+      "nodrail.yaml": `kind: nodrail.project/v1
+imports: ["./rules/policy.yaml"]
+checks:
+  documentation-review:
+    command: [${node}, "-e", "process.exit(0)"]
+    timeout_seconds: 45
+`,
+      "rules/policy.yaml": `- required_engine_version: 6
+- contracts:
+    shapes:
+      review-result:
+        properties:
+          status: { values: [passed, failed] }
+          exit_code: { type: integer, min: 0 }
+    evidence:
+      documentation-review:
+        shape: review-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+- gate: Publish reviewed docs
+  command: { prefix: publish }
+  requires:
+    - {
+        evidence: documentation-review,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
+  otherwise: deny
+`,
+    });
+    onTestFinished(() => {
+      rmSync(project.cwd, { recursive: true, force: true });
+      rmSync(project.home, { recursive: true, force: true });
+    });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: project.cwd });
+    git("init", "--quiet");
+    const lock = await project.run("policy", "lock");
+    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
+    git("add", "nodrail.yaml", "rules/policy.yaml", "nodrail.lock.yaml");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=user@example.com",
+      "commit",
+      "-qm",
+      "project checks",
+    );
+    const client = await clientOf(
+      await serverFor(
+        ["--allow-checks"],
+        {},
+        { cwd: project.cwd, home: project.home },
+      ),
+    );
+    const result = await client.call("nodrail_run_check", {
+      name: "documentation-review",
+    });
+    expect(result.isError).toBeFalsy();
+    expect(JSON.parse(result.text)).toMatchObject({
+      check: "documentation-review",
+      status: "passed",
+      exit_code: 0,
+    });
+    expect(
+      readEvidence(
+        ledgerDirectory(project.cwd, {}),
+        "documentation-review",
+      )[0],
+    ).toMatchObject({
+      subject: { kind: "revision" },
+      value: { status: "passed", exit_code: 0 },
+    });
+    await client.client.close();
+  });
+
   test("records only the result of a named, operator-enabled command for its revision", async () => {
     const node = JSON.stringify(process.execPath);
     const project = projectFolder({
       "nodrail.yaml": `kind: nodrail.project/v1
-imports: ["@nodrail/issue-runner"]
+imports: ["./policy.yaml"]
 checks:
-  qa-tests:
+  typecheck:
     command: [${node}, "-e", "process.exit(0)"]
-  release-checks:
+  custom-audit:
     command: [${node}, "-e", "process.exit(2)"]
+`,
+      "policy.yaml": `- required_engine_version: 6
+- contracts:
+    shapes:
+      command-result:
+        properties:
+          status: { values: [passed, failed] }
+          exit_code: { type: integer, min: 0 }
+    evidence:
+      typecheck:
+        shape: command-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      custom-audit:
+        shape: command-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+- gate: Typecheck before deployment
+  command: { prefix: deploy }
+  requires:
+    - {
+        evidence: typecheck,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
+  otherwise: deny
 `,
     });
     onTestFinished(() => {
@@ -66,42 +174,43 @@ checks:
     expect(await enabled.names()).toContain("nodrail_run_check");
     const call = (name: string) => enabled.call("nodrail_run_check", { name });
     expect((await call("something-else")).isError).toBe(true);
-    expect(JSON.parse((await call("qa-tests")).text)).toMatchObject({
+    expect(JSON.parse((await call("typecheck")).text)).toMatchObject({
       status: "passed",
       exit_code: 0,
     });
-    expect(JSON.parse((await call("release-checks")).text)).toMatchObject({
+    expect(JSON.parse((await call("custom-audit")).text)).toMatchObject({
       status: "failed",
       exit_code: 2,
     });
     const ledger = ledgerDirectory(project.cwd, {});
-    expect(readEvidence(ledger, "qa-tests")).toMatchObject([
+    expect(readEvidence(ledger, "typecheck")).toMatchObject([
       {
         producer: { id: "runtime:check" },
         subject: { kind: "revision" },
-        value: { status: "passed" },
+        value: { status: "passed", exit_code: 0 },
       },
     ]);
-    expect(readEvidence(ledger, "release-checks")).toMatchObject([
+    expect(readEvidence(ledger, "custom-audit")).toMatchObject([
       {
-        validation: { state: "invalid" },
-        value: null,
+        validation: { state: "valid" },
+        value: { status: "failed", exit_code: 2 },
       },
     ]);
-    const accepted = await project.run("evidence", "show", "qa-tests");
+    const accepted = await project.run("evidence", "show", "typecheck");
     expect(accepted.out).toContain("met here");
     project.write("candidate.ts", "export const version = 2;\n");
-    const stale = await project.run("evidence", "show", "qa-tests");
+    const stale = await project.run("evidence", "show", "typecheck");
     expect(stale.out).toContain("not met");
     project.write(
       "nodrail.yaml",
       project.read("nodrail.yaml") + "\n# mutation\n",
     );
-    expect((await call("qa-tests")).isError).toBe(true);
-    expect(readEvidence(ledger, "qa-tests")).toHaveLength(1);
+    expect((await call("typecheck")).isError).toBe(true);
+    expect(readEvidence(ledger, "typecheck")).toHaveLength(1);
     await enabled.client.close();
   });
 });
+
 /** A client on the server, asking the person as `elicit` says. */
 async function clientOf(
   server: Awaited<ReturnType<typeof serverFor>>,
@@ -397,7 +506,7 @@ function ledgerFolder() {
     type: "step.finished",
     step: "s1",
     agent: "qa",
-    at: "2026-12-01T10:00:00.000Z",
+    at: new Date().toISOString(),
     verdict: "fail",
     findings: ["tests"],
     usage: {},

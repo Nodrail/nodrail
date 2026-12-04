@@ -9,6 +9,7 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { DEFAULT_ISSUE_PATTERN, issueKeyOf, type Issue } from "./issue-key.ts";
 import { readRun, record, runFile } from "./ledger.ts";
 import type { Judged, LocalHookOptions } from "./local-hook.ts";
+import { hasContracts, runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { ignoredIssue, pinIssue, pinnedIssue } from "./run-issue.ts";
 import {
   badIssue,
@@ -31,7 +32,35 @@ export type IssuePlace = {
 export type IssueSettings = Pick<
   LocalHookOptions,
   "issuePattern" | "issuesOff"
->;
+> & { defaultIssuePattern?: boolean };
+
+/** Whether a policy still uses the legacy session limit keyed by issue. */
+export const hasIssueRunLimit = (document: PolicyDocument) =>
+  runLimitsOf(document).some((limit) => limit.across === "issue");
+
+/** An explicitly configured compatibility binding for a validated brief. */
+export function legacyBriefIssue(
+  options: Pick<LocalHookOptions, "document" | "issuesOff" | "issuePattern">,
+  dispatched: string,
+  brief: unknown,
+): Pick<Judged, "briefIssue"> {
+  const { document, issuePattern, issuesOff } = options;
+  if (issuesOff || (issuePattern == null && !hasIssueRunLimit(document)))
+    return {};
+  if (
+    !brief ||
+    typeof brief !== "object" ||
+    !Object.hasOwn(brief, "issue") ||
+    !hasContracts(document) ||
+    document.briefs?.[dispatched]?.shape.properties.issue?.classification !==
+      null
+  )
+    return {};
+  return { briefIssue: (brief as Record<string, unknown>).issue };
+}
+
+const readsBranch = (options: IssueSettings) =>
+  options.issuePattern != null || options.defaultIssuePattern !== false;
 
 /** The run's events with what was recorded, and what the hook says of it. */
 type Recorded = { events: RunEvent[]; notes: string };
@@ -123,12 +152,15 @@ export function issueBeforeCall(
     (pinnedIssue(events) || marked(place, "no-branch-issue", pattern))
   )
     return { events, notes: warning };
-  const issue = issueKey(place.cwd, place.env, {
-    pattern: options.issuePattern,
-  });
+  const readBranch = readsBranch(options);
+  const issue = declared
+    ? ({ issue: named.issue, source: "env" } as const)
+    : readBranch
+      ? issueKey(place.cwd, place.env, { pattern: options.issuePattern })
+      : null;
   // Only a branch read that named none: no branch at all (a detached HEAD,
   // a rebase, git failing) may name one later.
-  if (!issue && currentBranch(place.cwd))
+  if (readBranch && !issue && currentBranch(place.cwd))
     setMark(place, "no-branch-issue", pattern);
   const done = pinned(place, events, issue, options.now.toISOString());
   return { ...done, notes: warning + done.notes };
@@ -211,6 +243,7 @@ export function currentIssue(
   if (pinnedNow && pinnedNow.source !== "branch") return pinnedNow;
   const named = namedIssue(env);
   if (named && "issue" in named) return { issue: named.issue, source: "env" };
+  if (!readsBranch(settings)) return pinnedNow;
   // Once pinned, the branch isn't read again: the session keeps its run.
   const pattern = patternMark(settings.issuePattern);
   if (pinnedNow || marked({ directory, run }, "no-branch-issue", pattern))

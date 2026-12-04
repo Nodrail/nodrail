@@ -944,6 +944,61 @@ function setLinks(p: ReturnType<typeof project>, links: string | null) {
 describe.skipIf(!canLink)(
   "nodrail import and apply, with agents linked from a sibling folder",
   () => {
+    test("--follow-links reads external agent files in Codex and Copilot host folders", async () => {
+      const sibling = mkdtempSync(join(tmpdir(), "nodrail-host-links-"));
+      const p = project({});
+      const external = {
+        codex: join(sibling, "codex", "analyst.toml"),
+        copilot: join(sibling, "copilot", "translator.agent.md"),
+      };
+      mkdirSync(dirname(external.codex), { recursive: true });
+      mkdirSync(dirname(external.copilot), { recursive: true });
+      writeFileSync(
+        external.codex,
+        `name = "analyst"
+description = "Finds evidence."
+developer_instructions = "Inspect the source."
+`,
+      );
+      writeFileSync(
+        external.copilot,
+        agent(
+          `name: translator
+description: Translates content.`,
+          "Keep the meaning.",
+        ),
+      );
+      mkdirSync(join(p.cwd, ".codex", "agents"), { recursive: true });
+      mkdirSync(join(p.cwd, ".github", "agents"), { recursive: true });
+      symlinkSync(
+        relative(join(p.cwd, ".codex", "agents"), external.codex),
+        join(p.cwd, ".codex", "agents", "analyst.toml"),
+      );
+      symlinkSync(
+        relative(join(p.cwd, ".github", "agents"), external.copilot),
+        join(p.cwd, ".github", "agents", "translator.agent.md"),
+      );
+
+      const { code, out } = await p.run(
+        "import",
+        "--follow-links",
+        "--dry-run",
+      );
+
+      expect(code).toBe(0);
+      expect(out).toContain("+ analyst");
+      expect(out).toContain("+ translator");
+      expect(out).toContain("Read from outside the project");
+      expect(out).toContain(".codex/agents/analyst.toml");
+      expect(out).toContain(".github/agents/translator.agent.md");
+      expect(readlinkSync(join(p.cwd, ".codex", "agents", "analyst.toml"))).toBe(
+        relative(join(p.cwd, ".codex", "agents"), external.codex),
+      );
+      expect(readlinkSync(join(p.cwd, ".github", "agents", "translator.agent.md"))).toBe(
+        relative(join(p.cwd, ".github", "agents"), external.copilot),
+      );
+    });
+
     test("without --follow-links, each link out is skipped with a hint, and the rest comes through", async () => {
       const { p, links } = siblingProject();
       const { code, out } = await p.run("import", "--dry-run");

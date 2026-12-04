@@ -109,8 +109,8 @@ export const observeField = z
 
 /**
  * How runs are read: `issue_pattern`, the regular expression that finds a
- * run's issue key in its branch name (DEFAULT_ISSUE_PATTERN, kept on the
- * machine, without it; its first group is the key when it has one), and
+ * legacy issue key in its branch name. Its first group is the key when it
+ * has one. A legacy issue limit can use the default pattern, and
  * `issues: false`, which turns issue keys off.
  */
 export const runsField = z

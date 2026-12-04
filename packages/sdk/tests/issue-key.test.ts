@@ -234,15 +234,28 @@ describe("through the hook", { timeout: 60_000 }, () => {
     else process.env.NODRAIL_ISSUE = saved;
   });
 
-  function scratch(branch: string) {
+  function scratch(branch: string, { trackIssues = true, rules = RULES } = {}) {
     const repo = repository(branch);
     const file = join(repo, "rules.yaml");
-    writeFileSync(file, RULES);
+    writeFileSync(file, rules);
+    const runSettings = join(repo, "run-settings.json");
+    if (trackIssues)
+      writeFileSync(
+        runSettings,
+        JSON.stringify({ issue_pattern: DEFAULT_ISSUE_PATTERN }),
+      );
     const run = `${basename(repo)}/${branch}`;
     const ledger = join(repo, ".git", "nodrail", "runs");
     const send = (event: object, args: string[] = []) =>
       cli(
-        ["hook", file, ...args],
+        [
+          "hook",
+          file,
+          ...(trackIssues && !args.includes("--runs")
+            ? ["--runs", runSettings]
+            : []),
+          ...args,
+        ],
         JSON.stringify({ session_id: "s-1", cwd: repo, ...event }),
       );
     const ls = () =>
@@ -265,6 +278,34 @@ describe("through the hook", { timeout: 60_000 }, () => {
       readRun(ledger, run).filter((event) => event.type === "run.issue");
     return { repo, run, ledger, send, ls, dispatch, issues };
   }
+
+  test("an issue field in a brief has no special effect by default", async () => {
+    const s = scratch("feat/ENG-1", { trackIssues: false });
+    for (const value of ["B", '"1234"', "ENG-2"])
+      expect((await s.dispatch(value)).stderr).toBe("");
+    expect(s.issues()).toEqual([]);
+    const numeric = scratch("feat/ENG-1", {
+      trackIssues: false,
+      rules: RULES.replace(
+        "issue: { type: string, max: 80 }",
+        "issue: { type: integer, min: 1 }",
+      ),
+    });
+    const result = await numeric.dispatch("1234");
+    expect(result).toMatchObject({ stdout: "", stderr: "" });
+    expect(numeric.issues()).toEqual([]);
+  });
+
+  test("legacy issue tracking never promotes a classified brief field", async () => {
+    const rules = RULES.replace(
+      "issue: { type: string",
+      "issue: { classification: pii, type: string",
+    );
+    expect(rules).not.toBe(RULES);
+    const s = scratch("feat/work", { rules });
+    expect((await s.dispatch("ENG-2")).stderr).toBe("");
+    expect(s.issues()).toEqual([]);
+  });
 
   test("the branch pins the run, the first brief replaces it, a later one is ignored", async () => {
     const s = scratch("feat/ENG-1-login");
@@ -416,7 +457,11 @@ describe("what leaves the machine", { timeout: 60_000 }, () => {
     const repo = repository("feat/ENG-5-x");
     const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
     if (!compiled.ok) throw new Error("the test's rules don't compile");
-    const told = (issuePattern: string | null, session: string) => {
+    const told = (
+      issuePattern: string | null,
+      session: string,
+      document = compiled.document,
+    ) => {
       const issues: unknown[] = [];
       runHook(
         JSON.stringify({
@@ -428,7 +473,7 @@ describe("what leaves the machine", { timeout: 60_000 }, () => {
           tool_use_id: `t-${session}`,
         }),
         {
-          document: compiled.document,
+          document,
           now: new Date(),
           unmatched: "deny",
           issuePattern,
@@ -438,10 +483,23 @@ describe("what leaves the machine", { timeout: 60_000 }, () => {
       );
       return issues;
     };
-    // The hook tells the key on, saying whether reports may carry it.
-    expect(told(null, "a")).toEqual([{ issue: "ENG-5", shared: false }]);
+    expect(told(null, "a")).toEqual([null]);
     expect(told("[A-Z]+-\\d+", "b")).toEqual([
       { issue: "ENG-5", shared: true },
+    ]);
+    const legacy = compilePolicies([
+      {
+        name: "rules.yaml",
+        text: `${RULES.replace("version: 4", "version: 6")}
+- run_limit: Existing session coordination
+  across: issue
+  max_active_runs: 1
+`,
+      },
+    ]);
+    if (!legacy.ok) throw new Error(JSON.stringify(legacy.issues));
+    expect(told(null, "legacy", legacy.document)).toEqual([
+      { issue: "ENG-5", shared: false },
     ]);
   });
 

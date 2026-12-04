@@ -305,13 +305,31 @@ A gate or budget that holds denies the call with its reason; nothing asks the pe
 
 That is not enough against an agent set on it. `repo-work` lets the agent write tests and run them, and a test can write to the ledger like any other program. Local gates catch mistakes and keep an honest team of agents in order; they don't stop a determined agent. The control plane keeps the history on its server, where code the agent runs can't reach it.
 
+### Work properties on receipts
+
+Declare a property on an agent receipt to record which work the agent handled. This example records a numeric case identifier alongside the team's own verdict values:
+
+```yaml fragment
+shapes:
+  intake-result:
+    properties:
+      disposition: { values: [resolved, escalated], role: verdict }
+      case: { type: integer, min: 1, report: true }
+receipts:
+  intake: { shape: intake-result }
+```
+
+Different steps in the same run can report different cases. A second agent can report the same case under its own receipt contract. Use `report: true` to include a property in the receipt projection. For free strings, also mark the property `share: cloud` and set `connect.receipt_text: cloud` at the project level. Keep classified and local-only values out of the reporting projection.
+
 ### Issue keys
 
-A run can say which issue it works on, such as `ENG-123`, so its cost, its steps' verdicts and its pull requests' outcomes add up per issue in Nodrail. The hook finds the issue, strongest first:
+The legacy run-level issue key remains available for existing filters, outcome reports, and explicitly configured per-issue limits. For a property specific to an agent execution, declare it in the agent's brief or receipt schema. A property named `issue` follows the same type and disclosure settings as any other property.
+
+The hook reads a legacy key from these sources in order:
 
 1. `NODRAIL_ISSUE`, when it is set.
-2. The `issue` of a dispatch's declared brief (`format: header` or a `nodrail-brief` block): the first one in the run. The brief's shape must declare an `issue` property, and it can't be classified (`secret` or `pii`): compiling refuses it, as the key leaves the machine. The brief is checked against its shape before the agent starts.
-3. The branch name, read with a pattern: `[A-Z][A-Z0-9]+-\d+` unless `nodrail.yaml` names another (below). Its first match is the key, or its first group when it has one. `feat/ENG-123-login` is `ENG-123`.
+2. The first unclassified `issue` from a validated dispatch brief, when the project declares `runs.issue_pattern` or an existing policy declares `across: issue`.
+3. The branch name when the project declares `runs.issue_pattern` or the policy declares `across: issue`. An existing limit without a project pattern uses `[A-Z][A-Z0-9]+-\d+`. The first match or its first capture group supplies the key.
 
 An issue key is a letter, then letters, digits, `_`, `.` or `-`, ending in a letter or digit, at most 64 characters, compared exactly. Anything else is ignored, never cut or fixed, with a warning on the hook's error output (for `NODRAIL_ISSUE`, once per run): `fix the login bug` is not an issue key.
 
@@ -333,7 +351,7 @@ runs:
 
 With a group, the group is the key, and it must be an issue key itself: `'issue/(gh-\d+)'` reads `gh-42` from `issue/gh-42`, while `'gh-(\d+)'` would read `42`, which isn't one. A pattern that isn't a regular expression (at most 200 characters), or one next to `issues: false`, stops `nodrail policy lock`.
 
-**What leaves the machine.** An issue key is not hashed: where it goes, it goes as it is. It is sent whether or not the brief's contract reports its `issue` field, so don't put anything in it you wouldn't put in a branch name.
+**What leaves the machine.** The legacy key is sent as written after the project has enabled one of these sources. The legacy binding can disclose a value independently of the brief's reporting projection. Classified brief fields remain outside that binding.
 
 - **Connected hooks** (`decide: cloud`) send the run's issue whatever it was read from, as `issue` with the run of each decision and step and as `issue=` in each access check. They already send the run's raw key, which names the branch, so withholding a key read from it would protect nothing.
 - **Reports** (`nodrail.issue` on OTLP spans from `telemetry:` or `--report`) name a run only by its key's hash, so they carry only a declared key (`NODRAIL_ISSUE`, a validated brief) or one read from the branch with `runs.issue_pattern`. A key the default pattern read stays out of them, as the branch name does: it is in the local ledger and `nodrail-policy runs` only. To report branch keys, set `runs.issue_pattern`, even to the default.
