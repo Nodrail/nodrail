@@ -1,0 +1,11 @@
+kind: nodrail.module/v1
+name: "@nodrail/issue-runner"
+version: 1.0.0
+description: Run one issue at a time and require fresh QA and gatekeeper evidence before pushing the reviewed revision.
+imports:
+  - policies/issue-runner.yaml
+roles:
+  dev: Implements the change for the issue.
+  qa: Requests the declared qa-tests check for the current revision.
+  reviewer: Reviews the current revision and reports ship or fix-first.
+  gatekeeper: Requests the declared release-checks check for the current revision.

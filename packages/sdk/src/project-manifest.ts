@@ -57,6 +57,14 @@ export const resourceName = z
     "Lowercase letters, digits, - and _, starting with a letter or digit",
   );
 
+export const declaredChecks = z.record(
+  resourceName,
+  z.strictObject({
+    command: z.array(z.string().min(1).max(2048)).min(1).max(64),
+    timeout_seconds: z.number().int().min(1).max(900).default(120),
+  }),
+);
+
 /** A file or folder in the project, written from the file that names it. */
 export const localRef = z
   .string()
@@ -169,6 +177,7 @@ export const projectManifest = z
   .object({
     kind: z.literal(PROJECT_KIND),
     imports: z.array(importEntry).max(200).default([]),
+    checks: declaredChecks.optional(),
     ...setupFields,
   })
   .strict();
