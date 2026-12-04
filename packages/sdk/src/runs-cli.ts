@@ -5,6 +5,7 @@ import {
   readRuns,
   type Environment,
 } from "./ledger.ts";
+import { pinnedIssue } from "./run-issue.ts";
 import { isAgentEvent, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
@@ -16,6 +17,13 @@ type Describers = {
     event: Extract<RunEvent, { type: Type }>,
   ) => string;
 };
+
+/** Where a run's issue key came from, as people read it. */
+const issueSource = {
+  env: "NODRAIL_ISSUE",
+  brief: "the brief",
+  branch: "the branch",
+} as const;
 
 /** One line for each kind of event, as people read the ledger. */
 const describers: Describers = {
@@ -36,6 +44,10 @@ const describers: Describers = {
     event.by === "person"
       ? "run resumed by a person"
       : "run stop handed to the control plane, which holds it now",
+  "run.issue": (event) =>
+    event.ignored
+      ? `issue ${event.issue} from ${issueSource[event.source]} ignored: the run works on another`
+      : `run works on issue ${event.issue} (from ${issueSource[event.source]})`,
   "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [
@@ -144,8 +156,9 @@ export function runsCommand(
       (event) => event.type === "step.finished",
     ).length;
     const last = events.at(-1)?.at;
+    const issue = pinnedIssue(events)?.issue;
     out.log(
-      `${key}  ${steps} steps, ${events.length} events${last ? `, last ${time(last)}` : ""}`,
+      `${key}  ${issue ? `issue ${issue}, ` : ""}${steps} steps, ${events.length} events${last ? `, last ${time(last)}` : ""}`,
     );
   }
   return 0;

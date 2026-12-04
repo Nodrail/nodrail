@@ -239,7 +239,7 @@ function decisionPlace(
   if (!run || historical) return null;
   return enterRun(
     caller.context,
-    { key: run.key, step: callerStep(caller, run.step) },
+    { key: run.key, step: callerStep(caller, run.step), issue: run.issue },
     liveRunPolicy(version.run_policy) !== null,
   );
 }

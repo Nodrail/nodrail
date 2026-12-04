@@ -27,6 +27,7 @@ const headings: Record<OutcomeBreakdown, string> = {
   person: "By person",
   project: "By repo",
   model: "By model",
+  issue: "By issue",
 };
 
 const rangeWords: Record<OutcomeRange, string> = {

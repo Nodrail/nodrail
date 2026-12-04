@@ -120,6 +120,45 @@ function RunChip({ name, onClear }: { name: string; onClear: () => void }) {
   );
 }
 
+/** The issue the runs are narrowed to, as a button that widens them again. */
+function IssueChip({ issue, onClear }: { issue: string; onClear: () => void }) {
+  return (
+    <Button
+      type="button"
+      variant="secondary"
+      aria-label={`Issue ${issue}: show runs on every issue`}
+      className="max-w-full"
+      onClick={onClear}
+    >
+      <span className="truncate">Issue {issue}</span>
+      <X aria-hidden="true" />
+    </Button>
+  );
+}
+
+/** What the list is narrowed to beyond the dropdowns: a run, or an issue. */
+function NarrowedTo({
+  view,
+  shown,
+  runKey,
+  onChange: change,
+}: {
+  view: ActivityView;
+  shown: ActivityQuery;
+  runKey: string | null;
+  onChange: (part: Partial<ActivityQuery>) => void;
+}) {
+  if (view === "events" && shown.run)
+    return (
+      <RunChip name={runKey ?? shown.run} onClear={() => change({ run: "" })} />
+    );
+  if (view === "runs" && shown.issue)
+    return (
+      <IssueChip issue={shown.issue} onClear={() => change({ issue: "" })} />
+    );
+  return null;
+}
+
 /** How long typing pauses before the list follows it. */
 export const SEARCH_DELAY_MS = 350;
 
@@ -131,6 +170,7 @@ export function filterCount(query: ActivityQuery, view: ActivityView) {
     query.range !== "all",
     view === "events" && query.kind !== "all",
     view === "events" && query.run !== "",
+    view === "runs" && query.issue !== "",
     view === "events" && !!query.check_token,
   ].filter(Boolean).length;
 }
@@ -225,7 +265,7 @@ export function ActivityFilters({
         label={view === "runs" ? "Search runs" : "Search activity"}
         placeholder={
           view === "runs"
-            ? "Search run, installation or agent"
+            ? "Search run, issue, installation or agent"
             : "Search agent, action, resource, run or request ID"
         }
         value={term}
@@ -233,12 +273,12 @@ export function ActivityFilters({
       />
       <FilterControls phone={phone} count={filterCount(shown, view)}>
         <Selects view={view} shown={shown} agents={agents} onChange={change} />
-        {view === "events" && shown.run ? (
-          <RunChip
-            name={runKey ?? shown.run}
-            onClear={() => change({ run: "" })}
-          />
-        ) : null}
+        <NarrowedTo
+          view={view}
+          shown={shown}
+          runKey={runKey}
+          onChange={change}
+        />
         <Button
           type="button"
           variant="ghost"

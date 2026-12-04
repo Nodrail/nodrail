@@ -12,12 +12,13 @@ import {
   requireCapability,
   type WorkspaceContext,
 } from "@/server/db/context";
-import { outcomeStats, survived } from "@/lib/outcomes";
-import { addUsd, sumUsd } from "@/lib/usd";
+import { outcomeStats, survived, type OutcomeStats } from "@/lib/outcomes";
+import { addUsd, divideUsd, sumUsd } from "@/lib/usd";
 import { effectiveUsage } from "@/server/modules/usage/effective";
 import {
   BREAKDOWN,
   breakdownLabels,
+  usageBy,
   visible,
 } from "@/server/modules/usage/reads";
 import { runRefOf } from "@/server/modules/usage/sessions";
@@ -53,6 +54,7 @@ const outcomeRow = z.object({
   repository: z.string(),
   pr_number: z.number(),
   head_branch: z.string(),
+  issue_key: z.string().nullable(),
   merged_at: z.date(),
   merged_unmodified: z.boolean(),
   reverted: z.boolean(),
@@ -63,7 +65,7 @@ const outcomeRow = z.object({
 });
 type OutcomeRow = z.infer<typeof outcomeRow>;
 
-const COLUMNS = `o.id, o.repository, o.pr_number, o.head_branch, o.merged_at,
+const COLUMNS = `o.id, o.repository, o.pr_number, o.head_branch, o.issue_key, o.merged_at,
   o.merged_unmodified, o.reverted, o.churned_lines, o.lines_added, o.run_key,
   o.run_ref`;
 
@@ -77,6 +79,7 @@ const toDto = (row: OutcomeRow, costUsd: string | null): PrOutcomeDto => {
     repository: row.repository,
     prNumber: row.pr_number,
     headBranch: row.head_branch,
+    issueKey: row.issue_key,
     mergedAt: row.merged_at.toISOString(),
     mergedUnmodified: row.merged_unmodified,
     ...facts,
@@ -271,8 +274,49 @@ async function runsWorked(
 const NO_RUNS = { runs: 0, mergeRate: null };
 
 /**
+ * Each issue's whole measured spend in the window, every run and session
+ * that worked on it, whether or not a PR merged from it: what an issue
+ * cost to ship.
+ */
+async function issueSpend(
+  context: WorkspaceContext,
+  environmentId: string,
+  range: OutcomeRange,
+) {
+  const scope = visible(context, 4);
+  const usage = await usageBy(
+    context,
+    BREAKDOWN.issue.key,
+    `p.workspace_id = $1 AND p.environment_id = $2
+     AND p.window_end >= clock_timestamp() - $3::interval AND ${scope.where}`,
+    [
+      context.workspaceId,
+      environmentId,
+      RANGE_INTERVAL[range],
+      ...scope.params,
+    ],
+  );
+  usage.delete("");
+  return new Map([...usage].map(([key, each]) => [key, each.costUsd]));
+}
+
+/**
+ * By issue, the cost per merged and per surviving PR is the issue's whole
+ * spend over its PRs, not only the spend before each merge: "$ per shipped
+ * issue". Other rows keep each PR's own cost.
+ */
+const perIssue = (stats: OutcomeStats, spent: string | null | undefined) =>
+  spent === undefined
+    ? stats
+    : {
+        ...stats,
+        costPerMergedUsd: divideUsd(spent, stats.merged),
+        costPerSurvivingUsd: divideUsd(spent, stats.surviving),
+      };
+
+/**
  * `GET /insights/outcomes`: per agent, person, project ("repo" in the
- * console) or model, the runs its measured usage worked on in the window
+ * console), model or issue, the runs its measured usage worked on in the window
  * and the share of them that merged a PR, the PRs merged in the window
  * that its measured usage worked on, how many were merged unmodified,
  * reverted or survived, the churn rate, and cost per merged and per
@@ -305,7 +349,10 @@ export async function outcomeInsights(
   );
   const all: PrOutcomeDto[] = [];
   for (const row of rows) {
-    const byKey = costs.get(row.id) ?? new Map([[UNMEASURED_KEY, null]]);
+    // By issue, a PR no usage was measured for still counts under its own.
+    const unmeasured =
+      by === "issue" && row.issue_key ? row.issue_key : UNMEASURED_KEY;
+    const byKey = costs.get(row.id) ?? new Map([[unmeasured, null]]);
     for (const [key, cost] of byKey)
       prs.set(key, [...(prs.get(key) ?? []), toDto(row, cost)]);
     all.push(
@@ -317,11 +364,13 @@ export async function outcomeInsights(
     by,
     [...prs.keys()].filter((key) => key !== UNMEASURED_KEY),
   );
+  const spent =
+    by === "issue" ? await issueSpend(context, environment.id, range) : null;
   const answer = [...prs].map(([key, each]) => ({
     key,
     label: key === UNMEASURED_KEY ? UNMEASURED_LABEL : label(key),
     ...(runs.get(key) ?? NO_RUNS),
-    ...outcomeStats(each),
+    ...perIssue(outcomeStats(each), spent?.get(key)),
   }));
   answer.sort(
     (a, b) =>

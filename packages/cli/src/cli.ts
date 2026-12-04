@@ -124,7 +124,7 @@ const commands: Record<string, Entry> = {
     options: [...listing, "kind", "run"],
     validate: noArgs,
   },
-  runs: { run: runs, options: listing, validate: noArgs },
+  runs: { run: runs, options: [...listing, "issue"], validate: noArgs },
   run: {
     run,
     options: [],
@@ -276,7 +276,7 @@ Usage: nodrail <command> [options]
   logout                 Forget the saved token
   whoami                 The person, workspace, role and scopes behind the token
   activity               Events; --q --agent --outcome --kind --range --run
-  runs                   Runs; --q --agent --outcome --range
+  runs                   Runs; --q --agent --outcome --range --issue
   run <id>               One run and its timeline
   insights               Decision and rule numbers; --days 7|30|90
   rules pull [file]      The rules file (to stdout without a file)

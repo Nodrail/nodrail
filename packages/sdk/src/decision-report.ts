@@ -39,6 +39,7 @@ import {
   type OutcomeTool,
 } from "./outcome-readings.ts";
 import { policyRevision } from "./reporting-spans.ts";
+import { issueKeyOf } from "./issue-key.ts";
 import { enqueue, startSender, wakeSender } from "./telemetry.ts";
 
 /** What the queue holds: a decision to record, or what became of one. */
@@ -68,12 +69,12 @@ function stepItem(
   run: string,
   event: RunEvent,
   policyDigest: string | null,
-  details?: StepReport,
+  { details, issue }: { details?: StepReport; issue?: string | null } = {},
 ) {
   if (event.type !== "step.started" && event.type !== "step.finished")
     return null;
   const item = {
-    run: { key: run },
+    run: withIssue({ key: run }, issue),
     agent: event.agent,
     ...(policyDigest ? { policy_digest: policyDigest } : {}),
     step: { id: event.step, agent: event.agent },
@@ -149,8 +150,25 @@ function reportedRule(document: PolicyDocument, id: string | null) {
   return name ? { id, name } : { id };
 }
 
-function decisionRun(run: string, step?: string | null, agent?: string | null) {
-  return { key: run, ...(step && agent ? { step: { id: step, agent } } : {}) };
+/**
+ * The run's issue key, which the control plane adds the run's cost,
+ * verdicts and outcomes up by: an identifier, sent as it is.
+ */
+function withIssue<T extends { key: string }>(run: T, issue?: string | null) {
+  const key = issueKeyOf(issue);
+  return key ? { ...run, issue: key } : run;
+}
+
+function decisionRun(
+  run: string,
+  step?: string | null,
+  agent?: string | null,
+  issue?: string | null,
+) {
+  return withIssue(
+    { key: run, ...(step && agent ? { step: { id: step, agent } } : {}) },
+    issue,
+  );
 }
 
 function decisionMarkers(
@@ -217,7 +235,8 @@ export function decisionItem(
     includeArguments?: boolean;
   },
 ): Record<string, unknown> | null {
-  const { judged, event, agent, run, step, pausedAgents, admission } = observed;
+  const { judged, event, agent, run, step, pausedAgents, admission, issue } =
+    observed;
   // A call that couldn't be safely described has no action to record.
   if (!judged.action) return null;
   const verdict = reportedVerdict(observed);
@@ -241,7 +260,7 @@ export function decisionItem(
     ...(denial ? { denial } : {}),
     decided_at: (input.now ?? new Date()).toISOString(),
     policy_digest: input.policyDigest,
-    ...(run ? { run: decisionRun(run, step, agent) } : {}),
+    ...(run ? { run: decisionRun(run, step, agent, issue?.issue) } : {}),
   };
 }
 
@@ -287,7 +306,12 @@ export type DecisionSink = {
   inventory?: () => void;
   observe: (observed: Observed) => void;
   outcome: (stdin: string) => void;
-  step: (run: string, event: RunEvent, details?: StepReport) => void;
+  step: (
+    run: string,
+    event: RunEvent,
+    details?: StepReport,
+    issue?: string | null,
+  ) => void;
   remember: (claims: readonly SharedBudgetClaim[]) => () => void;
   cancel: (claims: readonly SharedBudgetClaim[]) => void;
 };
@@ -360,8 +384,8 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
       const item = decisionItem(observed, { ...input, policyDigest });
       if (item) queue({ type: "decision", item });
     },
-    step: (run, event, details) => {
-      const item = stepItem(run, event, policyDigest, details);
+    step: (run, event, details, issue) => {
+      const item = stepItem(run, event, policyDigest, { details, issue });
       if (item) queue({ type: "step", item });
     },
     outcome: (stdin) => queueOutcome(stdin, input, folder, queue),

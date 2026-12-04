@@ -13,6 +13,7 @@ import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
 import { parseEvent } from "./local-hook.ts";
 import { runKey, type Environment } from "./run-key.ts";
+import { currentIssue, type IssueSettings } from "./hook-issue.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
@@ -54,6 +55,8 @@ export type AccessHost = {
   host?: string;
   env?: Environment;
   runLimited?: boolean;
+  /** nodrail.yaml's `runs:`: how a branch's issue key is read, or none. */
+  issues?: IssueSettings;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -71,8 +74,11 @@ const HEARTBEATS = new Set<unknown>([
 const unplaced =
   "Nodrail: this policy limits active runs, but this call's run can't be told (it has no session id or working folder, or git didn't answer), so it is blocked.";
 
-/** Where a call is: its run, its session's hash and the heartbeat event. */
-type Place = { run?: string; session?: string; event?: string };
+/**
+ * Where a call is: its run, its session's hash, the heartbeat event and the
+ * run's issue key.
+ */
+type Place = { run?: string; session?: string; event?: string; issue?: string };
 
 export function accessChecks(
   config: RemoteConfig | null | undefined,
@@ -82,6 +88,7 @@ export function accessChecks(
     host = "claude-code",
     env = process.env,
     runLimited = false,
+    issues = {},
   }: AccessHost = {},
 ) {
   return async (
@@ -101,7 +108,7 @@ export function accessChecks(
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
     let place: Place;
     try {
-      place = runOf(event, env);
+      place = runOf(event, env, issues);
     } catch (error) {
       // The run couldn't be named (git timed out, say): asked without it,
       // the control plane couldn't say it is stopped, so the call is blocked.
@@ -126,15 +133,20 @@ export function accessChecks(
 function runOf(
   event: { session_id?: unknown; cwd?: unknown; hook_event_name?: unknown },
   env: Environment,
+  issues: IssueSettings,
 ): Place {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const run = runKey(cwd, session, env, { pin: false });
   if (!run) return {};
-  if (!session) return { run };
+  // The control plane has the run's raw key, which names the branch: it is
+  // told the issue whatever it was read from, unless issue keys are off.
+  const issue = currentIssue(cwd, run, env, issues)?.issue;
+  const named = issue ? { run, issue } : { run };
+  if (!session) return named;
   const name = event.hook_event_name;
   return {
-    run,
+    ...named,
     session: sessionRef(session),
     ...(typeof name === "string" && HEARTBEATS.has(name)
       ? { event: name }

@@ -61,6 +61,8 @@ Commands:
     --unmatched deny|allow When no rule covers a call (default deny)
     --protect-list <file>  Also keep the files it lists from being changed
     --connections <file>   Read calls to the setup's tool connections as declared
+    --runs <file>          Read a run's issue key from its branch with
+                           { issue_pattern } (as .nodrail/runs.json)
     --telemetry <file>     Send each decision as an OpenTelemetry span
     --connect <file>       Read policy source, enforcement and lock pins from
                            the setup (as .nodrail/connect.json)

@@ -19,6 +19,10 @@ export const prOutcome = z.object({
   repository: z.string(),
   pr_number: z.number().int(),
   head_branch: z.string(),
+  issue_key: z
+    .string()
+    .nullable()
+    .describe("The issue its head branch names (ENG-123); null with none"),
   merged_at: z.string(),
   merged_unmodified: z.boolean(),
   reverted: z.boolean(),

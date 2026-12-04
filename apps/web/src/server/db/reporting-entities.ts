@@ -1,5 +1,14 @@
 import { Check, Column, Entity, Index, Unique } from "typeorm";
-import { Id, OptionalText, Text, Time, Uuid, schema } from "./columns";
+import {
+  Id,
+  OptionalText,
+  Text,
+  Time,
+  Uuid,
+  byIssue,
+  issueCheck,
+  schema,
+} from "./columns";
 import { ReportedByPerson } from "./reported-base";
 
 /**
@@ -39,6 +48,8 @@ import { ReportedByPerson } from "./reported-base";
   `("kind" = 'run.event') = ("run_event" IS NOT NULL AND "run" IS NOT NULL) AND ("run_event" IS NULL OR "run_event" IN ('step.started', 'step.finished', 'action', 'connection.call', 'budget.reserved', 'budget.settled', 'budget.measured', 'action.result', 'run.stopped', 'run.resumed'))`,
 )
 @Check("reported_events_details", `length("details"::text) <= 4000`)
+@Check("reported_events_issue_key", issueCheck)
+@Index("reported_events_by_issue", ["workspaceId", "issueKey"], byIssue)
 export class ReportedEvent extends ReportedByPerson {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -64,6 +75,8 @@ export class ReportedEvent extends ReportedByPerson {
   @OptionalText() tool!: string | null;
   @OptionalText() operation!: string | null;
   @OptionalText() policyRevision!: string | null;
+  /** The run's issue key, as declared or read from its branch. */
+  @OptionalText() issueKey!: string | null;
   /** The rest, allow-listed and bounded: rule, match, verdict, counts. */
   @Column({ type: "jsonb", default: () => "'{}'" })
   details!: Record<string, string | number | boolean>;

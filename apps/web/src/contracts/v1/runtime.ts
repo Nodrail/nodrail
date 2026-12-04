@@ -1,5 +1,5 @@
 import { isPlainJson, type JsonValue } from "@nodrail/sdk/protocol";
-import { runContext, runEvent } from "@nodrail/sdk";
+import { ISSUE_KEY, runContext, runEvent } from "@nodrail/sdk";
 import { z } from "zod";
 import { resourceScope, ruleInput } from "./policies";
 
@@ -31,9 +31,22 @@ export const boundedJson = (maxBytes: number) =>
 /** A step as the engine names it: the integration's id and the agent's name. */
 const runStep = runContext.shape.step.unwrap();
 
-/** The run an intent belongs to, as the installation declares it. */
+/**
+ * An issue key (`ENG-123`): an identifier the person declared, or their
+ * branch names, never content. Checked as strictly as the hook checks it.
+ */
+export const issueKey = z.string().regex(ISSUE_KEY);
+
+/**
+ * The run an intent belongs to, as the installation declares it, and the
+ * issue it works on, when it has one.
+ */
 export const runInput = z
-  .object({ key: runContext.shape.run, step: runStep.optional() })
+  .object({
+    key: runContext.shape.run,
+    step: runStep.optional(),
+    issue: issueKey.optional(),
+  })
   .strict();
 
 /**
@@ -68,7 +81,7 @@ export const stepInput = z
   .object({
     agent: runtimeAgent,
     policy_digest: policyDigest.optional(),
-    run: runInput.pick({ key: true }),
+    run: runInput.pick({ key: true, issue: true }),
     step: runStep,
     event: z.enum(["started", "finished"]),
     receipt: receiptInput.optional(),

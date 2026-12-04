@@ -60,6 +60,24 @@ describe("ActivityFilters", () => {
     expect(replace).toHaveBeenCalledWith("/a?kind=reports&outcome=denied&q=x");
   });
 
+  test("runs narrowed to an issue say so, and widen again on a click", () => {
+    render(
+      <ActivityFilters
+        path="/a"
+        view="runs"
+        query={{ ...base, issue: "ENG-7", agent: "support" }}
+      />,
+    );
+    expect(filterCount({ ...base, issue: "ENG-7" }, "runs")).toBe(1);
+    expect(filterCount({ ...base, issue: "ENG-7" }, "events")).toBe(0);
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Issue ENG-7: show runs on every issue",
+      }),
+    );
+    expect(replace).toHaveBeenCalledWith("/a?view=runs&agent=support");
+  });
+
   test("clear empties the search and the URL", () => {
     render(show({ ...base, q: "x", kind: "changes", agent: "support" }));
     fireEvent.click(screen.getByRole("button", { name: "Clear" }));

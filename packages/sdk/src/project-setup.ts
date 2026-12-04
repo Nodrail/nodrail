@@ -63,12 +63,14 @@ export function readSetup(
   return checkBindings(context);
 }
 
-/** What nodrail.yaml says outright, each with its default. */
+/** What nodrail.yaml alone sets, each with its default. */
 function readSettings(setup: ProjectSetup, manifest: ProjectManifest) {
   setup.telemetry = manifest.telemetry ?? null;
   setup.id = manifest.id ?? null;
   setup.tested = manifest.tested ?? null;
   setup.connect = manifest.connect ?? null;
+  setup.issuePattern = manifest.runs?.issue_pattern ?? null;
+  setup.issuesOff = manifest.runs?.issues === false;
   setup.links = manifest.links ?? "replace";
   setup.observe = {
     names: manifest.observe?.names ?? false,

@@ -55,6 +55,7 @@ export const SPEND_BREAKDOWNS = [
   "person",
   "project",
   "agent",
+  "issue",
 ] as const;
 export type SpendBreakdown = (typeof SPEND_BREAKDOWNS)[number];
 

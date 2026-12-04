@@ -58,6 +58,11 @@ export function Fk<T>(
 
 export const slugPattern = "'^[a-z0-9][a-z0-9-]{0,62}$'";
 export const keyPattern = "'^[a-z0-9][a-z0-9_-]{0,62}$'";
+/** An issue key (`ENG-123`), as `ISSUE_KEY` in @nodrail/sdk checks it. */
+export const issuePattern = "'^[A-Za-z][A-Za-z0-9_.-]{0,62}[A-Za-z0-9]$'";
+export const issueCheck = `"issue_key" ~ ${issuePattern}`;
+/** Where a table's rows are found by issue: those that have one. */
+export const byIssue = { where: `"issue_key" IS NOT NULL` };
 
 export const inWorkspace = (column: string, referenced = "id") => ({
   workspace_id: "workspaceId",

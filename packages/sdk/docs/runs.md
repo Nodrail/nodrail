@@ -283,10 +283,46 @@ A gate or budget that holds denies the call with its reason; nothing asks the pe
 
 That is not enough against an agent set on it. `repo-work` lets the agent write tests and run them, and a test can write to the ledger like any other program. Local gates catch mistakes and keep an honest team of agents in order; they don't stop a determined agent. The control plane keeps the history on its server, where code the agent runs can't reach it.
 
+### Issue keys
+
+A run can say which issue it works on, such as `ENG-123`, so its cost, its steps' verdicts and its pull requests' outcomes add up per issue in Nodrail. The hook finds the issue, strongest first:
+
+1. `NODRAIL_ISSUE`, when it is set.
+2. The `issue` of a dispatch's declared brief (`format: header` or a `nodrail-brief` block): the first one in the run. The brief's shape must declare an `issue` property, and it can't be classified (`secret` or `pii`): compiling refuses it, as the key leaves the machine. The brief is checked against its shape before the agent starts.
+3. The branch name, read with a pattern: `[A-Z][A-Z0-9]+-\d+` unless `nodrail.yaml` names another (below). Its first match is the key, or its first group when it has one. `feat/ENG-123-login` is `ENG-123`.
+
+An issue key is a letter, then letters, digits, `_`, `.` or `-`, ending in a letter or digit, at most 64 characters, compared exactly. Anything else is ignored, never cut or fixed, with a warning on the hook's error output (for `NODRAIL_ISSUE`, once per run): `fix the login bug` is not an issue key.
+
+The first key is pinned in the run's ledger (a `run.issue` event), so the run doesn't change issue halfway. A key read from the branch stands until one is declared: the first declared key replaces it once, even when it is the same key, so it stands as declared. A declared key stands for the rest of the run; a different one declared later is recorded as ignored (`nodrail-policy runs show` says so), and the hook warns. To work on another issue, start another run (`NODRAIL_RUN`). The branch is read at most once per hook call, and once a run's branch names no issue with the project's pattern it isn't read again for that run, until the pattern changes or the run starts again (its ledger file removed). No branch at all (a detached HEAD, a rebase) is read again on the next call. Runs keep a ledger when the rules have gates, budgets or contracts, or when the folder is connected; rules with neither have no runs, and no issue.
+
+`runs:` in `nodrail.yaml` sets the project's own pattern, or turns issue keys off; `nodrail apply` writes it to `.nodrail/runs.json` and passes it to the hook with `--runs`:
+
+```yaml fragment
+runs:
+  issue_pattern: 'gh-\d+'   # fix/gh-42-login works on gh-42
+```
+
+```yaml fragment
+runs:
+  issues: false   # no issue keys at all: none pinned, none sent
+```
+
+With a group, the group is the key, and it must be an issue key itself: `'issue/(gh-\d+)'` reads `gh-42` from `issue/gh-42`, while `'gh-(\d+)'` would read `42`, which isn't one. A pattern that isn't a regular expression (at most 200 characters), or one next to `issues: false`, stops `nodrail policy lock`.
+
+**What leaves the machine.** An issue key is not hashed: where it goes, it goes as it is. It is sent whether or not the brief's contract reports its `issue` field, so don't put anything in it you wouldn't put in a branch name.
+
+- **Connected hooks** (`decide: cloud`) send the run's issue whatever it was read from, as `issue` with the run of each decision and step and as `issue=` in each access check. They already send the run's raw key, which names the branch, so withholding a key read from it would protect nothing.
+- **Reports** (`nodrail.issue` on OTLP spans from `telemetry:` or `--report`) name a run only by its key's hash, so they carry only a declared key (`NODRAIL_ISSUE`, a validated brief) or one read from the branch with `runs.issue_pattern`. A key the default pattern read stays out of them, as the branch name does: it is in the local ledger and `nodrail-policy runs` only. To report branch keys, set `runs.issue_pattern`, even to the default.
+- With `runs.issues: false`, runs carry no issue key at all, and none is sent anywhere.
+
+Nodrail also reads PR outcomes' issue from their head branch with the default pattern, in the control plane, where the branch name already is (see [PR outcomes](../../cli/docs/outcomes.md)).
+
+`issueKey(cwd, env, { brief, pattern })` from `@nodrail/sdk/ledger` gives the issue a call would name, `currentIssue(cwd, run, env, settings)` the one its run is pinned to now, and `sharedIssue(issue, settings)` whether reports may carry it; `ISSUE_KEY`, `issueKeyOf()` and `issueFromBranch()` from the main entry check a key and read a branch the same way.
+
 ### Reading the ledger
 
 ```sh
-nodrail-policy runs                 # every run: steps, events, last activity
+nodrail-policy runs                 # every run: its issue, steps, events, last activity
 nodrail-policy runs show feature/x  # one run, step by step; allowed actions counted
 nodrail-policy runs report          # per agent: steps, verdicts, denied actions
 ```
@@ -376,7 +412,7 @@ A hook that sends runs to a server rather than a local ledger can use `@nodrail/
 
 The `@nodrail/sdk` Claude Code hook uses these to send each intent with its run and step, and each `SubagentStart` and `SubagentStop` as a step with its receipt block. A hook can't know whether an intent will go ahead, so the server records `change` with `isChange()` from the main entry once it has decided.
 
-A connected hook's access check also names the run and the session it serves: `run`, the run's key as above (never pinned from there), and `session`, the first 32 hex characters of the session id's SHA-256 (`sessionRef()` from the main entry). A local run's reported events carry the same hash as `nodrail.session`. That is how the control plane joins the host agent's own usage telemetry, which is per session, to the run it worked in. The access check and run events send only the hash, but other things send the raw session id. Decision spans carry it as `session.id` and `gen_ai.conversation.id`, so a backend can join them to the host's own telemetry. The host's own telemetry carries it too: Claude Code's `session.id`, Codex's `conversation.id`. Nodrail hashes the id it receives in usage telemetry on arrival and keeps only the hash.
+A connected hook's access check also names the run and the session it serves: `run`, the run's key as above (never pinned from there), `session`, the first 32 hex characters of the session id's SHA-256 (`sessionRef()` from the main entry), and `issue`, the run's [issue key](#issue-keys) when it has one that may leave the machine. A local run's reported events carry the same hash as `nodrail.session`. That is how the control plane joins the host agent's own usage telemetry, which is per session, to the run it worked in. The access check and run events send only the hash, but other things send the raw session id. Decision spans carry it as `session.id` and `gen_ai.conversation.id`, so a backend can join them to the host's own telemetry. The host's own telemetry carries it too: Claude Code's `session.id`, Codex's `conversation.id`. Nodrail hashes the id it receives in usage telemetry on arrival and keeps only the hash.
 
 `@nodrail/sdk/receipts` reads receipts with no git and no files, and `legacySubagentRuleProblem()` from the main entry tells a rule form what the compiler says about a rule written for the old subagent resource.
 

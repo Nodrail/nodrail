@@ -14,6 +14,12 @@ import {
 } from "./decision-report.ts";
 import { decisionDestination } from "./decision-destination.ts";
 import {
+  issueMemory,
+  refusedForIssue,
+  withoutIssue,
+  type IssueMemory,
+} from "./decision-issues.ts";
+import {
   batches,
   countsOf,
   readStatus,
@@ -42,6 +48,11 @@ type Sender = {
   counts: Counts;
   ids: Record<string, string>;
   includeArguments?: boolean;
+  /**
+   * The control plane doesn't take a run's `issue` (one from before issue
+   * keys): items go without it. Learned from a refusal; see withoutIssue.
+   */
+  issues: IssueMemory;
 };
 
 async function post(sender: Sender, path: string, body: unknown) {
@@ -103,9 +114,22 @@ type Result = {
   error?: { code?: unknown };
 };
 
+/** Whether the control plane recorded the item: its row is kept, and counted. */
+function recorded(
+  sender: Sender,
+  item: Record<string, unknown>,
+  result: Result | undefined,
+) {
+  if (typeof result?.action_id !== "string") return false;
+  sender.ids[item.idempotency_key as string] = result.action_id;
+  sender.counts.sent += 1;
+  return true;
+}
+
 async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
   const { counts } = sender;
-  for (const chunk of chunks(decisions)) {
+  for (const sent of chunks(decisions)) {
+    const chunk = sender.issues.dropped() ? sent.map(withoutIssue) : sent;
     const answer = await post(sender, "/decisions", { decisions: chunk });
     if (!answer.ok) {
       // Refused whole (a credential without the scope, say): never resent.
@@ -114,16 +138,63 @@ async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
       continue;
     }
     const results = (answer.json as { results?: Result[] } | null)?.results;
+    const again: Record<string, unknown>[] = [];
     chunk.forEach((item, index) => {
       const result = results?.[index];
-      if (typeof result?.action_id === "string") {
-        sender.ids[item.idempotency_key as string] = result.action_id;
-        counts.sent += 1;
-      } else if (result?.error) {
+      if (recorded(sender, item, result)) return;
+      if (refusedForIssue(item, result?.error?.code)) again.push(item);
+      else if (result?.error) {
         counts.rejected += 1;
         counts.lastRejection = String(result.error.code);
       } else counts.unknown += 1;
     });
+    if (again.length) await resendWithoutIssue(sender, again);
+  }
+}
+
+/**
+ * Decisions a control plane refused as invalid while they named their
+ * run's issue: sent once more without it. When that goes through, it is a
+ * control plane from before issue keys, and later items leave it out.
+ */
+async function resendWithoutIssue(
+  sender: Sender,
+  items: Record<string, unknown>[],
+) {
+  const { counts } = sender;
+  const answer = await post(sender, "/decisions", {
+    decisions: items.map(withoutIssue),
+  });
+  const results = answer.ok
+    ? (answer.json as { results?: Result[] } | null)?.results
+    : undefined;
+  items.forEach((item, index) => {
+    const result = results?.[index];
+    if (recorded(sender, item, result)) sender.issues.drop();
+    else {
+      counts.rejected += 1;
+      const code = result?.error?.code;
+      counts.lastRejection = typeof code === "string" ? code : answer.code;
+    }
+  });
+}
+
+/** A step: without its issue when the control plane doesn't take one. */
+async function sendStep(sender: Sender, item: Record<string, unknown>) {
+  const dropped = sender.issues.dropped();
+  let answer = await post(
+    sender,
+    "/steps",
+    dropped ? withoutIssue(item) : item,
+  );
+  if (!answer.ok && !dropped && refusedForIssue(item, answer.code)) {
+    answer = await post(sender, "/steps", withoutIssue(item));
+    if (answer.ok) sender.issues.drop();
+  }
+  if (answer.ok) sender.counts.sent += 1;
+  else {
+    sender.counts.rejected += 1;
+    sender.counts.lastRejection = answer.code;
   }
 }
 
@@ -149,12 +220,7 @@ async function sendHistory(sender: Sender, entries: Queued[]) {
     if (entry.type !== "step") continue;
     await sendDecisions(sender, decisions);
     decisions = [];
-    const answer = await post(sender, "/steps", entry.item);
-    if (answer.ok) sender.counts.sent += 1;
-    else {
-      sender.counts.rejected += 1;
-      sender.counts.lastRejection = answer.code;
-    }
+    await sendStep(sender, entry.item);
   }
   await sendDecisions(sender, decisions);
   return digest;
@@ -302,6 +368,7 @@ export async function sendDecisionQueue(
       ids,
       includeArguments:
         settings?.decide === "cloud" && settings.report_arguments,
+      issues: issueMemory(folder),
     };
     let waiting = batches(folder);
     while (waiting.length > 0 && Date.now() < until) {

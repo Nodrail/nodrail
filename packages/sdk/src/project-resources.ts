@@ -236,6 +236,10 @@ export type ProjectSetup = {
   observe: { names: boolean; sessionStart: boolean };
   /** The Nodrail this project is connected to, or null when none. */
   connect: Connect | null;
+  /** nodrail.yaml's `runs.issue_pattern`, or null for the default. */
+  issuePattern: string | null;
+  /** nodrail.yaml's `runs.issues: false`: runs carry no issue key. */
+  issuesOff: boolean;
   /** What apply does with a host file import took over as a link. */
   links: "replace" | "write-through";
   /** The resource files, in the order they were read. */
@@ -260,6 +264,8 @@ export const emptySetup = (): ProjectSetup => ({
   tested: null,
   observe: { names: false, sessionStart: true },
   connect: null,
+  issuePattern: null,
+  issuesOff: false,
   links: "replace",
   files: [],
 });

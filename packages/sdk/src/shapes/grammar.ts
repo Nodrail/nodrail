@@ -343,6 +343,7 @@ export const SETUP_KEYS = [
   "tested",
   "observe",
   "connect",
+  "runs",
   "links",
 ] as const;
 const setupKeys = Object.fromEntries(
