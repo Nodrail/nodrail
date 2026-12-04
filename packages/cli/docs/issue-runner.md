@@ -21,6 +21,8 @@ checks:
 Lock the project and apply it. Have the project operator configure the MCP
 server for this checkout using `nodrail mcp --allow-checks`, starting it in
 the project root. Permit the tool only for the agents that need to run checks.
+The recipe gates pushes but grants none: add a narrowly scoped push allow rule
+for the agent that publishes the issue branch.
 The operator should run in an environment that isolates filesystem and network
 access when the checkout or its scripts are untrusted. Checks execute project
 code with the MCP process's user permissions.
@@ -29,8 +31,12 @@ code with the MCP process's user permissions.
    reserves an issue slot for the session.
 2. The developer makes the change. QA calls `nodrail_run_check` with
    `name: qa-tests`. The runtime records evidence when the command exits.
-3. Dispatch the reviewer after the QA check passes. The reviewer returns a
-   `ship` receipt on the reviewed revision.
+3. Dispatch the reviewer after the QA check passes. The reviewer ends its final
+   message with this receipt for the reviewed revision:
+
+   ```nodrail-receipt
+   verdict: ship
+   ```
 4. The gatekeeper calls `nodrail_run_check` with `name: release-checks`.
    The push gate checks the reviewer receipt and both successful checks for
    the revision being pushed. If the work changes, run the checks and review
