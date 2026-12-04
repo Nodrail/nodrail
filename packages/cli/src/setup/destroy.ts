@@ -8,11 +8,12 @@ import { journalWriter, onDisk, replayReviewed } from "../project/journal.ts";
 import { holdProject, type Place } from "../project/store.ts";
 import { claudeUndoSteps, type UndoStep } from "./claude-settings.ts";
 import type { Step } from "./plan.ts";
-import { readBytes, removalStep } from "./steps.ts";
+import { readBytes, removalStep, restoreThrough } from "./steps.ts";
 import {
   ADOPTED_FILE,
   adoptedCopy,
   adoptedText,
+  leadsOut,
   readAdopted,
   type Adopted,
 } from "./adopted.ts";
@@ -155,6 +156,9 @@ function fileStep(
       action: "keep",
       why: `kept for ${needed.map((host) => HOST_NAMES[host]).join(" and ")}`,
     };
+  // Written through your link: what the file it leads to held, put back.
+  const through = restoreThrough(root, path, hash, "written by nodrail");
+  if (through !== null) return through;
   const step = removalStep(root, path, hash, {
     edited: "edited since nodrail wrote it: kept, yours now",
     removed: "written by nodrail",
@@ -284,23 +288,39 @@ function nextState(plan: DestroyPlan): SetupState | null {
   return Object.keys(hosts).length === 0 ? null : { state: 2, hosts };
 }
 
+/**
+ * A file `nodrail import` took over, put back: the content a link led to,
+ * written through it; the link itself; or the file, from its copy.
+ */
+function putBack(
+  root: string,
+  step: Step,
+  adopted: Adopted["files"][string] | undefined,
+  writer: Pick<
+    ReturnType<typeof journalWriter>,
+    "change" | "relink" | "changeThrough"
+  >,
+) {
+  if (step.through === undefined && adopted?.link !== undefined) {
+    writer.relink(step.path, adopted.link, leadsOut(adopted.real));
+    return;
+  }
+  const copy = readBytes(root, adoptedCopy(step.path));
+  if (Buffer.isBuffer(copy))
+    if (step.through === undefined) writer.change(step.path, copy);
+    else writer.changeThrough(step.path, step.through, copy);
+  writer.change(adoptedCopy(step.path), null);
+}
+
 function journalFor(root: string, plan: DestroyPlan) {
-  const { entries, contents, change, relink } = journalWriter(root);
+  const { entries, contents, change, relink, changeThrough } =
+    journalWriter(root);
   const links = readAdopted(root).files;
   for (const step of plan.steps) {
     if (step.action === "remove") change(step.path, null);
-    const link = links[step.path]?.link;
-    if (
-      step.action === "update" &&
-      plan.restore.includes(step.path) &&
-      link !== undefined
-    )
-      relink(step.path, link);
-    else if (step.action === "update" && plan.restore.includes(step.path)) {
-      const copy = readBytes(root, adoptedCopy(step.path));
-      if (Buffer.isBuffer(copy)) change(step.path, copy);
-      change(adoptedCopy(step.path), null);
-    } else if (step.action === "update")
+    if (step.action === "update" && plan.restore.includes(step.path))
+      putBack(root, step, links[step.path], { change, relink, changeThrough });
+    else if (step.action === "update")
       change(
         step.path,
         Buffer.from(`${JSON.stringify(plan.merged[step.path], null, 2)}\n`),

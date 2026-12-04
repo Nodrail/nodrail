@@ -344,6 +344,7 @@ export const SETUP_KEYS = [
   "observe",
   "connect",
   "runs",
+  "links",
 ] as const;
 const setupKeys = Object.fromEntries(
   SETUP_KEYS.map((key) => [key, z.unknown().optional()]),
