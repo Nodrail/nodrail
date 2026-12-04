@@ -308,7 +308,10 @@ async function finishOutcome(
       },
       env,
     });
-  const { report } = reporterOf(run, io, sink, sessionOf(event));
+  const { report } = reporterOf(run, io, sink, {
+    settings,
+    session: sessionOf(event),
+  });
   return answer(
     io,
     runOutcome(

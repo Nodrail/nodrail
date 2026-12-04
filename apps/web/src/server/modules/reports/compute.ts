@@ -37,6 +37,7 @@ export type ReportStep = {
 export type ReportAction = {
   id: string;
   runId: string;
+  stepKey?: string | null;
   decidedBy: "server" | "host";
   at: Date;
   /** The step's agent, or `main` outside any step. */

@@ -5,6 +5,7 @@ import { ApiError } from "../api.ts";
 export type LocalOptions = {
   cwd: string;
   env: Record<string, string | undefined>;
+  home?: string;
 };
 
 export type ServerOptions = {

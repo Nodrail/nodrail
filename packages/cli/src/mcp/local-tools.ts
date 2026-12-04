@@ -1,8 +1,15 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { homedir } from "node:os";
 import { z } from "zod";
 import { ledgerDirectory, localScorecard, readRuns } from "@nodrail/sdk/ledger";
+import {
+  projectShape,
+  projectValue,
+  type ReceiptContract,
+} from "@nodrail/sdk/contracts";
 import { UsageError } from "../io.ts";
 import { localReceipts, receiptFilters } from "../commands/receipts.ts";
+import { policyHere } from "../commands/policy-here.ts";
 import {
   answer,
   refused,
@@ -34,8 +41,7 @@ const receiptQuery = {
   limit: z.number().int().min(1).max(100).optional(),
 };
 
-/** `list_receipts`: the local ledger, or Cloud's runs with a token. */
-export function registerLocalTools(
+function registerScorecard(
   server: McpServer,
   local: LocalOptions,
   connected: Pick<ServerOptions, "api"> | null,
@@ -44,20 +50,42 @@ export function registerLocalTools(
     "get_agent_scorecard",
     {
       description:
-        "Count finished steps, verdicts and costs across runs, grouped by agent or issue. Cloud includes gate and PR outcomes. Local reads this machine's ledger and uses only receipt usage and intercepted actions. The default source is Cloud with a token, local otherwise.",
+        "Count finished executions and distinct agents, grouped by agent, legacy issue key, or a selected reportable receipt field. Cloud includes gate outcomes. Local reads this machine's receipt values and actions. The default source is Cloud with a token, local otherwise.",
       inputSchema: {
         days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
         agent: z.string().min(1).max(100).optional(),
         by: z.enum(["agent", "issue"]).default("agent"),
+        field: z
+          .string()
+          .regex(
+            /^[A-Za-z][A-Za-z0-9_-]{0,62}(\.[A-Za-z][A-Za-z0-9_-]{0,62}){0,3}$/,
+          )
+          .optional(),
         source: z.enum(["local", "cloud"]).optional(),
       },
       annotations: readOnly,
     },
-    ({ source, days, agent, by }) => {
+    ({ source, days, agent, by, field }) => {
       if ((source ?? (connected ? "cloud" : "local")) === "cloud") {
         if (!connected)
           return refused("Cloud scorecards need a Nodrail token.");
-        return answer(() => connected.api.scorecard({ days, agent, by }));
+        return answer(() =>
+          connected.api.scorecard({ days, agent, by, field }),
+        );
+      }
+      let receipts: Record<string, ReceiptContract> | undefined;
+      if (field) {
+        try {
+          const policy = policyHere({
+            cwd: local.cwd,
+            home: local.home ?? homedir(),
+          });
+          receipts = "receipts" in policy ? policy.receipts : undefined;
+        } catch {
+          return refused(
+            "Custom local grouping needs a readable, compiled locked policy in this project.",
+          );
+        }
       }
       return answer(async () => ({
         source: "local",
@@ -66,10 +94,37 @@ export function registerLocalTools(
           since: new Date(Date.now() - days * 86_400_000),
           agent,
           by,
+          field,
+          attributes: field
+            ? (event) => {
+                const contract = receipts?.[event.agent];
+                const receipt = event.receipt;
+                if (
+                  !contract ||
+                  receipt?.state !== "valid" ||
+                  receipt.contract !== contract.contract ||
+                  !receipt.value
+                )
+                  return {};
+                return projectValue(
+                  projectShape(contract.shape),
+                  receipt.value,
+                );
+              }
+            : undefined,
         }),
       }));
     },
   );
+}
+
+/** Scorecards and receipts from the local ledger or a connected workspace. */
+export function registerLocalTools(
+  server: McpServer,
+  local: LocalOptions,
+  connected: Pick<ServerOptions, "api"> | null,
+) {
+  registerScorecard(server, local, connected);
   server.registerTool(
     "list_receipts",
     {

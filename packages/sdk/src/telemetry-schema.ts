@@ -20,6 +20,8 @@ const traces = z
     headers: z
       .record(header, z.union([z.string().max(2000), secretRef]))
       .default({}),
+    /** Explicitly report projected receipt contracts as schema-3 events. */
+    receipts: z.boolean().optional(),
   })
   .strict();
 

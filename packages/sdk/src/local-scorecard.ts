@@ -1,13 +1,23 @@
 import { agentName } from "./names.ts";
 import { pinnedIssue } from "./run-issue.ts";
 import { isAgentEvent, type RunEvent } from "./runs.ts";
+import { valueAt } from "./shapes/validate.ts";
 
 type Run = { run: string; events: RunEvent[] };
-type Options = { since?: Date; agent?: string; by?: "agent" | "issue" };
+type Finished = Extract<RunEvent, { type: "step.finished" }>;
+type Options = {
+  since?: Date;
+  agent?: string;
+  by?: "agent" | "issue";
+  field?: string;
+  attributes?: (event: Finished) => Record<string, unknown>;
+};
 
 type Tally = {
   key: string | null;
   runs: Set<string>;
+  agents: Set<string>;
+  executions: Set<string>;
   steps: number;
   verdicts: Map<string | null, number>;
   actions: number;
@@ -20,6 +30,8 @@ function tallyFor(key: string | null): Tally {
   return {
     key,
     runs: new Set(),
+    agents: new Set(),
+    executions: new Set(),
     steps: 0,
     verdicts: new Map(),
     actions: 0,
@@ -62,6 +74,64 @@ function includeEvent(
   );
 }
 
+const scalar = (value: unknown) =>
+  typeof value === "string" ||
+  typeof value === "boolean" ||
+  (typeof value === "number" && Number.isFinite(value));
+
+type Grouping = {
+  groups: Map<string | null, Tally>;
+  matchingRuns: Set<string>;
+  options: Options;
+  after: number;
+  agent: string | null;
+};
+
+function addEvent(
+  grouping: Grouping,
+  run: string,
+  issue: string | null,
+  event: RunEvent,
+) {
+  const { groups, matchingRuns, options, after, agent } = grouping;
+  if (!includeEvent(event, after, agent)) return;
+  if (options.field && event.type !== "step.finished") return;
+  const fieldValue =
+    options.field && event.type === "step.finished"
+      ? valueAt(options.attributes?.(event) ?? {}, options.field.split("."))
+      : null;
+  if (options.field && !scalar(fieldValue)) return;
+  const key = options.field
+    ? JSON.stringify(fieldValue)
+    : options.by === "issue"
+      ? issue
+      : event.agent;
+  const tally = groups.get(key) ?? tallyFor(key);
+  groups.set(key, tally);
+  matchingRuns.add(run);
+  tally.runs.add(run);
+  tally.agents.add(event.agent);
+  tally.executions.add(`${run}/${event.step}`);
+  recordEvent(tally, event);
+}
+
+function scorecardRow(tally: Tally, field?: string) {
+  const { runs, verdicts, usd, tokens, key, agents, executions, ...row } =
+    tally;
+  return {
+    ...row,
+    key: field ? JSON.parse(key as string) : key,
+    agents: agents.size,
+    executions: executions.size,
+    runs: runs.size,
+    verdicts: [...verdicts].map(([verdict, count]) => ({ verdict, count })),
+    receiptUsage: {
+      usd: usd === null ? null : Number(usd.toFixed(9)),
+      tokens,
+    },
+  };
+}
+
 /** Counts finished steps, intercepted actions and receipt usage in the local ledger. */
 export function localScorecard(runs: Run[], options: Options = {}) {
   const by = options.by ?? "agent";
@@ -69,31 +139,16 @@ export function localScorecard(runs: Run[], options: Options = {}) {
   const agent = options.agent === undefined ? null : agentName(options.agent);
   const groups = new Map<string | null, Tally>();
   const matchingRuns = new Set<string>();
+  const grouping = { groups, matchingRuns, options, after, agent };
   for (const { run, events } of runs) {
     const issue = by === "issue" ? (pinnedIssue(events)?.issue ?? null) : null;
-    for (const event of events) {
-      if (!includeEvent(event, after, agent)) continue;
-      const key = by === "agent" ? event.agent : issue;
-      const tally = groups.get(key) ?? tallyFor(key);
-      groups.set(key, tally);
-      matchingRuns.add(run);
-      tally.runs.add(run);
-      recordEvent(tally, event);
-    }
+    for (const event of events) addEvent(grouping, run, issue, event);
   }
   return {
     by,
     runs: matchingRuns.size,
     rows: [...groups.values()]
       .sort((a, b) => (a.key ?? "").localeCompare(b.key ?? ""))
-      .map(({ runs, verdicts, usd, tokens, ...row }) => ({
-        ...row,
-        runs: runs.size,
-        verdicts: [...verdicts].map(([verdict, count]) => ({ verdict, count })),
-        receiptUsage: {
-          usd: usd === null ? null : Number(usd.toFixed(9)),
-          tokens,
-        },
-      })),
+      .map((tally) => scorecardRow(tally, options.field)),
   };
 }

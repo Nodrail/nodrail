@@ -125,6 +125,10 @@ export const insightsQuery = apiQuery({
 export const scorecardQuery = apiQuery({
   ...insightsQuery.shape,
   by: z.enum(["agent", "issue"]).default("agent"),
+  field: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}(\.[A-Za-z][A-Za-z0-9_-]{0,62}){0,3}$/)
+    .optional(),
   agent: z.string().min(1).max(100).optional(),
 });
 
