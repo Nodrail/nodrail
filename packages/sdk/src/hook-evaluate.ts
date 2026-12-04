@@ -19,8 +19,14 @@ import {
 } from "./hook-budget-standing.ts";
 import {
   runLimitGate,
+  runLimitPlace,
+  withRunLimits,
+  withWarning,
+} from "./hook-run-limit.ts";
+import {
   sendTouches,
   touchSettling,
+  touchTarget,
   touchPlan,
   type Coordination,
   type TouchPlan,
@@ -112,14 +118,15 @@ export async function evaluateHook(
     copilot ? "copilot" : base.host,
   );
   const standing = standingTarget(input.settings, evidence, watch);
+  const target = touchTarget(input.settings, evidence);
   const started = await beforeCalls(run, input.event, base, {
     env,
     runs,
     access,
     connected: !!evidence,
     standing,
+    target,
   });
-  const target = touchTarget(input.settings, evidence);
   const touches = touchSettling(input.event, { target, env });
   // The turn is over: a call that told its touches and never ran takes them back.
   await touches.settle(null);
@@ -182,12 +189,6 @@ function hookAccess(
   });
 }
 
-/** Where a change's touches go: a project connected to decide in the control plane. */
-const touchTarget = (
-  settings: HookConnection | null,
-  evidence: HookPolicy["evidence"] | undefined,
-): TouchTarget => (settings?.decide === "cloud" ? evidence : null);
-
 /**
  * What a session's heartbeat, a session start or a step is answered
  * with, before any call: null
@@ -198,14 +199,15 @@ async function beforeCalls(
   run: HookRun,
   event: HostEvent,
   base: LocalHookOptions,
-  context: Parameters<typeof recordHookStep>[2],
+  context: Parameters<typeof recordHookStep>[2] & { target: TouchTarget },
 ) {
   const standing = event.copilot ? undefined : context.standing;
   const told = () =>
     sessionStanding(event.stdin, run, { standing, env: context.env });
-  // A session's own heartbeat (connected): never a decision.
+  // A session's heartbeat, never a decision: it keeps its place (or lease).
   const session = sessionEvent(event);
-  if (session) return sessionHeartbeat(session, context.access, told);
+  const limited = runLimitPlace(run, base, !!context.target, context.env);
+  if (session) return sessionHeartbeat(session, context.access, told, limited);
   const started = await told();
   if (started || !event.step) return started;
   return recordHookStep(event.step, base, { ...context, standing });
@@ -262,17 +264,17 @@ function reportPatch(
  */
 async function callerOf(
   event: string,
-  checked: Awaited<ReturnType<ReturnType<typeof accessChecks>>>,
+  access: Awaited<ReturnType<ReturnType<typeof accessChecks>>>,
   context: {
-    coordinated: { document: HookRun["document"]; connected: boolean };
+    limited: Parameters<typeof runLimitGate>[1];
     run: HookRun;
     standing: StandingTarget | null | undefined;
     env: Environment;
   },
 ) {
+  if (access.accessRefusal) return access;
+  const checked = withRunLimits(access, runLimitGate(event, context.limited));
   if (checked.accessRefusal) return checked;
-  const gate = runLimitGate(event, context.coordinated);
-  if (gate) return { ...checked, accessRefusal: gate };
   const budget =
     context.standing === undefined
       ? null
@@ -310,14 +312,13 @@ function prepareCalls(input: {
 }): PrepareTool {
   const { run, base, env, connected, watch, access, execution, runs } = input;
   const coordinated = { document: run.document, connected: !!input.target };
+  const limited = runLimitPlace(run, base, coordinated.connected, env);
   return async (event) => {
-    const checked = await access(event);
-    const caller = await callerOf(event, checked, {
-      coordinated,
-      run,
-      standing: input.standing,
-      env,
-    });
+    const { accessWarning, ...caller } = await callerOf(
+      event,
+      await access(event),
+      { limited, run, standing: input.standing, env },
+    );
     const integrity = watch ? toolIntegrity(event, base) : null;
     const evidence =
       integrity || caller.accessRefusal
@@ -359,8 +360,9 @@ function prepareCalls(input: {
         coordination.refusal ??
         coordination.held ??
         (plan && !asked && locksAsked(plan) && allows() ? raced : undefined);
-      const result = decide(
-        locked ? lockedOut(prepared, coordination, locked) : prepared,
+      const result = withWarning(
+        decide(locked ? lockedOut(prepared, coordination, locked) : prepared),
+        accessWarning,
       );
       return watch && !caller.accessRefusal
         ? { ...(integrity ?? allowQuietly), stderr: result.stderr }

@@ -6,6 +6,7 @@ import { allowQuietly, type HookResult } from "./actions.ts";
 import type { HookRun } from "./hook-command.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import type { HookPolicy } from "./hook-policy.ts";
+import { runLimitGate, type RunLimitPlace } from "./hook-run-limit.ts";
 import { isSessionHeartbeat, type HostEvent } from "./hook-host-event.ts";
 import {
   startNotice,
@@ -30,24 +31,29 @@ export function sessionEvent({ stdin, copilot, step }: HostEvent) {
 }
 
 /**
- * Tells the control plane the session is there (or has ended). A session
- * can't be refused, so a full run limit is said to the agent at the start
- * instead: its first call is denied with the same reason until a run ends.
+ * Tells the control plane the session is there (or has ended); without
+ * one, keeps (or gives back) its local lease on its issue. A session can't
+ * be refused, so a full run limit is said to the agent at the start
+ * instead: its first call is denied with the same reason until a run ends,
+ * or, for a limit that only warns, goes ahead with the same warning.
  * Otherwise a start is told a telemetry budget already used up.
  */
 export async function sessionHeartbeat(
   session: { stdin: string; start: boolean },
   access: ReturnType<typeof accessChecks>,
   standing: () => Promise<HookResult | null>,
+  limited: RunLimitPlace | null = null,
 ): Promise<HookResult> {
-  const { accessRefusal } = await access(session.stdin);
+  const { accessRefusal, accessWarning } = await access(session.stdin);
+  const local = limited ? runLimitGate(session.stdin, limited) : {};
   if (!session.start) return allowQuietly;
-  if (!accessRefusal) return (await standing()) ?? allowQuietly;
+  const said = accessRefusal ?? local.refusal ?? accessWarning ?? local.warning;
+  if (!said) return (await standing()) ?? allowQuietly;
   return {
     stdout: JSON.stringify({
       hookSpecificOutput: {
         hookEventName: "SessionStart",
-        additionalContext: accessRefusal,
+        additionalContext: said,
       },
     }),
     stderr: "",

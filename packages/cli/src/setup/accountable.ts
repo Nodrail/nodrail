@@ -231,6 +231,9 @@ export const evidenceText = (line: EvidenceLine) =>
  * Run limits and path locks (engine level 6) count runs on every machine,
  * so only a control-plane-managed connection enforces them; anywhere else
  * the hook would deny what they cover, so plan refuses to activate them.
+ * Two kinds work without one: a limit per issue, which this machine keeps
+ * with local leases, and a limit that only warns, which then says it isn't
+ * counted and denies nothing.
  */
 function coordinationProblems(
   document: PolicyDocument | null,
@@ -238,10 +241,12 @@ function coordinationProblems(
 ) {
   if (!document || connected) return [];
   return [
-    ...runLimitsOf(document).map(
-      ({ id }) =>
-        `Run limit ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every call.`,
-    ),
+    ...runLimitsOf(document)
+      .filter(({ across, mode }) => across !== "issue" && mode !== "warn")
+      .map(
+        ({ id }) =>
+          `Run limit ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every call.`,
+      ),
     ...pathLocksOf(document).map(
       ({ id }) =>
         `Path lock ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every change to its paths.`,

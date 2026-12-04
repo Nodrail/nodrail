@@ -1,10 +1,14 @@
 import { z } from "zod";
+import { ACTIVE_LEASE_SECONDS, runLimitScopes } from "@nodrail/sdk";
 
 // Coordinating parallel agents: which runs are active, what each touched
 // (path digests only), which overlap, and the order to merge them in.
 
-/** A session stays active this long after its last heartbeat. */
-export const ACTIVE_LEASE_SECONDS = 600;
+/**
+ * A session stays active this long after its last heartbeat: the same
+ * lease a hook without a control plane keeps for a run limit per issue.
+ */
+export { ACTIVE_LEASE_SECONDS };
 
 /**
  * The default and the bounds of an environment's idle threshold. A session
@@ -56,6 +60,39 @@ export const touchesBody = z
   })
   .strict();
 export type TouchesBody = z.infer<typeof touchesBody>;
+
+/**
+ * A full run limit, as the access check answers it (`run_limit`, or
+ * `run_limit_warning` for one with `mode: warn`). Across an issue it names
+ * the issue, and the oldest live session on it: its run as other runs are
+ * shown it, how long since it was last active and until its lease runs out.
+ */
+export const fullRunLimit = z.object({
+  id: ruleKey,
+  max: z.number().int(),
+  active: z.number().int(),
+  across: z.enum(runLimitScopes),
+  issue: z.string().optional().describe("Across an issue: the issue key"),
+  holder: z
+    .object({
+      run: runKeyText
+        .nullable()
+        .describe(
+          "Its key when that names a branch or a set run, else its digest; null when it isn't known",
+        ),
+      idle_seconds: z.number().int().nonnegative(),
+      expires_in_seconds: z.number().int().nonnegative(),
+    })
+    .optional()
+    .describe("Across an issue: the oldest live session working on it"),
+  missing_issue: z
+    .literal(true)
+    .optional()
+    .describe(
+      "With require_issue: the call's run has no issue key, so it is refused",
+    ),
+});
+export type FullRunLimitDto = z.infer<typeof fullRunLimit>;
 
 /** One path lock asked for: this run's now, or another active run's. */
 export const pathLockState = z.object({
