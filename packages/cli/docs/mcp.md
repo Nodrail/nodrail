@@ -16,8 +16,30 @@ cost per merged and surviving PR. Issue costs group the issue's spend across
 runs. A Cloud scorecard filtered by agent and grouped by issue omits PR
 outcomes because those outcomes describe the entire issue.
 
-Without a token, or with `source: local`, it reads the local ledger. Those
-rows include intercepted action counts and usage agents reported in receipts.
+Cloud also accepts `field`, a dot-separated path to a scalar in a valid
+receipt's checked reporting projection. For example, call
+`get_agent_scorecard` with `{ "days": 30, "field": "issue" }`, or request
+`/api/v1/insights/scorecard?days=30&field=metadata.case`. Values retain their
+type, so the string `"1234"` and number `1234` are separate groups. Each row
+reports distinct agents and executions. `field_coverage` reports how many
+finished executions had that field. Missing or invalid values are left out.
+Custom-field results omit spend and PR outcomes until those sources can be
+joined reliably to the selected field. The Console's Insights scorecard has
+a field-path selector; the API and MCP accept the same `field` path.
+Report-only projects can contribute disclosed fields when they opt into receipt
+telemetry and the control plane has the matching projection. The scorecard
+uses the receipt for the exact reported finish. When the same enrolled
+execution has an authoritative finish, that finish takes precedence.
+
+Without a token, or with `source: local`, it reads the local ledger. A custom
+field is grouped only when the receipt is valid and its digest matches that
+agent's receipt contract in the project's locked policy. The local reader
+applies that contract's report projection before grouping, so private and
+unreported properties are omitted. Missing, invalid, or stale-contract
+values are left out. Field-grouped local rows count finished executions and
+distinct agents; action counts and usage remain on the preset views.
+Those preset rows include intercepted action counts and usage agents reported
+in receipts.
 `get_run_report` and `get_outcome_insights` expose the corresponding Cloud
 reports when more detail is needed.
 

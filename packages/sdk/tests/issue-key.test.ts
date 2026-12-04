@@ -540,6 +540,7 @@ describe("what leaves the machine", { timeout: 60_000 }, () => {
         remember: () => () => {},
         cancel: () => {},
       },
+      { settings: null },
     );
     const event = {
       type: "step.started" as const,

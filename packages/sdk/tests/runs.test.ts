@@ -837,4 +837,36 @@ describe("local scorecards", () => {
       ],
     });
   });
+
+  test("groups reportable local scalar fields with distinct agent and execution counts", () => {
+    const records = [
+      ...Array.from({ length: 10 }, (_, index) => ({
+        run: `r${index}`,
+        event: finished(`role-${index}`, "done", {}, "work"),
+        field: "B",
+      })),
+      {
+        run: "retry",
+        event: finished("role-0", "done", {}, "work"),
+        field: "B",
+      },
+      {
+        run: "numeric",
+        event: finished("role-extra", "done", {}, "work"),
+        field: 1234,
+      },
+    ];
+    const values = new Map(records.map(({ event, field }) => [event, field]));
+    const result = localScorecard(
+      records.map(({ run, event }) => ({ run, events: [event] })),
+      {
+        field: "ticket",
+        attributes: (event) => ({ ticket: values.get(event) }),
+      },
+    );
+    expect(result.rows).toMatchObject([
+      { key: "B", agents: 10, executions: 11, steps: 11 },
+      { key: 1234, agents: 1, executions: 1, steps: 1 },
+    ]);
+  });
 });

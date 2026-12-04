@@ -8,6 +8,14 @@ import type { SpanRecord } from "./otlp.ts";
 import { sessionRef } from "./session-ref.ts";
 import { issueKeyOf } from "./issue-key.ts";
 import { isAgentEvent, MAIN_AGENT, type RunEvent } from "./runs.ts";
+import {
+  CONTRACT_DIALECT,
+  checkedReceipt,
+  cloudValue,
+  projectShape,
+  projectValue,
+} from "./shapes/index.ts";
+import type { ReceiptContract } from "./shapes/receipt.ts";
 
 /** The policy file's full SHA-256, the same digest the lock records. */
 export function policyRevision(paths: readonly string[]) {
@@ -143,6 +151,64 @@ export function runEventSpan(input: {
     traceId: randomBytes(16).toString("hex"),
     spanId: randomBytes(8).toString("hex"),
     name: "nodrail.run.event",
+    start: at,
+    end: at,
+    attributes,
+  };
+}
+
+/**
+ * A report-only receipt event. It carries the pinned contract identity and
+ * only the declared reporting projection; free text remains local unless
+ * the existing project receipt-text opt-in is active.
+ */
+export function receiptContractSpan(input: {
+  run: string;
+  event: Extract<RunEvent, { type: "step.finished" }>;
+  contract: ReceiptContract;
+  host: string;
+  machine: string;
+}): SpanRecord | null {
+  const { event, contract } = input;
+  const receipt = event.receipt;
+  if (!receipt || receipt.contract !== contract.contract) return null;
+  const projection = projectShape(contract.shape);
+  const at = nanos(event.at);
+  const attributes: Attributes = {
+    "nodrail.machine": input.machine,
+    "nodrail.host": input.host,
+    "nodrail.agent": event.agent,
+    "nodrail.run": runRef(input.run),
+    "nodrail.step": event.step,
+    "nodrail.contract.surface": "receipt",
+    "nodrail.contract.name": contract.name,
+    "nodrail.contract.digest": contract.contract,
+    "nodrail.contract.dialect": String(CONTRACT_DIALECT),
+    "nodrail.contract.producer": "agent-reported",
+  };
+  if (receipt.state === "missing") {
+    attributes["nodrail.contract.capture"] = "missing";
+  } else if (receipt.state === "invalid") {
+    const checked = checkedReceipt(receipt, contract.shape, false);
+    if (checked.issues.length === 0) return null;
+    attributes["nodrail.contract.capture"] = "captured";
+    attributes["nodrail.contract.validation"] = "invalid";
+    attributes["nodrail.contract.projection"] = projection.digest;
+    attributes["nodrail.contract.issue_count"] = String(receipt.issues.length);
+    attributes["nodrail.contract.issues"] = JSON.stringify(checked.issues);
+  } else {
+    if (!receipt.value) return null;
+    const projected = projectValue(projection, receipt.value);
+    const payload = cloudValue(projection.shape, projected, false);
+    attributes["nodrail.contract.capture"] = "captured";
+    attributes["nodrail.contract.validation"] = "valid";
+    attributes["nodrail.contract.projection"] = projection.digest;
+    attributes["nodrail.contract.payload"] = JSON.stringify(payload);
+  }
+  return {
+    traceId: randomBytes(16).toString("hex"),
+    spanId: randomBytes(8).toString("hex"),
+    name: "nodrail.contract.event",
     start: at,
     end: at,
     attributes,

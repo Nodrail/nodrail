@@ -241,7 +241,7 @@ const derived = [
   operation(
     "get",
     "/insights/scorecard",
-    "Read run and outcome metrics by agent or issue",
+    "Read execution metrics by agent, legacy issue key, or a selected reportable receipt field",
     { auth: read, query: scorecardQuery, result: insightsScorecard },
   ),
   operation("get", "/insights/health", "Read the health of agents and runs", {

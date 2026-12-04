@@ -10,13 +10,20 @@ const share = z.object({ count, of: count });
 export const insightsScorecard = z.object({
   source: z.literal("cloud"),
   days: z.literal([7, 30, 90]),
-  by: z.enum(["agent", "issue"]),
+  by: z.enum(["agent", "issue", "field"]),
+  field: text.nullable().optional(),
+  field_coverage: z
+    .object({ executions: count, attributed: count })
+    .nullable()
+    .optional(),
   outcomes_truncated: z.boolean(),
   rows: z.array(
     z.object({
-      key: text.nullable(),
+      key: z.union([text, z.number().finite(), z.boolean()]).nullable(),
       runs: count,
       steps: count,
+      agents: count,
+      executions: count,
       verdicts: z.array(z.object({ verdict: text.nullable(), count })),
       first_pass: share,
       gate: z.object({ held: count, evaluated: count }),

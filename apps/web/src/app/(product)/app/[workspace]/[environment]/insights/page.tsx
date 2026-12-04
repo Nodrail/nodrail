@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { ListSummary } from "@/components/app/data-table";
+import { scorecardQuery } from "@/contracts/v1/public-api";
 import { reportWindow } from "@/contracts/v1/reports";
 import { InsightSections } from "@/features/reports/components/insight-sections";
 import { WindowSwitch } from "@/features/reports/components/window-switch";
@@ -25,6 +26,11 @@ export default async function InsightsPage({
 }: PageProps<"/app/[workspace]/[environment]/insights">) {
   const { workspace, environment } = await params;
   const days = reportWindow(firstParam((await searchParams).days));
+  const query = await searchParams;
+  const selected = scorecardQuery.safeParse({
+    days: String(days),
+    field: firstParam(query.field),
+  });
   const view = await loadWorkspaceView(workspace);
   const base = appPath(workspace, environment);
   return (
@@ -40,6 +46,7 @@ export default async function InsightsPage({
         workspace={workspace}
         environment={environment}
         days={days}
+        field={selected.success ? selected.data.field : undefined}
         canImport={view.capabilities.includes("policies:write")}
       />
     </>
