@@ -326,14 +326,46 @@ describe("finding the connection", () => {
 describe("the hook declarations", () => {
   const codex = new RegExp(codexGovernedTools);
 
-  test.each(["Bash", "apply_patch", "mcp__github__create_issue"])(
-    "Codex governs %s",
-    (tool) => expect(codex.test(tool)).toBe(true),
+  test.each([
+    "Bash",
+    "apply_patch",
+    "mcp__github__create_issue",
+    "spawn_agent",
+    "send_input",
+    "multi_agent_v1send_input",
+    "resume_agent",
+    "collaborationsend_message",
+    "collaborationfollowup_task",
+    // A custom multi-agent namespace.
+    "teamsend_input",
+  ])("Codex governs %s", (tool) => expect(codex.test(tool)).toBe(true));
+
+  test.each([
+    "update_plan",
+    "view_image",
+    "wait_agent",
+    "collaborationlist_agents",
+    "spawn_agents",
+    "spawn_agent_status",
+  ])("Codex leaves %s alone", (tool) => expect(codex.test(tool)).toBe(false));
+
+  test.each([
+    ["spawn_agent", "agent"],
+    ["multi_agent_v1send_input", "send_input"],
+    ["collaborationfollowup_task", "followup_task"],
+    ["teamsend_input", "send_input"],
+    ["team_v3spawn_agent", "agent"],
+  ])("Codex's %s is judged as codex %s", (tool, operation) =>
+    expect(
+      describeToolCall(tool, { agent_type: "reviewer", message: "go" }),
+    ).toMatchObject({ tool: "codex", operation }),
   );
 
-  test.each(["update_plan", "view_image"])("Codex leaves %s alone", (tool) =>
-    expect(codex.test(tool)).toBe(false),
-  );
+  test("a connection's tool is never read as a Codex agent call", () => {
+    expect(
+      describeToolCall("mcp__crm__send_message", { text: "hi" }),
+    ).toMatchObject({ tool: "crm" });
+  });
 
   test("Codex's matcher avoids what its regex engine lacks", () => {
     expect(codexGovernedTools).not.toMatch(/\(\?[!=<]/);
@@ -359,6 +391,14 @@ describe("the hook declarations", () => {
     });
     expect(hooks.SubagentStart[0]?.hooks[0]).toMatchObject({ command: "x" });
     expect(hooks.SubagentStop[0]?.hooks[0]).toMatchObject({ command: "x" });
+  });
+
+  test("Codex records the steps of the agents it spawns", () => {
+    const hooks = codexHooks("x");
+    for (const event of [hooks.SubagentStart, hooks.SubagentStop])
+      expect(event).toEqual([
+        { hooks: [{ type: "command", command: "x", timeout: 30 }] },
+      ]);
   });
 
   test("Claude Code blocks if the check itself fails", () => {

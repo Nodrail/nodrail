@@ -91,15 +91,19 @@ type Point = {
   cost?: string;
   tokens?: { type: string; count: number };
   at?: Date;
+  /** A Codex response, whose cost Nodrail estimated at list prices. */
+  codex?: boolean;
 };
 
 /** Where a point comes from: an event, or a cost or token counter. */
 const sourceOf = (point: Point) =>
-  (point.signal ?? "log") === "log"
-    ? "claude_code.api_request"
-    : point.cost
-      ? "claude_code.cost.usage"
-      : "claude_code.token.usage";
+  point.codex
+    ? "codex.sse_event"
+    : (point.signal ?? "log") === "log"
+      ? "claude_code.api_request"
+      : point.cost
+        ? "claude_code.cost.usage"
+        : "claude_code.token.usage";
 
 /** One measured usage point, as M1's ingest keeps it. */
 async function usage(w: TestWorkspace, point: Point) {
@@ -112,9 +116,9 @@ async function usage(w: TestWorkspace, point: Point) {
     `INSERT INTO nodrail.usage_points
        (workspace_id, environment_id, installation_id, user_id, session_ref,
         run_ref, host, signal, source, model, token_type, tokens, cost_usd,
-        temporality, window_start, window_end, grew_at, point_key)
-     VALUES ($1, $2, $3, $4, $5, $6, 'claude-code', $7, $8, $9, $10, $11, $12,
-             $13, $14, $14, $14, $15)`,
+        temporality, window_start, window_end, grew_at, point_key, cost_source)
+     VALUES ($1, $2, $3, $4, $5, $6, $16, $7, $8, $9, $10, $11, $12,
+             $13, $14, $14, $14, $15, $17)`,
     [
       w.id,
       w.environmentId,
@@ -129,6 +133,8 @@ async function usage(w: TestWorkspace, point: Point) {
       signal === "log" ? "event" : "delta",
       at,
       createHash("sha256").update(randomUUID()).digest("hex"),
+      point.codex ? "codex" : "claude-code",
+      point.codex && point.cost ? "estimated" : "reported",
     ],
   );
 }
@@ -201,6 +207,30 @@ describe("where telemetry budgets stand for a host's run", () => {
     await usage(w, { installation: agent.installationId, cost: "8.13" });
     expect(byId(await standing(token), "run-spend")).toMatchObject({
       used: 2013,
+      state: "exhausted",
+    });
+  });
+
+  test("Codex's estimated cost counts against a spend budget like a reported one", async () => {
+    const { w, agent, token } = await rig();
+    await usage(w, { installation: agent.installationId, cost: "12" });
+    await usage(w, {
+      installation: agent.installationId,
+      session: sessionRef("codex-conversation"),
+      codex: true,
+      model: "gpt-5.6-sol",
+      cost: "8.5",
+    });
+    // Tokens alone, from a model without a list price, cost nothing known.
+    await usage(w, {
+      installation: agent.installationId,
+      session: sessionRef("codex-conversation"),
+      codex: true,
+      model: "gpt-5.1-codex",
+      tokens: { type: "output", count: 1_000_000 },
+    });
+    expect(byId(await standing(token), "run-spend")).toMatchObject({
+      used: 2050,
       state: "exhausted",
     });
   });

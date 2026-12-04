@@ -14,6 +14,15 @@ export const TOKEN_TYPES = [
 ] as const;
 export type TokenType = (typeof TOKEN_TYPES)[number];
 
+/**
+ * Where a cost came from: the agent's telemetry said it, or Nodrail
+ * estimated it from the tokens at the model's list price (Codex reports
+ * none). A token count is `reported`, or `unpriced` when its request got
+ * no cost at all (a model or tier without a known price).
+ */
+export const COST_SOURCES = ["reported", "estimated", "unpriced"] as const;
+export type CostSource = (typeof COST_SOURCES)[number];
+
 export const AGENT_SCOPES = ["main", "subagent", "auxiliary"] as const;
 export type AgentScope = (typeof AGENT_SCOPES)[number];
 
@@ -24,15 +33,29 @@ export type TokenCountsDto = {
   cacheCreation: number;
 };
 
+/** How much of a cost Nodrail estimated, and how much usage has none. */
+type EstimatedPart = {
+  /**
+   * Of `costUsd`, what Nodrail estimated from tokens at list prices rather
+   * than the telemetry reported; null when none of it was estimated.
+   */
+  estimatedCostUsd: string | null;
+  /** Tokens of requests with no cost, reported or estimated: not in costUsd. */
+  unpricedTokens: number;
+};
+
 export type UsageByModelDto = {
   model: string | null;
   costUsd: string | null;
   tokens: TokenCountsDto;
-};
+} & EstimatedPart;
 
 export type RunUsageDto = {
   source: "telemetry";
-  /** Null when the telemetry measured tokens but no cost (Codex). */
+  /**
+   * Null when the telemetry measured tokens but no cost and no estimate
+   * could be made (a model without a list price).
+   */
   costUsd: string | null;
   tokens: TokenCountsDto;
   byModel: UsageByModelDto[];
@@ -43,7 +66,7 @@ export type RunUsageDto = {
   };
   /** The latest moment the counted telemetry covers. */
   measuredThrough: string | null;
-};
+} & EstimatedPart;
 
 export const SPEND_RANGES = ["24h", "7d", "30d", "90d"] as const;
 export type SpendRange = (typeof SPEND_RANGES)[number];
@@ -62,12 +85,12 @@ export type SpendBreakdown = (typeof SPEND_BREAKDOWNS)[number];
 export type SpendBreakdownDto = {
   range: SpendRange;
   by: SpendBreakdown;
-  rows: {
+  rows: ({
     key: string;
     label: string;
     costUsd: string | null;
     tokens: TokenCountsDto;
-  }[];
+  } & EstimatedPart)[];
 };
 
 /** How a page names where a usage figure comes from. */

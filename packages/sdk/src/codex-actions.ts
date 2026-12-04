@@ -47,12 +47,26 @@ export const CODEX_COLLABORATION = [
 
 type CodexDescribe = (input: ToolInput) => ActionDescriptor;
 
-/** Codex's tool names, with its namespace in front and without. */
-export const codexDescribers: [string, CodexDescribe][] = [
-  ["collaborationspawn_agent", codexSubagentCall],
-  ["spawn_agent", codexSubagentCall],
-  ...CODEX_COLLABORATION.flatMap((name): [string, CodexDescribe][] => [
-    [`collaboration${name}`, (input) => codexCollaborationCall(name, input)],
-    [name, (input) => codexCollaborationCall(name, input)],
-  ]),
-];
+/**
+ * A Codex agent tool's name, with any namespace in front: an identifier
+ * Codex puts there, or none.
+ */
+const AGENT_TOOL = new RegExp(
+  `^(?:[A-Za-z][A-Za-z0-9_]*)?(spawn_agent|${CODEX_COLLABORATION.join("|")})$`,
+);
+
+/**
+ * How a Codex agent tool reads, or undefined for any other tool. Codex
+ * names an agent tool from a namespace with the namespace in front
+ * (`collaborationsend_message`, `multi_agent_v1send_input`, or a custom
+ * multi-agent namespace); `spawn_agent` keeps its own name (0.172.0,
+ * core/src/tools/registry.rs). A connection's tool (`mcp__…`) is never one.
+ */
+export function codexDescriber(name: string): CodexDescribe | undefined {
+  if (name.startsWith("mcp__")) return undefined;
+  const tool = AGENT_TOOL.exec(name)?.[1];
+  if (tool === undefined) return undefined;
+  return tool === "spawn_agent"
+    ? codexSubagentCall
+    : (input) => codexCollaborationCall(tool, input);
+}

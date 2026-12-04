@@ -54,6 +54,10 @@ export type OverviewDashboardDto = {
   spendToday: {
     since: string;
     costUsd: string | null;
+    /** Of costUsd, what was estimated at list prices (Codex). */
+    estimatedCostUsd: string | null;
+    /** Tokens of requests with no cost, reported or estimated. */
+    unpricedTokens: number;
     tokens: TokenCountsDto;
     measuredThrough: string | null;
   };

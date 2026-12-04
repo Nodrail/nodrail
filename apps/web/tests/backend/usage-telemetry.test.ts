@@ -381,11 +381,93 @@ describe("events", () => {
       "gpt-5.1-codex/output": 1200,
     });
     expect(kept.every((row) => row.cost_usd === null)).toBe(true);
+    // gpt-5.1-codex has no list price: its tokens are unpriced.
+    expect(new Set(kept.map((row) => row.cost_source))).toEqual(
+      new Set(["unpriced"]),
+    );
     expect(kept[0]).toMatchObject({
       host: "codex",
       session_ref: sessionRef(CODEX_CONVERSATION),
     });
     nothingForbidden(kept);
+  });
+
+  test("a Codex response on a model with a list price gets its cost estimated, once", async () => {
+    const { w, token } = await workspaceWithToken();
+    const body = editAttributes(fixture("codex-logs.json"), (list) =>
+      list.map((pair) =>
+        pair.key === "model"
+          ? { key: pair.key, value: { stringValue: "gpt-5.6-sol" } }
+          : pair,
+      ),
+    );
+    for (const protocol of ["json", "protobuf"] as const)
+      expect((await sendLogs(token, body, protocol)).status).toBe(200);
+    const kept = await rows(w.id);
+    // gpt-5.6-sol: 3000 × $4 + 6000 × $0.40 + 1200 × $20, per million.
+    expect(
+      kept.map((row) => [row.token_type, row.cost_usd, row.cost_source]),
+    ).toEqual([
+      [null, "0.0384000000", "estimated"],
+      ["cacheRead", null, "reported"],
+      ["input", null, "reported"],
+      ["output", null, "reported"],
+    ]);
+    const spend = await withWorkspace(w.owner, w.id, (context) =>
+      spendBreakdown(context, "development", "24h", "model"),
+    );
+    expect(spend.rows).toEqual([
+      expect.objectContaining({
+        key: "gpt-5.6-sol",
+        costUsd: "0.0384",
+        estimatedCostUsd: "0.0384",
+      }),
+    ]);
+    expect(await spendOverHttp(w, "range=24h&by=model")).toMatchObject({
+      rows: [
+        {
+          cost_usd: "0.0384",
+          estimated_cost_usd: "0.0384",
+          unpriced_tokens: 0,
+        },
+      ],
+    });
+  });
+
+  test("an estimate needs a cost: the table refuses one without", async () => {
+    const { w, token } = await workspaceWithToken();
+    await sendLogs(token, fixture("codex-logs.json"), "json");
+    await expect(
+      admin.query(
+        `UPDATE nodrail.usage_points SET cost_source = 'estimated'
+         WHERE workspace_id = $1 AND token_type IS NOT NULL`,
+        [w.id],
+      ),
+    ).rejects.toThrow(/usage_points_cost_source/);
+    await expect(
+      admin.query(
+        `UPDATE nodrail.usage_points SET cost_source = 'guessed'
+         WHERE workspace_id = $1`,
+        [w.id],
+      ),
+    ).rejects.toThrow(/usage_points_cost_source/);
+    // Claude Code's own costs and tokens, as before, are reported; a cost
+    // is never unpriced.
+    await sendMetrics(token, delta());
+    expect(
+      new Set(
+        (await rows(w.id))
+          .filter((row) => row.host === "claude-code")
+          .map((row) => row.cost_source),
+      ),
+    ).toEqual(new Set(["reported"]));
+    await expect(
+      admin.query(
+        `UPDATE nodrail.usage_points SET cost_source = 'unpriced'
+         WHERE workspace_id = $1 AND cost_usd IS NOT NULL`,
+        [w.id],
+      ),
+    ).rejects.toThrow(/usage_points_cost_source/);
   });
 
   test("Codex responses with only an observed time are each kept", async () => {
@@ -906,6 +988,7 @@ describe("spend", () => {
       expect.objectContaining({
         key: "gpt-5.1-codex",
         costUsd: null,
+        unpricedTokens: 10200,
         tokens: {
           input: 3000,
           output: 1200,

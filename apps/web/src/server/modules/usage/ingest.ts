@@ -13,7 +13,8 @@ import type { Allowed, UsageRow } from "./allowlist";
  *   nothing; a restarted process has a new start, so a row of its own;
  *   `grew_at` moves to the later point's end only when its total rose, so
  *   re-exporting an unchanged total isn't read as new spend (idle.ts);
- * - an event is one API request, kept once by its request.
+ * - an event is one API request, kept once by its request, with its cost
+ *   estimated when it says none (cost_source 'estimated', see prices.ts).
  *
  * The run a session worked in is filled in from `run_sessions` when it is
  * already known, and later by `noteSession` when it isn't.
@@ -52,6 +53,7 @@ const asRecord = (row: UsageRow & { place: UsagePlace }) => ({
   token_type: row.tokenType,
   tokens: row.tokens,
   cost_usd: row.costUsd,
+  cost_source: row.costSource,
   temporality: row.temporality,
   window_start: row.windowStart.toISOString(),
   window_end: row.windowEnd.toISOString(),
@@ -60,14 +62,15 @@ const asRecord = (row: UsageRow & { place: UsagePlace }) => ({
 
 const columns = `environment_id, installation_id, agent_id, user_id, project_id,
   session_ref, run_ref, host, signal, source, model, agent_scope, agent_name,
-  token_type, tokens, cost_usd, temporality, window_start, window_end, grew_at,
-  point_key`;
+  token_type, tokens, cost_usd, cost_source, temporality, window_start,
+  window_end, grew_at, point_key`;
 
 const recordset = `jsonb_to_recordset($2::jsonb) AS p(
   environment_id uuid, installation_id uuid, agent_id uuid, user_id uuid,
   project_id uuid, session_ref text, host text, signal text, source text,
   model text, agent_scope text, agent_name text, token_type text,
-  tokens bigint, cost_usd numeric, temporality text, window_start timestamptz,
+  tokens bigint, cost_usd numeric, cost_source text, temporality text,
+  window_start timestamptz,
   window_end timestamptz, point_key text)`;
 
 /** The session's run, when one was already noted for it. */
@@ -87,7 +90,7 @@ async function insert(
      SELECT $1, p.environment_id, p.installation_id, p.agent_id, p.user_id,
             p.project_id, p.session_ref, ${knownRun}, p.host, p.signal,
             p.source, p.model, p.agent_scope, p.agent_name, p.token_type,
-            p.tokens, p.cost_usd, p.temporality, p.window_start,
+            p.tokens, p.cost_usd, p.cost_source, p.temporality, p.window_start,
             p.window_end, p.window_end, p.point_key
      FROM ${recordset}
      ${

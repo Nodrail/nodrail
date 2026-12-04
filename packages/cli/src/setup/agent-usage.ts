@@ -66,8 +66,14 @@ export const usageWhy = (usage: Pick<AgentUsage, "origin">) =>
 /** The endpoint Claude Code exports to, for a Nodrail's origin. */
 export const usageEndpoint = (origin: string) => `${origin}/api/v1/otlp`;
 
+/**
+ * Codex reads `[otel]` only from the person's own config, never a project's
+ * (`PROJECT_LOCAL_CONFIG_DENYLIST` in codex-rs/config/src/loader/mod.rs,
+ * 0.172.0), and its records carry the person's email and account ids, so
+ * apply leaves it to them.
+ */
 export const CODEX_USAGE_NOTE =
-  "Codex usage telemetry: not set up (its exporter needs a static credential in a file).";
+  "Codex usage telemetry: not set up (Codex reads [otel] only from your own ~/.codex/config.toml, not the project's).";
 
 /** The Nodrail the project sends to, its environment and project, or null. */
 function destination(setup: Pick<ProjectSetup, "connect" | "telemetry">) {

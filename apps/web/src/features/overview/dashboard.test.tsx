@@ -16,6 +16,8 @@ const empty: OverviewDashboardDto = {
   spendToday: {
     since: "2026-11-28T00:00:00.000Z",
     costUsd: null,
+    estimatedCostUsd: null,
+    unpricedTokens: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheCreation: 0 },
     measuredThrough: null,
   },
@@ -39,6 +41,8 @@ const busy: OverviewDashboardDto = {
   spendToday: {
     since: "2026-11-28T00:00:00.000Z",
     costUsd: "12.5",
+    estimatedCostUsd: null,
+    unpricedTokens: 0,
     tokens: { input: 40_000, output: 1_200, cacheRead: 0, cacheCreation: 0 },
     measuredThrough: minutesAgo(1),
   },
