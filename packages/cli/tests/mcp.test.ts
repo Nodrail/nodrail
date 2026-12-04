@@ -102,7 +102,6 @@ checks:
     await enabled.client.close();
   });
 });
-
 /** A client on the server, asking the person as `elicit` says. */
 async function clientOf(
   server: Awaited<ReturnType<typeof serverFor>>,
