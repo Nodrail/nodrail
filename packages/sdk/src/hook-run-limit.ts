@@ -138,7 +138,7 @@ function stoppedIn(ledger: string) {
 function issueLimits(
   event: Record<string, unknown>,
   limits: RunLimit[],
-  place: Required<Omit<RunLimitPlace, "document" | "connected">>,
+  place: Required<Pick<RunLimitPlace, "issues" | "env" | "now">>,
 ): RunLimitAnswer {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
