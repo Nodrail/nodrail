@@ -6,6 +6,21 @@ says. It reads your Nodrail control plane, self-hosted or Nodrail Cloud,
 through the management API. It runs over stdio with a personal API token, and
 it is read-only unless you opt in.
 
+## Agent scorecards
+
+`get_agent_scorecard` groups finished steps and verdicts by agent or issue
+for 7, 30 or 90 days. Set `agent` to filter by name. With a token it reads
+`GET /api/v1/insights/scorecard`, which also reports first-verdict acceptance
+against the current gate rules, recorded gate holds, measured spend, and
+cost per merged and surviving PR. Issue costs group the issue's spend across
+runs. A Cloud scorecard filtered by agent and grouped by issue omits PR
+outcomes because those outcomes describe the entire issue.
+
+Without a token, or with `source: local`, it reads the local ledger. Those
+rows include intercepted action counts and usage agents reported in receipts.
+`get_run_report` and `get_outcome_insights` expose the corresponding Cloud
+reports when more detail is needed.
+
 ## Read this first: who changes the rules
 
 Nodrail's rules allow or deny what an agent may do, and nothing waits for a
@@ -103,20 +118,20 @@ that has the scope:
 
 Always available:
 
-| Tool                   | What it does                                                               |
-| ---------------------- | -------------------------------------------------------------------------- |
-| `whoami`               | The token's person, workspace, role, scopes and environments               |
-| `search_activity`      | Activity with its filters: `q`, `agent`, `outcome`, `kind`, `range`, `run` |
-| `get_activity_event`   | One event, with the action's parameters and reports                        |
-| `list_runs`, `get_run` | Runs (`issue` narrows to one issue), and one run's timeline; `stop` says why |
-| `get_rules_yaml`       | The active rules file                                                      |
-| `get_insights`         | Decision and rule numbers                                                  |
-| `get_run_overview`     | One run's whole page but its timeline (see below)                          |
+| Tool                   | What it does                                                                      |
+| ---------------------- | --------------------------------------------------------------------------------- |
+| `whoami`               | The token's person, workspace, role, scopes and environments                      |
+| `search_activity`      | Activity with its filters: `q`, `agent`, `outcome`, `kind`, `range`, `run`        |
+| `get_activity_event`   | One event, with the action's parameters and reports                               |
+| `list_runs`, `get_run` | Runs (`issue` narrows to one issue), and one run's timeline; `stop` says why      |
+| `get_rules_yaml`       | The active rules file                                                             |
+| `get_insights`         | Decision and rule numbers                                                         |
+| `get_run_overview`     | One run's whole page but its timeline (see below)                                 |
 | `get_spend`            | Measured spend by `model`, `person`, `project`, `agent` or `issue` over a `range` |
-| `list_active_runs`     | Runs with a live session now, idle or not, conflicts and a merge order     |
-| `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost     |
-| `get_dashboard`        | The overview's figures (see below)                                         |
-| `list_receipts`        | Finished steps' receipts, newest first (see below); also without a token   |
+| `list_active_runs`     | Runs with a live session now, idle or not, conflicts and a merge order            |
+| `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost            |
+| `get_dashboard`        | The overview's figures (see below)                                                |
+| `list_receipts`        | Finished steps' receipts, newest first (see below); also without a token          |
 
 `get_run_overview` takes the run's `id` (a UUID, as `list_runs` and
 `get_dashboard` give it) and answers the run's summary with its measured `usage` by

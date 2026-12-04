@@ -118,6 +118,30 @@ function registerRuleTools(server: McpServer, { api }: ServerOptions) {
     },
     ({ days }) => answer(() => api.insights(days)),
   );
+  server.registerTool(
+    "get_run_report",
+    {
+      description:
+        "Gate, budget and team run metrics for the last 7, 30 or 90 days.",
+      inputSchema: {
+        days: z.union([z.literal(7), z.literal(30), z.literal(90)]).optional(),
+      },
+      annotations: readOnly,
+    },
+    ({ days }) => answer(() => api.runReport(days)),
+  );
+  server.registerTool(
+    "get_outcome_insights",
+    {
+      description: "Merged and surviving PRs and their measured costs.",
+      inputSchema: {
+        range: z.enum(["7d", "30d", "90d"]).optional(),
+        by: z.enum(["agent", "issue", "model", "person", "project"]).optional(),
+      },
+      annotations: readOnly,
+    },
+    (query) => answer(() => api.outcomeInsights(query)),
+  );
 }
 
 const localHere = (): LocalOptions => ({

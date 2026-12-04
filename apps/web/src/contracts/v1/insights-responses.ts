@@ -7,6 +7,42 @@ const id = z.uuid();
 const instant = z.iso.datetime({ offset: true });
 const share = z.object({ count, of: count });
 
+export const insightsScorecard = z.object({
+  source: z.literal("cloud"),
+  days: z.literal([7, 30, 90]),
+  by: z.enum(["agent", "issue"]),
+  outcomes_truncated: z.boolean(),
+  rows: z.array(
+    z.object({
+      key: text.nullable(),
+      runs: count,
+      steps: count,
+      verdicts: z.array(z.object({ verdict: text.nullable(), count })),
+      first_pass: share,
+      gate: z.object({ held: count, evaluated: count }),
+      measured_usage: z
+        .object({
+          cost_usd: text.nullable(),
+          tokens: z.object({
+            input: count,
+            output: count,
+            cache_read: count,
+            cache_creation: count,
+          }),
+        })
+        .nullable(),
+      outcomes: z
+        .object({
+          merged: count,
+          surviving: count,
+          cost_per_merged_usd: text.nullable(),
+          cost_per_surviving_usd: text.nullable(),
+        })
+        .nullable(),
+    }),
+  ),
+});
+
 const ruleUsage = z.object({
   logical_rule_id: id,
   name: text,

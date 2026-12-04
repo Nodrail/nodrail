@@ -9,6 +9,7 @@ import {
   type RunEvent,
 } from "../src/index";
 import { parseReceipt } from "../src/receipts";
+import { localScorecard } from "../src/local-scorecard";
 import { compilePolicies, renderPolicies } from "../src/yaml";
 
 const now = new Date("2026-11-11T12:00:00.000Z");
@@ -793,5 +794,47 @@ describe("receipts", () => {
     expect(parseReceipt(fence("verdict: [unclosed"))).toBeNull();
     expect(parseReceipt(fence("verdict: pass\nusd: -1"))).toBeNull();
     expect(parseReceipt("Done, all good.")).toBeNull();
+  });
+});
+
+describe("local scorecards", () => {
+  test("groups pinned issues and counts only matching agent events", () => {
+    const events: RunEvent[] = [
+      { type: "run.issue", at, issue: "ENG-42", source: "env" },
+      finished("dev", "done", { usd: 0.25, tokens: 900 }, "implement"),
+      { ...action("dev", "implement"), outcome: "deny" },
+      finished("qa", "pass", { usd: 0.1, tokens: 300 }, "verify"),
+    ];
+    const result = localScorecard(
+      [
+        { run: "r1", events },
+        { run: "r2", events: [finished("dev", "pass", {}, "other")] },
+      ],
+      { by: "issue", agent: "dev" },
+    );
+
+    expect(result).toMatchObject({
+      by: "issue",
+      runs: 2,
+      rows: [
+        {
+          key: null,
+          runs: 1,
+          steps: 1,
+          receiptUsage: { usd: null, tokens: null },
+          actions: 0,
+          held: 0,
+        },
+        {
+          key: "ENG-42",
+          runs: 1,
+          steps: 1,
+          verdicts: [{ verdict: "done", count: 1 }],
+          receiptUsage: { usd: 0.25, tokens: 900 },
+          actions: 1,
+          held: 1,
+        },
+      ],
+    });
   });
 });

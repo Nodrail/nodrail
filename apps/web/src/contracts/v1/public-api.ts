@@ -122,6 +122,12 @@ export const insightsQuery = apiQuery({
     .transform((days) => Number(days) as 7 | 30 | 90),
 });
 
+export const scorecardQuery = apiQuery({
+  ...insightsQuery.shape,
+  by: z.enum(["agent", "issue"]).default("agent"),
+  agent: z.string().min(1).max(100).optional(),
+});
+
 export const decisionBody = z
   .object({
     decision: z.enum(["allow_once", "deny"]),
