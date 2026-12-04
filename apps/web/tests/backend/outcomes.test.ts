@@ -27,6 +27,7 @@ import {
   outcomeRunKey,
 } from "@/server/modules/outcomes/ingest";
 import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
+import { getScorecard } from "@/server/modules/reports/scorecard";
 import { listLocalRuns } from "@/server/modules/reporting/list";
 import { getRunSummary, listRuns } from "@/server/modules/runs";
 import { runRefOf } from "@/server/modules/usage/sessions";
@@ -388,6 +389,7 @@ async function usage(
     by: "owner" | "viewer";
     signal?: "log" | "metric";
     session?: string;
+    agentName?: string;
   },
 ) {
   const viewer = point.by === "viewer";
@@ -395,10 +397,10 @@ async function usage(
   await admin.query(
     `INSERT INTO nodrail.usage_points
        (workspace_id, environment_id, installation_id, agent_id, user_id,
-        session_ref, run_ref, host, signal, source, model, cost_usd,
+        session_ref, run_ref, host, signal, source, agent_name, model, cost_usd,
         temporality, window_start, window_end, grew_at, point_key)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, 'claude-code', $8, $9, $10, $11,
-             $12, $13, $13, $13, $14)`,
+     VALUES ($1, $2, $3, $4, $5, $6, $7, 'claude-code', $8, $9, $10, $11, $12,
+             $13, $14, $14, $14, $15)`,
     [
       world.w.id,
       world.w.environmentId,
@@ -411,6 +413,7 @@ async function usage(
       point.signal === "metric"
         ? "claude_code.cost.usage"
         : "claude_code.api_request",
+      point.agentName ?? null,
       point.model,
       point.cost,
       point.signal === "metric" ? "delta" : "event",
@@ -494,6 +497,7 @@ describe("cost per merged and surviving PR", () => {
       cost: "0.25",
       model: OPUS,
       by: "owner",
+      agentName: "reviewer",
     });
     // After #4 merged: no PR's cost.
     await usage(world, {
@@ -660,6 +664,13 @@ describe("cost per merged and surviving PR", () => {
       ["No Nodrail agent", 1],
       ["No measured usage", 1],
     ]);
+    const scorecard = await asOwner((context) =>
+      getScorecard(context, "development", { days: 30, by: "agent" }),
+    );
+    expect(scorecard.rows.find((row) => row.key === "reviewer")).toMatchObject({
+      measuredUsage: { costUsd: "0.25" },
+      outcomes: { merged: 1, costPerMergedUsd: "0.25" },
+    });
     const project = await asOwner((context) =>
       outcomeInsights(context, "development", "30d", "project"),
     );

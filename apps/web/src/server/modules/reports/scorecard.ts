@@ -8,6 +8,7 @@ import type { ReportWindow } from "@/contracts/v1/reports";
 import { parseRows, type WorkspaceContext } from "@/server/db/context";
 import { windowStart } from "@/server/modules/insights/window";
 import {
+  outcomeInsightsByAgentName,
   outcomeInsights,
   UNMEASURED_KEY,
 } from "@/server/modules/outcomes/reads";
@@ -164,12 +165,18 @@ async function scorecardOutcomes(
   const outcomes =
     by === "issue" && filter !== undefined
       ? null
-      : await outcomeInsights(
-          context,
-          environmentSlug,
-          outcomeRangeFor(days),
-          by,
-        );
+      : by === "agent"
+        ? await outcomeInsightsByAgentName(
+            context,
+            environmentSlug,
+            outcomeRangeFor(days),
+          )
+        : await outcomeInsights(
+            context,
+            environmentSlug,
+            outcomeRangeFor(days),
+            by,
+          );
   const byOutcome = new Map(
     (outcomes?.rows ?? []).flatMap((row) => {
       if (row.key === UNMEASURED_KEY) return [];

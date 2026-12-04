@@ -325,24 +325,27 @@ const perIssue = (stats: OutcomeStats, spent: string | null | undefined) =>
  * and once in the totals; a PR no measured usage worked on counts under
  * "No measured usage".
  */
-export async function outcomeInsights(
+async function outcomeInsightsByKey(
   context: WorkspaceContext,
   environmentSlug: string,
   range: OutcomeRange,
-  by: OutcomeBreakdown,
+  {
+    by,
+    key,
+    keyIsLabel = false,
+  }: {
+    by: OutcomeBreakdown;
+    key: string;
+    keyIsLabel?: boolean;
+  },
 ): Promise<OutcomeInsightsDto> {
   requireCapability(context, "workspace:read");
   const environment = await findEnvironment(context, environmentSlug);
   const read = await mergedIn(context, environment.id, range, MAX_COUNTED + 1);
   const truncated = read.length > MAX_COUNTED;
   const rows = read.slice(0, MAX_COUNTED);
-  const costs = await costsOf(context, environment.id, rows, BREAKDOWN[by].key);
-  const runs = await runsWorked(
-    context,
-    environment.id,
-    range,
-    BREAKDOWN[by].key,
-  );
+  const costs = await costsOf(context, environment.id, rows, key);
+  const runs = await runsWorked(context, environment.id, range, key);
   const allRuns = await runsWorked(context, environment.id, range, "''");
   const prs = new Map<string, PrOutcomeDto[]>(
     [...runs.keys()].map((key) => [key, []]),
@@ -359,11 +362,10 @@ export async function outcomeInsights(
       toDto(row, costs.has(row.id) ? sumUsd([...byKey.values()]) : null),
     );
   }
-  const label = await breakdownLabels(
-    context,
-    by,
-    [...prs.keys()].filter((key) => key !== UNMEASURED_KEY),
-  );
+  const named = [...prs.keys()].filter((each) => each !== UNMEASURED_KEY);
+  const label = keyIsLabel
+    ? (value: string) => value
+    : await breakdownLabels(context, by, named);
   const spent =
     by === "issue" ? await issueSpend(context, environment.id, range) : null;
   const answer = [...prs].map(([key, each]) => ({
@@ -385,6 +387,32 @@ export async function outcomeInsights(
     truncated,
     rows: answer,
   };
+}
+
+/** Existing insights keep grouping agents by their Nodrail credential ID. */
+export function outcomeInsights(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  range: OutcomeRange,
+  by: OutcomeBreakdown,
+): Promise<OutcomeInsightsDto> {
+  return outcomeInsightsByKey(context, environmentSlug, range, {
+    by,
+    key: BREAKDOWN[by].key,
+  });
+}
+
+/** Scorecards align PR attribution with the agent names on run receipts. */
+export function outcomeInsightsByAgentName(
+  context: WorkspaceContext,
+  environmentSlug: string,
+  range: OutcomeRange,
+): Promise<OutcomeInsightsDto> {
+  return outcomeInsightsByKey(context, environmentSlug, range, {
+    by: "agent",
+    key: "coalesce(lower(p.agent_name), '')",
+    keyIsLabel: true,
+  });
 }
 
 /**
