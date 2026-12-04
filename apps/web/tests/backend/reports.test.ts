@@ -2,6 +2,7 @@ import { describe, expect, test } from "vitest";
 import type { ReportWindow } from "@/contracts/v1/reports";
 import { readWorkspace } from "@/server/db/context";
 import { getReport } from "@/server/modules/reports";
+import { getScorecard } from "@/server/modules/reports/scorecard";
 import { expectedReport, withoutIds } from "../support/report-fixture";
 import { dispatch, ENV, publish, rig, step, work } from "./runs-world";
 import {
@@ -71,6 +72,27 @@ const ageRun = (w: TestWorkspace, key: string, days: number) =>
   );
 
 describe("reports through the database", () => {
+  test("scorecards count receipts and gate-held calls separately", async () => {
+    const { w, token } = await rig();
+    await seedFixture(w, token);
+    const scorecard = await readWorkspace(w.owner, w.id, (context) =>
+      getScorecard(context, ENV, { days: 30, by: "agent" }),
+    );
+    expect(scorecard.rows.find((row) => row.key === "qa")).toMatchObject({
+      steps: 8,
+      firstPass: { count: 1, of: 3 },
+      verdicts: expect.arrayContaining([
+        { verdict: "fail", count: 4 },
+        { verdict: "pass", count: 4 },
+      ]),
+    });
+    expect(scorecard.rows.find((row) => row.key === "main")?.gate.held).toBe(3);
+    const byIssue = await readWorkspace(w.owner, w.id, (context) =>
+      getScorecard(context, ENV, { days: 30, by: "issue", agent: "QA" }),
+    );
+    expect(byIssue.rows).toMatchObject([{ key: null, steps: 8 }]);
+  });
+
   test("match the hand-counted fixture, by window", async () => {
     const { w, token } = await rig();
     await seedFixture(w, token);

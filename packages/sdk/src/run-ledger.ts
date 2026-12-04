@@ -22,6 +22,7 @@ export {
 export { issueKey } from "./run-key.ts";
 export { currentIssue, sharedIssue, type IssueSettings } from "./hook-issue.ts";
 export { pinIssue, pinnedIssue, type RunIssue } from "./run-issue.ts";
+export { localScorecard } from "./local-scorecard.ts";
 export {
   covers,
   earlierDelivery,
