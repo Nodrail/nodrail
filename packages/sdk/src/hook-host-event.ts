@@ -42,6 +42,9 @@ export function isOutcome(stdin: string) {
   return name === "PostToolUse" || name === "PostToolUseFailure";
 }
 
+export const isRunHookAction = (name: unknown, step: boolean) =>
+  step || name === "PreToolUse";
+
 const heartbeats = new Set<unknown>(SESSION_HEARTBEAT_EVENTS);
 
 /**

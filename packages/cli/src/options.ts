@@ -28,6 +28,7 @@ export const options = {
   since: { type: "string" },
   "token-stdin": { type: "boolean" },
   reason: { type: "string" },
+  "confirm-ended": { type: "boolean" },
   "usage-telemetry": { type: "boolean" },
   "no-usage-telemetry": { type: "boolean" },
   agents: { type: "string", multiple: true },
