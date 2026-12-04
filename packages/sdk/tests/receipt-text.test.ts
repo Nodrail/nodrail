@@ -23,6 +23,8 @@ import {
   checkedReceipt,
   cloudValue,
   compileContracts,
+  projectShape,
+  projectValue,
   readCheckedReceipt,
   type ReceiptContract,
 } from "../src/shapes/index";
@@ -156,6 +158,35 @@ const VALUE = {
 };
 
 describe("what may leave the machine", () => {
+  test("team-defined dimensions keep their types and follow the receipt projection", () => {
+    const { shape } = reviewerContract({
+      properties: {
+        outcome: { values: ["ready", "waiting"], role: "verdict" },
+        issue: { type: "string", report: true, share: "cloud" },
+        case: { type: "integer", report: true },
+        queue_count: { type: "integer", report: false },
+        customer_ref: { type: "string", classification: "pii" },
+      },
+    });
+    const value = {
+      outcome: "ready",
+      issue: "B",
+      case: 1234,
+      queue_count: 9,
+      customer_ref: "customer",
+    };
+    const projection = projectShape(shape);
+    expect(projectValue(projection, cloudValue(shape, value, false))).toEqual({
+      outcome: "ready",
+      case: 1234,
+    });
+    expect(projectValue(projection, cloudValue(shape, value, true))).toEqual({
+      outcome: "ready",
+      issue: "B",
+      case: 1234,
+    });
+  });
+
   test("without the project's opt-in no free text leaves, and nothing classified ever does", () => {
     const { shape } = reviewerContract();
     expect(cloudValue(shape, VALUE, false)).toEqual({

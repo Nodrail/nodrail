@@ -33,6 +33,7 @@ import {
   type TouchTarget,
 } from "./hook-touches.ts";
 import { hookEvidence } from "./hook-evidence.ts";
+import { hasIssueRunLimit } from "./hook-issue.ts";
 import { reporterOf, sessionOf, sinkOf } from "./hook-reporting.ts";
 import { policyDigestWarning } from "./hook-policy-digest.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
@@ -185,6 +186,7 @@ function hookAccess(
     issues: {
       issuePattern: input.guards.issuePattern,
       issuesOff: input.guards.issuesOff,
+      defaultIssuePattern: hasIssueRunLimit(run.document),
     },
   });
 }

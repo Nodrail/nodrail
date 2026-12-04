@@ -76,6 +76,24 @@ Git itself changes `.git` as usual: `git commit` names no path there.
 
 **This is a control, not a sandbox.** Reading shell commands is best effort: a path built when the command runs (a variable, `$(…)`, `eval`, a script, a program that writes files on its own) isn't seen. A rule that allows compound commands, or a program that runs arbitrary code (`npm test`, `make`, an interpreter), can write the ledger. So can `git apply` or `patch` with a patch the agent wrote: the files it creates (`.claude/settings.local.json`, say) are in the patch, not on the command line. Don't allow them beyond exact rules if you need the guarantee. Where local evidence must hold, don't allow write-capable shell commands beyond exact ones, or run the agent in a sandbox. The machine's owner is never constrained (below).
 
+## Run a project-declared check through MCP
+
+The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool.
+
+Each check name must also be declared as runtime-observed evidence in the policy. Its shape must accept `{ status: passed|failed, exit_code: integer }`. The runtime records the observed exit code and timestamps, validates that value against the pinned evidence contract, and binds it to the work revision only when the revision stays unchanged for the duration of the check. A nonzero exit is valid evidence of a failed check. A revision change has no usable subject and cannot satisfy a revision-bound requirement.
+
+```yaml
+checks:
+  typecheck:
+    command: [pnpm, check]
+    timeout_seconds: 300
+  migration-review:
+    command: [python, scripts/check_migrations.py]
+    timeout_seconds: 120
+```
+
+The project chooses evidence names, check commands, gates, allowed agents, action scopes and sequencing. The same check can be gated on a tool call, a dispatch or another supported action. A project can also use `nodrail evidence run` when it needs a custom result payload. As with other runtime-observed evidence, this executes project code with the MCP process's permissions. Use an appropriately isolated environment for untrusted check commands.
+
 `plan` fails activation when the guard isn't on (for example a settings file that sets `disableAllHooks`): "runtime-observed evidence needs the setup guard". There is no command that records evidence from a file.
 
 **The trust boundary.** Local evidence is protected from the agent by the hook, not from the machine's owner: the ledger is a plain file the person can edit, as are the run and budget records ([runs](../../sdk/docs/runs.md), [budgets](budgets.md)). It proves what ran on this machine to the people who trust this machine, not attestation to anyone else. For evidence that holds beyond it, require `authority: externally-verified` from a verifier (below).

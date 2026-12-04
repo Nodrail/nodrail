@@ -45,13 +45,6 @@ export function bindBrief(
       at,
       "agent is the dispatch's reserved identity; rename the property",
     );
-  // A brief's issue is the run's issue key, which leaves the machine as it is.
-  if (shape.properties.issue?.classification)
-    registry.report(
-      "classified-issue",
-      at,
-      "issue is the run's issue key, which reports and the control plane carry as it is, so it can't be classified; rename the property",
-    );
   if (brief.options.format !== "header") return;
   const nested = nestedProperty(shape);
   if (nested)

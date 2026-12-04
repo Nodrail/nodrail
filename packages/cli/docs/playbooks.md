@@ -203,7 +203,6 @@ A pull request that changes `nodrail.yaml` or a local file without running `nodr
 | `@nodrail/merge-reviewed-pr`  | A separate `merger` agent may merge only after QA, the checks and a review pass on the current head.                                                                                                                                        | `repository` |
 | `@nodrail/triage-issues`      | A `triage` agent may read issues, comment and label. It can't close, assign, edit code or open pull requests.                                                                                                                               | `repository` |
 | `@nodrail/dependency-updates` | A `deps` agent may write lockfiles, refresh them with scripts off, commit, and push its own branch. It never changes package.json or pushes to main. It may open a draft pull request after the checks pass, and can't merge or force-push. | `repository` |
-| [`@nodrail/issue-runner`](issue-runner.md) | A dev works one issue at a time; QA and gatekeeper run declared local checks whose passing evidence gates a push. | `checks` |
 | `@nodrail/read-only`          | The `read-only` starter pack as a module.                                                                                                                                                                                                   | None         |
 
 `repository` is one exact repository, as `owner/name`. A wildcard or a path is refused.

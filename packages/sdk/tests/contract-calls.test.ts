@@ -519,15 +519,13 @@ describe("compiling briefs, inputs and where in rule files", () => {
     ).toContain("Alias ticket must name one top-level property");
   });
 
-  test("a brief's issue can't be classified: it is the run's issue key, which leaves as it is", () => {
+  test("a property named issue accepts the same classification as any brief property", () => {
     const classified = RULES.replace(
       "issue: { type: string, max: 40 }",
       "issue: { type: string, max: 40, classification: pii }",
     );
     expect(classified).not.toBe(RULES);
-    expect(messages(classified).join("\n")).toContain(
-      "issue is the run's issue key",
-    );
+    expect(messages(classified)).toEqual([]);
     expect(messages(RULES)).toEqual([]);
   });
 
