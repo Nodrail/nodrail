@@ -35,7 +35,7 @@ import { plugin } from "./commands/plugin.ts";
 import { workspace } from "./commands/workspace.ts";
 import { stop } from "./commands/stop.ts";
 import { resume } from "./commands/resume.ts";
-import { dispatch, validateDispatch } from "./commands/dispatch.ts";
+import { dispatchEntry } from "./commands/dispatch.ts";
 import { commandFor, type Command, type Values } from "./context.ts";
 import { checkMcpCommand } from "./mcp/flags.ts";
 import { describeFailure, exitCodeOf, UsageError, type Io } from "./io.ts";
@@ -262,11 +262,7 @@ const commands: Record<string, Entry> = {
     options: ["run"],
     validate: arity(0, 1, "resume [<run>]"),
   },
-  dispatch: {
-    run: dispatch,
-    options: ["confirm-ended"],
-    validate: ({ args, values }) => validateDispatch({ args, values }),
-  },
+  dispatch: dispatchEntry,
 };
 
 export const HELP = `nodrail — your Nodrail workspace from the terminal

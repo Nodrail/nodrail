@@ -10,7 +10,7 @@ import { CliError, UsageError } from "../io.ts";
 
 const USAGE = "Usage: nodrail dispatch release <session-id> --confirm-ended";
 
-export function validateDispatch(command: Pick<Command, "args" | "values">) {
+function validateDispatch(command: Pick<Command, "args" | "values">) {
   if (
     command.args.length !== 2 ||
     command.args[0] !== "release" ||
@@ -20,7 +20,7 @@ export function validateDispatch(command: Pick<Command, "args" | "values">) {
     throw new UsageError(USAGE);
 }
 
-export async function dispatch(command: Command) {
+async function dispatch(command: Command) {
   validateDispatch(command);
   const session = command.args[1]!;
   if (!git(command.io.cwd, ["rev-parse", "--git-common-dir"]))
@@ -37,3 +37,9 @@ export async function dispatch(command: Command) {
       : "No dispatch leases were held by that session.",
   );
 }
+
+export const dispatchEntry = {
+  run: dispatch,
+  options: ["confirm-ended"],
+  validate: validateDispatch,
+};
