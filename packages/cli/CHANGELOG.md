@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.12.0
+
+### Minor Changes
+
+- 40472de: Use `get_agent_scorecard`, the scorecard API, or the Insights Console to group agent work by a team-defined field in a valid receipt. Groups count distinct agents and executions separately. Offline scorecards check the receipt against the project's locked disclosure projection. Report-only telemetry can send projected fields when the project opts in and its control plane has the matching projection. Existing agent and issue grouping remains available.
+- 8a133b9: An opt-in project run limit can group synchronous Claude Code dispatches by a validated scalar field in the team's brief. The local hook counts intercepted dispatches that share a Git clone and keeps unresolved slots until a matching outcome or confirmed session end. Unsupported hosts and Cloud admission report the missing capability. Existing per-issue, project, and environment limits retain their configured behavior.
+- 8a0e868: `nodrail import --follow-links` reads, read only, an agent file in a host's own agents folder (`.claude/agents/*.md`, `.codex/agents/*.toml`, `.github/agents/*.agent.md`) that is a link to a regular file outside the project, such as a folder beside it. Every other link out, including a skill's files, stays skipped; each file read from outside the project is listed under its own heading. Without the flag, such a link is skipped and listed with a hint, and the import goes on; a link that loops, leads nowhere or to anything but a regular file or folder is skipped the same way instead of stopping the import. A note whose frontmatter isn't valid YAML and names no agent, and an agent file over 1 MB, are skipped and listed; a skill file over 1 MB is listed as something that can't be carried over. `--strict` still stops on any of these. With `links: write-through` in `nodrail.yaml`, `apply` writes in place through an imported link to the file it led to at import, never anywhere else, and `destroy` puts that file's content back and keeps the link. By default `apply` still replaces the link, and `destroy` now also puts back a link that leads outside the project. `.nodrail/adopted.json` becomes version 2 once it records a link that leads outside the project.
+- 71bc8ea: The existing run filters and reports can use a run-level issue key such as `ENG-123`. Set `NODRAIL_ISSUE` explicitly or configure `runs.issue_pattern` to read a branch or the first unclassified `issue` in a validated dispatch brief. Policies that already use `across: issue` retain the default branch pattern and brief binding. Other projects can declare an `issue` property with the same typing and disclosure rules as any custom brief or receipt field. The run-level key remains pinned in the ledger as a `run.issue` event, and `nodrail-policy runs` shows it.
+
+  An issue key is an identifier, not content, and unlike the run key it isn't hashed: reporting sends it as `nodrail.issue` on the run's spans, a connected hook as `issue` with each run and as `issue=` in each access check. `issueKey()`, `currentIssue()`, `pinIssue()` and `pinnedIssue()` are in `@nodrail/sdk/ledger`; `ISSUE_KEY`, `issueKeyOf()` and `issueFromBranch()` in the main entry.
+
+  `nodrail runs --issue ENG-123` lists the runs on one issue, and the table has an ISSUE column. In `nodrail mcp`, `list_runs` takes `issue` and `get_spend` takes `by: issue`.
+
+  A connected hook sends the configured run-level key. Reports (OTLP spans) carry a branch-derived key only with the project's `runs.issue_pattern`. `runs.issues: false` turns run-level keys off. A classified brief property never supplies the run-level key. Against a control plane from before issue keys, the sender resends a refused decision or step without its issue and leaves issues out for a day. Cost per merged PR by issue divides the issue's spend by its merged PR count.
+
+- 45749cb: A run limit can count sessions per issue: `across: issue` lets at most `max_active_runs` live sessions work on one issue (`ENG-123`) at once, whatever their branch, so a second session on the same branch is refused too. The refusal names the issue, the run of the oldest live session, when it was last active, and how to free it (stop it in the console, or locally with `nodrail stop <run>`; end its session; or wait for its 10-minute lease to run out). A run with no issue key isn't counted; `require_issue: true` refuses it instead. Any run limit takes `mode: warn`, which lets the call through and writes the same reason as a warning (and tells a session at its start).
+
+  Without a control plane, a limit per issue no longer denies every call: the hook keeps each session's lease on its issue in `.git/nodrail/leases/` (renewed on every sign of life, written atomically, taken over after 10 minutes, never held longer whichever way the clock moves, given back at `SessionEnd` or when the session's run moves to another issue, and let go when the run is stopped), and `nodrail apply` adds the session hooks for it. `nodrail plan` accepts limits per issue and limits that only warn on an unconnected project; other run limits and path locks still need a connection. The SDK exports `ACTIVE_LEASE_SECONDS`, `runLimitModes` and `runLimitScopes`.
+
+  A connected hook reads the access check's `run_limit` with `issue`, `holder` and `missing_issue`, and its new `run_limit_warning`; a control plane from before this refuses a policy with `across: issue` or `mode`, so update the control plane first.
+
+  The lock file a hook holds while it changes a run's ledger is taken back from a dead hook by one taker only: two hooks that both found it stale could each remove the other's fresh lock and hold it together. A lock left with a time far ahead is now taken back too, and a hook removes only its own lock.
+
+- 1fd8579: Run any project-declared local check through `nodrail mcp --allow-checks`. The runtime records its exit status as revision-bound evidence under the project's named contract. A failed check remains valid evidence of failure.
+- ee32e3b: `nodrail runs receipts` lists the receipts this machine's run ledger kept, newest first, with `--agent`, `--verdict` (`none` for no verdict), `--since 7d` and `--limit`, and needs no login: a fixed receipt's `reason` and `lesson` show here and are never sent to Nodrail. `nodrail mcp` adds `list_receipts` (`agent`, `verdict`, `since`, `limit`, `source: local | cloud`, `cursor` for Cloud), and without a token it now starts with only that tool, reading the local ledger, instead of refusing to start. `nodrail apply` writes each agent's receipt contract, and `receipt_text` when the project shares, to `.nodrail/contracts.json` for the Cloud hook. `nodrail plan` lists, in a connected project, each gate `where` on receipt text the control plane never has (not `share: cloud`, or `connect.receipt_text` isn't `cloud`): such a condition is met locally and never in Cloud.
+
+### Patch Changes
+
+- Updated dependencies [40472de]
+- Updated dependencies [8a133b9]
+- Updated dependencies [8a0e868]
+- Updated dependencies [71bc8ea]
+- Updated dependencies [45749cb]
+- Updated dependencies [1fd8579]
+- Updated dependencies [ee32e3b]
+  - @nodrail/sdk@0.14.0
+
 ## 0.11.0
 
 ### Minor Changes
