@@ -3,10 +3,11 @@ import { NodrailApi } from "../api.ts";
 import { heldBackToken, resolveToken, resolveUrl } from "../config.ts";
 import { createLocalServer, createServer } from "./server.ts";
 import { readFlags } from "./flags.ts";
+import { registerCheckTools } from "./check-tools.ts";
 
 export const HELP = `nodrail mcp — Nodrail for MCP clients, over stdio
 
-Usage: nodrail mcp [--allow-publish] [--client-confirms] [--environment <slug>] [--url <url>]
+Usage: nodrail mcp [--allow-publish] [--allow-checks] [--client-confirms] [--environment <slug>] [--url <url>]
 
 Reads Activity, runs, measured spend, live runs, PR outcomes, Insights and
 rules with a personal token (NODRAIL_TOKEN, else the one saved by
@@ -17,6 +18,7 @@ Without a token, list_receipts and get_agent_scorecard read the local run
 ledger of the folder where the server starts.
 
   --allow-publish     Offer publish_rules, if the token can publish rules
+  --allow-checks      Run the project's declared local checks on request
   --client-confirms   Publish even when the client can't ask the
                       person through MCP; its own per-call prompt must be on
 
@@ -49,7 +51,9 @@ export async function serverFor(
     options.note?.(
       `No Nodrail token: serving this machine's run ledger only (list_receipts, get_agent_scorecard). Set NODRAIL_TOKEN or run \`nodrail login\` for the rest.${heldBackToken(env, url)}`,
     );
-    return createLocalServer(local);
+    const server = createLocalServer(local);
+    if (flags["allow-checks"]) registerCheckTools(server, local, options.home);
+    return server;
   }
   const api = new NodrailApi({
     token,
@@ -58,11 +62,13 @@ export async function serverFor(
     fetch: options.fetch,
   });
   const me = await api.me();
-  return createServer({
+  const server = createServer({
     api,
     me,
     allowPublish: flags["allow-publish"],
     clientConfirms: flags["client-confirms"],
     local,
   });
+  if (flags["allow-checks"]) registerCheckTools(server, local, options.home);
+  return server;
 }
