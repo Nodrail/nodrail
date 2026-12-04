@@ -12,6 +12,7 @@ export function readFlags(argv: string[]) {
     options: {
       "allow-publish": { type: "boolean" },
       "client-confirms": { type: "boolean" },
+      "allow-checks": { type: "boolean" },
       environment: { type: "string" },
       url: { type: "string" },
       help: { type: "boolean", short: "h" },

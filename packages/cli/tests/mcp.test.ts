@@ -1,14 +1,16 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ElicitRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import type { Scope } from "../src/api.ts";
-import { describe, expect, test } from "vitest";
-import { ledgerDirectory, record } from "@nodrail/sdk/ledger";
+import { describe, expect, onTestFinished, test } from "vitest";
+import { ledgerDirectory, readEvidence, record } from "@nodrail/sdk/ledger";
 import { serverFor } from "../src/mcp/main.ts";
 import { CURRENT_YAML, RUN_ID, TOKEN, fakeApi } from "./support/fake-api.ts";
+import { projectFolder } from "./support/project-folder.ts";
 
 type Setup = {
   scopes?: Scope[];
@@ -22,6 +24,84 @@ type Setup = {
 
 const emptyHome = () => mkdtempSync(join(tmpdir(), "nodrail-mcp-"));
 
+describe("declared project checks", () => {
+  test("records only the result of a named, operator-enabled command for its revision", async () => {
+    const node = JSON.stringify(process.execPath);
+    const project = projectFolder({
+      "nodrail.yaml": `kind: nodrail.project/v1
+imports: ["@nodrail/issue-runner"]
+checks:
+  qa-tests:
+    command: [${node}, "-e", "process.exit(0)"]
+  release-checks:
+    command: [${node}, "-e", "process.exit(2)"]
+`,
+    });
+    onTestFinished(() => {
+      rmSync(project.cwd, { recursive: true, force: true });
+      rmSync(project.home, { recursive: true, force: true });
+    });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: project.cwd });
+    git("init", "--quiet");
+    const lock = await project.run("policy", "lock");
+    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
+    git("add", "nodrail.yaml", "nodrail.lock.yaml");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=user@example.com",
+      "commit",
+      "-qm",
+      "recipe",
+    );
+    const options = { cwd: project.cwd, home: project.home };
+    const found = await clientOf(await serverFor([], {}, options));
+    expect(await found.names()).not.toContain("nodrail_run_check");
+    await found.client.close();
+    const enabled = await clientOf(
+      await serverFor(["--allow-checks"], {}, options),
+    );
+    expect(await enabled.names()).toContain("nodrail_run_check");
+    const call = (name: string) => enabled.call("nodrail_run_check", { name });
+    expect((await call("something-else")).isError).toBe(true);
+    expect(JSON.parse((await call("qa-tests")).text)).toMatchObject({
+      status: "passed",
+      exit_code: 0,
+    });
+    expect(JSON.parse((await call("release-checks")).text)).toMatchObject({
+      status: "failed",
+      exit_code: 2,
+    });
+    const ledger = ledgerDirectory(project.cwd, {});
+    expect(readEvidence(ledger, "qa-tests")).toMatchObject([
+      {
+        producer: { id: "runtime:check" },
+        subject: { kind: "revision" },
+        value: { status: "passed" },
+      },
+    ]);
+    expect(readEvidence(ledger, "release-checks")).toMatchObject([
+      {
+        validation: { state: "invalid" },
+        value: null,
+      },
+    ]);
+    const accepted = await project.run("evidence", "show", "qa-tests");
+    expect(accepted.out).toContain("met here");
+    project.write("candidate.ts", "export const version = 2;\n");
+    const stale = await project.run("evidence", "show", "qa-tests");
+    expect(stale.out).toContain("not met");
+    project.write(
+      "nodrail.yaml",
+      project.read("nodrail.yaml") + "\n# mutation\n",
+    );
+    expect((await call("qa-tests")).isError).toBe(true);
+    expect(readEvidence(ledger, "qa-tests")).toHaveLength(1);
+    await enabled.client.close();
+  });
+});
 /** A client on the server, asking the person as `elicit` says. */
 async function clientOf(
   server: Awaited<ReturnType<typeof serverFor>>,
@@ -79,10 +159,13 @@ const ROADMAP_TOOLS = [
 ];
 
 const READ_TOOLS = [
+  "get_agent_scorecard",
   "get_activity_event",
   "list_receipts",
   "get_insights",
   "get_rules_yaml",
+  "get_run_report",
+  "get_outcome_insights",
   "get_run",
   "list_runs",
   "search_activity",
@@ -335,9 +418,21 @@ describe("receipts", () => {
     });
     const { client, call } = await clientOf(server);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name)).toEqual(["list_receipts"]);
+    expect(tools.map((tool) => tool.name).sort()).toEqual([
+      "get_agent_scorecard",
+      "list_receipts",
+    ]);
     expect(tools[0]?.annotations).toMatchObject({ readOnlyHint: true });
     expect(notes.join("")).toContain("run ledger only");
+    const scorecard = JSON.parse(
+      (await call("get_agent_scorecard", { days: 90 })).text,
+    );
+    expect(scorecard).toMatchObject({
+      source: "local",
+      rows: [
+        { key: "qa", steps: 1, verdicts: [{ verdict: "fail", count: 1 }] },
+      ],
+    });
     const listed = JSON.parse(
       (await call("list_receipts", { agent: "qa" })).text,
     );

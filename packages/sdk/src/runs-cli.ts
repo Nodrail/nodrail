@@ -5,8 +5,9 @@ import {
   readRuns,
   type Environment,
 } from "./ledger.ts";
+import { localScorecard } from "./local-scorecard.ts";
 import { pinnedIssue } from "./run-issue.ts";
-import { isAgentEvent, type RunEvent } from "./runs.ts";
+import type { RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
 
@@ -86,38 +87,15 @@ function show(run: string, events: RunEvent[], out: Out) {
   flush();
 }
 
-type Tally = { steps: number; verdicts: Map<string, number>; held: number };
-
 /** Per agent: steps, verdicts, and how many of its actions were held. */
 function report(runs: { run: string; events: RunEvent[] }[], out: Out) {
-  const agents = new Map<string, Tally>();
-  const of = (agent: string) => {
-    const tally = agents.get(agent) ?? {
-      steps: 0,
-      verdicts: new Map(),
-      held: 0,
-    };
-    agents.set(agent, tally);
-    return tally;
-  };
-  for (const { events } of runs)
-    for (const event of events) {
-      if (!isAgentEvent(event)) continue;
-      const tally = of(event.agent);
-      if (event.type === "step.finished") {
-        tally.steps += 1;
-        const verdict = event.verdict ?? "no receipt";
-        tally.verdicts.set(verdict, (tally.verdicts.get(verdict) ?? 0) + 1);
-      }
-      if (event.type === "action" && event.outcome !== "allow") tally.held += 1;
-    }
   out.log(`${runs.length} runs`);
-  for (const [agent, { steps, verdicts, held }] of [...agents].sort(
-    ([a], [b]) => a.localeCompare(b),
-  )) {
-    const said = [...verdicts].map(([verdict, count]) => `${verdict} ${count}`);
+  for (const { key, steps, verdicts, held } of localScorecard(runs).rows) {
+    const said = verdicts.map(
+      ({ verdict, count }) => `${verdict ?? "no receipt"} ${count}`,
+    );
     out.log(
-      `  ${agent}: ${steps} steps${said.length ? ` (${said.join(", ")})` : ""}, ${held} actions held`,
+      `  ${key}: ${steps} steps${said.length ? ` (${said.join(", ")})` : ""}, ${held} actions held`,
     );
   }
 }

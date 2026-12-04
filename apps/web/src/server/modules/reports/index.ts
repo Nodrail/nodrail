@@ -18,7 +18,11 @@ const inWindow = `
   WHERE workspace_id = $1 AND environment_id = $2
     AND last_activity_at >= ${windowStart}`;
 
-const runRow = z.object({ id: z.uuid(), key: z.string() });
+const runRow = z.object({
+  id: z.uuid(),
+  key: z.string(),
+  issue_key: z.string().nullable(),
+});
 
 const stepRow = z.object({
   run_id: z.uuid(),
@@ -83,7 +87,7 @@ const paramKeys = (gates: PolicyGate[]) => [
   ]),
 ];
 
-async function loadRows(
+export async function loadRows(
   context: WorkspaceContext,
   args: unknown[],
   gates: PolicyGate[],
@@ -93,7 +97,7 @@ async function loadRows(
   const runs = parseRows(
     runRow,
     await query(
-      `SELECT id, key FROM nodrail.runs
+      `SELECT id, key, issue_key FROM nodrail.runs
        WHERE workspace_id = $1 AND id IN (${inWindow})
        ORDER BY last_activity_at DESC, id`,
     ),

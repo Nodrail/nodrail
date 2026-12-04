@@ -119,6 +119,7 @@ The catalog:
 | `@nodrail/merge-reviewed-pr`  | `repository` | `merger` merges only after QA, checks and review pass on the head. Never pushes, changes files, uses the shell or starts its own checkers.                                                                          |
 | `@nodrail/triage-issues`      | `repository` | `triage` reads, comments on and labels issues. Changes nothing else and uses no shell.                                                                                                                              |
 | `@nodrail/dependency-updates` | `repository` | `deps` writes lockfiles (matched by file name), refreshes them with scripts off, commits and pushes its own branch. Never changes package.json, pushes to main or force-pushes. Opens a draft once the checks pass. |
+| [`@nodrail/issue-runner`](docs/issue-runner.md) | `checks` | QA and gatekeeper run declared local checks; their passing evidence gates a push for one issue at a time. |
 
 File and command rules apply wherever the Claude Code hook runs. GitHub rules
 (`tool: github`, operations such as `pr.open` and `issues.comment` on a
@@ -290,6 +291,7 @@ The management API is documented at
 | [Agent usage telemetry](docs/telemetry.md)  | The opt-in, what is written where, what is sent and what Nodrail keeps    |
 | [Budgets](docs/budgets.md)                  | Numeric budgets and telemetry budgets                                     |
 | [Evidence](docs/evidence.md)                | CI results that gates read                                                |
+| [Issue runner](docs/issue-runner.md)        | Local QA and release checks that produce gate evidence                    |
 | [PR outcomes](docs/outcomes.md)             | `nodrail outcome submit` and cost per surviving PR                        |
 | [MCP server](docs/mcp.md)                   | `nodrail mcp`, its tools and which token to give it                       |
 | [Compatibility](docs/compatibility.md)      | What each host supports                                                   |
