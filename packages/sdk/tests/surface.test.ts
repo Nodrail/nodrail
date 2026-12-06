@@ -27,7 +27,7 @@ import {
   projectManifest,
 } from "../src/project-manifest";
 import { SESSION_AGENT, resource } from "../src/project-resources";
-import { fixedReceipt } from "../src/receipt-fields";
+import { DEFAULT_RECEIPT } from "../src/receipt-block";
 import { ruleItem } from "../src/rules-file";
 import {
   budgetItem,
@@ -296,7 +296,11 @@ function reservedSurface() {
     "shape classifications": [...CLASSIFICATIONS],
     "evidence producer classes": [...PRODUCER_CLASSES],
     "notification roles": [...SERVER_ROLES],
-    "fixed receipt keys": keyPaths(fixedReceipt),
+    "fixed receipt keys": Object.entries(DEFAULT_RECEIPT)
+      .flatMap(([key, { holds }]) =>
+        holds === "words" ? [key, `${key}[]`] : [key],
+      )
+      .sort(),
     "built-in tool names": [...BUILT_IN].sort(),
     "agent names": [MAIN_AGENT, SESSION_AGENT].filter(
       (name, index, all) => all.indexOf(name) === index,

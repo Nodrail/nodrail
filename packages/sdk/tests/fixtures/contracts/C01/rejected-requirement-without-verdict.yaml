@@ -1,0 +1,33 @@
+description: >-
+  Without verdict, a requirement reads its agent's declared receipt with
+  where: an agent with no receipt, or no where, leaves nothing to check.
+nodrail.yaml:
+  shapes:
+    notes:
+      properties:
+        status: { values: [done, blocked] }
+  receipts:
+    writer: { shape: notes }
+resources:
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: writer }
+    spec: { receipt: writer }
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: developer }
+    spec: {}
+policy:
+  - required_engine_version: 7
+  - gate: Written before publishing
+    tool: outbox
+    operation: publish
+    resource: { kind: channel, match: any }
+    requires:
+      - { agent: writer }
+      - { agent: developer }
+      - { agent: writer, verdict: done }
+expect:
+  - { code: grammar, path: policy.1.requires.0 }
+  - { code: unknown-reference, path: policy.1.requires.1.agent }
+  - { code: verdict-value, path: policy.1.requires.2.verdict }

@@ -5,6 +5,7 @@ import {
   isShared,
   isText,
   projectShape,
+  roleProperty,
   type CompiledContracts,
   type ResolvedProperty,
   type ResolvedShape,
@@ -145,9 +146,7 @@ const LOCAL_VERDICT = "the contract keeps its verdict local";
  * there.
  */
 function localVerdict(shape: ResolvedShape) {
-  const found = Object.entries(shape.properties).find(
-    ([, property]) => property.role === "verdict",
-  );
+  const found = roleProperty(shape, "verdict");
   return found && !isShared(found[1]) ? found[0] : null;
 }
 
@@ -163,14 +162,17 @@ export function unsharedConditions(
   items: unknown[],
 ): UnsharedCondition[] {
   return contracts.consumers.flatMap(
-    ({ consumer, at, bindings, conditions }) => {
+    ({ consumer, at, bindings, conditions, detail }) => {
       const binding = bindings[0];
       if (consumer !== "C01" || !binding?.startsWith("receipt:")) return [];
       const shape = contracts.bindings.find((b) => b.name === binding)?.shape;
       const compiled = shape ? contracts.shapes[shape] : undefined;
       if (!compiled) return [];
       const item = items[Number(at.split(".")[1])] as Item;
-      const verdict = localVerdict(compiled.shape);
+      // Only a requirement that names verdicts reads the verdict role.
+      const verdict = (detail.verdicts as string[] | undefined)?.length
+        ? localVerdict(compiled.shape)
+        : null;
       const role: UnsharedCondition[] = verdict
         ? [
             {

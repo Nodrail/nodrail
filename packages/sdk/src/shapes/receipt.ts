@@ -11,7 +11,12 @@ import { headerMatcher, readHeaderBlock } from "./receipt-header.ts";
 import type { CompiledContracts } from "./compile.ts";
 import { beyondWithheld, cloudValue, isDeclaredPath } from "./share.ts";
 import type { ResolvedShape } from "./types.ts";
-import { findingsCount, validateValue, type ValueIssue } from "./validate.ts";
+import {
+  findingsCount,
+  roleValue,
+  validateValue,
+  type ValueIssue,
+} from "./validate.ts";
 
 export type HeaderOptions = {
   /** Such as `RECEIPT {agent}`. */
@@ -190,23 +195,6 @@ function header(
     : { value: mapped.value };
 }
 
-/** The verdict a value holds: null without one, as when it was kept local. */
-const verdictOf = (shape: ResolvedShape, value: Record<string, unknown>) => {
-  const name = Object.keys(shape.properties).find(
-    (key) => shape.properties[key]!.role === "verdict",
-  );
-  const found = name === undefined ? undefined : value[name];
-  return typeof found === "string" ? found : null;
-};
-
-const usageOf = (shape: ResolvedShape, value: Record<string, unknown>) => {
-  const name = Object.keys(shape.properties).find(
-    (key) => shape.properties[key]!.role === "usage",
-  );
-  const found = name === undefined ? undefined : value[name];
-  return isRecord(found) ? (found as { tokens?: number; usd?: number }) : {};
-};
-
 /**
  * The receipt that ends `message`, read as `contract` says, for the agent the
  * runtime observed being dispatched. Missing, invalid and valid stay
@@ -250,11 +238,15 @@ function checkedValue(
 }
 
 /** What a value's roles read: its verdict, findings count and usage. */
-const rolesOf = (shape: ResolvedShape, value: Record<string, unknown>) => ({
-  verdict: verdictOf(shape, value),
-  findings: findingsCount(shape, value),
-  usage: usageOf(shape, value),
-});
+function rolesOf(shape: ResolvedShape, value: Record<string, unknown>) {
+  const verdict = roleValue(shape, value, "verdict");
+  const usage = roleValue(shape, value, "usage");
+  return {
+    verdict: typeof verdict === "string" ? verdict : null,
+    findings: findingsCount(shape, value),
+    usage: isRecord(usage) ? (usage as { tokens?: number; usd?: number }) : {},
+  };
+}
 
 /**
  * What a value's roles read once only what the contract shares is left

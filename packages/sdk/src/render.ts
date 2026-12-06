@@ -1,4 +1,5 @@
 import { stringify } from "yaml";
+import { GENERAL_ENGINE_LEVEL, usesGeneralForm } from "./general-form.ts";
 import type {
   PolicyBudget,
   PolicyDocument,
@@ -43,7 +44,7 @@ const renderGate = (gate: PolicyGate) => ({
   ...identity(gate),
   requires: gate.requires.map((requirement: Requirement) => ({
     agent: requirement.agent,
-    verdict: requirement.verdicts,
+    ...(requirement.verdicts.length ? { verdict: requirement.verdicts } : {}),
     ...(requirement.since.length ? { since: requirement.since } : {}),
     ...renderRequirementContract(requirement),
   })),
@@ -92,7 +93,11 @@ export function renderPolicies(document: PolicyDocument) {
   }));
   if (document.version === 3)
     items.unshift(
-      { required_engine_version: 4 },
+      {
+        required_engine_version: usesGeneralForm(document)
+          ? GENERAL_ENGINE_LEVEL
+          : 4,
+      },
       renderContracts({
         receipts: document.receipts,
         briefs: document.briefs,

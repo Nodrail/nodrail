@@ -20,7 +20,7 @@ import { dayWindow, isTimeZone, localDate } from "../src/budget-windows";
 import { readRun } from "../src/ledger";
 import { policyDocument, type NumericBudget } from "../src/policies";
 import type { RunContext, RunEvent } from "../src/runs";
-import { compilePolicies } from "../src/yaml";
+import { ENGINE_VERSION, compilePolicies } from "../src/yaml";
 import { cli } from "./run-cli.ts";
 import { hookAnswer, scratchRepo } from "./support/hook-answers.ts";
 
@@ -300,9 +300,11 @@ describe("engine level 5 and document version 4", () => {
 
   test("an engine at level 4 refuses a level 5 file: the file's level is above its own", () => {
     // Every engine compares a file's required_engine_version with its own;
-    // this one is 6, so a file asking for 7 is refused the same way 4 refuses 5.
-    expect(issues("- required_engine_version: 7\n")).toEqual([
-      "This file needs engine version 7; this is 6.",
+    // a file asking for the next level is refused the same way 4 refuses 5.
+    expect(
+      issues(`- required_engine_version: ${ENGINE_VERSION + 1}\n`),
+    ).toEqual([
+      `This file needs engine version ${ENGINE_VERSION + 1}; this is ${ENGINE_VERSION}.`,
     ]);
   });
 });

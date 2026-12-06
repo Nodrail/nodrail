@@ -16,7 +16,7 @@ import {
   type ReceiptContract,
 } from "../shapes/index.ts";
 import type { PolicyDocument } from "../engine.ts";
-import { parseReceipt } from "../receipts.ts";
+import { fixedReading } from "../receipts.ts";
 import { receiptContract } from "../contract-document.ts";
 import type { ToolInput } from "../actions.ts";
 import type { ActionDescriptor } from "./protocol.ts";
@@ -106,20 +106,6 @@ export function checkedReceiptFor(
 }
 
 /**
- * A receipt with no declared contract, as the Cloud hook sends it: read
- * here by the fixed parser, its verdict, findings and usage only. Every
- * other word stays on the machine.
- */
-export function fixedReceiptFor(message: string) {
-  const read = parseReceipt(message);
-  return {
-    verdict: read?.verdict ?? null,
-    findings: read?.findings ?? [],
-    usage: read?.usage ?? {},
-  };
-}
-
-/**
  * A finished step's receipt as the Cloud hook sends it, read here: checked
  * against the agent's contract when the hook has it, else as a fixed one.
  */
@@ -130,7 +116,8 @@ export const receiptFor = (
 ) =>
   contract
     ? { checked: checkedReceiptFor(message, contract, agent) }
-    : fixedReceiptFor(message);
+    : // The default shape's verdict, findings and usage only: every other word stays.
+      fixedReading(message);
 
 /**
  * A receipt contract as Cloud or a cache gave it, checked to be one; null

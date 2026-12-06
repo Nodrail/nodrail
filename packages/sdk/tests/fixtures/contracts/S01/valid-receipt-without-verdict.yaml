@@ -1,0 +1,24 @@
+description: >-
+  A receipt needs no verdict role: a team gates on its own fields with
+  where, and the receipt must still be valid and read with this contract.
+nodrail.yaml:
+  shapes:
+    notes:
+      properties:
+        status: { values: [done, blocked] }
+        summary: { type: string, max: 300 }
+  receipts:
+    writer: { shape: notes }
+resources:
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: writer }
+    spec: { receipt: writer }
+policy:
+  - required_engine_version: 7
+  - gate: Written before publishing
+    tool: outbox
+    operation: publish
+    resource: { kind: channel, match: any }
+    requires:
+      - { agent: writer, where: { status: done } }

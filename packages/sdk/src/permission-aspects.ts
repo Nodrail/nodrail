@@ -6,6 +6,7 @@ import type {
   PolicyRule,
   Requirement,
 } from "./policies.ts";
+import { describeWhere } from "./run-receipts.ts";
 import {
   acceptedRelation,
   combineRelations,
@@ -154,8 +155,14 @@ export function entryAspects(before: Entry, after: Entry, gate: boolean) {
   ];
 }
 
-export const describeRequirement = ({ agent, verdicts, since }: Requirement) =>
-  `${agent}: ${verdicts.join(" or ")}${since.length ? ` since ${since.join(", ")}` : ""}`;
+/** "qa: pass since dev", "builder: a valid receipt where status is done". */
+export const describeRequirement = ({
+  agent,
+  verdicts,
+  since,
+  where = [],
+}: Requirement) =>
+  `${agent}: ${verdicts.join(" or ") || "a valid receipt"}${where.length ? ` where ${describeWhere(where)}` : ""}${since.length ? ` since ${since.join(", ")}` : ""}`;
 
 /**
  * Agents a gate waits for check the work, so their commands don't count as
@@ -184,8 +191,14 @@ function addedRequirement(
 function editedRequirement(before: Requirement, after: Requirement): Aspect[] {
   // What passes: more verdicts accepted is wider. Any work by a `since` agent
   // resets the requirement, so more of them is narrower.
+  // No verdicts accepts any; a changed `where` can't be ranked.
+  const accepted =
+    !before.verdicts.length !== !after.verdicts.length ||
+    JSON.stringify(before.where ?? []) !== JSON.stringify(after.where ?? [])
+      ? "unknown"
+      : acceptedRelation(before.verdicts, after.verdicts);
   const passes = combineRelations(
-    acceptedRelation(before.verdicts, after.verdicts),
+    accepted,
     setRelation(before.since, after.since),
   );
   if (passes === "same") return [];

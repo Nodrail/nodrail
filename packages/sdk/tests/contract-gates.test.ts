@@ -6,7 +6,13 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { compilePolicies, renderPolicies } from "../src/yaml";
+import {
+  compilePolicies,
+  ENGINE_VERSION,
+  renderPolicies,
+  usesGeneralForm,
+} from "../src/yaml";
+import { requirementWhere } from "../src/run-receipts";
 import { guardHook, hookIsStep } from "../src/hook-guard";
 import { cli } from "./run-cli.ts";
 import {
@@ -543,3 +549,214 @@ describe("the hook never fails open", () => {
     expect(told.join("")).toContain("the step isn't recorded");
   });
 });
+
+// A receipt with no verdict role, gated on the team's own field: `where`
+// is the general form, and `verdict:` only sugar for one of its conditions.
+const NO_VERDICT = `
+- required_engine_version: 7
+- contracts:
+    shapes:
+      task-result:
+        properties:
+          status: { values: [done, blocked] }
+          note: { type: string, max: 200, optional: true }
+    receipts:
+      builder: { shape: task-result }
+- rule: Start any subagent
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- gate: Built before the pull request
+  id: built
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: exact, value: github }
+  requires:
+    - { agent: builder, where: { status: done } }
+  otherwise: deny
+`;
+
+const builder = (status: string) =>
+  `Built.\n\n\`\`\`nodrail-receipt\nstatus: ${status}\n\`\`\`\n`;
+
+describe("a requirement with only where", { timeout: 60_000 }, () => {
+  test("compiles with no verdicts, a pinned contract, and renders back the same", () => {
+    const result = compilePolicies([{ name: "a.yaml", text: NO_VERDICT }]);
+    if (!result.ok || result.document.version !== 3)
+      throw new Error(`expected to compile: ${JSON.stringify(result)}`);
+    const [need] = result.document.gates[0]!.requires;
+    expect(need).toMatchObject({
+      agent: "builder",
+      verdicts: [],
+      contract: result.document.receipts.builder!.contract,
+      where: [{ path: ["status"], op: "eq", value: "done" }],
+    });
+    expect(requirementWhere(need!)).toEqual([
+      { path: ["value", "status"], op: "eq", value: "done" },
+    ]);
+    const again = compilePolicies([
+      { name: "b.yaml", text: renderPolicies(result.document) },
+    ]);
+    expect(again.ok && again.document).toEqual(result.document);
+  });
+
+  test.each([
+    [
+      "an agent with no declared receipt",
+      NO_VERDICT.replace("{ agent: builder,", "{ agent: other,"),
+      "other has no declared receipt",
+    ],
+    [
+      "a file below engine level 7",
+      NO_VERDICT.replace("version: 7", "version: 6"),
+      "it needs required_engine_version: 7 in this file",
+    ],
+    [
+      "a verdict on a receipt with no verdict role",
+      NO_VERDICT.replace(
+        "{ agent: builder, where: { status: done } }",
+        "{ agent: builder, verdict: done }",
+      ),
+      "no verdict role",
+    ],
+    [
+      "a file with no contracts entry",
+      `- required_engine_version: 7
+- gate: Built
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  requires: [{ agent: builder, where: { status: done } }]`,
+      "declare it in a contracts entry",
+    ],
+  ])("refuses %s", (_, text, said) => {
+    const result = compilePolicies([{ name: "a.yaml", text }]);
+    expect(result.ok).toBe(false);
+    const issues = JSON.stringify(!result.ok && result.issues);
+    expect(issues).toContain(said);
+    // The document's empty verdicts never surface as a schema error.
+    expect(issues).not.toContain("Too small");
+  });
+
+  test("asks for engine level 7, which older engines refuse with the upgrade message", async () => {
+    expect(ENGINE_VERSION).toBe(7);
+    // Below 7, both what level 7 adds are refused at their own lines.
+    for (const level of [4, 5, 6]) {
+      const low = compilePolicies([
+        {
+          name: "a.yaml",
+          text: NO_VERDICT.replace("version: 7", `version: ${level}`),
+        },
+      ]);
+      const said = JSON.stringify(!low.ok && low.issues);
+      expect(said).toContain(
+        "receipt builder has no verdict role; it needs required_engine_version: 7",
+      );
+      expect(said).toContain(
+        "A requirement without verdict reads builder's declared receipt with where; it needs required_engine_version: 7",
+      );
+    }
+    // An engine compares the file's level with its own first, as 0.12.0
+    // (level 6) does with this file: "This file needs engine version 7;
+    // this is 6." NODRAIL_RELEASED_TREE=<a git archive of
+    // @nodrail/sdk@0.12.0, with node_modules> checks that engine itself.
+    const tree = process.env.NODRAIL_RELEASED_TREE;
+    if (!tree) return;
+    const released = (await import(join(tree, "packages/sdk/src/yaml.ts"))) as {
+      compilePolicies: typeof compilePolicies;
+    };
+    const old = released.compilePolicies([
+      { name: "a.yaml", text: NO_VERDICT },
+    ]);
+    expect(!old.ok && old.issues[0]?.message).toBe(
+      "This file needs engine version 7; this is 6.",
+    );
+  });
+
+  test("a document that uses neither asks for the level it did", () => {
+    const result = compilePolicies([
+      { name: "a.yaml", text: CONTRACTS + GATE },
+    ]);
+    if (!result.ok) throw new Error("expected to compile");
+    expect(usesGeneralForm(result.document)).toBe(false);
+    expect(renderPolicies(result.document)).toContain(
+      "required_engine_version: 4",
+    );
+  });
+
+  test("the gate opens only on a valid, current receipt meeting where, and never speaks of a verdict", async () => {
+    const { repo, file } = scratch(NO_VERDICT);
+    const s = session(repo, file);
+    const held = answer((await s.dispatch("github")).stdout);
+    expect(held.permissionDecision).toBe("deny");
+    expect(held.permissionDecisionReason).toContain(
+      "a valid builder receipt where status is done",
+    );
+
+    await finished(s, { id: "b1", type: "builder" }, builder("blocked"));
+    const blocked = answer((await s.dispatch("github")).stdout);
+    expect(blocked.permissionDecision).toBe("deny");
+    expect(blocked.permissionDecisionReason).toContain(
+      "its last receipt doesn't meet the where conditions",
+    );
+    expect(blocked.permissionDecisionReason).not.toMatch(/verdict/i);
+
+    await finished(s, { id: "b2", type: "builder" }, builder("done"));
+    expect(answer((await s.dispatch("github")).stdout).permissionDecision).toBe(
+      "allow",
+    );
+    expect(finishes(repo).at(-1)).toMatchObject({
+      verdict: null,
+      receipt: { state: "valid", value: { status: "done" } },
+    });
+
+    // Invalid, then missing: neither counts, however it reads.
+    await finished(s, { id: "b3", type: "builder" }, builder("finished"));
+    const invalid = answer((await s.dispatch("github")).stdout);
+    expect(invalid.permissionDecision).toBe("deny");
+    expect(invalid.permissionDecisionReason).toContain(
+      "its last receipt was invalid",
+    );
+    expect(invalid.permissionDecisionReason).not.toMatch(/verdict/i);
+    await finished(s, { id: "b4", type: "builder" }, "No receipt.");
+    const missing = answer((await s.dispatch("github")).stdout);
+    expect(missing.permissionDecision).toBe("deny");
+    expect(missing.permissionDecisionReason).toContain(
+      "ended without a builder receipt",
+    );
+  });
+});
+
+describe(
+  "a requirement with only where, after its contract changes",
+  { timeout: 60_000 },
+  () => {
+    test("a receipt read with the earlier contract no longer counts", async () => {
+      const { repo, file } = scratch(NO_VERDICT);
+      const s = session(repo, file);
+      await finished(s, { id: "b1", type: "builder" }, builder("done"));
+      expect(
+        answer((await s.dispatch("github")).stdout).permissionDecision,
+      ).toBe("allow");
+      // A new optional field is a new contract digest.
+      writeFileSync(
+        file,
+        NO_VERDICT.replace(
+          "note: { type: string, max: 200, optional: true }",
+          "note: { type: string, max: 400, optional: true }",
+        ),
+      );
+      const stale = answer((await s.dispatch("github")).stdout);
+      expect(stale.permissionDecision).toBe("deny");
+      expect(stale.permissionDecisionReason).toContain(
+        "validated against another revision of the contract",
+      );
+      expect(stale.permissionDecisionReason).not.toMatch(/verdict/i);
+      await finished(s, { id: "b2", type: "builder" }, builder("done"));
+      expect(
+        answer((await s.dispatch("github")).stdout).permissionDecision,
+      ).toBe("allow");
+    });
+  },
+);

@@ -9,7 +9,7 @@ import {
   type RunEvent,
 } from "../src/index";
 import { parseReceipt } from "../src/receipts";
-import { compilePolicies, renderPolicies } from "../src/yaml";
+import { ENGINE_VERSION, compilePolicies, renderPolicies } from "../src/yaml";
 
 const now = new Date("2026-11-11T12:00:00.000Z");
 const at = now.toISOString();
@@ -637,8 +637,10 @@ describe("9. versions", () => {
   });
 
   test("a file asking for a newer engine is refused", () => {
-    expect(issues("- required_engine_version: 7\n")).toEqual([
-      "This file needs engine version 7; this is 6.",
+    expect(
+      issues(`- required_engine_version: ${ENGINE_VERSION + 1}\n`),
+    ).toEqual([
+      `This file needs engine version ${ENGINE_VERSION + 1}; this is ${ENGINE_VERSION}.`,
     ]);
   });
 });

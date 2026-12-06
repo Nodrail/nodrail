@@ -15,6 +15,7 @@ import {
   beyondWithheld,
   projectShape,
   projectValue,
+  roleValue,
   validateValue,
   type Projection,
   type ResolvedShape,
@@ -98,11 +99,6 @@ export type Kept = {
   issueCount: number;
 };
 
-const verdictName = (projection: Projection) =>
-  Object.entries(projection.shape.properties).find(
-    ([, property]) => property.role === "verdict",
-  )?.[0];
-
 /** The issues safe to keep and show: declared paths, codes, no values. */
 export function safeIssues(
   projection: Projection,
@@ -153,7 +149,9 @@ export function keptFrom(
       : problems
     ).length === 0;
   const payload = fits ? projected : {};
-  const verdict = valid ? payload[verdictName(projection) ?? ""] : undefined;
+  const verdict = valid
+    ? roleValue(projection.shape, payload, "verdict")
+    : undefined;
   const issues =
     reading.state === "invalid" ? safeIssues(projection, reading.issues) : [];
   return {

@@ -26,6 +26,13 @@ export const ACCOUNTABLE_ENGINE_LEVEL = 5;
 /** The compiled policy document version that carries them; readers of 3 refuse it. */
 export const ACCOUNTABLE_DOCUMENT_VERSION = 4;
 
+/**
+ * The rule-file engine level a requirement with only `where`, or a receipt
+ * with no verdict role, asks for. Engines up to 6 refuse such a file, never
+ * read it as a gate that waits for a verdict it can't get.
+ */
+export const GENERAL_ENGINE_LEVEL = 7;
+
 export const LIMITS = {
   /** Shapes in one workspace, its imports included. */
   shapes: 128,

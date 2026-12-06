@@ -55,7 +55,7 @@ export type Registry = {
 
 /** Roles each attachment accepts, and the one it needs exactly once. */
 const ROLE_RULES: Record<SurfaceId, { allowed: Role[]; once?: Role }> = {
-  S01: { allowed: ["verdict", "findings", "usage"], once: "verdict" },
+  S01: { allowed: ["verdict", "findings", "usage"] },
   S02: { allowed: [] },
   S03: { allowed: [] },
   S04: { allowed: [] },

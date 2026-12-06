@@ -2,13 +2,54 @@
 // short. A receipt is agent-reported: a valid one proves conformance, not
 // truth, so its own `anchor: fresh` or `tests: passed` never stands in for
 // what the runtime observed (`since`, `subject`).
+// A requirement is only `where` conditions on the step's record (Cloud's SQL
+// reads the same); `verdict:` is sugar for one on the verdict role's word.
 import type { Requirement } from "./policies.ts";
 import type { RunEvent } from "./runs.ts";
-import { satisfiesAuthority } from "./shapes/authority.ts";
 import type { CompiledCondition } from "./shapes/types.ts";
 import { matchWhere } from "./shapes/validate.ts";
 
 type Finished = Extract<RunEvent, { type: "step.finished" }>;
+
+/**
+ * What a query or a gate reads of a finished step: what the receipt's roles
+ * hold, and a declared receipt's `value` (in Cloud only what it keeps).
+ */
+export type StepRecord = {
+  agent: string;
+  verdict: string | null;
+  /** A fixed receipt's categories; a declared one's count. */
+  findings: string[] | number | null;
+  usage: { tokens?: number; usd?: number };
+  state: "valid" | "invalid" | "missing" | null;
+  /** The declared receipt's name. */
+  contract: string | null;
+  value: Record<string, unknown> | null;
+};
+
+export const stepRecord = (event: Finished): StepRecord => ({
+  agent: event.agent,
+  verdict: event.verdict,
+  findings: event.receipt ? event.receipt.findings : event.findings,
+  usage: event.usage,
+  state: event.receipt?.state ?? null,
+  contract: event.receipt?.name ?? null,
+  value: event.receipt?.value ?? null,
+});
+
+/** A requirement as conditions on the step's record: its verdicts, then its `where`. */
+export const requirementWhere = ({
+  verdicts,
+  where = [],
+}: Requirement): CompiledCondition[] => [
+  ...(verdicts.length
+    ? [{ path: ["verdict"], op: "in" as const, values: verdicts }]
+    : []),
+  ...where.map((condition) => ({
+    ...condition,
+    path: ["value", ...condition.path],
+  })),
+];
 
 /**
  * The revision the work is at now, read only when a requirement needs it,
@@ -45,7 +86,11 @@ export const accepts = (event: Finished, requirement: Requirement) =>
 
 /** With a contract: only a valid receipt, read with the pinned contract, counts. */
 function receiptShortfall(event: Finished, requirement: Requirement) {
-  if (!requirement.contract) return null;
+  // Nothing to accept by, as Cloud's SQL: no verdicts and no contract.
+  if (!requirement.contract)
+    return requirement.verdicts.length
+      ? null
+      : "it names neither a verdict nor a declared receipt";
   const { receipt } = event;
   if (!receipt || receipt.state === "missing")
     return `its last step ended without a ${requirement.agent} receipt`;
@@ -58,22 +103,18 @@ function receiptShortfall(event: Finished, requirement: Requirement) {
   return null;
 }
 
+/** Why the record misses the first condition it misses, or null. */
 function valueShortfall(event: Finished, requirement: Requirement) {
-  if (event.verdict === null) return "its last step ended without a verdict";
-  if (!requirement.verdicts.includes(event.verdict))
-    return `its last verdict was ${event.verdict}`;
-  // A receipt is agent-reported; nothing it says can prove more.
-  if (
-    !satisfiesAuthority(
-      "agent-reported",
-      requirement.authority ?? "agent-reported",
-    )
-  )
-    return "a receipt is agent-reported";
-  const where = requirement.where ?? [];
-  if (where.length && !matchWhere(where, event.receipt?.value ?? null))
+  const record = stepRecord(event);
+  const missed = requirementWhere(requirement).find(
+    (condition) => !matchWhere([condition], record),
+  );
+  if (!missed) return null;
+  if (missed.path[0] === "value")
     return "its last receipt doesn't meet the where conditions";
-  return null;
+  return record.verdict === null
+    ? "its last step ended without a verdict"
+    : `its last verdict was ${record.verdict}`;
 }
 
 /** Freshness the runtime observed: the revision then equals the revision now. */
@@ -104,6 +145,10 @@ function describeCondition(condition: CompiledCondition) {
   return `${path} is ${ends.join(" and ")}`;
 }
 
+/** A requirement's `where` in words: "status is done and findings.major is at most 2". */
+export const describeWhere = (where: CompiledCondition[]) =>
+  where.map(describeCondition).join(" and ");
+
 /** The requirement in words: only declared values, never an observed one. */
 export function describeRequirement({
   agent,
@@ -112,9 +157,12 @@ export function describeRequirement({
   where,
   subject,
 }: Requirement) {
-  const parts = [`${agent} with ${verdicts.join(" or ")}`];
-  if (where?.length)
-    parts.push(`where ${where.map(describeCondition).join(" and ")}`);
+  const parts = [
+    verdicts.length
+      ? `${agent} with ${verdicts.join(" or ")}`
+      : `a valid ${agent} receipt`,
+  ];
+  if (where?.length) parts.push(`where ${describeWhere(where)}`);
   if (since.length)
     parts.push(`after the last change or ${since.join(" or ")} work`);
   if (subject === "revision") parts.push("on the current revision");

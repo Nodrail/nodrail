@@ -5,6 +5,8 @@ import {
 } from "@nodrail/sdk";
 import {
   compilePolicies,
+  GENERAL_ENGINE_LEVEL,
+  usesGeneralForm,
   type Catalog,
   type ProjectResolution,
 } from "@nodrail/sdk/yaml";
@@ -126,15 +128,17 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
 /**
  * The engine level a lock asks for, so a nodrail that can't read its policy
  * refuses it, and one that can is never refused for being older: level 5,
- * what every lock has said since locks have had a level, or 6 once the
- * effective policy uses level 6 syntax (document version 5). A project
- * that uses none of it keeps its lock byte for byte.
+ * what every lock has said since locks have had a level, 6 once the
+ * effective policy uses level 6 syntax (document version 5), or 7 once it
+ * has a requirement with only `where` or a receipt with no verdict role. A project that uses none of it keeps its lock byte for byte.
  */
 function engineFor(effective: string | null) {
   if (!effective) return ACCOUNTABLE_ENGINE_LEVEL;
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
+  if (compiled.ok && usesGeneralForm(compiled.document))
+    return GENERAL_ENGINE_LEVEL;
   return compiled.ok &&
     compiled.document.version === COORDINATED_DOCUMENT_VERSION
     ? COORDINATION_ENGINE_LEVEL

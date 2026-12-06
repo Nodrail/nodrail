@@ -215,7 +215,7 @@ export function explainRequirement(
   if (early) return early;
   const valid = event!;
   const { agent, verdicts } = requirement;
-  if (verdicts && (!valid.verdict || !verdicts.includes(valid.verdict)))
+  if (verdicts?.length && (!valid.verdict || !verdicts.includes(valid.verdict)))
     return check(
       "verdict",
       valid.verdict

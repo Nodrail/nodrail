@@ -7,10 +7,15 @@
 import { z } from "zod";
 import { KEY_NAME, KEY_REFERENCE, KEY_VALUE } from "./keys.ts";
 import type { PolicyGate, Requirement } from "./policies.ts";
-import type { RunEvent } from "./runs.ts";
+import {
+  describeWhere,
+  requirementWhere,
+  stepRecord,
+  type StepRecord,
+} from "./run-receipts.ts";
 import { valueAt } from "./shapes/validate.ts";
 
-type Finished = Extract<RunEvent, { type: "step.finished" }>;
+export { describeWhere, requirementWhere, stepRecord, type StepRecord };
 
 /** A field of a step's record: up to five names joined by dots. */
 export const STEP_PATH =
@@ -182,33 +187,6 @@ export function stepQueryFromParams(
   if (Object.keys(where).length) query.where = where;
   return query;
 }
-
-/**
- * What a query reads of a finished step. `value` is a declared receipt's
- * value: all of it locally, and in Cloud only what the control plane keeps
- * (its projection and the text its contract shares).
- */
-export type StepRecord = {
-  agent: string;
-  verdict: string | null;
-  /** A fixed receipt's categories; a declared one's count. */
-  findings: string[] | number | null;
-  usage: { tokens?: number; usd?: number };
-  state: "valid" | "invalid" | "missing" | null;
-  /** The declared receipt's name. */
-  contract: string | null;
-  value: Record<string, unknown> | null;
-};
-
-export const stepRecord = (event: Finished): StepRecord => ({
-  agent: event.agent,
-  verdict: event.verdict,
-  findings: event.receipt ? event.receipt.findings : event.findings,
-  usage: event.usage,
-  state: event.receipt?.state ?? null,
-  contract: event.receipt?.name ?? null,
-  value: event.receipt?.value ?? null,
-});
 
 type Scalar = string | number | boolean;
 const scalar = (value: unknown): value is Scalar =>

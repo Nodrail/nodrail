@@ -14,6 +14,7 @@ import {
   projectValue,
   readBrief,
   readContractReceipt,
+  roleProperty,
   validateValue,
   type CompiledContracts,
   type ReceiptContract,
@@ -358,9 +359,7 @@ function findingsOf(
   shape: CompiledContracts["shapes"][string]["shape"],
   value: Record<string, unknown> | null,
 ) {
-  const entry = Object.entries(shape.properties).find(
-    ([, property]) => property.role === "findings",
-  );
+  const entry = roleProperty(shape, "findings");
   const found = entry && value ? value[entry[0]] : undefined;
   if (found === undefined) return null;
   return isCounts(entry![1])

@@ -6,6 +6,7 @@ import type { sourceDecl } from "./grammar.ts";
 import { bound, dotted, type Registry } from "./registry.ts";
 import type { Path } from "./resolve.ts";
 import type { PropertyType } from "./types.ts";
+import { roleProperty } from "./validate.ts";
 import { compileWhere, propertyAt, single, type Scope } from "./where.ts";
 
 const M = "nodrail.yaml";
@@ -124,12 +125,13 @@ function compileInsights(registry: Registry) {
     if (!found) continue;
     if (
       (insight.measure === "verdicts" || insight.measure === "rework") &&
-      found.kind !== "receipt"
+      (found.kind !== "receipt" ||
+        !roleProperty(found.scope.roots[""]!.shape, "verdict"))
     )
       registry.report(
         "path-type",
         [...at, "measure"],
-        `${insight.measure} reads receipts`,
+        `${insight.measure} reads a receipt's verdict role`,
       );
     if (insight.path)
       sumPath(registry, found.scope, insight.path, [...at, "path"]);

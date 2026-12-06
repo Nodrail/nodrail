@@ -89,7 +89,8 @@ function requirementsByAgent(gates: PolicyGate[]) {
     const sinceSet = since.get(name) ?? new Set<string>();
     for (const verdict of verdicts) verdictSet.add(verdict.toLowerCase());
     for (const other of after) sinceSet.add(other.toLowerCase());
-    accepted.set(name, verdictSet);
+    // A requirement with only `where` ranks no verdict as sending work back.
+    if (verdictSet.size) accepted.set(name, verdictSet);
     since.set(name, sinceSet);
   }
   return { accepted, since };

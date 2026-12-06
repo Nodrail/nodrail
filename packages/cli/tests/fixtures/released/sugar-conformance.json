@@ -1,0 +1,113 @@
+{
+ "packages/cli/docs/cli.md#22": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/connectors.md#0": {
+  "error": "agentConnections (in nodrail.yaml): marketing uses handbook, which isn't a connection\nagentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses handbook, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
+ },
+ "packages/cli/docs/contracts.md#0": {
+  "error": "./resources (in nodrail.yaml): No such file or folder\nruntime (in nodrail.yaml): claude-code needs a Team to start\n./policies/review.yaml (in nodrail.yaml): No such file"
+ },
+ "packages/cli/docs/contracts.md#6": {
+  "error": "nodrail.yaml: The manifest's fields are not valid: spec: unknown key"
+ },
+ "packages/cli/docs/contracts.md#7": {
+  "error": "agentConnections (in nodrail.yaml): marketing uses handbook, which isn't a connection\nagentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses handbook, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
+ },
+ "packages/cli/docs/evidence.md#2": {
+  "error": "The policy doesn't compile:\n  nodrail.yaml (checks):6: sources pins evidence typecheck to runtime:check, but no contracts entry declares evidence typecheck.\n  nodrail.yaml (checks):7: sources pins evidence release-tests to runtime:check, but no contracts entry declares evidence release-tests."
+ },
+ "packages/cli/docs/evidence.md#4": {
+  "error": "The policy doesn't compile:\n  nodrail.yaml (checks):6: sources pins evidence typecheck to runtime:check, but no contracts entry declares evidence typecheck."
+ },
+ "packages/cli/docs/evidence.md#6": {
+  "error": "nodrail.yaml: The manifest's fields are not valid: permissions, steps: unknown keys"
+ },
+ "packages/cli/docs/import.md#2": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#1": {
+  "error": "./policies/team.yaml (in nodrail.yaml): No such file"
+ },
+ "packages/cli/docs/playbooks.md#4": {
+  "error": "nodrail.yaml: The manifest's fields are not valid: with: unknown key"
+ },
+ "packages/cli/docs/playbooks.md#19": {
+  "error": "./resources (in nodrail.yaml): No such file or folder\nruntime (in nodrail.yaml): claude-code needs a Team to start"
+ },
+ "packages/cli/docs/playbooks.md#21": {
+  "error": "nodrail.yaml: Expected rules or a nodrail.project/v1 manifest"
+ },
+ "packages/cli/docs/playbooks.md#22": {
+  "error": "./connectors/handbook.mjs (in nodrail.yaml): No such file or folder"
+ },
+ "packages/cli/docs/playbooks.md#24": {
+  "error": "agentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
+ },
+ "packages/cli/docs/playbooks.md#25": {
+  "error": "agentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
+ },
+ "packages/cli/docs/playbooks.md#26": {
+  "effective": "dbad90b6a375eb4c",
+  "lock": [],
+  "document": "7efc514d54932550",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#28": {
+  "error": "./vendor/desk-kit (in nodrail.yaml): No such folder"
+ },
+ "packages/cli/docs/playbooks.md#29": {
+  "error": "./vendor/commit-commands (in nodrail.yaml): No such folder: run `nodrail plugin fetch commit-commands` to copy it from https://github.com/anthropics/claude-plugins-official"
+ },
+ "packages/cli/docs/playbooks.md#30": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#31": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#33": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#34": {
+  "error": "nodrail.yaml: The manifest's fields are not valid: credential: unknown key"
+ },
+ "packages/cli/docs/playbooks.md#35": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/telemetry.md#0": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "0.10.0:packages/cli/docs/playbooks.md#30": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/examples/support-desk": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ }
+}

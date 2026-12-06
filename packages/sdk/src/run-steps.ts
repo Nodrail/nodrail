@@ -1,11 +1,10 @@
 // A step finishing, as the run ledger records it. Without contracts
-// (documents version 1 and 2) the receipt is read by the fixed parser, as
-// it always was. With contracts (version 3) an agent with a declared
+// (documents version 1 and 2) the receipt is read with the default shape,
+// as it always was. With contracts (version 3) an agent with a declared
 // receipt is read against it: valid, invalid and missing stay distinct, and
 // only a valid receipt gives the step a verdict.
-import { nonEmptyText } from "./actions.ts";
 import { evidenceOf, hasContracts, type PolicyDocument } from "./policies.ts";
-import { parseReceipt } from "./receipts.ts";
+import { fixedReading } from "./receipts.ts";
 import { readWorkRevision, workRevision } from "./revision.ts";
 import type { Subject } from "./run-receipts.ts";
 import type { ReceiptRecord, RunEvent } from "./runs.ts";
@@ -83,16 +82,6 @@ export type Finishing = {
   cwd: string;
 };
 
-/** What a receipt without a contract gives the step, read by the fixed parser. */
-function fixedFinish(message: string | null) {
-  const receipt = parseReceipt(nonEmptyText(message) ?? "");
-  return {
-    verdict: receipt?.verdict ?? null,
-    findings: receipt?.findings ?? [],
-    usage: receipt?.usage ?? {},
-  };
-}
-
 /** The step.finished event for a step that ended with `message`. */
 export function finishedEvent(input: Finishing): Finished {
   const { document, step, message, via, at, cwd } = input;
@@ -108,7 +97,7 @@ export function finishedEvent(input: Finishing): Finished {
   const contract = hasContracts(document)
     ? document.receipts[step.agent]
     : undefined;
-  if (!contract) return { ...base, ...fixedFinish(message), ...subject };
+  if (!contract) return { ...base, ...fixedReading(message), ...subject };
   const reading =
     message === null
       ? NOTHING

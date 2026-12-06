@@ -9,6 +9,7 @@ import { resolvedShape } from "@/contracts/v1/resolved-shape";
 import {
   beyondWithheld,
   cloudValue,
+  roleValue,
   validateValue,
   type ResolvedProperty,
   type ResolvedShape,
@@ -100,12 +101,6 @@ export function disclosedPath(projection: Projection, path: string | null) {
   return kept.length ? kept.join(".") : null;
 }
 
-/** The projected shape's verdict-role property, if it reports one. */
-const verdictProperty = (shape: ResolvedShape) =>
-  Object.entries(shape.properties).find(
-    ([, property]) => property.role === "verdict",
-  )?.[0];
-
 /** An attribute the span may leave out, as a column. */
 const nil = <T>(value: T | undefined) => value ?? null;
 
@@ -145,14 +140,13 @@ function judged(a: ContractEventAttributes, projection: Projection): Kept {
     : receipt
       ? cloudValue(projection.shape, sent, { text: false })
       : sent;
-  const name = verdictProperty(projection.shape);
+  const said = roleValue(projection.shape, payload, "verdict");
   const verdict =
     conforms &&
-    name &&
     a["nodrail.contract.surface"] === "receipt" &&
     a["nodrail.contract.validation"] === "valid" &&
-    typeof payload[name] === "string"
-      ? payload[name]
+    typeof said === "string"
+      ? said
       : null;
   const issues: SafeValidationIssue[] = (
     a["nodrail.contract.issues"] ?? []

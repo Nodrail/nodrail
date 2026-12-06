@@ -13,6 +13,7 @@ import {
 import type { ActionDescriptor } from "@nodrail/sdk/protocol";
 import type { EntityManager } from "typeorm";
 import { UNKNOWN_AFTER_MINUTES } from "@/contracts/v1/budgets";
+import { valueAt } from "@/contracts/v1/shapes-engine";
 import { AppError, type RuntimeContext } from "@/server/db/context";
 import type { Place, RunVerdict } from "@/server/modules/runs/history";
 import { standingsOf } from "./read";
@@ -103,21 +104,6 @@ function scopeOf(
   };
 }
 
-/** The value at a dotted path of the call's params, as the installation sent it. */
-function valueAt(params: BudgetCall["params"], path: string): unknown {
-  let current: unknown = params;
-  for (const part of path.split(".")) {
-    if (
-      typeof current !== "object" ||
-      current === null ||
-      Array.isArray(current)
-    )
-      return undefined;
-    current = (current as Record<string, unknown>)[part];
-  }
-  return current;
-}
-
 /**
  * What a call adds before it runs: 1 for a count, the reported input amount
  * for a sum of an `input.` path (`params.input`), else null. A classified
@@ -128,7 +114,8 @@ function admissionAmount(budget: NumericBudget, params: BudgetCall["params"]) {
   if (budget.source !== "admission") return null;
   if (measure.kind === "count") return 1;
   if (measure.kind !== "sum") return null;
-  const value = valueAt(params, measure.path);
+  // The SDK's path reader, as the hook reads the same `sum` locally.
+  const value = valueAt(params, measure.path.split("."));
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
     ? value
     : null;

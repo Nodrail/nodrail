@@ -20,8 +20,10 @@ import {
   describeRequirement,
   lastFinished,
   shortfall,
+  stepRecord,
   type Subject,
 } from "./run-receipts.ts";
+import { valueAt } from "./shapes/validate.ts";
 export type { Subject } from "./run-receipts.ts";
 
 /** The name actions outside any step are recorded under. */
@@ -468,6 +470,7 @@ export function budgetState(
   const counts = inScope(budget, run, caller);
   if (!counts) return null;
   const events = run.events.filter(counts);
+  // tool_calls counts calls; tokens and usd sum `usage.<metric>` on step records.
   const { metric } = budget;
   const used =
     metric === "tool_calls"
@@ -475,7 +478,7 @@ export function budgetState(
       : events.reduce(
           (sum, event) =>
             event.type === "step.finished"
-              ? sum + (event.usage[metric] ?? 0)
+              ? sum + Number(valueAt(stepRecord(event), ["usage", metric]) ?? 0)
               : sum,
           0,
         );
