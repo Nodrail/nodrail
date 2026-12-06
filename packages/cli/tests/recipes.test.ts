@@ -160,6 +160,8 @@ test.each(recipes)(
   async (heading, recipe) => {
     const p = await locked(filesOf(heading, recipe), codexTools());
     for (const runtime of recipe["nodrail.yaml"].runtimes) {
+      // Codex can't be set up on Windows yet; plan says so (codex.ts).
+      if (runtime === "codex" && process.platform === "win32") continue;
       const plan = planFor(p, runtime);
       expect(plan.problems, runtime).toEqual([]);
       expect(
