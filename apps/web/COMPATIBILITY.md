@@ -32,48 +32,74 @@ run or a full run limit, so neither holds until the server is upgraded, and
 usage telemetry exports are refused, so runs show no measured cost. Upgrade
 the server, and run its migrations, before applying a policy that uses level 6.
 
-## Issue keys
+## Declared keys
 
-A connected hook from this revision sends the run's issue key (`ENG-123`),
-unless `runs.issues: false`, as `issue` with the run of each decision and
-step, and as `issue` in each access check.
+A connected hook from this revision sends the values of the keys a project
+declares `share: cloud` (`keys:` in nodrail.yaml): as `run.keys` with the run
+of each decision and step, and as `key.<name>` in each access check. Nothing
+is built in, so a project that declares no shared key sends none.
 
 - An older server refuses a decision or step with a field it doesn't know
   (`INVALID_INPUT`). The hook's sender then sends it once more without the
-  issue, and for the next 24 hours leaves issues out up front, so the run
-  is still recorded, without its issue. An older server ignores the access
-  check's `issue`. Upgrade the server, and run its migrations
-  (`RunIssueKey`), for issues to count there.
-- A run's local ledger gains `run.issue` events. An older SDK or hook can't
+  keys, and for the next 24 hours leaves keys out up front, so the run is
+  still recorded, without its keys. An older server ignores the access
+  check's `key.<name>`. Upgrade the server, and run its migrations
+  (`RunKeys`), for keys to count there.
+- A run's local ledger gains `run.key` events. An older SDK or hook can't
   read such a ledger and blocks that run's calls: downgrading the hook
-  blocks each run it already pinned an issue in until the run is started
+  blocks each run it already pinned a key in until the run is started
   again (`NODRAIL_RUN`) or its ledger file is removed.
-- With `runs:` in nodrail.yaml, apply passes `--runs` to the hook. An older
-  hook doesn't take the flag and refuses every call, so update the CLI and
+- PR outcomes carry `keys` only from a `nodrail outcome submit` of this
+  revision, which reads each head branch in CI with nodrail.yaml's shared
+  keys. An older server refuses an outcome with `keys` (`INVALID_INPUT`):
+  upgrade the server before the CLI in CI. An older CLI sends none, and a
+  PR received without keys keeps none.
+
+### From the built-in issue key
+
+Earlier revisions of this line had one built-in issue key. It is removed
+with no aliases:
+
+- nodrail.yaml: `runs.issue_pattern` and `runs.issues` are refused; declare
+  `keys: { issue: { from: [...], share: cloud } }` instead, and run
+  `nodrail apply`. The hook no longer takes `--runs`, so update the CLI and
   the hook together.
-- Issue keys are read from the branch, or from a dispatch brief's `issue`,
-  only when nodrail.yaml declares `runs.issue_pattern` or the policy has a
-  limit `across: issue`. A project built from an earlier revision of this
-  line read them by default; it now records only `NODRAIL_ISSUE`. To keep
-  reading keys such as `ENG-123`, add the old default and run
-  `nodrail apply`:
+- Policies: `across: issue` and `require_issue` are refused; write
+  `across: key.issue` and `require_key`, with the key declared under
+  `contracts: keys:`.
+- The access check's `run_limit` answers `key` and `missing_key` for
+  `issue` and `missing_issue`. A hook from before this revision can't read a
+  policy with `across: key.<name>`, so it fails closed.
+- Ingest: `run.issue` and `issue=` give way to `run.keys` and `key.issue=`;
+  the span attribute `nodrail.issue` to `nodrail.key.issue`.
+- Reads: `?issue=` and `by=issue` give way to `?key.issue=` and
+  `by=key.issue`; `issue_key` in runs and PR outcomes to `keys`.
+- A ledger with `run.issue` events no longer reads: start the run again or
+  remove its ledger file.
 
-  ```yaml
-  runs:
-    issue_pattern: '[A-Z][A-Z0-9]+-\d+'
-  ```
+The `RunKeys` migration adds `keys jsonb NOT NULL DEFAULT '{}'`, checked and
+GIN-indexed, to `runs`, `active_sessions`, `run_sessions`,
+`reported_events` and `pr_outcomes`. Where `RunIssueKey` once ran (never on
+a production database) it drops `issue_key`, its check and its index,
+copying nothing. `RunIssueKey` is now a no-op, kept so the migration
+history of a database where it ran still matches. Reverting `RunKeys`
+drops `keys`, its check and its index; nothing of the issue key comes back.
 
-  Keys a run already pinned in its ledger stay pinned.
+The control plane keeps only the key names the environment's live policy
+declares `share: cloud`, and checks each value's length and characters. It
+never runs a `branch:` expression or a `pattern`: it checks them against
+the grammar when a policy is published, and the hook and the CLI run
+them.
 
-## Run limits per issue
+## Run limits per key
 
-A policy with a run limit `across: issue`, or any run limit with `mode`, is
-refused by a server from before this revision, which doesn't know either:
-upgrade the server before publishing one. The access check's `run_limit`
-gains `issue`, `holder` and `missing_issue` for a limit per issue, and a
-full limit that only warns answers as `run_limit_warning`; a hook from
+A policy with a run limit `across: key.<name>`, or any run limit with
+`mode`, is refused by a server from before this revision, which doesn't
+know either: upgrade the server before publishing one. The access check's
+`run_limit` gains `key`, `holder` and `missing_key` for a limit per key, and
+a full limit that only warns answers as `run_limit_warning`; a hook from
 before this revision can't read a policy that has either, so it fails
-closed. No migration: a limit per issue counts `active_sessions.issue_key`.
+closed. A limit per key counts `active_sessions.keys`.
 
 ## Run limits grouped by a brief field
 
