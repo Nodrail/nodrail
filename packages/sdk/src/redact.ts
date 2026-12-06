@@ -23,7 +23,17 @@ const secretPatterns: [RegExp, string][] = [
     /\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key)(\s*:\s*)[^'"\n]+/gi,
     `$1$2${REDACTED}`,
   ],
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`],
+  [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`],
+  // Basic credentials as a header writes them: the scheme, then base64 of
+  // user:password, which a word of prose isn't. So "Basic" as written, and
+  // eight or more base64 characters holding a digit, + or /, padding, or a
+  // lowercase letter just before an uppercase one; "the basic idea" and
+  // "Basic Authentication" stay. After `Authorization:` the header pattern
+  // above has already hidden any scheme's value.
+  [
+    /\bBasic[ \t]+(?=[A-Za-z0-9+/]*(?:[0-9+/=]|[a-z][A-Z]))[A-Za-z0-9+/]{8,}={0,2}(?![A-Za-z0-9+/=])/g,
+    `Basic ${REDACTED}`,
+  ],
   [/([?&](?:key|sig|signature|auth|code)=)[^&\s'"]+/gi, `$1${REDACTED}`],
   [/(\s-u\s+)[^\s:]+:\S+/g, `$1${REDACTED}`],
   [/\b(mysql|mysqldump|mariadb)\b([^|;&\n]*\s-p)[^\s]+/g, `$1$2${REDACTED}`],
