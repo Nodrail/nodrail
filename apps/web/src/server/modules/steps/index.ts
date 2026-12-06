@@ -101,13 +101,22 @@ async function stepRows(
   return rows;
 }
 
-/** Calls read a batch at a time, so no window's calls are all held at once. */
-const CALL_BATCH = 2000;
-const NO_CALL = "00000000-0000-0000-0000-000000000000";
+/**
+ * Calls are read a batch at a time, oldest first, so no window's calls are
+ * all held at once, and within a budget: past it the answer says it stopped
+ * early. Tests narrow it.
+ */
+export const CALL_BUDGET = { batch: 2000, batches: 50, ms: 3000 };
+
+/** Why gate_fail_rate stopped before the window's last call. */
+export const GATE_CALLS_CUT =
+  "gate_fail_rate counted the window's oldest calls only: it ran out of time or calls to read. Narrow the window or the query.";
 
 const callRow = actionRow.extend({
   g: z.union([z.string(), z.number(), z.boolean()]).nullable(),
   held: z.boolean(),
+  /** created_at to the microsecond, which a Date can't hold: the cursor. */
+  at_text: z.string(),
 });
 
 type CallGroups = Map<string, { g: Row["g"]; held: number; of: number }>;
@@ -127,16 +136,13 @@ function bounded(groups: CallGroups) {
 }
 
 /**
- * gate_fail_rate, per group: the calls a gate covers, as it matches a call
- * when deciding (`covers`: its agent, installation, tool, operation,
- * resource, conditions and expiry), and those a gate held, whoever decided
- * them. Cloud holds a call with `run_hold`; a host that decided names the
- * gate that denied it. SQL narrows to the gates' tools and operations and
- * groups each call by the step it was made in; the gates' own matching
- * runs here, a batch at a time.
+ * One batch of the calls in the window after a cursor, in the order the
+ * `action_requests_recent` index (workspace, environment, created_at) keeps
+ * them, narrowed to the gates' tools and operations or held, with the
+ * group and filters of the step each was made in. The cursor's
+ * parameters: its time, then its id.
  */
-async function gateRows(
-  context: WorkspaceContext,
+function callBatch(
   { params, query, agent }: Scope,
   gates: readonly PolicyGate[],
 ) {
@@ -146,45 +152,68 @@ async function gateRows(
   const keys = params.add(paramKeys([...gates]));
   const group = groupOf(params, query);
   const where = filtersOf(params, query, agent);
-  const cursor = params.add(NO_CALL);
-  const at = Number(cursor.slice(1)) - 1;
+  const after = params.add(params.values[2]);
+  const afterId = params.add(NO_CALL);
+  return {
+    cursor: [Number(after.slice(1)) - 1, Number(afterId.slice(1)) - 1],
+    text: `WITH calls AS (
+       SELECT ar.id, ar.run_id, ar.decided_by, ar.created_at, s.agent AS step_agent,
+              ar.agent_id, ar.installation_id, ar.tool_key, ar.operation_key,
+              ar.resource_kind, ar.resource_id, ar.run_hold,
+              COALESCE((SELECT jsonb_object_agg(p.key, p.value)
+                        FROM jsonb_each(ar.params_safe) p
+                        WHERE p.key = ANY(${keys}::text[])), '{}') AS params_safe,
+              coalesce(s.agent, '${MAIN_AGENT}') AS agent, r.keys,
+              CASE WHEN s.id IS NULL
+                   THEN jsonb_build_object('agent', '${MAIN_AGENT}')
+                   ELSE ${connectedRecord("s")} END AS rec,
+              coalesce(ar.run_hold->>'kind' = 'gate', false)
+               OR coalesce(ar.decided_by = 'host'
+                   AND ar.initial_evaluation = 'denied'
+                   AND ar.host_rule_id = ANY(${gateIds}::text[]), false) AS held,
+              (ar.tool_key, ar.operation_key) IN (
+                SELECT * FROM unnest(${tools}::text[], ${operations}::text[])) AS gated
+       FROM nodrail.action_requests ar
+       JOIN nodrail.runs r ON r.workspace_id = ar.workspace_id AND r.id = ar.run_id
+       LEFT JOIN nodrail.run_steps s
+         ON s.workspace_id = ar.workspace_id AND s.run_id = ar.run_id
+        AND s.step_key = ar.step_key
+       WHERE ar.workspace_id = $1 AND ar.environment_id = $2
+         AND ar.created_at >= $3 AND ar.created_at >= ${after}::timestamptz
+         AND (ar.created_at, ar.id) > (${after}::timestamptz, ${afterId}::uuid))
+     SELECT id, run_id, decided_by, created_at, step_agent AS agent, agent_id,
+            installation_id, tool_key, operation_key, resource_kind,
+            resource_id, run_hold, params_safe, held, ${group} AS g,
+            created_at::text AS at_text
+     FROM calls WHERE (gated OR held) AND ${where}
+     ORDER BY created_at, id LIMIT ${CALL_BUDGET.batch}`,
+  };
+}
+
+const NO_CALL = "00000000-0000-0000-0000-000000000000";
+
+/**
+ * gate_fail_rate, per group: the calls a gate covers, as it matches a call
+ * when deciding (`covers`: its agent, installation, tool, operation,
+ * resource, conditions and expiry), and those a gate held, whoever decided
+ * them. Cloud holds a call with `run_hold`; a host that decided names the
+ * gate that denied it. The gates' own matching runs here, a batch at a
+ * time, within CALL_BUDGET.
+ */
+async function gateRows(
+  context: WorkspaceContext,
+  scope: Scope,
+  gates: readonly PolicyGate[],
+) {
+  const { params } = scope;
+  const { text, cursor } = callBatch(scope, gates);
+  const deadline = Date.now() + CALL_BUDGET.ms;
   const groups: CallGroups = new Map();
   let truncated = false;
-  for (;;) {
+  for (let batch = 1; ; batch += 1) {
     const rows = parseRows(
       callRow,
-      await context.manager.query(
-        `WITH calls AS (
-           SELECT ar.id, ar.run_id, ar.decided_by, ar.created_at, s.agent AS step_agent,
-                  ar.agent_id, ar.installation_id, ar.tool_key, ar.operation_key,
-                  ar.resource_kind, ar.resource_id, ar.run_hold,
-                  COALESCE((SELECT jsonb_object_agg(p.key, p.value)
-                            FROM jsonb_each(ar.params_safe) p
-                            WHERE p.key = ANY(${keys}::text[])), '{}') AS params_safe,
-                  coalesce(s.agent, '${MAIN_AGENT}') AS agent, r.keys,
-                  CASE WHEN s.id IS NULL
-                       THEN jsonb_build_object('agent', '${MAIN_AGENT}')
-                       ELSE ${connectedRecord("s")} END AS rec,
-                  coalesce(ar.run_hold->>'kind' = 'gate', false)
-                   OR coalesce(ar.decided_by = 'host'
-                       AND ar.initial_evaluation = 'denied'
-                       AND ar.host_rule_id = ANY(${gateIds}::text[]), false) AS held,
-                  (ar.tool_key, ar.operation_key) IN (
-                    SELECT * FROM unnest(${tools}::text[], ${operations}::text[])) AS gated
-           FROM nodrail.action_requests ar
-           JOIN nodrail.runs r ON r.workspace_id = ar.workspace_id AND r.id = ar.run_id
-           LEFT JOIN nodrail.run_steps s
-             ON s.workspace_id = ar.workspace_id AND s.run_id = ar.run_id
-            AND s.step_key = ar.step_key
-           WHERE ar.workspace_id = $1 AND ar.environment_id = $2
-             AND ar.created_at >= $3 AND ar.id > ${cursor}::uuid)
-         SELECT id, run_id, decided_by, created_at, step_agent AS agent, agent_id,
-                installation_id, tool_key, operation_key, resource_kind,
-                resource_id, run_hold, params_safe, held, ${group} AS g
-         FROM calls WHERE (gated OR held) AND ${where}
-         ORDER BY id LIMIT ${CALL_BATCH}`,
-        params.values,
-      ),
+      await context.manager.query(text, params.values),
     );
     for (const row of rows) {
       const action = toAction(row);
@@ -196,11 +225,18 @@ async function gateRows(
       groups.set(id, tally);
     }
     truncated = bounded(groups) || truncated;
-    if (rows.length < CALL_BATCH) break;
-    params.values[at] = rows.at(-1)!.id;
+    if (rows.length < CALL_BUDGET.batch) return done(groups, truncated, false);
+    if (batch >= CALL_BUDGET.batches || Date.now() >= deadline)
+      return done(groups, true, true);
+    const last = rows.at(-1)!;
+    params.values[cursor[0]!] = last.at_text;
+    params.values[cursor[1]!] = last.id;
   }
+}
+
+function done(groups: CallGroups, truncated: boolean, cut: boolean) {
   const rows = [...groups.values()].sort((a, b) => compareGroups(a.g, b.g));
-  return { rows: rows as Row[], truncated };
+  return { rows: rows as Row[], truncated, cut };
 }
 
 /** The newest matching steps, with what Cloud keeps of each. */
@@ -305,6 +341,7 @@ export async function querySteps(
     steps.length > MAX_QUERY_GROUPS ||
     Boolean(calls && (calls.truncated || calls.rows.length > MAX_QUERY_GROUPS));
   return {
+    ...(calls?.cut ? { notes: [GATE_CALLS_CUT] } : {}),
     source: "cloud",
     since: query.since,
     group_by: query.group_by ?? null,

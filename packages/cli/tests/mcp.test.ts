@@ -434,7 +434,7 @@ describe("query_steps", () => {
         since: "7d",
         group_by: "key.issue",
         "key.issue": "ENG-1",
-        "where.verdict": '["pass","ship"]',
+        "where.verdict": ["pass", "ship"],
         measures: "count,first_pass",
       },
     });

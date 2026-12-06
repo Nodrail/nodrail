@@ -303,17 +303,19 @@ describe("the query's grammar", () => {
     });
     const params = stepQueryParams(sent);
     expect(params).toMatchObject({
-      "where.verdict": '["pass","ship"]',
-      "where.value.note": '["a,b"]',
+      "where.verdict": ["pass", "ship"],
+      "where.value.note": ["a,b"],
       "key.issue": "ENG-1",
       measures: "count,first_pass",
       list: "5",
     });
     expect(stepQuery.parse(stepQueryFromParams(params))).toEqual(sent);
-    // A person writes one value plainly, commas and all.
+    // One value is taken literally, commas, brackets and all.
     expect(
-      stepQuery.parse(stepQueryFromParams({ "where.verdict": "a,b" })).where,
-    ).toEqual({ verdict: ["a,b"] });
+      stepQuery.parse(
+        stepQueryFromParams({ "where.verdict": "a,b", "where.note": '["x"]' }),
+      ).where,
+    ).toEqual({ verdict: ["a,b"], note: ['["x"]'] });
   });
 
   test("saved queries are named reads", () => {

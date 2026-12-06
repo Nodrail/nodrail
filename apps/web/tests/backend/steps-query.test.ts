@@ -14,7 +14,11 @@ import { readWorkspace, withWorkspace } from "@/server/db/context";
 import { outcomeRunKey } from "@/server/modules/outcomes/ingest";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
 import { findEnvironment } from "@/server/modules/workspaces";
-import { querySteps } from "@/server/modules/steps";
+import {
+  CALL_BUDGET,
+  GATE_CALLS_CUT,
+  querySteps,
+} from "@/server/modules/steps";
 import { runRefOf } from "@/server/modules/usage/sessions";
 import {
   projectionInput,
@@ -132,6 +136,43 @@ describe("the step query in Cloud", () => {
     expect(await rowsOf(w, { measures })).toEqual([
       { group: null, values: { gate_fail_rate: { held: 1, of: 1 } } },
     ]);
+  });
+
+  test("gate calls are read in pages, and a query past its budget says it stopped early", async () => {
+    const { w, token } = await rig();
+    for (const key of ["feat/1", "feat/2", "feat/3"])
+      await expectCode(dispatch(token, "deploy", { key }), "DENIED");
+    await expectCode(dispatch(token, "helper", { key: "feat/1" }), "READY");
+    const measures = ["gate_fail_rate"];
+    const whole = {
+      group: null,
+      values: { gate_fail_rate: { held: 3, of: 3 } },
+    };
+    expect(await query(w, { measures })).toMatchObject({
+      rows: [whole],
+      truncated: false,
+    });
+    const saved = { ...CALL_BUDGET };
+    try {
+      // One call a page: every call once, none twice.
+      Object.assign(CALL_BUDGET, { batch: 1, batches: 100 });
+      expect((await query(w, { measures })).rows).toEqual([whole]);
+      // Two pages at most: the oldest two, and the answer says so.
+      Object.assign(CALL_BUDGET, { batch: 1, batches: 2 });
+      expect(await query(w, { measures })).toMatchObject({
+        rows: [{ group: null, values: { gate_fail_rate: { held: 2, of: 2 } } }],
+        truncated: true,
+        notes: [GATE_CALLS_CUT],
+      });
+      // Out of time after the first page.
+      Object.assign(CALL_BUDGET, { batch: 1, batches: 100, ms: 0 });
+      expect(await query(w, { measures })).toMatchObject({
+        truncated: true,
+        notes: [GATE_CALLS_CUT],
+      });
+    } finally {
+      Object.assign(CALL_BUDGET, saved);
+    }
   });
 
   test("groups by a declared receipt's projected fields, never what isn't kept", async () => {

@@ -543,10 +543,10 @@ describe("GET /runs/steps", () => {
       "ship 1",
       "null 1",
     ]);
-    const either = encodeURIComponent('["fail","ship"]');
-    expect(await groups(`&where.verdict=${either}&since=1h`)).toEqual([
-      "null 2",
-    ]);
+    // A where field repeats for each value; any other name only once.
+    expect(
+      await groups("&where.verdict=fail&where.verdict=ship&since=1h"),
+    ).toEqual(["null 2"]);
     await admin.query(
       `UPDATE nodrail.run_steps SET finished_at = finished_at - interval '2 days'
        WHERE workspace_id = $1 AND agent = 'reviewer'`,
@@ -558,6 +558,9 @@ describe("GET /runs/steps", () => {
     expect((await read(reader, "&measures=avg(x)")).status).toBe(422);
     expect((await read(reader, "&group_by=key.Issue")).status).toBe(422);
     expect((await read(reader, "&mystery=1")).status).toBe(422);
+    expect((await read(reader, "&since=1h&since=1d")).status).toBe(422);
+    // One value is literal: no step's verdict is this text.
+    expect(await groups("&where.verdict=fail,ship")).toEqual([]);
   });
 
   test("a value kept before unshared text was dropped is never read", async () => {

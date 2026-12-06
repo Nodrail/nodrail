@@ -183,7 +183,7 @@ export type ProjectApply = {
   };
 };
 
-export type Query = Record<string, string | number | undefined>;
+export type Query = Record<string, string | string[] | number | undefined>;
 
 /** An answer from the API that isn't a success, with its code and request id. */
 export class ApiError extends Error {
@@ -286,7 +286,9 @@ export class NodrailApi {
   private target(path: string, query: Query) {
     const target = new URL(`${this.url}/api/v1${path}`);
     for (const [name, value] of Object.entries(query))
-      if (value !== undefined && value !== "")
+      if (Array.isArray(value))
+        for (const each of value) target.searchParams.append(name, each);
+      else if (value !== undefined && value !== "")
         target.searchParams.set(name, String(value));
     return target;
   }

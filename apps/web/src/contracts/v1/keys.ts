@@ -54,9 +54,9 @@ export const hasKeys = (
  * A query's `key.<name>` parameters, gathered into `keys`; the rest as it
  * is. A name a key can't have is refused by the schema, as `keys` would be.
  */
-export function gatherKeyFilters(params: Record<string, string>) {
+export function gatherKeyFilters(params: Record<string, string | string[]>) {
   const rest: Record<string, unknown> = {};
-  const keys: Record<string, string> = {};
+  const keys: Record<string, string | string[]> = {};
   for (const [param, value] of Object.entries(params))
     if (param.startsWith("key.")) keys[param.slice("key.".length)] = value;
     else rest[param] = value;

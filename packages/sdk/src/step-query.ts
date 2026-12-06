@@ -142,12 +142,14 @@ export const queriesField = z
   });
 
 /**
- * The query as URL parameters: `key.<name>` and `where.<path>` each once.
- * A `where` field's values go as a JSON array of strings, so a value may
- * hold a comma; `measures` (whose grammar has none) are joined with commas.
+ * The query as URL parameters: `key.<name>` once, `where.<path>` once per
+ * value (so a value is taken whole, commas and all); `measures`, whose
+ * grammar has no comma, joined with commas.
  */
-export function stepQueryParams(query: StepQuery): Record<string, string> {
-  const params: Record<string, string> = {
+export function stepQueryParams(
+  query: StepQuery,
+): Record<string, string | string[]> {
+  const params: Record<string, string | string[]> = {
     since: query.since,
     measures: query.measures.join(","),
   };
@@ -157,19 +159,8 @@ export function stepQueryParams(query: StepQuery): Record<string, string> {
   for (const [name, value] of Object.entries(query.keys ?? {}))
     params[`key.${name}`] = value;
   for (const [path, values] of Object.entries(query.where ?? {}))
-    params[`where.${path}`] = JSON.stringify(values);
+    params[`where.${path}`] = values;
   return params;
-}
-
-/** A `where.<path>` parameter: a JSON array of values, or one value. */
-function whereValues(value: unknown) {
-  if (typeof value !== "string" || !value.startsWith("[")) return value;
-  try {
-    const parsed: unknown = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : value;
-  } catch {
-    return value;
-  }
 }
 
 /** URL parameters, gathered into a query for `stepQuery` to check. */
@@ -181,8 +172,8 @@ export function stepQueryFromParams(
   const where: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(params)) {
     if (name.startsWith("key.")) keys[name.slice(4)] = value;
-    else if (name.startsWith("where."))
-      where[name.slice(6)] = whereValues(value);
+    // One value is a literal, whatever it looks like; repeated, a list.
+    else if (name.startsWith("where.")) where[name.slice(6)] = value;
     else if (name === "measures" && typeof value === "string")
       query.measures = value.split(",");
     else query[name] = value;

@@ -34,8 +34,8 @@ come in one order everywhere (booleans, numbers, then text by code point, no
 value last), at most 500 of them; `truncated` says when there were more.
 
 With a token the default is `source: cloud`, which reads
-`GET /api/v1/runs/steps` (`where.<path>` takes one value, or a JSON array of
-them). The control plane keeps only a declared receipt's reporting
+`GET /api/v1/runs/steps` (`where.<path>` repeats once per value; one value
+is taken literally). The control plane keeps only a declared receipt's reporting
 projection and the text its contract marks `share: cloud`, so a field it
 doesn't keep groups as no value. It counts a report-only project's steps
 only when the report names its project and machine (schema 2 or later), and
@@ -46,7 +46,9 @@ report. A gate covers a call the way it matches one when deciding: its
 agent, installation, tool, operation, resource, conditions and expiry.
 `per_merged` attributes each step to the first merge from its run's branch
 at or after it finished, as PR outcomes attribute cost; a base branch's
-runs merge none.
+runs merge none. Cloud reads the calls `gate_fail_rate` needs oldest first,
+for at most about 3 seconds; past that the answer is `truncated` and its
+`notes` say so.
 
 Without a token, or with `source: local`, it reads this machine's run
 ledger: whole receipts, a fixed receipt's `reason` and `lesson`, and, for

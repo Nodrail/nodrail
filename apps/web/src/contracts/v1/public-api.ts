@@ -84,7 +84,8 @@ export const runsApiQuery = apiQuery({
 
 /**
  * The step query (`GET /runs/steps`), as the SDK's grammar reads it:
- * `key.<name>` and `where.<path>` each once, lists joined with commas.
+ * `key.<name>` once, `where.<path>` once per value, `measures` joined
+ * with commas.
  */
 export const stepsApiQuery = z.preprocess(
   (params) => stepQueryFromParams((params ?? {}) as Record<string, unknown>),
