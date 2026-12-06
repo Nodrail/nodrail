@@ -8,7 +8,6 @@
 // process. Its output is kept as a short tail for the
 // person or agent diagnosing a failure, redacted, and never recorded.
 import { spawnSync, type ChildProcess } from "node:child_process";
-import { statSync } from "node:fs";
 import { constants } from "node:os";
 import { win32 } from "node:path";
 import { redact } from "@nodrail/sdk/actions";
@@ -77,70 +76,6 @@ function killAll(child: ChildProcess, env: Record<string, string | undefined>) {
   spawnSync(how.command, how.args, { stdio: "ignore", windowsHide: true });
 }
 
-const isFile = (path: string) => {
-  try {
-    return statSync(path).isFile();
-  } catch {
-    return false;
-  }
-};
-
-/** A variable of the check's environment, by any case of its name, as Windows reads it. */
-const variable = (env: Record<string, string | undefined>, name: string) =>
-  Object.entries(env).find(([key]) => key.toUpperCase() === name)?.[1];
-
-/**
- * The program a check's bare command name runs, as an absolute path, found
- * on the check's PATH with its PATHEXT; on POSIX, and for a name with a
- * folder in it, the name as given.
- *
- * On Windows a batch shim (`npm.cmd`, `pnpm.cmd`, `npx.cmd`) started by its
- * bare name runs in cmd.exe with `%~dp0` read as the working folder, not
- * the shim's own, so it can't find what it starts. Started by its absolute
- * path it can. The search reads only the PATH folders, never the working
- * folder, which is the project's copy: a `npm.cmd` committed there is never
- * the npm a check runs.
- */
-export function resolveCommand(
-  command: string,
-  env: Record<string, string | undefined>,
-  options: {
-    platform?: NodeJS.Platform;
-    join?: (folder: string, name: string) => string;
-    exists?: (path: string) => boolean;
-  } = {},
-): string {
-  const {
-    platform = process.platform,
-    join = win32.join,
-    exists = isFile,
-  } = options;
-  if (platform !== "win32" || /[\\/:]/.test(command)) return command;
-  const extensions = (variable(env, "PATHEXT") ?? ".COM;.EXE;.BAT;.CMD")
-    .split(";")
-    .filter((extension) => extension.startsWith("."));
-  const hasExtension = extensions.some((extension) =>
-    command.toUpperCase().endsWith(extension.toUpperCase()),
-  );
-  const names = [
-    ...(hasExtension ? [command] : []),
-    ...extensions.flatMap((extension) => [
-      `${command}${extension.toLowerCase()}`,
-      `${command}${extension.toUpperCase()}`,
-    ]),
-  ];
-  for (const folder of (variable(env, "PATH") ?? "").split(";")) {
-    const at = folder.trim().replace(/^"(.*)"$/, "$1");
-    // A relative folder would be read from the copy: never one of them.
-    if (!at || !win32.isAbsolute(at)) continue;
-    for (const name of names) {
-      const path = join(at, name);
-      if (exists(path)) return path;
-    }
-  }
-  return command;
-}
-
 const signalCode = (signal: NodeJS.Signals | null) =>
   128 + ((signal && constants.signals[signal]) || 0);
 
@@ -163,7 +98,7 @@ export function runProcess(input: {
     let timedOut = false;
     let code: number | null = null;
     let settled = false;
-    const child = spawn(resolveCommand(command!, input.env), args, {
+    const child = spawn(command!, args, {
       cwd: input.cwd,
       env: input.env,
       stdio: ["ignore", "pipe", "pipe"],

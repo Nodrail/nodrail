@@ -1,11 +1,11 @@
-// The program a declared check runs: on Windows, a bare name is resolved
-// on the check's PATH to an absolute path, so a batch shim such as
-// npm.cmd finds its own folder (`%~dp0`) rather than the check's copy.
+// The program every spawn runs (src/spawn.js): on Windows, a bare name is
+// resolved on the child's PATH to an absolute path, so a batch shim such as
+// npm.cmd finds its own folder (`%~dp0`) rather than the working folder.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, win32 } from "node:path";
 import { expect, test } from "vitest";
-import { resolveCommand } from "../src/mcp/check-process.ts";
+import { resolveCommand, spawnSync } from "../src/spawn.js";
 
 const on = (files: string[]) => ({
   platform: "win32" as const,
@@ -73,4 +73,13 @@ test("finds a real file on this machine's disk", () => {
       { platform: "win32", join },
     ),
   ).toBe(join(folder, "bin", "tool.cmd"));
+});
+
+test("spawn runs the resolved program", () => {
+  // On POSIX the name is kept, and PATH finds it as before.
+  const result = spawnSync("node", ["-e", "process.stdout.write('ok')"], {
+    encoding: "utf8",
+    env: { ...process.env },
+  });
+  expect(result.stdout).toBe("ok");
 });
