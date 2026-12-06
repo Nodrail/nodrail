@@ -85,6 +85,7 @@ type Access = {
   status: number;
   json: {
     run_limit?: { id: string; max: number; active: number; across: string };
+    run_limit_warning?: { id: string; unsupported_group_by?: string };
     paused: boolean;
   };
 };

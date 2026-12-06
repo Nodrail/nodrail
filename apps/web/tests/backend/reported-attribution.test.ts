@@ -132,3 +132,40 @@ test("joins only the projected receipt of the latest finish in its exact source"
     rows: [],
   });
 });
+
+test("a report-only agent counts once across its runs, per project", async () => {
+  const workspace = await createWorkspace();
+  const token = await reportingToken(workspace, workspace.owner);
+  const at = Date.now() - 1000;
+  const attrs = receiptAttributes();
+  const finish = (run: string, agent: string) =>
+    span(
+      "nodrail.run.event",
+      {
+        "nodrail.machine": attrs["nodrail.machine"],
+        "nodrail.host": attrs["nodrail.host"],
+        "nodrail.agent": agent,
+        "nodrail.run": run,
+        "nodrail.step": "step-1",
+        "nodrail.run.event": "step.finished",
+      },
+      at,
+    );
+  const result = await send(
+    token,
+    [
+      finish("a".repeat(32), "reviewer"),
+      finish("b".repeat(32), "Reviewer"),
+      finish("c".repeat(32), "qa"),
+    ],
+    { protocol: "otlp-http/json", projectId: PROJECT_ID },
+  );
+  expect(result.status).toBe(200);
+  const scorecard = await withWorkspace(
+    workspace.owner,
+    workspace.id,
+    (context) => getScorecard(context, "development", { by: "issue", days: 7 }),
+  );
+  // Three executions in three runs, by two agents: the reviewer once.
+  expect(scorecard.rows).toMatchObject([{ runs: 3, executions: 3, agents: 2 }]);
+});

@@ -135,7 +135,8 @@ function addConnectedSteps(
   const steps = connected.steps.filter(
     (step) =>
       step.finishedAt &&
-      (options.filter === undefined || step.agent === options.filter),
+      (options.filter === undefined ||
+        step.agent.toLowerCase() === options.filter),
   );
   if (options.field) {
     const groups = groupExecutionsByField(steps, options.field);
@@ -203,7 +204,8 @@ function addReportedSteps(
       issue: local.issue,
       run: runId,
       attributes: {},
-      agentId: `reported:${local.run_id}:${local.agent}`,
+      // One agent across its runs, as field mode counts it: by project.
+      agentId: `project:${local.project}:${local.agent.toLowerCase()}`,
       executionId: `reported:${local.run_id}:${local.step}`,
       execution: true,
     })?.steps.push({

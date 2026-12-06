@@ -28,6 +28,8 @@ export type SectionProps = {
   environment: string;
   days: ReportWindow;
   field?: string;
+  /** A field path the scorecard was asked to group by that isn't one. */
+  invalidField?: string;
 };
 
 const basePath = ({ workspace, environment }: SectionProps) =>
@@ -127,7 +129,13 @@ async function Scorecard(props: SectionProps) {
       field: props.field,
     }),
   );
-  return <ScorecardInsight scorecard={scorecard} days={props.days} />;
+  return (
+    <ScorecardInsight
+      scorecard={scorecard}
+      days={props.days}
+      invalidField={props.invalidField}
+    />
+  );
 }
 
 async function Spend(props: SectionProps) {
