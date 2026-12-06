@@ -1,7 +1,7 @@
 import "server-only";
 import { onlyShared } from "@/server/modules/keys";
 import { fingerprint } from "@nodrail/sdk/protocol";
-import { parseReceipt } from "@nodrail/sdk/receipts";
+import { fixedReading } from "@nodrail/sdk/receipts";
 import type { z } from "zod";
 import { runInput, stepInput } from "@/contracts/v1/runtime";
 import type {
@@ -215,18 +215,18 @@ async function declaredContract(
   return { contract: earlier ?? contract, stale };
 }
 
-/** A fixed receipt: the block read by the fixed parser, or the caller's reading. */
-function fixedReading(sent: Receipt | undefined) {
-  if (!sent || "checked" in sent) return null;
-  return "text" in sent ? parseReceipt(sent.text) : sent;
-}
+/** A receipt read with the default shape: the block as written, or the hook's reading. */
+const defaultReading = (sent: Receipt | undefined) =>
+  sent && "verdict" in sent
+    ? sent
+    : fixedReading(sent && "text" in sent ? sent.text : null);
 
 /**
  * A hook sends the block as written, or a declared receipt it checked; it
  * is read here. An agent with a declared receipt contract in the live
  * policy is read against it by the engine's reader, and only what
- * `keptReading` leaves is kept; any other by the fixed parser, as before,
- * keeping its verdict, findings and usage, never its notes.
+ * `keptReading` leaves is kept; any other with the default shape, as
+ * before, keeping its verdict, findings and usage, never its notes.
  */
 function readReceipt(
   sent: Receipt | undefined,
@@ -264,12 +264,8 @@ function readReceipt(
       declared: null,
       stale: true,
     };
-  const read = fixedReading(sent);
-  return {
-    verdict: read?.verdict ?? null,
-    receipt: { findings: read?.findings ?? [], usage: read?.usage ?? {} },
-    declared: null,
-  };
+  const { verdict, findings, usage } = defaultReading(sent);
+  return { verdict, receipt: { findings, usage }, declared: null };
 }
 
 /** What a finish answers: a declared receipt's state, and why it isn't usable. */

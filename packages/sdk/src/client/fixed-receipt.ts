@@ -1,23 +1,23 @@
-// A fixed receipt's verdict, findings and usage, read without YAML: what
-// the Cloud hook sends when its checker chunk can't load, so a missing or
-// broken chunk never closes a gate that waits on a fixed receipt. It reads
-// only the plain forms agents write (`verdict: pass`, `findings: [a, b]`
-// or a `- a` list, `tokens: 12`, `usd: 0.4`) and refuses (null) anything
-// else, so it never reads a receipt differently from `parseReceipt`, the
-// reader of record. No imports but the block finder: hooks bundle this.
-import { readReceiptBlock } from "../receipt-block.ts";
+// A receipt read with the default shape (DEFAULT_RECEIPT), without YAML:
+// what the Cloud hook sends when its checker chunk can't load, so a missing
+// or broken chunk never closes a gate that waits on such a receipt. It
+// reads only the plain forms agents write (`verdict: pass`, `findings:
+// [a, b]` or a `- a` list, `tokens: 12`, `usd: 0.4`) and refuses (null)
+// anything else, so it never reads a receipt differently from
+// `parseReceipt`, the reader of record. No imports but the block finder:
+// hooks bundle this.
+import {
+  DEFAULT_RECEIPT,
+  MAX_FINDINGS,
+  readReceiptBlock,
+  type Receipt,
+} from "../receipt-block.ts";
 
 const WORD = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 /** A value YAML could read as something other than plain text. */
 const SPECIAL = /^[\s&*!|>%@`{[\]"',#?:-]|: | #|\\|^(?:true|false|null|~)$/i;
 const NUMBERISH = /^[-+.]?\d|^\.(?:inf|nan)$/i;
 const AMOUNT = /^\d+(?:\.\d+)?$/;
-
-type Fixed = {
-  verdict: string | null;
-  findings: string[];
-  usage: { tokens?: number; usd?: number };
-};
 
 /** A plain or simply quoted scalar's text, or null when it isn't one. */
 function scalar(text: string) {
@@ -47,7 +47,7 @@ function findingsOf(inline: string, items: string[]) {
   if (inline.trim() && !listed) return null;
   const inside = listed?.[1] ?? "";
   const raw = !listed ? items : inside.trim() ? inside.split(",") : [];
-  if (raw.length > 50) return null;
+  if (raw.length > MAX_FINDINGS) return null;
   const kept: string[] = [];
   for (const item of raw) {
     if (!item.trim()) return null;
@@ -58,23 +58,26 @@ function findingsOf(inline: string, items: string[]) {
   return kept;
 }
 
-/** Sets one key's reading; false to refuse the receipt. */
-function readKey(read: Fixed, key: string, value: string, items: string[]) {
-  if (key === "findings") {
+/** Sets one key's reading, as the default shape says it holds; false to refuse. */
+function readKey(read: Receipt, key: string, value: string, items: string[]) {
+  const holds = Object.hasOwn(DEFAULT_RECEIPT, key)
+    ? DEFAULT_RECEIPT[key as keyof typeof DEFAULT_RECEIPT].holds
+    : null;
+  if (holds === "words") {
     const found = findingsOf(value, items);
     if (!found) return false;
     read.findings = found;
     return true;
   }
   if (items.length) return false;
-  if (key === "tokens" || key === "usd") {
+  if (holds === "amount") {
     if (!AMOUNT.test(value.trim())) return false;
-    read.usage[key] = Number(value.trim());
+    read.usage[key as keyof Receipt["usage"]] = Number(value.trim());
     return true;
   }
   const plain = scalar(value);
-  if (!plain || (!value.trim() && key === "verdict")) return false;
-  if (key === "verdict")
+  if (!plain || (!value.trim() && holds === "word")) return false;
+  if (holds === "word")
     read.verdict =
       !plain.quoted && NUMBERISH.test(plain.text) ? null : word(plain.text);
   return true;
@@ -84,9 +87,9 @@ function readKey(read: Fixed, key: string, value: string, items: string[]) {
  * The receipt at the end of `message`, read for its verdict, findings and
  * usage only; null when it holds anything this reader can't be sure of.
  */
-export function readFixedReceipt(message: string): Fixed | null {
+export function readFixedReceipt(message: string): Receipt | null {
   const body = readReceiptBlock(message)?.body;
-  const read: Fixed = { verdict: null, findings: [], usage: {} };
+  const read: Receipt = { verdict: null, findings: [], usage: {} };
   if (body === undefined) return read;
   const lines = body.split("\n");
   const seen = new Set<string>();

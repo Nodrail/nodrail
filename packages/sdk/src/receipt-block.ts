@@ -1,6 +1,27 @@
 // Finding the receipt block that ends a message. No imports: hooks bundle
 // this, and reading a receipt must not pull in git or the file system.
 
+/**
+ * The default shape a receipt with no contract is read with: each key, what
+ * it holds and the role it fills. Any other key is a note nothing reads.
+ */
+export const DEFAULT_RECEIPT = {
+  verdict: { holds: "word", role: "verdict" },
+  findings: { holds: "words", role: "findings" },
+  tokens: { holds: "amount", role: "usage" },
+  usd: { holds: "amount", role: "usage" },
+} as const;
+
+/** What a receipt says through the default shape's roles. */
+export type Receipt = {
+  verdict: string | null;
+  findings: string[];
+  usage: { tokens?: number; usd?: number };
+};
+
+/** At most this many findings in a receipt with the default shape. */
+export const MAX_FINDINGS = 50;
+
 /** The longest receipt block, fences included, that counts. Cloud takes the same. */
 export const MAX_RECEIPT_TEXT = 8192;
 

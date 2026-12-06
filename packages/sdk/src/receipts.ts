@@ -1,33 +1,50 @@
-// Reading the receipt an agent ends its work with:
+// Reading a receipt an agent ends its work with when it has no declared
+// contract: with the default shape (DEFAULT_RECEIPT, receipt-block.ts),
 //
 //   ```nodrail-receipt
 //   verdict: pass
 //   findings: [correctness]
 //   ```
 //
-// Any other key is the agent's note, which nothing reads. A team that wants
-// more fields, such as a reason in the agent's words, declares a receipt
-// contract with them.
-//
 // It counts only as the last thing in the message, so a receipt quoted in the
 // middle of a report, or an example of one, never settles a step.
 import { parse } from "yaml";
-import { readReceiptBlock } from "./receipt-block.ts";
-import { fixedReceipt } from "./receipt-fields.ts";
+import { z } from "zod";
+import {
+  DEFAULT_RECEIPT,
+  MAX_FINDINGS,
+  readReceiptBlock,
+  type Receipt,
+} from "./receipt-block.ts";
 import { verdict } from "./policies.ts";
 
-export { MAX_RECEIPT_TEXT, receiptBlock } from "./receipt-block.ts";
+export {
+  DEFAULT_RECEIPT,
+  MAX_RECEIPT_TEXT,
+  receiptBlock,
+} from "./receipt-block.ts";
+export type { Receipt };
 
-export type Receipt = {
-  verdict: string | null;
-  findings: string[];
-  usage: { tokens?: number; usd?: number };
+type Key = keyof typeof DEFAULT_RECEIPT;
+const holding = {
+  word: z.unknown(),
+  words: z.array(z.unknown()).max(MAX_FINDINGS),
+  amount: z.number().nonnegative().finite(),
 };
+const keys = {} as Record<Key, z.ZodOptional<z.ZodType>>;
+for (const [key, { holds }] of Object.entries(DEFAULT_RECEIPT))
+  keys[key as Key] = holding[holds].optional();
+// Other keys are the agent's notes. `agent` is ignored: who ran comes from the dispatch.
+const fixedReceipt = z.object(keys).passthrough();
 
-const word = (value: unknown) =>
-  typeof value === "string"
-    ? value.trim().toLowerCase().replace(/\s+/g, "_")
-    : null;
+/** A word as the default shape holds it, or null when it isn't one. */
+const word = (value: unknown) => {
+  const said =
+    typeof value === "string"
+      ? verdict.safeParse(value.trim().toLowerCase().replace(/\s+/g, "_"))
+      : null;
+  return said?.success ? said.data : null;
+};
 
 /**
  * The receipt at the very end of a message, or null when there isn't one.
@@ -45,20 +62,20 @@ export function parseReceipt(message: string): Receipt | null {
   }
   const parsed = fixedReceipt.safeParse(raw);
   if (!parsed.success) return null;
-  const said = verdict.safeParse(word(parsed.data.verdict));
-  const findings = (parsed.data.findings ?? [])
-    .map(word)
-    .filter(
-      (item): item is string =>
-        item !== null && verdict.safeParse(item).success,
-    );
-  const { tokens, usd } = parsed.data;
-  return {
-    verdict: said.success ? said.data : null,
-    findings,
-    usage: {
-      ...(tokens === undefined ? {} : { tokens }),
-      ...(usd === undefined ? {} : { usd }),
-    },
-  };
+  const read: Receipt = { verdict: null, findings: [], usage: {} };
+  for (const [key, { role }] of Object.entries(DEFAULT_RECEIPT)) {
+    const value = parsed.data[key as Key];
+    if (role === "verdict") read.verdict = word(value);
+    else if (role === "findings")
+      read.findings = ((value ?? []) as unknown[])
+        .map(word)
+        .filter((item) => item !== null);
+    else if (typeof value === "number")
+      read.usage[key as keyof Receipt["usage"]] = value;
+  }
+  return read;
 }
+
+/** The receipt at the end of a message read with the default shape; empty without one. */
+export const fixedReading = (message: string | null): Receipt =>
+  parseReceipt(message ?? "") ?? { verdict: null, findings: [], usage: {} };

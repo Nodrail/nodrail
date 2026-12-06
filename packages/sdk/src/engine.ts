@@ -224,6 +224,7 @@ export {
   parseMeasure,
   queriesField,
   requirementsByAgent,
+  requirementWhere,
   sinceMs,
   sortRows,
   stepQuery,

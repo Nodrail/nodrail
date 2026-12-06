@@ -107,7 +107,7 @@ YAML aliases are expanded before counting, so neither aliases nor inheritance ca
 
 ### Roles
 
-Roles say what a property means to Nodrail. Each role goes on a top-level property, at most once per shape, never with a classification.
+Roles say which declared path holds what a gate, a budget or a read asks of a receipt: its verdict, its findings and its usage. Each role goes on a top-level property, at most once per shape, never with a classification. The engine has no field names of its own: it reads a role at the path the shape puts it on (`roleValue` from `@nodrail/sdk/contracts`), so `result: { values: [done, blocked], role: verdict }` is read exactly as a property named `verdict` would be. A receipt with no declared contract is read with the default shape, which ships as data (`DEFAULT_RECEIPT` from `@nodrail/sdk/receipts`): `verdict`, `findings`, `tokens` and `usd`, with the same roles.
 
 | Role       | Form                                                                                                                                                                                        | Accepted on                                                        |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
@@ -228,6 +228,8 @@ The hook reads only rule files, so the contracts it checks travel in one `contra
       subject: revision
   otherwise: deny
 ```
+
+The engine evaluates a requirement in one general form: `where` conditions on paths. `verdict:` is the released shortcut for the condition on the verdict role's path, and `where:` adds conditions on any other declared path, such as `findings.blocker: 0`. The hook and the control plane check them the same way, as conditions on the step's record (`requirementWhere` from `@nodrail/sdk`): `verdict` first, then each `where` path under `value`.
 
 The compiled document is `version: 3`: each agent's resolved receipt contract, pinned by its digest, and each requirement's compiled `where`, `authority: agent-reported` and `subject`. A requirement is met when the agent's **latest** finished step (per revision, with `subject: revision`) started after the last change (as before, with `since`), ended with a **valid** receipt read with the same contract digest, says an accepted verdict and meets every `where`. An earlier receipt never counts once a later one exists: a later invalid or failing receipt closes the gate. `subject: revision` also needs the revision the runtime read when the step finished (the commit, the tracked diff and the untracked files) to equal the revision now; an unknown revision is unmet. Nothing a receipt says (`anchor: fresh`) stands in for either. A gate that is met never allows what no rule allows. Agents without a declared receipt are read as before.
 

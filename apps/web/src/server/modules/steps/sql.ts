@@ -6,6 +6,7 @@
 import {
   keyReferenced,
   parseMeasure,
+  requirementWhere,
   type Measure,
   type Requirement,
   type StepQuery,
@@ -164,9 +165,9 @@ export function filtersOf(
   return parts.join(" AND ");
 }
 
-/** A gate's `where`, on the declared receipt's value, as the SDK holds it. */
+/** A condition on the step's record, as the SDK's `matchWhere` holds it. */
 function conditionOf(params: Params, condition: CompiledCondition) {
-  const found = `(rec->'value' #> ${params.path(condition.path)})`;
+  const found = `(rec #> ${params.path(condition.path)})`;
   if (condition.op === "eq")
     return `${found} = ${params.add(JSON.stringify(condition.value))}::jsonb`;
   if (condition.op === "in")
@@ -195,16 +196,13 @@ export function acceptedBy(
   if (!requirements.length) return "false";
   return requirements
     .map((requirement) => {
-      const parts = [
-        `agent = ${params.add(requirement.agent)}`,
-        `rec->>'verdict' = ANY(${params.add(requirement.verdicts)}::text[])`,
-      ];
+      const parts = [`agent = ${params.add(requirement.agent)}`];
       if (requirement.contract)
         parts.push(
           `rec->>'state' = 'valid'`,
           `digest = ${params.add(requirement.contract)}`,
         );
-      for (const condition of requirement.where ?? [])
+      for (const condition of requirementWhere(requirement))
         parts.push(conditionOf(params, condition));
       return `(${parts.join(" AND ")})`;
     })

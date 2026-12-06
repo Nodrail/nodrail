@@ -52,6 +52,7 @@ export { walk } from "./resolve.ts";
 export {
   findingsCount,
   matchWhere,
+  roleValue,
   validateValue,
   valueAt,
   type ValueIssue,

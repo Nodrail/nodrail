@@ -153,6 +153,22 @@ export function validateValue(
 }
 
 /**
+ * What a role reads in a value: the value at the declared path the role is
+ * on (a top-level property). Undefined when the shape gives no property
+ * the role, or the value leaves it out, as when it was kept local.
+ */
+export function roleValue(
+  shape: ResolvedShape,
+  value: Record<string, unknown>,
+  role: "verdict" | "findings" | "usage",
+) {
+  const name = Object.keys(shape.properties).find(
+    (key) => shape.properties[key]!.role === role,
+  );
+  return name === undefined ? undefined : value[name];
+}
+
+/**
  * How many findings a valid value reports: the sum of the counts, or the
  * number of categories. Null when the shape has no findings role or the
  * value leaves an optional findings property out.
@@ -161,11 +177,8 @@ export function findingsCount(
   shape: ResolvedShape,
   value: Record<string, unknown>,
 ) {
-  const entry = Object.entries(shape.properties).find(
-    ([, p]) => p.role === "findings",
-  );
-  if (!entry || value[entry[0]] === undefined) return null;
-  const found = value[entry[0]];
+  const found = roleValue(shape, value, "findings");
+  if (found === undefined) return null;
   if (Array.isArray(found)) return found.length;
   return Object.values(found as Record<string, number>).reduce(
     (sum, n) => sum + n,
