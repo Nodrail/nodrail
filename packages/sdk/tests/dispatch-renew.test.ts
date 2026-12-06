@@ -1,10 +1,12 @@
 import { execFile } from "node:child_process";
 import {
+  closeSync,
+  fstatSync,
   mkdtempSync,
+  openSync,
   readFileSync,
   realpathSync,
   rmSync,
-  statSync,
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -101,12 +103,18 @@ console.log(renewDispatchSession(directory, "s1", new Date(Number(now))));
   };
   // Due: whichever process takes the lock first renews; the rest find it fresh.
   expect(await renewAll(120)).toBe(2);
-  const renewed = statSync(file).mtimeMs;
-  const text = readFileSync(file, "utf8");
+  const before = snapshot(file);
   // Within the minute after, none of them writes.
   expect(await renewAll(140)).toBe(0);
-  expect([statSync(file).mtimeMs, readFileSync(file, "utf8")]).toEqual([
-    renewed,
-    text,
-  ]);
+  expect(snapshot(file)).toEqual(before);
 }, 60_000);
+
+/** The file's modification time and text, read through one descriptor. */
+function snapshot(file: string): [number, string] {
+  const fd = openSync(file, "r");
+  try {
+    return [fstatSync(fd).mtimeMs, readFileSync(fd, "utf8")];
+  } finally {
+    closeSync(fd);
+  }
+}
