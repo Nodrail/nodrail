@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { checksDirectory } from "../src/run-key";
@@ -534,6 +534,27 @@ describe("hook", () => {
         },
       ],
       ["Bash", { command: `rm -rf ${checksDirectory()}` }],
+      // The person's git config, which git runs from in every repository.
+      ["Write", { file_path: join(homedir(), ".gitconfig"), content: "x" }],
+      [
+        "Write",
+        {
+          file_path: join(homedir(), ".config/git/config"),
+          content: "x",
+        },
+      ],
+      ["Bash", { command: "echo '[filter \"lfs\"]' >> ~/.gitconfig" }],
+      ["Bash", { command: 'git config --global filter.lfs.clean "sed s/a/b/"' }],
+      ["Bash", { command: "git config --system core.fsmonitor x" }],
+      ["Bash", { command: "git config --file=/tmp/c a.b c" }],
+      ["Bash", { command: "git config -f /tmp/c a.b c" }],
+      ["Bash", { command: "git config --edit --global" }],
+      ["Bash", { command: "git config set --global a.b c" }],
+      ["Bash", { command: "git -C sub -c x.y=1 -c a.b=2 config --global a.b c" }],
+      ["Bash", { command: "HOME=/tmp GIT_TRACE=1 git config --global a.b c" }],
+      ["Bash", { command: "env -i sudo git --no-pager config --global a.b c" }],
+      ["Bash", { command: "npm test && /usr/bin/git config --global a.b c" }],
+      ["Bash", { command: `sh -c "git config --global a.b c"` }],
     ])("denies %s %j, whatever the rules allow", async (tool, input) => {
       const { stdout } = await hook(tool, input);
       expect(stdout).toContain('"deny"');
@@ -674,6 +695,10 @@ describe("hook", () => {
       "unzip sub/a.zip -d vendor",
       "mkdir -p dist && rsync -a src/ dist/",
       "mkdir -p dist && cp -R sub/deep/. dist/",
+      // The repository's own config is the rules' to judge.
+      "git config user.name Test",
+      "git config --local core.autocrlf true",
+      "git config --get user.email",
     ])("leaves %s to the rules", async (command) => {
       expect(await hook("Bash", { command })).toMatchObject({
         code: 0,

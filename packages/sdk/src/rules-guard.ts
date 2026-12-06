@@ -14,7 +14,7 @@ import {
 import { dataGlob, dataGlobReaches } from "./data-globs.ts";
 import { COPILOT_PLACES, SETUP_PLACES } from "./project-team.ts";
 import type { ActionDescriptor } from "./protocol.ts";
-import { shellWords } from "./commands.ts";
+import { programWords, shellWords } from "./commands.ts";
 import { globSegment } from "./secrets.ts";
 import { GLOB, wildcardParts } from "./shell-globs.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
@@ -139,8 +139,22 @@ function gitFolders(cwd: string) {
 }
 
 /**
- * The setup guard with the run ledger and git's folders, as seen from each
- * folder, protected too, and kept from any wildcard.
+ * The person's own git config files: what they say, git runs (a filter
+ * driver, say) wherever the person works, so an agent never writes them.
+ */
+export function personalGitConfig(env: Environment) {
+  const home = env.HOME || homedir();
+  return [
+    join(home, ".gitconfig"),
+    join(env.XDG_CONFIG_HOME || join(home, ".config"), "git", "config"),
+    join(home, ".config", "git", "config"),
+  ].map(canonicalPath);
+}
+
+/**
+ * The setup guard with the run ledger, git's folders as seen from each
+ * folder, the checks folder and the person's git config, protected too,
+ * and kept from any wildcard.
  */
 export function withLedger(
   guard: SetupGuard,
@@ -150,6 +164,7 @@ export function withLedger(
   const roots = [
     canonicalPath(join(guard.root, ".git")),
     canonicalPath(checksDirectory(env)),
+    ...personalGitConfig(env),
     ...[...new Set(cwds)].flatMap((cwd) => [
       ledgerGuardPath(cwd, env),
       ...gitFolders(cwd),
@@ -362,7 +377,7 @@ export function touchedSetup(
     (word) => GLOB.test(word) && !pathWithinLimits(word),
   );
   if (oversized !== undefined) return oversized;
-  const onto = writesOntoRoot(command, cwd, roots);
+  const onto = writesOntoRoot(command, cwd, roots) ?? gitConfigWrite(command);
   if (onto !== null) return onto;
   for (const word of words) {
     if (
@@ -379,6 +394,45 @@ export function touchedSetup(
       return word;
     if (namesSetupPath(wordPath(word, cwd), guard)) return word;
   }
+  return null;
+}
+
+/** Git's options before its command that take the next word as their value. */
+const GIT_VALUE_OPTIONS = new Set([
+  "-C",
+  "-c",
+  "--git-dir",
+  "--work-tree",
+  "--namespace",
+  "--config-env",
+]);
+
+/**
+ * `git config` writing outside the repository's own config, as a command
+ * line has it, or null: `--global`, `--system`, `--file`/`-f` or
+ * `--edit`/`-e`, after any `-C dir` or `-c` chain, behind any prefix
+ * (`env`, `sudo`, assignments), and inside a quoted line a shell runs.
+ */
+export function gitConfigWrite(command: string, depth = 0): string | null {
+  for (const words of programWords(command))
+    for (let at = 0; at < words.length; at += 1) {
+      const word = words[at]!;
+      if (/\s/.test(word) && depth < 2) {
+        const inner = gitConfigWrite(word, depth + 1);
+        if (inner) return inner;
+      }
+      if (!/^git(?:\.exe)?$/i.test(basename(word))) continue;
+      let next = at + 1;
+      while (words[next]?.startsWith("-"))
+        next += GIT_VALUE_OPTIONS.has(words[next]!) ? 2 : 1;
+      if (words[next] !== "config") continue;
+      const scope = words
+        .slice(next + 1)
+        .find((arg) =>
+          /^(?:--global|--system|--edit|--file(?:=.*)?|-[ef].*)$/.test(arg),
+        );
+      if (scope) return `git config ${scope}`;
+    }
   return null;
 }
 
