@@ -21,6 +21,7 @@ import {
   forServer,
   serverFeatures,
 } from "../src/capabilities";
+import { deny } from "../src/actions";
 import { decisionSink } from "../src/decision-report";
 import {
   decisionDestination,
@@ -110,10 +111,30 @@ function setup() {
       keys: { issue: "ENG-7" },
     });
   };
-  return { file, folder, work, decide };
+  /** A call refused before it was recorded: no rules decision. */
+  const refuse = () => {
+    next += 1;
+    sink.observe({
+      judged: {
+        result: deny("Nodrail: the control plane couldn't be reached"),
+        action: {
+          tool: "files",
+          operation: "file.write",
+          resource: { kind: "file", id: "src/a.ts" },
+          params: {},
+        },
+        decision: null,
+        refusal: "Nodrail: the control plane couldn't be reached",
+      },
+      event: { session_id: "s", tool_use_id: `t${next}` },
+      agent: "dev",
+      run: "acme/feat/ENG-7",
+    });
+  };
+  return { file, folder, work, decide, refuse };
 }
 
-type Seen = { path: string; issue: unknown };
+type Seen = { path: string; issue: unknown; recorded?: unknown };
 
 type Run = { keys?: { issue?: string } };
 
@@ -126,6 +147,7 @@ function controlPlane(features: string[] | null, status = 200) {
   const seen: Seen[] = [];
   let asked = 0;
   const keys = features?.includes("run.keys") ?? false;
+  const marks = features?.includes("decision.recorded") ?? false;
   const send = (async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
     if (path.endsWith("/capabilities")) {
@@ -139,9 +161,13 @@ function controlPlane(features: string[] | null, status = 200) {
     if (path.endsWith("/decisions"))
       return Response.json({
         results: body.decisions.map(
-          (item: { idempotency_key: string; run?: Run }) => {
-            seen.push({ path, issue: item.run?.keys?.issue });
-            return !keys && item.run?.keys
+          (item: { idempotency_key: string; run?: Run; recorded?: false }) => {
+            seen.push({
+              path,
+              issue: item.run?.keys?.issue,
+              ...("recorded" in item ? { recorded: item.recorded } : {}),
+            });
+            return (!keys && item.run?.keys) || (!marks && "recorded" in item)
               ? { key: item.idempotency_key, error: { code: "INVALID_INPUT" } }
               : { key: item.idempotency_key, action_id: `row-${seen.length}` };
           },
@@ -161,6 +187,29 @@ function controlPlane(features: string[] | null, status = 200) {
 }
 
 describe("the sender and what the control plane reads", () => {
+  test.each([
+    [
+      "without decision.recorded gets the refusal without the mark",
+      ["run.keys", "receipt.checked"],
+      [],
+    ],
+    [
+      "with decision.recorded gets the mark",
+      [...CONTROL_PLANE_FEATURES],
+      [false],
+    ],
+  ])("a control plane %s", async (_label, features, marks) => {
+    const { file, folder, refuse } = setup();
+    const plane = controlPlane(features);
+    refuse();
+    await sendDecisionQueue(folder, file, env, plane.send);
+    // Accepted either way: an older server's strict input never sees it.
+    expect(readStatus(folder)).toMatchObject({ sent: 1, rejected: 0 });
+    expect(
+      plane.seen.flatMap((s) => ("recorded" in s ? [s.recorded] : [])),
+    ).toEqual(marks);
+  });
+
   test("a control plane without the route gets no keys, and is asked once a TTL", async () => {
     const { file, folder, work } = setup();
     const plane = controlPlane(null);

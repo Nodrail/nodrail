@@ -117,7 +117,7 @@ Every run limit is one shape, counted one way: by (limit, value).
 
 - Policies: `per: key.<name>` or `per: brief.<field>` partitions a limit by
   a declared key's value or a dispatch's brief field; `count: runs |
-  sessions | dispatches` says what it counts, implied by `per` when left
+sessions | dispatches` says what it counts, implied by `per` when left
   out; `missing: skip | deny` says what a call with no value gets.
   `across: project | environment` and `mode: warn` stay. The unreleased
   `across: key.<name>`, `require_key` and `group_by` are refused, with no
@@ -207,17 +207,18 @@ agents' account, checked for shape, not as an audit.
 A server from this revision answers `GET /api/v1/runtime/capabilities`
 (under the scopes that record a step) with the request features it reads
 beyond what every server since `@nodrail/sdk` 0.12.0 reads:
-`{ "features": ["run.keys", "receipt.checked"] }`. A connected hook's
+`{ "features": ["run.keys", "receipt.checked", "decision.recorded"] }`. A connected hook's
 decision sender asks once an hour, keeps the answer beside its queue in
 Nodrail's own folder (`capabilities.json`), and sends each decision and
 step in that form. A server without the route answers 404, and is taken to
-read neither. Any other answer (a 401, a 403, a 200 without a list of
+read none of them. Any other answer (a 401, a 403, a 200 without a list of
 features) says nothing, so the queue waits for the next sender:
 
-| Feature           | Without it, the sender sends                                                                                    |
-| ----------------- | --------------------------------------------------------------------------------------------------------------- |
-| `run.keys`        | Decisions and steps without the run's `keys`.                                                                   |
-| `receipt.checked` | A declared receipt's step with its verdict, findings and usage, which such a server shows as a refused reading. |
+| Feature             | Without it, the sender sends                                                                                    |
+| ------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `run.keys`          | Decisions and steps without the run's `keys`.                                                                   |
+| `receipt.checked`   | A declared receipt's step with its verdict, findings and usage, which such a server shows as a refused reading. |
+| `decision.recorded` | Decisions without `recorded: false`, which such a server doesn't read.                                          |
 
 A request the server refuses for its input (`INVALID_INPUT`) makes the
 sender forget the kept answer and ask again, once a send: when the server

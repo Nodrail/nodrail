@@ -108,7 +108,10 @@ export const hostDecisionInput = submitActionInput
   })
   .strict()
   .refine(({ verdict, paused_agents }) => !paused_agents || verdict === "deny")
-  .refine(({ verdict, denial }) => !denial || verdict === "deny");
+  .refine(({ verdict, denial }) => !denial || verdict === "deny")
+  .refine(
+    ({ verdict, recorded }) => recorded === undefined || verdict === "deny",
+  );
 export type HostDecisionInput = z.infer<typeof hostDecisionInput>;
 
 /** Each item is read on its own, so one bad item never refuses the rest. */
