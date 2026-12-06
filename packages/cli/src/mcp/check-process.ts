@@ -85,8 +85,11 @@ export function runProcess(input: {
   cwd: string;
   env: Record<string, string>;
   timeoutMs: number;
-  /** Given a way to kill the tree now, for a server that shuts down mid-run. */
-  started?: (kill: () => void) => void;
+  /**
+   * Given a way to kill the tree now, for a server that shuts down mid-run,
+   * and the process's id (on POSIX, its group's).
+   */
+  started?: (kill: () => void, pid: number | undefined) => void;
 }): Promise<ProcessRun> {
   const [command, ...args] = input.argv;
   const stdout = tail(OUTPUT_TAIL_BYTES);
@@ -124,7 +127,7 @@ export function runProcess(input: {
     const kill = () => {
       if (!exited) killAll(child, input.env);
     };
-    input.started?.(kill);
+    input.started?.(kill, child.pid);
     const timer = setTimeout(() => {
       timedOut = true;
       kill();

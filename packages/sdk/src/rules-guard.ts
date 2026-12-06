@@ -149,7 +149,7 @@ export function withLedger(
 ): SetupGuard {
   const roots = [
     canonicalPath(join(guard.root, ".git")),
-    canonicalPath(checksDirectory()),
+    canonicalPath(checksDirectory(env)),
     ...[...new Set(cwds)].flatMap((cwd) => [
       ledgerGuardPath(cwd, env),
       ...gitFolders(cwd),

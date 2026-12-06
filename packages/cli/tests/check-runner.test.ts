@@ -2,7 +2,7 @@
 // locked nodrail.yaml declares, in a clean copy of the observed revision,
 // kills a check's whole process tree, and records a generic observation the
 // team's contract maps; only its own events count for a check's evidence.
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   existsSync,
@@ -19,7 +19,14 @@ import { tmpdir } from "node:os";
 import { basename, join, posix, win32 } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { describe, expect, onTestFinished, test } from "vitest";
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  onTestFinished,
+  test,
+} from "vitest";
 import { cleanRevision } from "@nodrail/sdk/revision";
 import {
   checksDirectory,
@@ -34,6 +41,25 @@ import { definitionOf } from "../src/project/check-result.ts";
 import { projectFolder } from "./support/project-folder.ts";
 
 const node = JSON.stringify(process.execPath);
+
+// A home of the tests' own: the checks folder (~/.nodrail/checks) and the
+// global git config are there, never the person's.
+const savedEnv = { ...process.env };
+let testHome = "";
+beforeAll(() => {
+  testHome = mkdtempSync(join(tmpdir(), "nodrail-checks-home-"));
+  process.env.HOME = testHome;
+  process.env.XDG_CONFIG_HOME = join(testHome, "xdg");
+});
+afterAll(() => {
+  process.env = savedEnv;
+  rmSync(testHome, { recursive: true, force: true });
+});
+/** Sets the tests' global git config for one test. */
+function globalGitConfig(text: string) {
+  writeFileSync(join(testHome, ".gitconfig"), text);
+  onTestFinished(() => rmSync(join(testHome, ".gitconfig"), { force: true }));
+}
 
 /** A policy whose contract and gate read the observation itself. */
 const OBSERVED = (names: string[], extra = "") => `- required_engine_version: 6
@@ -559,18 +585,16 @@ describe("nothing in the repository's config or index steers the copy", () => {
     `  exact:\n    command: [${node}, "-e", "process.exit(require('fs').readFileSync('a.txt', 'utf8').trim() === '${expected}' ? 0 : 9)"]\n`;
 
   test.skipIf(process.platform === "win32")(
-    "fsmonitor, filters and textconv never run, and the copy holds the stored bytes",
+    "fsmonitor and textconv never run, and the copy holds the work's bytes",
     async () => {
       const program = tripwire();
       const project = await lockedProject({
-        ".gitattributes": "a.txt filter=x diff=t\n",
+        ".gitattributes": "a.txt diff=t\n",
         "a.txt": "stored\n",
         "nodrail.yaml": manifest(reads("changed")),
         "policy.yaml": OBSERVED(["exact"]),
       });
       git(project.cwd, "config", "core.fsmonitor", program.script);
-      git(project.cwd, "config", "filter.x.clean", program.script);
-      git(project.cwd, "config", "filter.x.smudge", "sed s/changed/smudged/");
       git(project.cwd, "config", "diff.t.textconv", program.script);
       project.write("a.txt", "changed\n");
       const { call } = await clientOf(await checksServer(project));
@@ -582,23 +606,95 @@ describe("nothing in the repository's config or index steers the copy", () => {
     },
   );
 
-  test("files marked assume-unchanged or skip-worktree make the work unreadable", async () => {
+  test.skipIf(process.platform === "win32")(
+    "a filter driver the repository's own config defines for its files is refused, and never runs",
+    async () => {
+      const program = tripwire();
+      const project = await lockedProject({
+        ".gitattributes": "a.txt filter=x\n",
+        "a.txt": "stored\n",
+        "nodrail.yaml": manifest(reads("stored")),
+        "policy.yaml": OBSERVED(["exact"]),
+      });
+      git(project.cwd, "config", "filter.x.clean", program.script);
+      git(project.cwd, "config", "filter.x.smudge", program.script);
+      const { call } = await clientOf(await checksServer(project));
+      expect((await call("exact")).json()).toMatchObject({
+        recorded: false,
+        reason: expect.stringContaining('filter driver "x"'),
+      });
+      expect(existsSync(program.mark)).toBe(false);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a filter driver of the person's (as Git LFS) gives the copy the files as checked out",
+    async () => {
+      globalGitConfig(
+        '[filter "up"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n\trequired = true\n',
+      );
+      const project = await lockedProject({
+        ".gitattributes": "*.dat filter=up\n",
+        "big.dat": "large\n",
+        "nodrail.yaml": manifest(
+          `  exact:\n    command: [${node}, "-e", "process.exit(require('fs').readFileSync('big.dat', 'utf8').trim() === 'large' ? 0 : 9)"]\n`,
+        ),
+        "policy.yaml": OBSERVED(["exact"]),
+      });
+      expect(git(project.cwd, "cat-file", "blob", "HEAD:big.dat")).toBe(
+        "LARGE\n",
+      );
+      const { call } = await clientOf(await checksServer(project));
+      const head = git(project.cwd, "rev-parse", "HEAD").trim();
+      expect((await call("exact")).json()).toMatchObject({
+        recorded: true,
+        revision: cleanRevision(head),
+        observed: { exit_code: 0 },
+      });
+    },
+  );
+
+  test("the person's global excludes keep their files out of the copy", async () => {
+    globalGitConfig("[core]\n\texcludesFile = ~/ignore\n");
+    writeFileSync(join(testHome, "ignore"), "*.local\n");
+    onTestFinished(() => rmSync(join(testHome, "ignore"), { force: true }));
+    const project = await lockedProject({
+      "nodrail.yaml": manifest(
+        `  plain:\n    command: [${node}, "-e", "process.exit(require('fs').existsSync('notes.local') ? 9 : 0)"]\n`,
+      ),
+      "policy.yaml": OBSERVED(["plain"]),
+    });
+    project.write("notes.local", "mine\n");
+    const { call } = await clientOf(await checksServer(project));
+    const head = git(project.cwd, "rev-parse", "HEAD").trim();
+    expect((await call("plain")).json()).toMatchObject({
+      recorded: true,
+      revision: cleanRevision(head),
+      observed: { exit_code: 0 },
+    });
+  });
+
+  test("files marked assume-unchanged or skip-worktree are copied as the work tree holds them", async () => {
     const project = await lockedProject({
       "a.txt": "stored\n",
-      "nodrail.yaml": manifest(reads("stored")),
+      "nodrail.yaml": manifest(reads("changed")),
       "policy.yaml": OBSERVED(["exact"]),
     });
-    git(project.cwd, "update-index", "--assume-unchanged", "a.txt");
-    // Hidden from git, so a revision would call it the commit.
-    project.write("a.txt", "changed\n");
+    const head = git(project.cwd, "rev-parse", "HEAD").trim();
     const { call } = await clientOf(await checksServer(project));
-    expect((await call("exact")).json()).toMatchObject({
-      recorded: false,
-      reason: expect.stringContaining("assume-unchanged or skip-worktree"),
-    });
-    git(project.cwd, "update-index", "--no-assume-unchanged", "a.txt");
-    git(project.cwd, "update-index", "--skip-worktree", "a.txt");
-    expect((await call("exact")).json()).toMatchObject({ recorded: false });
+    for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+      git(project.cwd, "update-index", flag, "a.txt");
+      // Hidden from git's diff, but not from the revision or the copy.
+      project.write("a.txt", "changed\n");
+      const answer = (await call("exact")).json();
+      expect(answer).toMatchObject({
+        recorded: true,
+        observed: { exit_code: 0 },
+      });
+      expect(answer.revision).not.toBe(cleanRevision(head));
+      project.write("a.txt", "stored\n");
+      git(project.cwd, "update-index", flag.replace("--", "--no-"), "a.txt");
+    }
   });
 
   test.skipIf(process.platform === "win32")(
@@ -702,6 +798,137 @@ describe("nothing in the repository's config or index steers the copy", () => {
     mkdirSync(join(stale, "work"), { recursive: true });
     await checksServer(project);
     expect(existsSync(stale)).toBe(false);
+  });
+
+  test("a nodrail.yaml checked out with CRLF line endings is unchanged from its LF commit", async () => {
+    for (const config of [
+      ["core.autocrlf", "true"],
+      ["core.eol", "crlf"],
+    ]) {
+      const crlf = (text: string) => text.replace(/\r?\n/g, "\r\n");
+      const project = projectFolder({
+        ".gitattributes": config[0] === "core.eol" ? "* text=auto\n" : "",
+        "nodrail.yaml": crlf(
+          manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+        ),
+        "policy.yaml": crlf(OBSERVED(["any"])),
+      });
+      onTestFinished(() => {
+        rmSync(project.cwd, { recursive: true, force: true });
+        rmSync(project.home, { recursive: true, force: true });
+      });
+      git(project.cwd, "init", "--quiet");
+      git(project.cwd, "config", config[0]!, config[1]!);
+      expect((await project.run("policy", "lock")).code).toBe(0);
+      commit(project.cwd);
+      // Stored with LF, checked out with CRLF: different bytes, same file.
+      expect(git(project.cwd, "cat-file", "blob", "HEAD:nodrail.yaml")).not.toContain("\r");
+      expect(project.read("nodrail.yaml")).toContain("\r\n");
+      await expect(checksServer(project)).resolves.toBeDefined();
+    }
+  });
+
+  test("a checks folder below a node_modules, package.json or .git is refused", async () => {
+    const project = await lockedProject({
+      "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+      "policy.yaml": OBSERVED(["any"]),
+    });
+    writeFileSync(join(testHome, "package.json"), "{}\n");
+    onTestFinished(() => rmSync(join(testHome, "package.json")));
+    await expect(checksServer(project)).rejects.toThrow(
+      /package\.json is above it, where a check's tools would find it/,
+    );
+  });
+
+  test("git in a check finds no repository above its copy", async () => {
+    const project = await lockedProject({
+      "nodrail.yaml": manifest(
+        `  look:\n    command: [${node}, "-e", "const r = require('child_process').spawnSync('git', ['rev-parse', '--show-toplevel']); process.exit(r.status === 0 ? 9 : process.env.GIT_CEILING_DIRECTORIES ? 0 : 8)"]\n`,
+      ),
+      "policy.yaml": OBSERVED(["look"]),
+    });
+    const { call } = await clientOf(await checksServer(project));
+    expect((await call("look")).json()).toMatchObject({
+      observed: { exit_code: 0 },
+    });
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "the sweep tells a stopped server's copy by its start time, and kills the check it left",
+    async () => {
+      const project = await lockedProject({
+        "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+        "policy.yaml": OBSERVED(["any"]),
+      });
+      const startOf = (pid: number) =>
+        spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
+          encoding: "utf8",
+          env: { PATH: process.env.PATH ?? "", LC_ALL: "C" },
+        }).stdout.trim();
+      const copy = (name: string, marker: object) => {
+        const folder = join(checksDirectory(), name);
+        mkdirSync(join(folder, "work"), { recursive: true });
+        writeFileSync(join(folder, "marker.json"), JSON.stringify(marker));
+        return folder;
+      };
+      mkdirSync(checksDirectory(), { recursive: true, mode: 0o700 });
+      // A check left running in its own group by a server that is gone.
+      const left = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
+        detached: true,
+        stdio: "ignore",
+      });
+      onTestFinished(() => {
+        try {
+          process.kill(-left.pid!, "SIGKILL");
+        } catch {
+          // Swept.
+        }
+      });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      const gone = copy("4194305-left", {
+        pid: 4194305,
+        started: null,
+        group: { pid: left.pid, started: startOf(left.pid!) },
+      });
+      // A live process with another start time: the id was reused.
+      const reused = copy(`${process.ppid}-reused`, {
+        pid: process.ppid,
+        started: "Thu Jan  1 00:00:00 1970",
+      });
+      // The live server that made it: kept.
+      const kept = copy(`${process.ppid}-kept`, {
+        pid: process.ppid,
+        started: startOf(process.ppid),
+      });
+      await checksServer(project);
+      expect(existsSync(gone)).toBe(false);
+      expect(existsSync(reused)).toBe(false);
+      expect(existsSync(kept)).toBe(true);
+      rmSync(kept, { recursive: true, force: true });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(() => process.kill(left.pid!, 0)).toThrow();
+    },
+  );
+
+  test("when the revision can't be read, the check and evidence show say why and what to do", async () => {
+    const project = await lockedProject({
+      "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+      "policy.yaml": OBSERVED(["any"]),
+    });
+    const { call } = await clientOf(await checksServer(project));
+    git(project.cwd, "config", "include.path", "elsewhere");
+    const refused = await call("any");
+    expect(refused.isError).toBe(true);
+    expect(refused.text).toContain(
+      "includes other files; move the include to your global git config",
+    );
+    const shown = (await project.run("evidence", "show", "any")).out;
+    expect(shown).toContain(
+      "the work's revision can't be read: the repository's own git config includes other files",
+    );
+    expect(shown).toContain(
+      "not met: the current revision can't be read: the repository's own git config includes other files",
+    );
   });
 
   test("the definition digest changes with the check's definition", () => {

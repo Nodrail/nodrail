@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir, userInfo } from "node:os";
+import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   DEFAULT_ISSUE_PATTERN,
@@ -54,16 +54,15 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
 }
 
 /**
- * Where the check runner makes its clean copies: a folder of this user's,
- * outside every work tree, so nothing a language's resolver finds by
- * climbing from a copy (a `node_modules` above it, say) is in the project.
- * The setup guard protects it like the ledger.
+ * Where the check runner makes its clean copies: `checks` in the person's
+ * ~/.nodrail, so the MCP server and the setup guard (which protects it
+ * like the ledger) find the same folder whatever temp folder each process
+ * is given. It is outside every work tree, and the runner refuses it when a
+ * folder above holds what a resolver climbing from a copy would find
+ * (node_modules, package.json, .git).
  */
-export function checksDirectory() {
-  const user =
-    process.getuid?.() ??
-    createHash("sha256").update(userInfo().username).digest("hex").slice(0, 12);
-  return join(tmpdir(), `nodrail-checks-${user}`);
+export function checksDirectory(env: Environment = process.env) {
+  return join(env.HOME || homedir(), ".nodrail", "checks");
 }
 
 /** Resolve the run and its on-disk location from a host event. */

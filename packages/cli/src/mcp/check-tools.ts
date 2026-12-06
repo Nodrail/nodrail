@@ -27,7 +27,7 @@ import {
   type CheckObservation,
 } from "../project/check-result.ts";
 import { cleanCopy, type CleanCopy } from "./check-copy.ts";
-import { sweepCopies } from "./check-files.ts";
+import { checksRoot, sweepCopies } from "./check-files.ts";
 import { runProcess, type ProcessRun } from "./check-process.ts";
 import { prepareChecks, readLocked, type Selected } from "./check-project.ts";
 import { answer, refused, type LocalOptions } from "./results.ts";
@@ -56,12 +56,27 @@ export const PASSED_ENV = [
   "CI",
 ];
 
-const envOf = (local: LocalOptions) =>
-  Object.fromEntries(
+/**
+ * The check's environment: the passed variables, and git told to look no
+ * higher than the checks folder, so git in a check never finds a
+ * repository above its copy.
+ */
+const envOf = (local: LocalOptions, copy: CleanCopy) => ({
+  ...Object.fromEntries(
     PASSED_ENV.flatMap((key) =>
       local.env[key] === undefined ? [] : [[key, local.env[key]!]],
     ),
-  );
+  ),
+  GIT_CEILING_DIRECTORIES: copy.ceiling,
+});
+
+/** Keeps the kill for shutdown, and the group in the copy's marker for a sweep. */
+const tracking =
+  (run: { kill?: () => void; copy: CleanCopy }) =>
+  (kill: () => void, pid: number | undefined) => {
+    run.kill = kill;
+    if (pid !== undefined && process.platform !== "win32") run.copy.group(pid);
+  };
 
 /** What runs now, so a server that shuts down takes it down too. */
 const active = new Set<{ kill?: () => void; copy?: CleanCopy }>();
@@ -116,7 +131,7 @@ async function runSetup(
     cwd: run.copy.cwd,
     env,
     timeoutMs: check.setup.timeout_seconds * 1000,
-    started: (kill) => (run.kill = kill),
+    started: tracking(run),
   });
   if (setup.code !== 0 || setup.timedOut)
     return notRecorded(
@@ -169,7 +184,7 @@ async function runInCopy(
   run: { kill?: () => void; copy: CleanCopy },
 ) {
   const { check } = selected;
-  const env = envOf(local);
+  const env = envOf(local, run.copy);
   const refusal = await runSetup(name, check, run, env);
   if (refusal) return refusal;
   const startedAt = new Date().toISOString();
@@ -178,7 +193,7 @@ async function runInCopy(
     cwd: run.copy.cwd,
     env,
     timeoutMs: check.timeout_seconds * 1000,
-    started: (kill) => (run.kill = kill),
+    started: tracking(run),
   });
   const finishedAt = new Date().toISOString();
   // A file of the revision changed while it ran: the result isn't about it.
@@ -246,16 +261,21 @@ export function registerCheckTools(
 ) {
   const { available, manifest, lockText } = prepareChecks(local.cwd, home);
   if (!available.size) return;
+  // Refuses, saying why, a checks folder a check could climb out of.
+  checksRoot();
   sweepCopies();
   stopOnShutdown();
 
   const ledger = ledgerDirectory(local.cwd, local.env);
-  const unchanged = () => {
+  /** Why the project is no longer the one the server started with, or null. */
+  const changed = () => {
     try {
       const current = readLocked(local.cwd);
-      return current.manifest === manifest && current.lockText === lockText;
-    } catch {
-      return false;
+      return current.manifest === manifest && current.lockText === lockText
+        ? null
+        : "The project's manifest or lock changed. Restart the check server after reviewing the changes.";
+    } catch (error) {
+      return `${(error as Error).message} Restart the check server once it is fixed.`;
     }
   };
   let running = false;
@@ -275,10 +295,8 @@ export function registerCheckTools(
       if (!selected)
         return refused("This check is not configured for the current project.");
       if (running) return refused("A project check is already running.");
-      if (!unchanged())
-        return refused(
-          "The project's manifest or lock changed. Restart the check server after reviewing the changes.",
-        );
+      const why = changed();
+      if (why) return refused(why);
       return answer(async () => {
         running = true;
         try {

@@ -1,9 +1,13 @@
 // A copy of the work at the revision a check is about, for the check to run
 // in. It is built from git's raw objects and the live tree's raw bytes,
 // never by a checkout: every file of HEAD from `git cat-file --batch`, and
-// with `subject: work`, each tracked change and untracked, not-ignored file
-// as the live tree holds it. No filter, hook or fsmonitor runs (git is run
-// hardened, see sdk/src/revision.ts), and nothing git ignores is copied.
+// with `subject: work`, each tracked change (hidden ones included: files
+// marked assume-unchanged or skip-worktree that differ) and untracked,
+// not-ignored file as the live tree holds it. A file a filter driver of the
+// person's own config stores (Git LFS) is copied as the live tree holds
+// it, which git compares equal to its blob. No hook, fsmonitor, textconv or
+// filter of the repository's own runs (see sdk/src/revision.ts), and
+// nothing git ignores is copied.
 //
 // Every file is checked against the blob it should be (`git hash-object
 // --no-filters`) after the copy is made, after setup and after the command,
@@ -13,16 +17,16 @@
 import {
   chmodSync,
   copyFileSync,
+  existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readlinkSync,
   realpathSync,
   statSync,
   symlinkSync,
 } from "node:fs";
 import nodePath from "node:path";
-import { checksRoot, removeQuietly, writeBlobs } from "./check-files.ts";
+import { newCopyFolder, removeQuietly, writeBlobs } from "./check-files.ts";
 import {
   cleanRevision,
   DIFF_FLAGS,
@@ -30,6 +34,7 @@ import {
   gitEnvironment,
   hardenedArgs,
   readWorkRevisionAsync,
+  type ReadResult,
 } from "@nodrail/sdk/revision";
 
 /** Reading the revision and building the copy: a check's own budget, not a hook's. */
@@ -81,8 +86,12 @@ export type CleanCopy = {
   cwd: string;
   /** The revision the copy is at. */
   revision: string;
+  /** The checks folder the copy is in: git in a check looks no higher. */
+  ceiling: string;
   /** Why the copy no longer holds that revision's files, or null. */
   verify(): Promise<string | null>;
+  /** Records the process group a check's process leads, for a later sweep. */
+  group(pid: number): void;
   remove(): void;
 };
 
@@ -149,12 +158,73 @@ type Plan = {
   live: string[];
 };
 
+/**
+ * HEAD's files a filter driver of the person's stores (Git LFS), present in
+ * the live tree: copied as it holds them, not as the stored pointer.
+ */
+async function smudged(
+  git: (args: string[], input?: string) => Promise<Buffer>,
+  root: string,
+  paths: string[],
+  drivers: string[],
+) {
+  if (!drivers.length || !paths.length) return [];
+  const answer = split(
+    await git(
+      ["check-attr", "--stdin", "-z", "filter"],
+      `${paths.join("\0")}\0`,
+    ),
+  );
+  const found: string[] = [];
+  for (let at = 0; at + 2 < answer.length; at += 3)
+    if (
+      drivers.includes(answer[at + 2]!) &&
+      existsSync(nodePath.join(root, answer[at]!))
+    )
+      found.push(answer[at]!);
+  return found;
+}
+
+/**
+ * What the work changed over HEAD: the paths to copy from the live tree
+ * (tracked changes, untracked files, changed files the index hides) and
+ * the paths it removed.
+ */
+async function workChanges(
+  git: (args: string[], input?: string) => Promise<Buffer>,
+  read: ReadResult,
+) {
+  const changed: string[] = [];
+  const removed = new Set<string>(read.hidden.removed);
+  const status = split(
+    await git([
+      "diff",
+      "HEAD",
+      "--name-status",
+      "-z",
+      "--no-renames",
+      ...DIFF_FLAGS,
+    ]),
+  );
+  for (let at = 0; at + 1 < status.length; at += 2) {
+    const [code, path] = [status[at]!, status[at + 1]!];
+    if (code === "D") removed.add(path);
+    else changed.push(path);
+  }
+  changed.push(
+    ...split(await git(["ls-files", "--others", "--exclude-standard", "-z"])),
+    ...read.hidden.changed,
+  );
+  return { changed, removed };
+}
+
 /** What the copy holds: HEAD's files, then the work's changes over them. */
 async function planCopy(
   git: (args: string[], input?: string) => Promise<Buffer>,
-  root: string,
+  read: ReadResult & { root: string },
   subject: "work" | "commit",
 ): Promise<Plan> {
+  const { root } = read;
   const tree = treeEntries(
     await git(["ls-tree", "-r", "-z", "--full-tree", "HEAD"]),
   );
@@ -165,29 +235,15 @@ async function planCopy(
     expected.set(path, { kind: "file", oid, exec: mode === "100755" });
   }
   const links = [...tree].filter(([, { mode }]) => mode === "120000");
-  const changed: string[] = [];
-  const removed = new Set<string>();
-  if (subject === "work") {
-    const status = split(
-      await git([
-        "diff",
-        "HEAD",
-        "--name-status",
-        "-z",
-        "--no-renames",
-        ...DIFF_FLAGS,
-      ]),
-    );
-    for (let at = 0; at + 1 < status.length; at += 2) {
-      const [code, path] = [status[at]!, status[at + 1]!];
-      expected.delete(path);
-      if (code === "D") removed.add(path);
-      else changed.push(path);
-    }
-    changed.push(
-      ...split(await git(["ls-files", "--others", "--exclude-standard", "-z"])),
-    );
-  }
+  const { changed, removed } =
+    subject === "work"
+      ? await workChanges(git, read)
+      : { changed: [], removed: new Set<string>() };
+  for (const path of removed) expected.delete(path);
+  const stored = [...expected].flatMap(([path, entry]) =>
+    entry.kind === "file" ? [path] : [],
+  );
+  changed.push(...(await smudged(git, root, stored, read.drivers)));
   const replaced = new Set(changed);
   for (const [path, { oid }] of links)
     if (!replaced.has(path) && !removed.has(path)) {
@@ -328,11 +384,11 @@ export async function cleanCopy(
       "the work has uncommitted or untracked changes, and this check's subject is the commit; commit or stash them",
     );
   const git = gitIn(root, read.filters, deadline);
-  const plan = await planCopy(git, root, subject);
+  const plan = await planCopy(git, { ...read, root }, subject);
   for (const [path, entry] of plan.expected)
     if (entry.kind === "link" && !linkStaysInside(path, entry.target))
       throw new Error(`${path} is a link to ${entry.target}, outside the copy`);
-  const folder = mkdtempSync(nodePath.join(checksRoot(), `${process.pid}-`));
+  const { folder, group } = newCopyFolder();
   const work = nodePath.join(folder, "work");
   const remove = () => removeQuietly(folder);
   try {
@@ -349,7 +405,9 @@ export async function cleanCopy(
     return {
       cwd: nodePath.join(work, nodePath.relative(root, here)),
       revision,
+      ceiling: nodePath.dirname(folder),
       verify,
+      group,
       remove,
     };
   } catch (error) {
