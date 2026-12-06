@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isPlainJson } from "./json.ts";
+import { keysField, type KeyDeclarations } from "./keys.ts";
 import {
   briefContract,
   compiledCondition,
@@ -22,6 +23,11 @@ import {
 
 export * from "./accountable-document.ts";
 export * from "./document-kinds.ts";
+
+/** The keys a document declares, by name; none when it declares none. */
+export const keysOf = (document: object): KeyDeclarations =>
+  ("keys" in document ? (document as { keys?: KeyDeclarations }).keys : null) ??
+  {};
 
 /** A rule only allows or denies; nothing waits for a person. */
 export const effects = ["deny", "allow"] as const;
@@ -263,6 +269,8 @@ const declaredContracts = {
   receipts: z.record(runName, receiptContract),
   /** Each agent with a declared brief (S02), by its run name. Only when one is. */
   briefs: z.record(runName, briefContract).optional(),
+  /** Each declared key, by name: how a run's value is read. Only when one is. */
+  keys: keysField.optional(),
   /** Each operation with a declared input (S03), by `<tool>.<operation>`. Only when one is. */
   inputs: z
     .record(

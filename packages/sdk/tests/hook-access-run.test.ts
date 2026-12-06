@@ -69,10 +69,15 @@ describe("the call's run in the access check", () => {
     expect(asked).toEqual([null, "acme/feature"]);
   });
 
-  test("the run's issue key goes along, so the control plane counts by issue", async () => {
-    const asked: (string | null)[] = [];
+  test("only the run's shared keys go along, as key.<name>", async () => {
+    const asked: Record<string, string>[] = [];
     const send: typeof fetch = async (url, init) => {
-      asked.push(new URL(new Request(url, init).url).searchParams.get("issue"));
+      const query = new URL(new Request(url, init).url).searchParams;
+      asked.push(
+        Object.fromEntries(
+          [...query].filter(([name]) => name.startsWith("key.")),
+        ),
+      );
       return Response.json({
         agent: "worker",
         paused: false,
@@ -81,8 +86,12 @@ describe("the call's run in the access check", () => {
         project_id: null,
       });
     };
-    const ledger = mkdtempSync(join(tmpdir(), "nodrail-access-issue-"));
-    const ask = (env: Record<string, string>, issues = {}) =>
+    const ledger = mkdtempSync(join(tmpdir(), "nodrail-access-keys-"));
+    const issue = {
+      from: ["env:NODRAIL_ISSUE", "branch:([A-Z]+-\\d+)"],
+      share: "cloud" as const,
+    };
+    const ask = (env: Record<string, string>, keys = {}) =>
       accessChecks(
         {
           url: cloud.url,
@@ -92,26 +101,35 @@ describe("the call's run in the access check", () => {
         },
         cloud,
         "entry",
-        { env: { NODRAIL_LEDGER: ledger, ...env }, issues },
+        { env: { NODRAIL_LEDGER: ledger, ...env }, keys },
       )(stdin);
     vi.mocked(runKeys.runKey).mockImplementation(() => "acme/feature");
+    vi.mocked(runKeys.currentBranch).mockImplementation(() => "feat/ENG-6");
     try {
+      await ask({ NODRAIL_ISSUE: "ENG-5" }, { issue });
+      await ask({ NODRAIL_ISSUE: "not an issue" }, { issue });
+      await ask(
+        { NODRAIL_TEAM: "pay" },
+        {
+          issue,
+          team: { from: ["env:NODRAIL_TEAM"] },
+        },
+      );
+      await ask(
+        { NODRAIL_ISSUE: "ENG-5" },
+        { issue: { ...issue, share: "local" } },
+      );
       await ask({ NODRAIL_ISSUE: "ENG-5" });
-      await ask({ NODRAIL_ISSUE: "not an issue" });
-      // Read from the branch: the control plane has the run's raw key, which
-      // names the branch, so it is told the issue whatever the pattern.
-      vi.mocked(runKeys.issueKey).mockImplementation(() => ({
-        issue: "ENG-6",
-        source: "branch",
-      }));
-      await ask({});
-      await ask({}, { issuePattern: "[A-Z]+-\\d+" });
-      // Off: nothing, even declared.
-      await ask({ NODRAIL_ISSUE: "ENG-5" }, { issuesOff: true });
     } finally {
       vi.mocked(runKeys.runKey).mockRestore();
-      vi.mocked(runKeys.issueKey).mockRestore();
+      vi.mocked(runKeys.currentBranch).mockRestore();
     }
-    expect(asked).toEqual(["ENG-5", null, "ENG-6", "ENG-6", null]);
+    expect(asked).toEqual([
+      { "key.issue": "ENG-5" },
+      { "key.issue": "ENG-6" },
+      { "key.issue": "ENG-6" },
+      {},
+      {},
+    ]);
   });
 });

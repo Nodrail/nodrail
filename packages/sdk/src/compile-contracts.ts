@@ -11,6 +11,8 @@ import type {
   EvidenceNeed,
 } from "./policies.ts";
 import { agentName } from "./names.ts";
+import { briefFieldProblem } from "./brief-group-field.ts";
+import { keySourceOf, keysField, type KeyDeclarations } from "./keys.ts";
 import { pick, type Path } from "./positions.ts";
 import type { Located, RuleFields } from "./rules-file.ts";
 import type {
@@ -23,13 +25,13 @@ import {
   inputContracts,
   type BriefContract,
 } from "./shapes/brief.ts";
+import { evidenceContracts, pinSources } from "./compile-evidence.ts";
 import { compileContracts } from "./shapes/compile.ts";
 import type { InputContract } from "./shapes/inputs.ts";
 import {
   ACCOUNTABLE_ENGINE_LEVEL,
   CONTRACTS_ENGINE_LEVEL,
 } from "./shapes/limits.ts";
-import type { CompiledContracts } from "./shapes/compile.ts";
 import { receiptContracts, type ReceiptContract } from "./shapes/receipt.ts";
 import type { CompiledCondition } from "./shapes/types.ts";
 
@@ -53,6 +55,8 @@ export type ContractNeeds = {
   evidence: Record<string, EvidenceContract>;
   /** Engine version 5: evidence requirements, by gate name. */
   evidenceNeeds: Map<string, EvidenceNeed[]>;
+  /** Declared keys, by name; each `brief:` source checked against the briefs. */
+  keys: KeyDeclarations;
 };
 
 const CONTRACT_FIELDS = ["where", "authority", "subject"] as const;
@@ -186,6 +190,7 @@ function sources(compiling: Compiling, items: Item[]) {
       receipts: entry.receipts,
       evidence: entry.evidence,
       connections: entry.connections,
+      keys: entry.keys,
     },
     resources: Object.entries(agents).map(([name, spec]) => ({
       apiVersion: "nodrail.com/v1alpha1",
@@ -264,68 +269,6 @@ function evidenceNeedsOf(
   return needs;
 }
 
-/** Each declared evidence, pinned by its contract digest, with its producers. */
-function evidenceContracts(
-  contracts: CompiledContracts,
-  declared: Record<string, unknown> | undefined,
-): Record<string, EvidenceContract> {
-  const found: Record<string, EvidenceContract> = {};
-  for (const binding of contracts.bindings) {
-    if (!binding.name.startsWith("evidence:") || !binding.shape) continue;
-    const compiled = contracts.shapes[binding.shape];
-    const name = binding.name.slice("evidence:".length);
-    const raw = declared?.[name] as
-      | {
-          producers?: { class: string; verifier?: string }[];
-          subject?: string;
-        }
-      | undefined;
-    if (!compiled || !raw?.producers) continue;
-    found[name] = {
-      name: binding.name,
-      contract: compiled.contract,
-      shape: compiled.shape,
-      producers: raw.producers.map((producer) => ({
-        class: producer.class as "runtime-observed" | "externally-verified",
-        verifier: producer.verifier ?? null,
-      })),
-      subject: raw.subject === "revision" ? "revision" : "none",
-    };
-  }
-  return found;
-}
-
-/**
- * Each evidence a `sources` entry pins, with its runtime-observed producers
- * pinned to that one local producer. A pin on an evidence that isn't
- * declared, or has no runtime-observed producer, is refused: it would pin
- * nothing.
- */
-function pinSources(
-  compiling: Compiling,
-  evidence: Record<string, EvidenceContract>,
-): Record<string, EvidenceContract> {
-  for (const [name, { id, ...place }] of compiling.state.sources ?? []) {
-    const contract = Object.hasOwn(evidence, name) ? evidence[name] : undefined;
-    if (!contract?.producers.some((p) => p.class === "runtime-observed")) {
-      compiling.collector.error(
-        place,
-        contract
-          ? `sources pins evidence ${name} to ${id}, but ${name} has no runtime-observed producer.`
-          : `sources pins evidence ${name} to ${id}, but no contracts entry declares evidence ${name}.`,
-      );
-      continue;
-    }
-    evidence[name] = {
-      ...contract,
-      producers: contract.producers.map((producer) =>
-        producer.class === "runtime-observed" ? { ...producer, id } : producer,
-      ),
-    };
-  }
-  return evidence;
-}
-
 type Outputs = {
   rules: { output: unknown }[];
   gates: { output: unknown }[];
@@ -343,6 +286,7 @@ function declared(contracts: ContractNeeds | null | undefined) {
     ...(Object.keys(contracts.inputs).length
       ? { inputs: contracts.inputs }
       : {}),
+    ...(Object.keys(contracts.keys).length ? { keys: contracts.keys } : {}),
   };
 }
 
@@ -449,13 +393,54 @@ export function compileGateContracts(
     if ("where" in entry && entry.where !== undefined && compiled)
       where.set(entry, compiled);
   });
+  const briefs = briefContracts(result.contracts);
+  const keys = keysOfEntry(compiling, briefs);
+  if (!keys) return null;
   return {
     receipts,
-    briefs: briefContracts(result.contracts),
+    briefs,
+    keys,
     inputs: inputContracts(result.contracts),
     needs: needsOf(items, receipts, conditions),
     where,
     evidence,
     evidenceNeeds: evidenceNeedsOf(items, evidence, conditions),
   };
+}
+
+/**
+ * The declared keys, already checked by the contracts compiler, with each
+ * `brief:` source read against the declared briefs as a grouped limit's
+ * field is: some brief declares it as a reported, unclassified scalar, and
+ * none declares it otherwise, so no classified value is ever a key's.
+ * Null, with each problem said, when one isn't.
+ */
+function keysOfEntry(
+  compiling: Compiling,
+  briefs: Record<string, BriefContract>,
+): KeyDeclarations | null {
+  const contracts = compiling.state.contracts!;
+  const parsed = keysField.safeParse(contracts.contracts.keys ?? {});
+  if (!parsed.success) return null;
+  let ok = true;
+  for (const [name, declaration] of Object.entries(parsed.data))
+    declaration.from.forEach((text, index) => {
+      const source = keySourceOf(text);
+      if ("problem" in source || source.kind !== "brief") return;
+      const problem = briefFieldProblem(source.field, briefs, {
+        missing: "deny",
+        what: `key ${name}: brief:`,
+      });
+      if (!problem) return;
+      ok = false;
+      compiling.collector.error(
+        pick(contracts, [
+          ["contracts", "keys", name, "from", index],
+          ["contracts", "keys", name],
+          ["contracts"],
+        ]),
+        problem,
+      );
+    });
+  return ok ? parsed.data : null;
 }

@@ -1,6 +1,8 @@
 import "server-only";
 import { z } from "zod";
+import { KEY_NAME } from "@nodrail/sdk";
 import { seesWholeWorkspace } from "@/contracts/v1/access";
+import { breakdownKey, type KeyBreakdown } from "@/contracts/v1/keys";
 import {
   AGENT_SCOPES,
   TOKEN_TYPES,
@@ -126,6 +128,21 @@ export async function usageBy(
 }
 
 /** Whose usage the person may read: everyone's, or their own. */
+/**
+ * Each key filter on the usage's run (`AND ... = $n`), as a breakdown by
+ * that key reads it, its value the parameter numbered from `first` on.
+ */
+export const usageKeyFilters = (
+  keys: Record<string, string> | undefined,
+  first: number,
+) =>
+  Object.keys(keys ?? {})
+    .map(
+      (name, index) =>
+        `AND ${breakdownOf(`key.${name}`).key} = $${first + index}`,
+    )
+    .join(" ");
+
 export const visible = (context: WorkspaceContext, at: number) => ({
   where: `($${at} OR p.user_id = $${at + 1})`,
   params: [seesWholeWorkspace(context.role), context.principal.userId],
@@ -225,11 +242,10 @@ const RANGE_INTERVAL: Record<SpendRange, string> = {
   "90d": "90 days",
 };
 
-/** Each breakdown's key on `p`, and how its rows are named. */
-export const BREAKDOWN: Record<
-  SpendBreakdown,
-  { key: string; label: string | null }
-> = {
+type BuiltIn = Exclude<SpendBreakdown, KeyBreakdown>;
+
+/** Each built-in breakdown's key on `p`, and how its rows are named. */
+const BUILT_IN: Record<BuiltIn, { key: string; label: string | null }> = {
   model: { key: "coalesce(p.model, '')", label: null },
   person: {
     key: "coalesce(p.user_id::text, '')",
@@ -251,41 +267,55 @@ export const BREAKDOWN: Record<
       FROM nodrail.agents a
       WHERE a.workspace_id = $1 AND a.id::text = ANY($2::text[])`,
   },
-  /**
-   * The issue the usage's run worked on: as its session said (the hook's
-   * pinned issue, connected or local), else as the PR merged from its run's
-   * branch names it, so a run from before issue keys still counts.
-   */
-  issue: {
-    key: `coalesce(
-      (SELECT s.issue_key FROM nodrail.run_sessions s
+};
+
+/**
+ * A declared key's value for the usage's run: as its session said (the
+ * hook's pinned value, connected or local), else as the PR merged from its
+ * run's branch gives it, so a run whose hook didn't share it still counts.
+ * The name is a checked key name (`^[a-z][a-z0-9_]{0,31}$`), so it is
+ * written into the expression as a literal.
+ */
+const keyExpression = (name: string) => `coalesce(
+      (SELECT s.keys->>'${name}' FROM nodrail.run_sessions s
        WHERE s.workspace_id = p.workspace_id
          AND s.environment_id = p.environment_id
          AND s.session_ref = p.session_ref AND s.run_ref = p.run_ref
-         AND s.issue_key IS NOT NULL
+         AND s.keys->>'${name}' IS NOT NULL
        ORDER BY s.last_seen_at DESC LIMIT 1),
-      (SELECT o.issue_key FROM nodrail.pr_outcomes o
+      (SELECT o.keys->>'${name}' FROM nodrail.pr_outcomes o
        WHERE o.workspace_id = p.workspace_id
          AND o.environment_id = p.environment_id
-         AND o.run_ref = p.run_ref AND o.issue_key IS NOT NULL
+         AND o.run_ref = p.run_ref AND o.keys->>'${name}' IS NOT NULL
        ORDER BY o.merged_at DESC LIMIT 1),
-      '')`,
-    label: null,
-  },
-};
+      '')`;
 
-const UNNAMED: Record<SpendBreakdown, string> = {
+/** A breakdown's key on `p`, and how its rows are named. */
+export function breakdownOf(by: SpendBreakdown): {
+  key: string;
+  label: string | null;
+} {
+  const name = breakdownKey(by);
+  if (name === null) return BUILT_IN[by as BuiltIn];
+  if (!KEY_NAME.test(name)) throw new AppError("INVALID_INPUT");
+  return { key: keyExpression(name), label: null };
+}
+
+const UNNAMED: Record<BuiltIn, string> = {
   model: "Unknown model",
   person: "No person",
   project: "No project",
   agent: "No Nodrail agent",
-  issue: "No issue",
 };
+
+/** What a row with no value is called: "No issue" for `key.issue`. */
+const unnamed = (by: SpendBreakdown) =>
+  UNNAMED[by as BuiltIn] ?? `No ${breakdownKey(by)}`;
 
 /**
  * Measured spend in an environment over the last 24 hours, 7, 30 or 90 days,
  * by model, person, project ("repo" in the console: the enrolled project),
- * Nodrail agent or issue; the most expensive first. A person who doesn't see the
+ * Nodrail agent or a declared key; the most expensive first. A person who doesn't see the
  * whole workspace sees only their own.
  */
 export async function spendBreakdown(
@@ -299,7 +329,7 @@ export async function spendBreakdown(
   const scope = visible(context, 4);
   const grouped = await usageBy(
     context,
-    BREAKDOWN[by].key,
+    breakdownOf(by).key,
     `p.workspace_id = $1 AND p.environment_id = $2
      AND p.window_end >= clock_timestamp() - $3::interval AND ${scope.where}`,
     [
@@ -328,15 +358,15 @@ export async function spendBreakdown(
 }
 
 /**
- * How a breakdown's keys read: a model or an issue as itself, a person,
- * project or agent by name, and the empty key as what it lacks.
+ * How a breakdown's keys read: a model or a key's value as itself, a
+ * person, project or agent by name, and the empty key as what it lacks.
  */
 export async function breakdownLabels(
   context: WorkspaceContext,
   by: SpendBreakdown,
   keys: string[],
 ): Promise<(key: string) => string> {
-  const named = BREAKDOWN[by].label;
+  const named = breakdownOf(by).label;
   const known = keys.filter(Boolean);
   const names = new Map<string, string>();
   if (named && known.length > 0)
@@ -347,15 +377,15 @@ export async function breakdownLabels(
       names.set(row.key, row.label);
   return (key) =>
     key === ""
-      ? UNNAMED[by]
-      : by === "model" || by === "issue"
+      ? unnamed(by)
+      : by === "model" || breakdownKey(by) !== null
         ? key
         : (names.get(key) ?? fallbackLabel(by, key));
 }
 
 /** A project no report named yet is shown by its id; anything else as unnamed. */
 const fallbackLabel = (by: SpendBreakdown, key: string) =>
-  by === "project" ? `Project ${key.slice(0, 8)}` : UNNAMED[by];
+  by === "project" ? `Project ${key.slice(0, 8)}` : unnamed(by);
 
 const total = (tokens: TokenCountsDto) =>
   tokens.input + tokens.output + tokens.cacheRead + tokens.cacheCreation;

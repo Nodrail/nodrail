@@ -21,7 +21,7 @@ const inWindow = `
 const runRow = z.object({
   id: z.uuid(),
   key: z.string(),
-  issue_key: z.string().nullable(),
+  keys: z.record(z.string(), z.string()),
 });
 
 const stepRow = z.object({
@@ -118,7 +118,7 @@ export async function loadRows(
   const runs = parseRows(
     runRow,
     await query(
-      `SELECT id, key, issue_key FROM nodrail.runs
+      `SELECT id, key, keys FROM nodrail.runs
        WHERE workspace_id = $1 AND id IN (${inWindow})
        ORDER BY last_activity_at DESC, id`,
     ),

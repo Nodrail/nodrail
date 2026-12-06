@@ -125,7 +125,7 @@ describe("RunStopControl", () => {
 const summary = (stop: RunSummaryDto["stop"]): RunSummaryDto => ({
   id: "run-1",
   key: "fix-login",
-  issueKey: null,
+  keys: {},
   installationName: "bot-dev",
   agentKey: "bot",
   createdAt: "2026-11-28T09:00:00.000Z",

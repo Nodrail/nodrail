@@ -64,8 +64,8 @@ export type RunAgentDto = {
 export type RunSummaryDto = {
   id: string;
   key: string;
-  /** The issue it works on (`ENG-123`), as its hook last said; null with none. */
-  issueKey: string | null;
+  /** Its shared keys (`{issue: "ENG-123"}`), as its hook last said them. */
+  keys: Record<string, string>;
   /** The installation that declared the run; its key is unique only within it. */
   installationName: string;
   /** Its Nodrail agent; null when this person may not see the agent. */

@@ -50,6 +50,8 @@ export type Outcome = {
   churn_window_days: number;
   churned_lines: number | null;
   observed_at: string;
+  /** The shared keys its head branch gives, read with nodrail.yaml's keys. */
+  keys?: Record<string, string>;
 };
 
 /** A merged PR left out, and why. */

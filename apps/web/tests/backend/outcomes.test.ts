@@ -560,7 +560,7 @@ describe("cost per merged and surviving PR", () => {
       repository: REPOSITORY,
       prNumber: 4,
       headBranch: "feat-a",
-      issueKey: null,
+      keys: {},
       mergedAt: expect.any(String),
       mergedUnmodified: true,
       reverted: false,

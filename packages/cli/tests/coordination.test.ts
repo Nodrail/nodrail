@@ -1,5 +1,5 @@
 // Run limits and path locks (engine level 6) in the CLI: plan refuses to
-// activate them without a control-plane connection (except limits per issue,
+// activate them without a control-plane connection (except limits per key,
 // grouped project dispatches and those that only warn); apply installs their
 // session and outcome hooks.
 import { execFileSync } from "node:child_process";
@@ -128,9 +128,13 @@ describe("run limits and path locks", () => {
       expect(settings.hooks[event], event).toBeUndefined();
   });
 
-  test("a limit per issue, or one that only warns, applies locally, with the session hooks it keeps leases by", async () => {
+  test("a limit per key, or one that only warns, applies locally, with the session hooks it keeps leases by", async () => {
     const p = await locked({
       ...RESOURCES,
+      "nodrail.yaml": `${RESOURCES["nodrail.yaml"]}keys:
+  issue:
+    from: [env:NODRAIL_ISSUE]
+`,
       "policies/base.yaml": `- required_engine_version: 6
 - rule: Edit
   tool: files
@@ -140,7 +144,7 @@ describe("run limits and path locks", () => {
 - run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: issue
+  across: key.issue
 - run_limit: Watch the project
   id: watched
   max_active_runs: 3
@@ -259,6 +263,34 @@ ${fields}`;
       { host: "copilot" as const },
     ])
       expect(problems(grouped("  mode: warn\n"), where)).toEqual([]);
+  });
+
+  test("a connected project's limit per key needs the key shared with the control plane", () => {
+    const perKey = (share: string, fields = "") => `- required_engine_version: 6
+- contracts:
+    keys:
+      issue: { from: [env:NODRAIL_ISSUE]${share} }
+- run_limit: One session per issue
+  id: solo
+  max_active_runs: 1
+  across: key.issue
+${fields}`;
+    const problems = (effective: string, connected?: "cloud" | "local") =>
+      accountablePlan({
+        effective,
+        guard: { active: true, detail: "" },
+        cloud: false,
+        connected,
+      }).problems;
+    const unshared =
+      "Run limit solo counts runs per key issue, which stays on this machine, so the control plane never sees its values. Declare it with share: cloud under keys:, or use mode: warn.";
+    expect(problems(perKey(""), "cloud")).toEqual([unshared]);
+    expect(problems(perKey(", share: local"), "cloud")).toEqual([unshared]);
+    expect(problems(perKey(", share: cloud"), "cloud")).toEqual([]);
+    // On this machine the hook keeps the leases itself; a warning denies nothing.
+    expect(problems(perKey(""))).toEqual([]);
+    expect(problems(perKey(""), "local")).toEqual([]);
+    expect(problems(perKey("", "  mode: warn\n"), "cloud")).toEqual([]);
   });
 
   test("the session hook sits next to the observation at start, and both are ours to take out", () => {

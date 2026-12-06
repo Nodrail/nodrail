@@ -1,5 +1,6 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { grouping } from "./key-inputs.ts";
 import { answer, type ServerOptions } from "./results.ts";
 
 // The one console's reads (M6), for MCP clients: a run's whole page, measured
@@ -31,11 +32,11 @@ export function registerRoadmapTools(
     "get_spend",
     {
       description:
-        "Measured spend in the environment over the last 24 hours, 7, 30 or 90 days, by model, person, project, Nodrail agent or issue (the issue key each run declared or its branch names, such as ENG-123), the most expensive first. A person who doesn't see the whole workspace sees only their own." +
+        "Measured spend in the environment over the last 24 hours, 7, 30 or 90 days, by model, person, project, Nodrail agent or a declared key (key.<name>, such as key.issue: the value each run shared), the most expensive first. A person who doesn't see the whole workspace sees only their own." +
         MEASURED,
       inputSchema: {
         range: z.enum(["24h", "7d", "30d", "90d"]).optional(),
-        by: z.enum(["model", "person", "project", "agent", "issue"]).optional(),
+        by: grouping(["model", "person", "project", "agent"]).optional(),
       },
       annotations: readOnly,
     },
@@ -55,7 +56,7 @@ export function registerRoadmapTools(
     "list_pr_outcomes",
     {
       description:
-        "Pull requests merged in the last 7, 30 or 90 days, as CI computed them with git: the issue its branch names, merged unmodified, reverted, churned lines, whether it survived, and its run's measured cost." +
+        "Pull requests merged in the last 7, 30 or 90 days, as CI computed them with git: the values of the shared keys its branch gives (keys: in nodrail.yaml), merged unmodified, reverted, churned lines, whether it survived, and its run's measured cost." +
         MEASURED,
       inputSchema: { range: z.enum(["7d", "30d", "90d"]).optional() },
       annotations: readOnly,

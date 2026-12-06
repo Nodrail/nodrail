@@ -13,6 +13,7 @@ import {
   isDate,
 } from "./limits.ts";
 import { CLASSIFICATIONS, ROLES } from "./types.ts";
+import { keysField } from "../keys.ts";
 
 export const shapeName = z
   .string()
@@ -322,6 +323,8 @@ export const contractFields = {
   views: z.record(shapeName, viewDecl).optional(),
   insights: z.record(shapeName, insightDecl).optional(),
   notifications: z.record(shapeName, notificationDecl).optional(),
+  /** Values runs are grouped and limited by, each read from declared sources. */
+  keys: keysField.optional(),
 };
 
 /**
@@ -345,7 +348,6 @@ export const SETUP_KEYS = [
   "tested",
   "observe",
   "connect",
-  "runs",
   "links",
   "checks",
 ] as const;

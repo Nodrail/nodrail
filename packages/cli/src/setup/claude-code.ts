@@ -1,6 +1,7 @@
 import {
   guardsOf,
   limitsOf,
+  limitKey,
   runLimitsOf,
   SESSION_HEARTBEAT_EVENTS,
   telemetryBudgetsOf,
@@ -72,10 +73,10 @@ export type DesiredSettings = {
   /**
    * The same policy hook on SessionStart, UserPromptSubmit, Notification,
    * Stop and SessionEnd, for a project connected to a control plane, or
-   * one whose policy limits runs per issue or groups a project limit: the
+   * one whose policy limits runs per key or groups a project limit: the
    * session's heartbeats, which keep it among the active runs (idle when none
    * is a tool call for long), release dispatch claims, and give back its run
-   * slot, path locks and issue lease when it ends. Never a decision: none of
+   * slot, path locks and key leases when it ends. Never a decision: none of
    * these events is ever refused.
    */
   session: HookGroup | null;
@@ -154,10 +155,10 @@ export const usesTelemetryBudgets = (effective: string) => {
 };
 
 /**
- * Whether the effective policy needs session events locally: issue limits
+ * Whether the effective policy needs session events locally: limits per key
  * keep a lease per session, and project-group limits release claims at end.
  */
-export const usesIssueLimits = (effective: string) => {
+export const usesSessionLeases = (effective: string) => {
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
@@ -165,7 +166,7 @@ export const usesIssueLimits = (effective: string) => {
     compiled.ok &&
     runLimitsOf(compiled.document).some(
       (limit) =>
-        limit.across === "issue" ||
+        limitKey(limit) !== null ||
         (limit.across === "project" && limit.group_by !== undefined),
     )
   );
@@ -325,7 +326,7 @@ function policyHooks(
         ? { matcher: "*", hooks: [{ type: "command", command }] }
         : null,
     session:
-      cloud || usesIssueLimits(effective)
+      cloud || usesSessionLeases(effective)
         ? { hooks: [{ type: "command", command }] }
         : null,
     // Told, never refused: a session start doesn't block on it either.

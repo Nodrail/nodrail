@@ -60,19 +60,20 @@ describe("ActivityFilters", () => {
     expect(replace).toHaveBeenCalledWith("/a?kind=reports&outcome=denied&q=x");
   });
 
-  test("runs narrowed to an issue say so, and widen again on a click", () => {
+  test("runs narrowed to a key's value say so, and widen again on a click", () => {
+    const keys = { issue: "ENG-7" };
     render(
       <ActivityFilters
         path="/a"
         view="runs"
-        query={{ ...base, issue: "ENG-7", agent: "support" }}
+        query={{ ...base, keys, agent: "support" }}
       />,
     );
-    expect(filterCount({ ...base, issue: "ENG-7" }, "runs")).toBe(1);
-    expect(filterCount({ ...base, issue: "ENG-7" }, "events")).toBe(0);
+    expect(filterCount({ ...base, keys }, "runs")).toBe(1);
+    expect(filterCount({ ...base, keys }, "events")).toBe(0);
     fireEvent.click(
       screen.getByRole("button", {
-        name: "Issue ENG-7: show runs on every issue",
+        name: "issue ENG-7: show runs with any issue",
       }),
     );
     expect(replace).toHaveBeenCalledWith("/a?view=runs&agent=support");

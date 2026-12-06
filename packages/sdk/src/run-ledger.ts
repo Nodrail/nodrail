@@ -19,14 +19,14 @@ export {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
-export { checksDirectory, git, issueKey, nodrailDirectory } from "./run-key.ts";
+export { checksDirectory, git, nodrailDirectory } from "./run-key.ts";
 export {
   DISPATCH_REF,
   listDispatches,
   releaseDispatchSession,
 } from "./dispatch-leases.ts";
-export { currentIssue, sharedIssue, type IssueSettings } from "./hook-issue.ts";
-export { pinIssue, pinnedIssue, type RunIssue } from "./run-issue.ts";
+export { currentKeys, reportedKeys } from "./hook-keys.ts";
+export { pinKey, pinnedKey, pinnedKeys, type RunKey } from "./run-keys.ts";
 export { localScorecard } from "./local-scorecard.ts";
 export {
   covers,

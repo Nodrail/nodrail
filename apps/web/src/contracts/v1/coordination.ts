@@ -1,12 +1,12 @@
 import { z } from "zod";
-import { ACTIVE_LEASE_SECONDS, runLimitScopes } from "@nodrail/sdk";
+import { ACTIVE_LEASE_SECONDS, runLimitScope } from "@nodrail/sdk";
 
 // Coordinating parallel agents: which runs are active, what each touched
 // (path digests only), which overlap, and the order to merge them in.
 
 /**
  * A session stays active this long after its last heartbeat: the same
- * lease a hook without a control plane keeps for a run limit per issue.
+ * lease a hook without a control plane keeps for a run limit per key.
  */
 export { ACTIVE_LEASE_SECONDS };
 
@@ -63,16 +63,19 @@ export type TouchesBody = z.infer<typeof touchesBody>;
 
 /**
  * A full run limit, as the access check answers it (`run_limit`, or
- * `run_limit_warning` for one with `mode: warn`). Across an issue it names
- * the issue, and the oldest live session on it: its run as other runs are
+ * `run_limit_warning` for one with `mode: warn`). Across a key it names
+ * the value, and the oldest live session with it: its run as other runs are
  * shown it, how long since it was last active and until its lease runs out.
  */
 export const fullRunLimit = z.object({
   id: ruleKey,
   max: z.number().int(),
   active: z.number().int(),
-  across: z.enum(runLimitScopes),
-  issue: z.string().optional().describe("Across an issue: the issue key"),
+  across: runLimitScope,
+  key: z
+    .string()
+    .optional()
+    .describe("Across key.<name>: the value whose live sessions fill it"),
   holder: z
     .object({
       run: runKeyText
@@ -84,12 +87,12 @@ export const fullRunLimit = z.object({
       expires_in_seconds: z.number().int().nonnegative(),
     })
     .optional()
-    .describe("Across an issue: the oldest live session working on it"),
-  missing_issue: z
+    .describe("Across key.<name>: the oldest live session with the value"),
+  missing_key: z
     .literal(true)
     .optional()
     .describe(
-      "With require_issue: the call's run has no issue key, so it is refused",
+      "With require_key: the call's run has no value for the key, so it is refused",
     ),
   unsupported_group_by: z
     .string()

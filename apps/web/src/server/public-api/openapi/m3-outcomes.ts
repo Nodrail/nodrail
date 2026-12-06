@@ -6,6 +6,7 @@ import {
   OUTCOME_RANGES,
   prOutcomeInput,
 } from "@/contracts/v1/outcomes";
+import { keyBreakdown } from "@/contracts/v1/keys";
 import { operation } from "./operation";
 
 /** M3: PR outcomes in from CI, and cost per merged and surviving PR out. */
@@ -19,10 +20,11 @@ export const prOutcome = z.object({
   repository: z.string(),
   pr_number: z.number().int(),
   head_branch: z.string(),
-  issue_key: z
-    .string()
-    .nullable()
-    .describe("The issue its head branch names (ENG-123); null with none"),
+  keys: z
+    .record(z.string(), z.string())
+    .describe(
+      "The values its head branch gives the keys the repository declares share: cloud ({issue: ENG-123}), as the CI job read them with nodrail.yaml; names the environment's live policy doesn't share are dropped",
+    ),
   merged_at: z.string(),
   merged_unmodified: z.boolean(),
   reverted: z.boolean(),
@@ -63,7 +65,7 @@ const outcomeFigures = {
 };
 
 const outcomeInsights = z.object({
-  by: z.enum(OUTCOME_BREAKDOWNS),
+  by: z.union([z.enum(OUTCOME_BREAKDOWNS), keyBreakdown]),
   totals: z.object(outcomeFigures),
   truncated: z
     .boolean()

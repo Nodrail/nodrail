@@ -4,7 +4,7 @@
 import type { QueuedStep } from "./decision-report.ts";
 import type { StepReport } from "./local-hook.ts";
 import { hasContracts, type PolicyDocument } from "./policies.ts";
-import { issueKeyOf } from "./issue-key.ts";
+import { withKeys, type KeyValues } from "./keys.ts";
 import type { RunEvent } from "./runs.ts";
 import { checkedReceipt } from "./shapes/receipt.ts";
 
@@ -55,15 +55,15 @@ export function stepItem(
     document: PolicyDocument;
     /** The project shares receipt text marked `share: cloud`. */
     shareText: boolean;
-    issue?: string | null;
+    /** The run's keys that may leave the machine. */
+    keys?: Readonly<KeyValues> | null;
   },
   details?: StepReport,
 ): Pick<QueuedStep, "item" | "fallback"> | null {
   if (event.type !== "step.started" && event.type !== "step.finished")
     return null;
-  const key = issueKeyOf(input.issue);
   const item = {
-    run: { key: run, ...(key ? { issue: key } : {}) },
+    run: withKeys({ key: run }, input.keys),
     agent: event.agent,
     ...(input.policyDigest ? { policy_digest: input.policyDigest } : {}),
     step: { id: event.step, agent: event.agent },

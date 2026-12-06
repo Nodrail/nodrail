@@ -39,9 +39,9 @@ export async function installationPerson(
 }
 
 /**
- * Notes that the session worked in the run, on the issue it names when it
- * names one, refreshing it at most every half minute so a busy session
- * doesn't rewrite its row on every call, but at once when its run or issue
+ * Notes that the session worked in the run, with the shared keys it names,
+ * refreshing it at most every half minute so a busy session doesn't
+ * rewrite its row on every call, but at once when its run or a key's value
  * changed; and gives the session's usage still without a run this one.
  */
 export async function noteSessionRef(
@@ -49,22 +49,21 @@ export async function noteSessionRef(
   {
     runRef,
     session,
-    issue = null,
-  }: { runRef: string; session: string; issue?: string | null },
+    keys = {},
+  }: { runRef: string; session: string; keys?: Record<string, string> },
 ) {
   await where.manager.query(
     `INSERT INTO nodrail.run_sessions AS s
        (workspace_id, environment_id, installation_id, user_id, project_id,
-        run_ref, run_id, session_ref, issue_key)
+        run_ref, run_id, session_ref, keys)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
      ON CONFLICT ON CONSTRAINT run_sessions_once DO UPDATE
      SET last_seen_at = clock_timestamp(),
          run_id = coalesce(EXCLUDED.run_id, s.run_id),
-         issue_key = coalesce(EXCLUDED.issue_key, s.issue_key)
+         keys = s.keys || EXCLUDED.keys
      WHERE s.last_seen_at < clock_timestamp() - interval '30 seconds'
         OR (EXCLUDED.run_id IS NOT NULL AND s.run_id IS DISTINCT FROM EXCLUDED.run_id)
-        OR (EXCLUDED.issue_key IS NOT NULL
-            AND s.issue_key IS DISTINCT FROM EXCLUDED.issue_key)`,
+        OR NOT s.keys @> EXCLUDED.keys`,
     [
       where.workspaceId,
       where.environmentId,
@@ -74,7 +73,7 @@ export async function noteSessionRef(
       runRef,
       where.runId,
       session,
-      issue,
+      keys,
     ],
   );
   await where.manager.query(
@@ -94,8 +93,8 @@ export async function noteSession(
   {
     run,
     session,
-    issue = null,
-  }: { run: string; session: string; issue?: string | null },
+    keys = {},
+  }: { run: string; session: string; keys?: Record<string, string> },
 ) {
   const [found]: { id: string }[] = await context.manager.query(
     `SELECT id FROM nodrail.runs
@@ -113,6 +112,6 @@ export async function noteSession(
       projectId: context.enrollmentProjectId ?? null,
       runId: found?.id ?? null,
     },
-    { runRef: runRefOf(run), session, issue },
+    { runRef: runRefOf(run), session, keys },
   );
 }

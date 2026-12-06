@@ -5,13 +5,17 @@
 // lines changed again within the churn window); GitHub's API, with the
 // job's read-only GITHUB_TOKEN, only says which PR a commit merged. Only
 // counts, states and the PR's number, branches and merge commit are sent,
-// with the job's OIDC token: never a line, a title or a message.
+// with the job's OIDC token: never a line, a title or a message. The keys
+// nodrail.yaml declares `share: cloud` are read from each head branch here,
+// with their `branch:` sources, and sent with it: the control plane never
+// runs a team's expressions.
 // Exit codes: 0 sent (or nothing to send), 3 refused, 4 not reached.
 import { visible } from "../api.ts";
 import { resolveUrl } from "../config.ts";
 import { CliError, UsageError, type Io } from "../io.ts";
 import { computeOutcomes, type Outcome } from "../outcomes/compute.ts";
 import { gitIn, type Git } from "../outcomes/git.ts";
+import { branchKeys, declaredKeys } from "../outcomes/keys.ts";
 import { githubPulls } from "../outcomes/pulls.ts";
 import {
   actionsToken,
@@ -243,6 +247,12 @@ async function submit({ values, churnDays, sinceDays }: Input, io: Io) {
   });
   for (const { pr, reason } of skipped)
     io.err(visible(`nodrail: left out PR #${pr}: ${reason}.`));
+  const root = git.tryRun(["rev-parse", "--show-toplevel"])?.trim() || io.cwd;
+  const declared = declaredKeys(root, (text) => io.err(visible(text)));
+  const keyed = outcomes.map((each) => {
+    const keys = branchKeys(declared, each.head_branch);
+    return keys ? { ...each, keys } : each;
+  });
   const bodies = submissions(
     {
       workspace,
@@ -250,7 +260,7 @@ async function submit({ values, churnDays, sinceDays }: Input, io: Io) {
       repository_id: repo.id,
       repository: repo.repository,
     },
-    outcomes,
+    keyed,
   );
   if (values["dry-run"]) {
     io.out(JSON.stringify(bodies, null, 2));

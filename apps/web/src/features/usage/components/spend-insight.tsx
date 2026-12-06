@@ -1,10 +1,9 @@
 import {
   MEASURED_USAGE_LABEL,
-  SPEND_BREAKDOWNS,
-  type SpendBreakdown,
   type SpendBreakdownDto,
   type SpendRange,
 } from "@/contracts/v1/usage";
+import { breakdownHeading } from "@/features/reports/breakdowns";
 import {
   Figures,
   InsightSection,
@@ -13,14 +12,6 @@ import {
 } from "@/features/reports/components/insight-parts";
 import { sumUsd } from "@/lib/usd";
 import { costLabel, tokensLabel, totalTokens } from "../presentation";
-
-const headings: Record<SpendBreakdown, string> = {
-  model: "By model",
-  person: "By person",
-  project: "By repo",
-  agent: "By agent",
-  issue: "By issue",
-};
 
 const rangeWords: Record<SpendRange, string> = {
   "24h": "the last 24 hours",
@@ -42,14 +33,15 @@ const totalCost = (rows: SpendBreakdownDto["rows"]) => ({
 
 /**
  * Measured spend in the window: what the agents' own telemetry counted,
- * by model, person, repo (the enrolled project) and Nodrail agent. Never
- * what an agent reported about itself.
+ * by model, person, repo (the enrolled project), Nodrail agent and each
+ * key the environment shares. Never what an agent reported about itself.
  */
 export function SpendInsight({
   spend,
   range,
 }: {
-  spend: Record<SpendBreakdown, SpendBreakdownDto>;
+  /** By breakdown (`model`, …, `key.<name>`), in the order shown. */
+  spend: { model: SpendBreakdownDto } & Record<string, SpendBreakdownDto>;
   range: SpendRange;
 }) {
   const byModel = spend.model.rows;
@@ -81,19 +73,19 @@ export function SpendInsight({
           },
         ]}
       />
-      {SPEND_BREAKDOWNS.map((by) => (
+      {Object.entries(spend).map(([by, breakdown]) => (
         <div key={by}>
-          <SubHeading>{headings[by]}</SubHeading>
+          <SubHeading>{breakdownHeading(by)}</SubHeading>
           <InsightTable
-            label={`Spend ${headings[by].toLowerCase()}`}
-            headings={[headings[by].slice(3), "Cost", "Tokens"]}
+            label={`Spend ${breakdownHeading(by).toLowerCase()}`}
+            headings={[breakdownHeading(by).slice(3), "Cost", "Tokens"]}
             empty={
-              spend[by].rows.length === 0
+              breakdown.rows.length === 0
                 ? "Nothing measured in this window."
                 : null
             }
           >
-            {spend[by].rows.map((row) => (
+            {breakdown.rows.map((row) => (
               <tr key={row.key} data-slot="spend-row">
                 <td>{row.label}</td>
                 <td>{costLabel(row) ?? "—"}</td>

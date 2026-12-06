@@ -19,7 +19,7 @@ import {
   evidenceEvent,
 } from "../src/evidence";
 import { listItem, macroItem, versionItem } from "../src/file-fields";
-import { issueSources } from "../src/issue-key";
+import { keySourceKinds } from "../src/keys";
 import { budgetMetrics, effects } from "../src/policy-schema";
 import {
   CHECK_OBSERVATION,
@@ -304,7 +304,7 @@ function reservedSurface() {
     "rule effects": [...effects],
     "budget metrics": [...budgetMetrics],
     "budget sources": [...budgetSources],
-    "issue key sources": [...issueSources],
+    "key source kinds": [...keySourceKinds],
     "run limit scopes": [...runLimitScopes],
     "run limit modes": [...runLimitModes],
     "check observation fields": [...CHECK_OBSERVATION],

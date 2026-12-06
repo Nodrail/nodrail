@@ -39,7 +39,7 @@ import {
   type OutcomeTool,
 } from "./outcome-readings.ts";
 import { policyRevision } from "./reporting-spans.ts";
-import { issueKeyOf } from "./issue-key.ts";
+import { withKeys, type KeyValues } from "./keys.ts";
 import { enqueue, startSender, wakeSender } from "./telemetry.ts";
 
 /** What the queue holds: a decision to record, or what became of one. */
@@ -129,24 +129,15 @@ function reportedRule(document: PolicyDocument, id: string | null) {
   return name ? { id, name } : { id };
 }
 
-/**
- * The run's issue key, which the control plane adds the run's cost,
- * verdicts and outcomes up by: an identifier, sent as it is.
- */
-function withIssue<T extends { key: string }>(run: T, issue?: string | null) {
-  const key = issueKeyOf(issue);
-  return key ? { ...run, issue: key } : run;
-}
-
 function decisionRun(
   run: string,
   step?: string | null,
   agent?: string | null,
-  issue?: string | null,
+  keys?: Readonly<KeyValues> | null,
 ) {
-  return withIssue(
+  return withKeys(
     { key: run, ...(step && agent ? { step: { id: step, agent } } : {}) },
-    issue,
+    keys,
   );
 }
 
@@ -214,7 +205,7 @@ export function decisionItem(
     includeArguments?: boolean;
   },
 ): Record<string, unknown> | null {
-  const { judged, event, agent, run, step, pausedAgents, admission, issue } =
+  const { judged, event, agent, run, step, pausedAgents, admission, keys } =
     observed;
   // A call that couldn't be safely described has no action to record.
   if (!judged.action) return null;
@@ -239,7 +230,7 @@ export function decisionItem(
     ...(denial ? { denial } : {}),
     decided_at: (input.now ?? new Date()).toISOString(),
     policy_digest: input.policyDigest,
-    ...(run ? { run: decisionRun(run, step, agent, issue?.issue) } : {}),
+    ...(run ? { run: decisionRun(run, step, agent, keys) } : {}),
   };
 }
 
@@ -289,7 +280,7 @@ export type DecisionSink = {
     run: string,
     event: RunEvent,
     details?: StepReport,
-    issue?: string | null,
+    keys?: Readonly<KeyValues> | null,
   ) => void;
   remember: (claims: readonly SharedBudgetClaim[]) => () => void;
   cancel: (claims: readonly SharedBudgetClaim[]) => void;
@@ -373,8 +364,8 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
       const item = decisionItem(observed, { ...input, policyDigest });
       if (item) queue({ type: "decision", item });
     },
-    step: (run, event, details, issue) => {
-      const step = stepItem(run, event, { ...stepInput, issue }, details);
+    step: (run, event, details, keys) => {
+      const step = stepItem(run, event, { ...stepInput, keys }, details);
       if (step) queue({ type: "step", ...step });
     },
     outcome: (stdin) => queueOutcome(stdin, input, folder, queue),

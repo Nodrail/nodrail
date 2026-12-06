@@ -99,6 +99,12 @@
       "inventory.shape",
       "inventory.values",
       "inventory.values.*",
+      "keys",
+      "keys.*",
+      "keys.*.from",
+      "keys.*.from[]",
+      "keys.*.pattern",
+      "keys.*.share",
       "kind",
       "links",
       "memory",
@@ -159,9 +165,6 @@
       "receipts.*.shape",
       "resources",
       "resources[]",
-      "runs",
-      "runs.issue_pattern",
-      "runs.issues",
       "runtime",
       "runtimes",
       "runtimes[]",
@@ -468,7 +471,7 @@
       "mode",
       "override",
       "override.*",
-      "require_issue",
+      "require_key",
       "run_limit",
       "title"
     ],
@@ -496,6 +499,8 @@
       "contracts.connections.*.operations.*.input",
       "contracts.evidence",
       "contracts.evidence.*",
+      "contracts.keys",
+      "contracts.keys.*",
       "contracts.receipts",
       "contracts.receipts.*",
       "contracts.shapes",
@@ -655,12 +660,13 @@
       "value",
       "value.*"
     ],
-    "run.issue": [
+    "run.key": [
       "at",
       "ignored",
-      "issue",
+      "name",
       "source",
-      "type"
+      "type",
+      "value"
     ],
     "run.resumed": [
       "at",
@@ -948,15 +954,14 @@
       "admission",
       "measured"
     ],
-    "issue key sources": [
+    "key source kinds": [
       "env",
       "brief",
       "branch"
     ],
     "run limit scopes": [
       "project",
-      "environment",
-      "issue"
+      "environment"
     ],
     "run limit modes": [
       "deny",

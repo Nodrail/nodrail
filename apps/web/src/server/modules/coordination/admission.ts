@@ -1,6 +1,6 @@
 import "server-only";
 import { fingerprint } from "@nodrail/sdk/protocol";
-import type { RunLimit } from "@nodrail/sdk";
+import { limitKey, type RunLimit } from "@nodrail/sdk";
 import { ACTIVE_LEASE_SECONDS } from "@/contracts/v1/coordination";
 import { AppError, type RuntimeContext } from "@/server/db/context";
 import { liveRunPolicy } from "@/server/modules/runs/history";
@@ -9,7 +9,7 @@ import {
   pinnedRevision,
 } from "@/server/modules/runtime/policy-revision";
 import type { Beat } from "./heartbeat";
-import { admitPerIssue } from "./issue-admission";
+import { admitPerKey } from "./key-admission";
 import { RUN_LEASE, leaseEnd, runRefOf } from "./refs";
 import { knownWindow, lockWindow } from "./windows";
 
@@ -20,7 +20,7 @@ import { knownWindow, lockWindow } from "./windows";
 // and a slot whose lease ran out is released before anyone is counted. A
 // run the registry shows active without a slot (it was working before the
 // limit was published) counts too, so a new limit holds at once.
-// A limit `across: issue` counts sessions instead (issue-admission.ts).
+// A limit `across: key.<name>` counts sessions instead (key-admission.ts).
 
 /** What the access check answers when a run limit is full. */
 export type RunLimitRefusal = {
@@ -28,16 +28,16 @@ export type RunLimitRefusal = {
   max: number;
   active: number;
   across: RunLimit["across"];
-  /** Per issue: the issue whose live sessions fill the limit. */
-  issue?: string;
-  /** Per issue: the oldest of those sessions, which holds its place. */
+  /** Per key: the value whose live sessions fill the limit. */
+  key?: string;
+  /** Per key: the oldest of those sessions, which holds its place. */
   holder?: {
     run: string | null;
     idle_seconds: number;
     expires_in_seconds: number;
   };
-  /** Per issue, with `require_issue`: the call's run has no issue key. */
-  missing_issue?: true;
+  /** Per key, with `require_key`: the call's run has no value for it. */
+  missing_key?: true;
   unsupported_group_by?: string;
 };
 
@@ -74,15 +74,15 @@ function groupedRefusal(
   return null;
 }
 
-/** Admit legacy per-issue limits in sequence, preserving their lock order. */
-async function issueRefusal(
+/** Admit per-key limits in sequence, preserving their lock order. */
+async function keyRefusal(
   context: RuntimeContext,
   beat: Beat,
   limits: RunLimit[],
   refuses: (limit: RunLimit, full: RunLimitRefusal) => boolean,
 ): Promise<RunLimitRefusal | null> {
-  for (const limit of limits.filter((item) => item.across === "issue")) {
-    const full = await admitPerIssue(context, beat, limit);
+  for (const limit of limits.filter((item) => limitKey(item) !== null)) {
+    const full = await admitPerKey(context, beat, limit);
     if (full && refuses(limit, full)) return full;
   }
   return null;
@@ -322,7 +322,7 @@ async function reserveSlot(
  * first one that is full. A run that holds a slot keeps it; a new one takes
  * a slot only when every limit has room, so a refused run holds none.
  * A full limit with `mode: warn` lets it in without a slot, and is named
- * as a warning. Limits per issue come first: they reserve nothing. Windows
+ * as a warning. Limits per key come first: they reserve nothing. Windows
  * are locked in id order and never waited on for long: a busy one fails
  * this check, and the hook denies with a reason the agent can retry.
  */
@@ -351,11 +351,11 @@ export async function admitRun(
     beat.event === "PreToolUse" && beat.dispatch === true,
   );
   if (groupedBlock) return { refused: groupedBlock, warned: null };
-  const issueBlocked = await issueRefusal(context, beat, sorted, refuses);
-  if (issueBlocked) return { refused: issueBlocked, warned: null };
+  const keyBlocked = await keyRefusal(context, beat, sorted, refuses);
+  if (keyBlocked) return { refused: keyBlocked, warned: null };
   const open: { limit: RunLimit; windowId: string }[] = [];
   for (const limit of sorted.filter(
-    (item) => item.across !== "issue" && !item.group_by,
+    (item) => limitKey(item) === null && !item.group_by,
   )) {
     // A run that holds its slot renews it without locking the window, so
     // the calls of runs already admitted never queue behind each other.

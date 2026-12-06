@@ -3,7 +3,6 @@ import { agentConnectionsField, connectionsField } from "./connections.ts";
 import { agentPluginsField, pluginsField } from "./plugins.ts";
 import { connectField } from "./connect-schema.ts";
 import { telemetryField } from "./telemetry-schema.ts";
-import { issuePatternProblem } from "./issue-key.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -166,32 +165,6 @@ export const observeField = z
   })
   .strict();
 
-/**
- * How runs are read: `issue_pattern`, the regular expression that finds a
- * legacy issue key in its branch name. Its first group is the key when it
- * has one. A legacy issue limit can use the default pattern, and
- * `issues: false`, which turns issue keys off.
- */
-export const runsField = z
-  .object({
-    issues: z.boolean().optional(),
-    issue_pattern: z
-      .string()
-      .superRefine((pattern, context) => {
-        const problem = issuePatternProblem(pattern);
-        if (problem) context.addIssue({ code: "custom", message: problem });
-      })
-      .optional(),
-  })
-  .strict()
-  .refine(
-    (runs) => !(runs.issues === false && runs.issue_pattern !== undefined),
-    {
-      path: ["issue_pattern"],
-      message: "issue keys are off (issues: false): leave out issue_pattern",
-    },
-  );
-
 /** What nodrail.yaml alone may say: the setup `plan` and `apply` make. */
 export const setupFields = {
   /**
@@ -225,8 +198,6 @@ export const setupFields = {
   observe: observeField.optional(),
   /** The Nodrail this project is connected to, and who decides. */
   connect: connectField.optional(),
-  /** How runs are read: the pattern that finds an issue key in a branch. */
-  runs: runsField.optional(),
   /**
    * What apply does with a host file `nodrail import` took over as a link:
    * `replace` (the default) puts its own file where the link is, and

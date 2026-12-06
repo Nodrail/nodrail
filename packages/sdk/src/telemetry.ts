@@ -22,7 +22,7 @@ import { deliveryOf } from "./otlp-response.ts";
 import { openRegular } from "./regular-file.ts";
 import { secretValue } from "./secret-refs.ts";
 import { telemetryFile } from "./telemetry-schema.ts";
-import { issueKeyOf } from "./issue-key.ts";
+import { keyAttributes, type KeyValues } from "./keys.ts";
 
 /**
  * Nodrail's own signal over OpenTelemetry: one span per decision the hook
@@ -93,8 +93,8 @@ export function decisionSpan(input: {
   /** The run (its hashed key) and step, when the rules keep a ledger. */
   run?: string | null;
   step?: string | null;
-  /** The run's issue key, as declared: an identifier, not hashed. */
-  issue?: string | null;
+  /** The run's keys declared `share: cloud`: identifiers, not hashed. */
+  keys?: Readonly<KeyValues> | null;
   started: bigint;
   ended: bigint;
 }): SpanRecord {
@@ -116,7 +116,7 @@ export function decisionSpan(input: {
   set("nodrail.machine", input.machine ?? null);
   set("nodrail.run", input.run ?? null);
   set("nodrail.step", input.step ?? null);
-  set("nodrail.issue", issueKeyOf(input.issue));
+  Object.assign(attributes, keyAttributes(input.keys));
   const session = text(input.event?.session_id);
   set("session.id", session);
   set("gen_ai.conversation.id", session);

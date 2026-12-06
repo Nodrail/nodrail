@@ -1,33 +1,31 @@
 // Run limits at a hook without a control plane. A limit across a project or
 // the environment counts runs no machine sees alone, so the calls it covers
 // are denied (or, with `mode: warn`, said to be uncounted). A limit across
-// an issue counts the live sessions of that issue, and this machine sees
-// those of its repository: it keeps them as lease files (issue-leases.ts),
-// so a second session on an issue is refused, or warned, without Cloud.
+// `key.<name>` counts the live sessions of one value of that key, and this
+// machine sees those of its repository: it keeps them as lease files
+// (key-leases.ts), so a second session on a value is refused, or warned,
+// without Cloud.
 import { nonEmptyText, type HookResult } from "./actions.ts";
 import { randomUUID } from "node:crypto";
 import {
   COORDINATION_NEEDS_CONNECTION,
+  limitKey,
   runLimitReason,
   SESSION_HEARTBEAT_EVENTS,
   type RunLimit,
 } from "./coordination-rules.ts";
 import type { HostDenial } from "./host-denial.ts";
-import {
-  leaseIssue,
-  releaseIssueLeases,
-  type FullIssueLimit,
-} from "./issue-leases.ts";
+import { leaseKey, releaseKeyLeases, type FullKeyLimit } from "./key-leases.ts";
 import {
   releaseDispatchSession,
   renewDispatchSession,
   rollbackDispatchAttempt,
 } from "./dispatch-leases.ts";
 import { groupedDispatchLimit } from "./grouped-dispatch.ts";
-import { currentIssue, type IssueSettings } from "./hook-issue.ts";
+import { currentKeys } from "./hook-keys.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import { parseEvent } from "./local-hook.ts";
-import { runLimitsOf, type PolicyDocument } from "./policies.ts";
+import { keysOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { nodrailDirectory, runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
 import { sessionRef } from "./session-ref.ts";
@@ -47,12 +45,6 @@ export type RunLimitPlace = {
   connected: boolean;
   host?: string;
   env?: Environment;
-  /**
-   * nodrail.yaml's `runs:`: how a branch's issue key is read, or none.
-   * Locally any key counts, even one only read with the default pattern,
-   * which never leaves the machine.
-   */
-  issues?: IssueSettings;
   now?: Date;
 };
 
@@ -108,14 +100,17 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
       : `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
   );
 
-/** A limit per issue whose run can't be told: refused, or warned of. */
+/** A limit per key whose run can't be told: refused, or warned of. */
 const unplaced = (limit: RunLimit, why: string) =>
   said(
     limit,
     limit.mode === "warn"
       ? `Nodrail: warning: run limit ${limit.id} can't count this call: ${why}.`
-      : `Nodrail: run limit ${limit.id} counts sessions per issue, and ${why}, so this call is blocked.`,
+      : `Nodrail: run limit ${limit.id} counts sessions per ${limitKey(limit)}, and ${why}, so this call is blocked.`,
   );
+
+/** What a lease is for: one value of one key. Hashed into its file's name. */
+const leaseOf = (name: string, value: string) => `${name}=${value}`;
 
 /** A run named by a session id is never shown, as the control plane doesn't. */
 const shown = (run: string) => (run.startsWith("session:") ? null : run);
@@ -132,23 +127,25 @@ function stoppedIn(ledger: string) {
 }
 
 /**
- * The limits per issue for one sign of life of a session: its lease on the
- * run's issue taken or renewed, and the limits it finds full. A run with no
- * issue key isn't counted, unless a limit requires one.
+ * The limits per key for one sign of life of a session: its lease on each
+ * value its run has taken or renewed, and the limits it finds full. A run
+ * with no value for a key isn't counted by that key's limits, unless one
+ * requires a value. Locally any declared key counts, shared or not: its
+ * value never leaves the machine here.
  */
-function issueLimits(
+function keyLimits(
   event: Record<string, unknown>,
   limits: RunLimit[],
-  place: Required<Pick<RunLimitPlace, "issues" | "env" | "now">>,
+  place: Required<Pick<RunLimitPlace, "document" | "env" | "now">>,
 ): RunLimitAnswer {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  const { env, issues, now } = place;
+  const { env, now } = place;
   let run: string | null;
-  let issue: string | undefined;
+  let values: Record<string, string> = {};
   try {
     run = runKey(cwd, session, env, { pin: false });
-    issue = run ? currentIssue(cwd, run, env, issues)?.issue : undefined;
+    if (run) values = currentKeys(cwd, run, env, keysOf(place.document));
   } catch (error) {
     const why = `its run couldn't be named (${(error as Error).message})`;
     return combined(limits.map((limit) => unplaced(limit, why)));
@@ -159,64 +156,77 @@ function issueLimits(
         unplaced(limit, "this call's run can't be told (it has no session id)"),
       ),
     );
-  // A session holds a place on the issue it works on now, and no other.
+  const byKey = new Map<string, RunLimit[]>();
+  for (const limit of limits) {
+    const name = limitKey(limit)!;
+    byKey.set(name, [...(byKey.get(name) ?? []), limit]);
+  }
+  const held = [...byKey.keys()].flatMap((name) =>
+    values[name] ? [leaseOf(name, values[name])] : [],
+  );
+  // A session holds a place on the values it works on now, and no other.
   // Best effort: a lease not given back still runs out on its own.
   let leases: string | null = null;
   try {
     leases = nodrailDirectory(cwd, env);
-    releaseIssueLeases(leases, sessionRef(session), issue ?? null);
+    releaseKeyLeases(leases, sessionRef(session), held);
   } catch {
     // Kept until its lease runs out.
   }
-  if (!issue)
-    return combined(
-      limits
-        .filter((limit) => limit.require_issue)
-        .map((limit) =>
+  const answers: RunLimitAnswer[] = [];
+  for (const [name, perKey] of byKey) {
+    const value = values[name];
+    if (!value) {
+      for (const limit of perKey.filter((each) => each.require_key))
+        answers.push(
           said(
             limit,
             runLimitReason({
               ...limit,
               active: 0,
-              across: "issue",
-              missing_issue: true,
+              missing_key: true,
             }),
           ),
-        ),
-    );
-  let full;
-  try {
-    full = leaseIssue(leases ?? nodrailDirectory(cwd, env), {
-      issue,
-      session: sessionRef(session),
-      run,
-      limits,
-      now,
-      stopped: stoppedIn(ledgerDirectory(cwd, env)),
-    });
-  } catch (error) {
-    const why = `the issue's lease couldn't be kept (${(error as Error).message})`;
-    return combined(limits.map((limit) => unplaced(limit, why)));
+        );
+      continue;
+    }
+    let full: FullKeyLimit[];
+    try {
+      full = leaseKey(leases ?? nodrailDirectory(cwd, env), {
+        key: leaseOf(name, value),
+        session: sessionRef(session),
+        run,
+        limits: perKey,
+        now,
+        stopped: stoppedIn(ledgerDirectory(cwd, env)),
+      });
+    } catch (error) {
+      const why = `the lease on ${name} ${value} couldn't be kept (${(error as Error).message})`;
+      answers.push(...perKey.map((limit) => unplaced(limit, why)));
+      continue;
+    }
+    answers.push(...full.map((item) => fullAnswer(item, value, now)));
   }
-  return combined(full.map((item) => fullAnswer(item, issue, now)));
+  return combined(answers);
 }
 
-/** A limit per issue that its live sessions fill, said with the oldest of them. */
+/** A limit per key that its live sessions fill, said with the oldest of them. */
 function fullAnswer(
-  { limit, active, holder }: FullIssueLimit,
-  issue: string,
+  { limit, active, holder }: FullKeyLimit,
+  value: string,
   now: Date,
 ) {
   const seconds = (from: number, to: number) => Math.max(0, (to - from) / 1000);
+  const full = limit as RunLimit;
   return said(
-    limit as RunLimit,
+    full,
     runLimitReason({
-      id: limit.id,
-      max: limit.max,
+      id: full.id,
+      max: full.max,
       active,
-      across: "issue",
-      issue,
-      ...(limit.mode ? { mode: limit.mode } : {}),
+      across: full.across,
+      key: value,
+      ...(full.mode ? { mode: full.mode } : {}),
       holder: {
         run: shown(holder.run),
         idle_seconds: seconds(Date.parse(holder.seen), now.getTime()),
@@ -227,13 +237,13 @@ function fullAnswer(
   );
 }
 
-/** As a session ends, its leases are given back: the issue is free at once. */
+/** As a session ends, its leases are given back: each value is free at once. */
 function endSession(event: Record<string, unknown>, env: Environment) {
   const session = nonEmptyText(event.session_id);
   if (!session) return;
   try {
     const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-    releaseIssueLeases(nodrailDirectory(cwd, env), sessionRef(session));
+    releaseKeyLeases(nodrailDirectory(cwd, env), sessionRef(session));
   } catch {
     // Not given back now, the lease still runs out on its own.
   }
@@ -303,10 +313,10 @@ function rollBackRefusedDispatch(
 
 function finishSession(
   event: Record<string, unknown>,
-  perIssue: RunLimit[],
+  perKey: RunLimit[],
   env: Environment,
 ) {
-  if (perIssue.length) endSession(event, env);
+  if (perKey.length) endSession(event, env);
   endGroupedDispatches(event, env);
 }
 
@@ -327,9 +337,9 @@ export function runLimitGate(
   const event = parseEvent(stdin) as Record<string, unknown> | null;
   const name = event?.hook_event_name;
   const env = place.env ?? process.env;
-  const perIssue = limits.filter((limit) => limit.across === "issue");
+  const perKey = limits.filter((limit) => limitKey(limit) !== null);
   if (name === "SessionEnd") {
-    finishSession(event!, perIssue, env);
+    finishSession(event!, perKey, env);
     return {};
   }
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
@@ -341,9 +351,9 @@ export function runLimitGate(
       ? callLimits(event, limits, { ...place, env, now })
       : null;
   const answers = call ? [...call.answers] : [];
-  if (perIssue.length)
+  if (perKey.length)
     answers.push(
-      issueLimits(event, perIssue, { env, issues: place.issues ?? {}, now }),
+      keyLimits(event, perKey, { document: place.document, env, now }),
     );
   const answer = combined(answers);
   return call
@@ -364,7 +374,7 @@ function callLimits(
   const attemptId = randomUUID();
   const answers = [
     ...limits
-      .filter((limit) => limit.across !== "issue" && !limit.group_by)
+      .filter((limit) => limitKey(limit) === null && !limit.group_by)
       .map(uncounted),
     ...limits.flatMap((limit) =>
       limit.group_by
@@ -382,10 +392,10 @@ function callLimits(
   return { answers, attemptId };
 }
 
-/** Where a hook's run limits are asked: its policy, clock and issue settings. */
+/** Where a hook's run limits are asked: its policy and clock. */
 export const runLimitPlace = (
   run: { document: PolicyDocument; now: Date },
-  options: IssueSettings & { host?: string; keyHost?: string },
+  options: { host?: string; keyHost?: string },
   connected: boolean,
   env: Environment,
 ): RunLimitPlace => ({
@@ -393,10 +403,6 @@ export const runLimitPlace = (
   connected,
   host: options.keyHost ?? options.host,
   env,
-  issues: {
-    issuePattern: options.issuePattern ?? null,
-    issuesOff: options.issuesOff ?? false,
-  },
   now: run.now,
 });
 

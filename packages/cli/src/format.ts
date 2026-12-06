@@ -91,7 +91,7 @@ export function runsTable(items: Run[]) {
     [
       "ID",
       "KEY",
-      "ISSUE",
+      "KEYS",
       "AGENT",
       "STATUS",
       "STEPS",
@@ -101,7 +101,9 @@ export function runsTable(items: Run[]) {
     ...items.map((run) => [
       run.id,
       run.key,
-      run.issue_key ?? "",
+      Object.entries(run.keys ?? {})
+        .map(([name, value]) => `${name}=${value}`)
+        .join(" "),
       run.agent_key ?? "",
       run.stop ? "stopped" : run.status,
       String(run.steps),

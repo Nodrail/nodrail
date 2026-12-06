@@ -650,6 +650,46 @@ describe("nodrail outcome submit", () => {
     expect(seen.every((s) => toApi(s.url))).toBe(true);
   });
 
+  test("sends the shared keys nodrail.yaml reads from each head branch, and no others", async () => {
+    const manifest = join(history.ci, "nodrail.yaml");
+    writeFileSync(
+      manifest,
+      `keys:
+  kind:
+    from: ["branch:^feat-(re[a-z]+)$"]
+    share: cloud
+  area:
+    from: ["branch:^feat-([a-z]+)$"]
+`,
+    );
+    try {
+      const { io, run } = job();
+      expect(await run("--dry-run")).toBe(0);
+      const [body] = JSON.parse(io.stdout());
+      const keys = Object.fromEntries(
+        body.outcomes.map((o: Outcome) => [o.head_branch, o.keys ?? null]),
+      );
+      expect(keys).toMatchObject({
+        "feat-reverted": { kind: "reverted" },
+        "feat-rebase": { kind: "rebase" },
+        "feat-merged": null,
+        "feat-squash": null,
+      });
+      // `area` stays on the machine: never sent.
+      expect(io.stdout()).not.toContain('"area"');
+      // A declaration that doesn't check sends none, and says so.
+      writeFileSync(manifest, 'keys:\n  kind:\n    from: ["branch:(a+)+"]\n');
+      const broken = job();
+      expect(await broken.run("--dry-run")).toBe(0);
+      expect(broken.io.stdout()).not.toContain('"keys"');
+      expect(broken.io.stderr()).toContain(
+        "keys: in nodrail.yaml doesn't check",
+      );
+    } finally {
+      rmSync(manifest);
+    }
+  });
+
   test("--json answers the totals; nothing merged answers so", async () => {
     const answered = job([stored(5, 2)]);
     expect(await answered.run("--json", "--churn-days", "3")).toBe(0);

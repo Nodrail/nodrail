@@ -15,8 +15,8 @@ export type Beat = {
   event?: HeartbeatEvent;
   /** The access check's call key, which names the host. */
   call?: string;
-  /** The issue the run works on (`ENG-123`), as the hook said. */
-  issue?: string;
+  /** The run's shared keys (`{issue: "ENG-123"}`), as the hook said. */
+  keys?: Record<string, string>;
   /** The call starts a subagent: the only call a grouped run limit counts. */
   dispatch?: boolean;
 };
@@ -40,11 +40,11 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
     `INSERT INTO nodrail.active_sessions AS s
        (workspace_id, environment_id, installation_id, agent_id, project_id,
         user_id, session_ref, run_ref, run_id, host, last_call_at,
-        lease_expires_at, ended_at, issue_key)
+        lease_expires_at, ended_at, keys)
      SELECT $1, $2, $3, $4, $5, i.enrollment_owner_id, $6, $7, $8, $9,
             CASE WHEN $10 THEN clock_timestamp() END,
             ${leaseEnd(ACTIVE_LEASE_SECONDS)},
-            CASE WHEN $11 THEN clock_timestamp() END, $12
+            CASE WHEN $11 THEN clock_timestamp() END, $12::jsonb
      FROM nodrail.installations i
      WHERE i.workspace_id = $1 AND i.id = $3
      ON CONFLICT (workspace_id, installation_id, session_ref) DO UPDATE SET
@@ -52,9 +52,9 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
        run_id = CASE WHEN s.run_ref = EXCLUDED.run_ref
                      THEN COALESCE(EXCLUDED.run_id, s.run_id)
                      ELSE EXCLUDED.run_id END,
-       issue_key = CASE WHEN s.run_ref = EXCLUDED.run_ref
-                        THEN COALESCE(EXCLUDED.issue_key, s.issue_key)
-                        ELSE EXCLUDED.issue_key END,
+       keys = CASE WHEN s.run_ref = EXCLUDED.run_ref
+                   THEN s.keys || EXCLUDED.keys
+                   ELSE EXCLUDED.keys END,
        project_id = EXCLUDED.project_id,
        host = EXCLUDED.host,
        last_seen_at = clock_timestamp(),
@@ -74,7 +74,7 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
       hostOf(beat.call),
       called,
       ended,
-      beat.issue ?? null,
+      beat.keys ?? {},
     ],
   );
   if (ended) return releaseIfDone(context, runRef);

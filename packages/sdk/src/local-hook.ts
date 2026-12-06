@@ -28,11 +28,8 @@ import {
 } from "./rules-guard.ts";
 import { shellReadAction } from "./shell-reads.ts";
 import { simulate, type SimulationResult } from "./simulator.ts";
-import {
-  legacyBriefIssue,
-  reportedIssue,
-  type IssueReport,
-} from "./hook-issue.ts";
+import { reportedKeys, type DispatchBrief } from "./hook-keys.ts";
+import type { KeyValues } from "./keys.ts";
 
 export type Identity = { agent?: string; installation?: string };
 
@@ -117,16 +114,9 @@ export type LocalHookOptions = Identity & {
         run: string,
         event: RunEvent,
         step?: StepReport,
-        issue?: IssueReport | null,
+        keys?: KeyValues | null,
       ) => void)
     | null;
-  /**
-   * nodrail.yaml's opt-in `runs.issue_pattern` reads a legacy key from a branch.
-   * A legacy per-issue run limit can still use the default pattern.
-   */
-  issuePattern?: string | null;
-  /** nodrail.yaml's `runs.issues: false`: runs carry no issue key at all. */
-  issuesOff?: boolean;
 };
 
 /** The same caller goes to policy evaluation, runs and observers. */
@@ -158,10 +148,10 @@ export type Judged = {
   /** What refused it before the rules, when that is known: see HostDenial. */
   denial?: HostDenial;
   /**
-   * The `issue` a dispatch's declared brief gave, as given, when it gave
-   * one: the run's issue key, once checked (see pinIssue).
+   * A dispatch's validated brief and the agent it starts, when its brief is
+   * declared: what `brief:` key sources read (see keysOfDispatch).
    */
-  briefIssue?: unknown;
+  brief?: DispatchBrief;
 };
 
 const refused = (
@@ -310,7 +300,9 @@ export function judgeToolCall(
       event: event as Record<string, unknown> | null,
       agent: callerOf(event ?? {}, options).agent ?? null,
       run: options.pausedRun ?? options.run?.run ?? null,
-      issue: options.run ? reportedIssue(options.run.events, options) : null,
+      keys: options.run
+        ? reportedKeys(options.run.events, options.document)
+        : null,
       ...(options.admission ? { admission: options.admission } : {}),
       ...(options.pausedAgents ? { pausedAgents: options.pausedAgents } : {}),
       step: options.run?.step?.id ?? null,
@@ -376,11 +368,6 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const caller = callerOf(event, options);
   // What loop guards compare: the call as its action entry will record it.
   const recorded = { input: callDigest(action), agent: caller.agent };
-  const briefIssue = legacyBriefIssue(
-    options,
-    action.resource.id,
-    values?.brief,
-  );
   const judge = (view: ActionDescriptor) =>
     handbackDefault(
       view,
@@ -411,7 +398,9 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
     result,
     action,
     decision,
-    ...briefIssue,
+    ...(values?.brief !== undefined
+      ? { brief: { agent: action.resource.id, value: values.brief } }
+      : {}),
   });
   switch (decision.outcome) {
     case "allow":

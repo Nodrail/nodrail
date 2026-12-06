@@ -28,10 +28,13 @@ const document = (fields = "") => {
     {
       name: "rules.yaml",
       text: `- required_engine_version: 6
+- contracts:
+    keys:
+      issue: { from: [env:NODRAIL_ISSUE] }
 - run_limit: Solo
   id: solo
   max_active_runs: 1
-  across: issue
+  across: key.issue
 ${fields}`,
     },
   ]);
@@ -540,11 +543,11 @@ describe("run limits at a hook without a control plane", () => {
       env: { HOME: file, NODRAIL_ISSUE: "ENG-1" },
     });
     expect(answer.refusal).toMatch(
-      /^Nodrail: run limit solo counts sessions per issue, and the issue's lease couldn't be kept \(.+\), so this call is blocked\.$/,
+      /^Nodrail: run limit solo counts sessions per issue, and the lease on issue ENG-1 couldn't be kept \(.+\), so this call is blocked\.$/,
     );
   });
 
-  test("a holder whose ledger can't be read still holds the issue", () => {
+  test("a holder whose ledger can't be read still holds the value", () => {
     const cwd = home();
     const ledger = join(cwd, "runs");
     const env = {

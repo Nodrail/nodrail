@@ -33,6 +33,12 @@ const compile = (text: string) =>
   compilePolicies([{ name: "rules.yaml", text }]);
 const issues = compileProblems;
 
+/** A declared key a limit can count by. */
+const KEYS = `- contracts:
+    keys:
+      issue: { from: [env:NODRAIL_ISSUE] }
+`;
+
 const RULE = `- rule: Edit
   tool: files
   operation: file.edit
@@ -136,17 +142,17 @@ describe("run limits and path locks in rule files", () => {
     ]);
   });
 
-  test("a run limit across an issue keeps mode: warn and require_issue; their defaults are left out", () => {
-    const result = compile(`${LEVEL}- run_limit: Solo
+  test("a run limit across a key keeps mode: warn and require_key; their defaults are left out", () => {
+    const result = compile(`${LEVEL}${KEYS}- run_limit: Solo
   max_active_runs: 1
-  across: issue
+  across: key.issue
   mode: warn
-  require_issue: true
+  require_key: true
 - run_limit: Deny by default
   max_active_runs: 2
-  across: issue
+  across: key.issue
   mode: deny
-  require_issue: false
+  require_key: false
 - run_limit: Watched
   max_active_runs: 9
   across: environment
@@ -157,15 +163,15 @@ describe("run limits and path locks in rule files", () => {
         id: "solo",
         name: "Solo",
         max: 1,
-        across: "issue",
+        across: "key.issue",
         mode: "warn",
-        require_issue: true,
+        require_key: true,
       },
       {
         id: "deny-by-default",
         name: "Deny by default",
         max: 2,
-        across: "issue",
+        across: "key.issue",
       },
       {
         id: "watched",
@@ -316,23 +322,35 @@ describe("run limits and path locks in rule files", () => {
     },
   );
 
-  test("a document's run limit requires an issue only across an issue", () => {
-    const limit = { id: "a", name: "A", max: 1, require_issue: true };
-    expect(runLimit.safeParse({ ...limit, across: "issue" }).success).toBe(
+  test("a document's run limit requires a value only across a key", () => {
+    const limit = { id: "a", name: "A", max: 1, require_key: true };
+    expect(runLimit.safeParse({ ...limit, across: "key.issue" }).success).toBe(
       true,
+    );
+    expect(runLimit.safeParse({ ...limit, across: "issue" }).success).toBe(
+      false,
     );
     expect(runLimit.safeParse({ ...limit, across: "project" }).success).toBe(
       false,
     );
     expect(
-      runLimit.safeParse({ ...limit, across: "issue", mode: "deny" }).success,
+      runLimit.safeParse({ ...limit, across: "key.issue", mode: "deny" })
+        .success,
     ).toBe(false);
   });
 
   test.each([
     [
-      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  require_issue: true\n`,
-      'Run limit "R": require_issue is for a limit across: issue, which counts runs per issue.',
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  require_key: true\n`,
+      'Run limit "R": require_key is for a limit across: key.<name>, which counts runs per value of a declared key.',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: issue\n`,
+      "across",
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: key.issue\n`,
+      'Run limit "R": across: key.issue names no declared key',
     ],
     [
       `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: repo\n`,
@@ -340,7 +358,7 @@ describe("run limits and path locks in rule files", () => {
     ],
     [`${LEVEL}- run_limit: R\n  max_active_runs: 1\n  mode: block\n`, "mode"],
     [
-      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: issue\n  group_by: { brief: issue, missing: deny }\n`,
+      `${LEVEL}${KEYS}- run_limit: R\n  max_active_runs: 1\n  across: key.issue\n  group_by: { brief: issue, missing: deny }\n`,
       "group_by selects a brief field within a project or environment limit",
     ],
     [
@@ -492,21 +510,21 @@ describe("matching path globs", () => {
     ).toBe(
       "Nodrail: warning: run limit r: 3 of 2 runs are active in project. This call goes ahead: the limit only warns.",
     );
-    // Per issue: the live run, its age and its lease; or none known.
+    // Per key: the live run, its age and its lease; or none known.
     expect(
       runLimitReason({
         id: "solo",
         max: 2,
         active: 2,
-        across: "issue",
-        issue: "ENG-1",
+        across: "key.issue",
+        key: "ENG-1",
         holder: { run: null, idle_seconds: 30, expires_in_seconds: 0 },
       }),
     ).toBe(
       "Nodrail: run limit solo: issue ENG-1 already has 2 of 2 live sessions: another run was last active less than a minute ago. Stop that run or end its session; else its lease runs out 1 min from now if it stays quiet. Then retry.",
     );
     expect(
-      runLimitReason({ id: "solo", max: 1, active: 1, across: "issue" }),
+      runLimitReason({ id: "solo", max: 1, active: 1, across: "key.issue" }),
     ).toBe(
       "Nodrail: run limit solo: issue (unknown) already has 1 of 1 live session. Stop that run or end its session; else its lease runs out once it stays quiet. Then retry.",
     );

@@ -150,6 +150,7 @@ function contractsOf(
     receipts: document.receipts,
     ...(document.briefs ? { briefs: document.briefs } : {}),
     ...(document.inputs ? { inputs: document.inputs } : {}),
+    ...(document.keys ? { keys: document.keys } : {}),
     ...(Object.keys(where).length ? { where } : {}),
   };
 }
@@ -195,6 +196,7 @@ function entriesOf(policy: RunPolicy | null) {
       "brief",
       (agent) => `${agent}'s brief contract`,
     ),
+    ...contractEntries(policy.keys, "key", (name) => `key ${name}`),
     ...contractEntries(
       policy.inputs,
       "input",

@@ -33,7 +33,7 @@ const summaryRow = z.object({
   id: z.uuid(),
   key: z.string(),
   key_ref: z.string(),
-  issue_key: z.string().nullable(),
+  keys: z.record(z.string(), z.string()),
   installation_id: z.uuid(),
   installation_name: z.string(),
   agent_key: z.string().nullable(),
@@ -66,7 +66,7 @@ const decisionCallers = `
 
 /** Each run with its counts, its callers and what holds it now. */
 const summarySelect = `
-  SELECT r.id, r.key, r.key_ref, r.issue_key, r.installation_id, i.name AS installation_name, COALESCE(primary_caller.agent, a.external_key) AS agent_key,
+  SELECT r.id, r.key, r.key_ref, r.keys, r.installation_id, i.name AS installation_name, COALESCE(primary_caller.agent, a.external_key) AS agent_key,
          r.created_at, r.last_activity_at, r.last_activity_at::text AS cursor_at,
          (SELECT count(*)::int FROM nodrail.run_steps s
           WHERE s.workspace_id = r.workspace_id AND s.run_id = r.id) AS steps,
@@ -152,7 +152,7 @@ const toSummary = (
 ): RunSummaryDto => ({
   id: row.id,
   key: row.key,
-  issueKey: row.issue_key,
+  keys: row.keys,
   installationName: row.installation_name,
   agentKey: row.agent_key,
   createdAt: row.created_at.toISOString(),
@@ -188,7 +188,7 @@ const outcomeExists = `
 /**
  * Runs in this environment, the most recently active first, narrowed by
  * Activity's shared filters (search, agent, outcome and time range) and to
- * an issue (through runs_by_issue).
+ * values of declared keys (through runs_by_keys).
  */
 export async function listRuns(
   context: WorkspaceContext,
@@ -205,7 +205,7 @@ export async function listRuns(
       `${summarySelect}
        WHERE r.workspace_id = $1 AND r.environment_id = $2
          AND ($3::text IS NULL
-              OR concat_ws(' ', r.key, r.issue_key, i.name, COALESCE(primary_caller.agent, a.external_key)) ILIKE $3
+              OR concat_ws(' ', r.key, (SELECT string_agg(v, ' ') FROM jsonb_each_text(r.keys) AS k(n, v)), i.name, COALESCE(primary_caller.agent, a.external_key)) ILIKE $3
               OR EXISTS (SELECT 1 FROM (${decisionCallers}) d WHERE d.agent ILIKE $3))
          AND ($4::text IS NULL OR COALESCE(primary_caller.agent, a.external_key) = $4
               OR EXISTS (SELECT 1 FROM (${decisionCallers}) d WHERE d.agent = $4))
@@ -214,7 +214,7 @@ export async function listRuns(
          AND ${outcomeExists}
          AND ($7::timestamptz IS NULL
               OR (r.last_activity_at, r.id) < ($7::timestamptz, $8::uuid))
-         AND ($10::text IS NULL OR r.issue_key = $10)
+         AND ($10::jsonb IS NULL OR r.keys @> $10::jsonb)
        ORDER BY r.last_activity_at DESC, r.id DESC
        LIMIT $9`,
       [
@@ -227,7 +227,7 @@ export async function listRuns(
         cursor.at,
         cursor.id,
         pageSize + 1,
-        query.issue || null,
+        Object.keys(query.keys).length ? query.keys : null,
       ],
     ),
   );

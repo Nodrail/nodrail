@@ -185,6 +185,7 @@ export function coordinatedOf(
     receipts: document.receipts ?? {},
     ...(document.briefs ? { briefs: document.briefs } : {}),
     ...(document.inputs ? { inputs: document.inputs } : {}),
+    ...(document.keys ? { keys: document.keys } : {}),
     evidence: document.evidence ?? {},
     version: 5,
     ...added,

@@ -33,7 +33,7 @@ const pr = (overrides: Partial<PrOutcomeDto> = {}): PrOutcomeDto => {
     repository: "acme/shop",
     prNumber: 1,
     headBranch: "feat",
-    issueKey: null,
+    keys: {},
     mergedAt: "2026-11-01T00:00:00.000Z",
     mergedUnmodified: true,
     costUsd: "1",

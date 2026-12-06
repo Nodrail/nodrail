@@ -5,6 +5,7 @@
  */
 
 import type { ReportWindow } from "./reports";
+import type { KeyBreakdown } from "./keys";
 
 export const TOKEN_TYPES = [
   "input",
@@ -80,14 +81,14 @@ export type SpendRange = (typeof SPEND_RANGES)[number];
 
 /** The spend range that covers an Insights window, day for day. */
 export const spendRangeFor = (days: ReportWindow): SpendRange => `${days}d`;
+/** The built-in breakdowns; any declared key is one too (`key.<name>`). */
 export const SPEND_BREAKDOWNS = [
   "model",
   "person",
   "project",
   "agent",
-  "issue",
 ] as const;
-export type SpendBreakdown = (typeof SPEND_BREAKDOWNS)[number];
+export type SpendBreakdown = (typeof SPEND_BREAKDOWNS)[number] | KeyBreakdown;
 
 export type SpendBreakdownDto = {
   range: SpendRange;

@@ -13,7 +13,7 @@ export async function liveRevision({
   manager,
   workspaceId,
   environmentId,
-}: RuntimeContext) {
+}: Pick<RuntimeContext, "manager" | "workspaceId" | "environmentId">) {
   const [live]: LiveRevision[] = await manager.query(
     `SELECT pv.id, pv.source_digest, pv.run_policy, pv.managed_project_id, r.project
      FROM nodrail.active_policies ap JOIN nodrail.policy_versions pv

@@ -184,7 +184,7 @@ describe("reports through the database", () => {
     });
     expect(scorecard.rows.find((row) => row.key === "main")?.gate.held).toBe(3);
     const byIssue = await readWorkspace(w.owner, w.id, (context) =>
-      getScorecard(context, ENV, { days: 30, by: "issue", agent: "QA" }),
+      getScorecard(context, ENV, { days: 30, by: "key.issue", agent: "QA" }),
     );
     expect(byIssue.rows).toMatchObject([{ key: null, steps: 8 }]);
   });
