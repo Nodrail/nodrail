@@ -7,7 +7,7 @@ import {
   SETTLE_EVENTS,
   SESSION_EVENTS,
   STEP_EVENTS,
-  usesIssueLimits,
+  usesSessionLeases,
   usesOutcomes,
   usesRuns,
   usesTelemetryBudgets,
@@ -40,7 +40,7 @@ export function missingHooks(
     ...(effective && usesOutcomes(effective)
       ? SETTLE_EVENTS.map((event): [string, boolean] => [event, true])
       : []),
-    ...(effective && usesIssueLimits(effective)
+    ...(effective && usesSessionLeases(effective)
       ? SESSION_EVENTS.map((event): [string, boolean] => [event, false])
       : effective && usesTelemetryBudgets(effective)
         ? [["SessionStart", false] as [string, boolean]]

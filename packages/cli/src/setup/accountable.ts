@@ -11,6 +11,7 @@ import {
   isAccountable,
   limitsOf,
   pathLocksOf,
+  limitKey,
   runLimitsOf,
   declaredGateId,
   declaredGates,
@@ -25,6 +26,7 @@ import { ledgerDirectory, nodrailDirectory } from "@nodrail/sdk/hook-runs";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import type { Env } from "../config.ts";
 import { resolveUrl } from "../config.ts";
+import { unsharedKeyLimits } from "./key-limits.ts";
 import type { Runtime } from "./state.ts";
 import { claudeActivation, lockedRevision } from "./status.ts";
 import { PROTECT_LIST, type DesiredFile } from "./team-files.ts";
@@ -242,7 +244,9 @@ export const evidenceText = (line: EvidenceLine) =>
  * Run limits and path locks (engine level 6) count runs on every machine,
  * so only a control-plane-managed connection enforces them; anywhere else
  * the hook would deny what they cover, so plan refuses to activate them.
- * A limit per issue works without one: this machine keeps its leases. A
+ * A limit per key works without one: this machine keeps its leases; with
+ * one, only on a key shared with it (`share: cloud`), the only values it
+ * ever sees. A
  * limit grouped by a brief field counts synchronous dispatches, which only
  * the local Claude Code hook can do: connected, or on another host, or
  * across the environment, it would deny every dispatch. A limit that only
@@ -270,11 +274,11 @@ function coordinationProblems(
         ]
       : [];
   });
-  if (connected) return grouped;
+  if (connected) return [...grouped, ...unsharedKeyLimits(document, limits)];
   return [
     ...grouped,
     ...limits
-      .filter(({ across, group_by }) => across !== "issue" && !group_by)
+      .filter((limit) => limitKey(limit) === null && !limit.group_by)
       .map(
         ({ id }) =>
           `Run limit ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every call.`,

@@ -120,7 +120,7 @@ const commands: Record<string, Entry> = {
     options: [...listing, "kind", "run"],
     validate: noArgs,
   },
-  runs: runsEntry([...listing, "issue"]),
+  runs: runsEntry([...listing, "key"]),
   run: {
     run,
     options: [],
@@ -273,7 +273,7 @@ Usage: nodrail <command> [options]
   logout                 Forget the saved token
   whoami                 The person, workspace, role and scopes behind the token
   activity               Events; --q --agent --outcome --kind --range --run
-  runs                   Runs; --q --agent --outcome --range --issue
+  runs                   Runs; --q --agent --outcome --range --key name=value
   runs receipts          This machine's receipts, reason and lesson included; --agent --verdict --since --limit
   run <id>               One run and its timeline
   insights               Decision and rule numbers; --days 7|30|90

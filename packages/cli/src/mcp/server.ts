@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { ISSUE_KEY } from "@nodrail/sdk";
 import { z } from "zod";
 import { registerChangeTools } from "./change-tools.ts";
+import { grouping, keyFilter, keyQuery } from "./key-inputs.ts";
 import { registerLocalTools } from "./local-tools.ts";
 import { registerRoadmapTools } from "./roadmap-tools.ts";
 import { VERSION } from "../version.ts";
@@ -68,22 +68,19 @@ function registerHistoryTools(server: McpServer, { api }: ServerOptions) {
     "list_runs",
     {
       description:
-        "Runs, the most recently active first, each with the issue it works on (`issue_key`, such as ENG-123). `issue` narrows to one issue. A stopped run has `stop`: when, by whom (a person or a loop guard) and why.",
+        "Runs, the most recently active first, each with its `keys`: the values of the project's declared keys that it shares, such as { issue: ENG-123 }. `key` narrows to runs with those values. A stopped run has `stop`: when, by whom (a person or a loop guard) and why.",
       inputSchema: {
         q: z.string().optional(),
         agent: z.string().optional(),
         outcome,
         range,
-        issue: z
-          .string()
-          .regex(ISSUE_KEY)
-          .optional()
-          .describe("An issue key, such as ENG-123"),
+        key: keyFilter,
         ...page,
       },
       annotations: readOnly,
     },
-    (query) => answer(() => api.runs(query)),
+    ({ key, ...query }) =>
+      answer(() => api.runs({ ...query, ...keyQuery(key) })),
   );
   server.registerTool(
     "get_run",
@@ -136,7 +133,7 @@ function registerRuleTools(server: McpServer, { api }: ServerOptions) {
       description: "Merged and surviving PRs and their measured costs.",
       inputSchema: {
         range: z.enum(["7d", "30d", "90d"]).optional(),
-        by: z.enum(["agent", "issue", "model", "person", "project"]).optional(),
+        by: grouping(["agent", "model", "person", "project"]).optional(),
       },
       annotations: readOnly,
     },

@@ -8,6 +8,7 @@ import {
   type ReceiptContract,
 } from "@nodrail/sdk/contracts";
 import { UsageError } from "../io.ts";
+import { grouping, keyFilter, keyQuery } from "./key-inputs.ts";
 import { localReceipts, receiptFilters } from "../commands/receipts.ts";
 import { policyHere } from "../commands/policy-here.ts";
 import {
@@ -41,6 +42,18 @@ const receiptQuery = {
   limit: z.number().int().min(1).max(100).optional(),
 };
 
+const scorecardInput = {
+  days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
+  agent: z.string().min(1).max(100).optional(),
+  by: grouping(["agent"]).default("agent"),
+  key: keyFilter,
+  field: z
+    .string()
+    .regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}(\.[A-Za-z][A-Za-z0-9_-]{0,62}){0,3}$/)
+    .optional(),
+  source: z.enum(["local", "cloud"]).optional(),
+};
+
 function registerScorecard(
   server: McpServer,
   local: LocalOptions,
@@ -50,27 +63,22 @@ function registerScorecard(
     "get_agent_scorecard",
     {
       description:
-        "Count finished executions and distinct agents, grouped by agent, legacy issue key, or a selected reportable receipt field. Cloud includes gate outcomes. Local reads this machine's receipt values and actions. The default source is Cloud with a token, local otherwise.",
-      inputSchema: {
-        days: z.union([z.literal(7), z.literal(30), z.literal(90)]).default(30),
-        agent: z.string().min(1).max(100).optional(),
-        by: z.enum(["agent", "issue"]).default("agent"),
-        field: z
-          .string()
-          .regex(
-            /^[A-Za-z][A-Za-z0-9_-]{0,62}(\.[A-Za-z][A-Za-z0-9_-]{0,62}){0,3}$/,
-          )
-          .optional(),
-        source: z.enum(["local", "cloud"]).optional(),
-      },
+        "Count finished executions and distinct agents, grouped by agent, a declared key (key.<name>), or a selected reportable receipt field, optionally narrowed to runs with given key values. Cloud includes gate outcomes. Local reads this machine's receipt values and actions. The default source is Cloud with a token, local otherwise.",
+      inputSchema: scorecardInput,
       annotations: readOnly,
     },
-    ({ source, days, agent, by, field }) => {
+    ({ source, days, agent, by, field, key }) => {
       if ((source ?? (connected ? "cloud" : "local")) === "cloud") {
         if (!connected)
           return refused("Cloud scorecards need a Nodrail token.");
         return answer(() =>
-          connected.api.scorecard({ days, agent, by, field }),
+          connected.api.scorecard({
+            days,
+            agent,
+            by,
+            field,
+            ...keyQuery(key),
+          }),
         );
       }
       let receipts: Record<string, ReceiptContract> | undefined;
@@ -94,6 +102,7 @@ function registerScorecard(
           since: new Date(Date.now() - days * 86_400_000),
           agent,
           by,
+          keys: key,
           field,
           attributes: field
             ? (event) => {

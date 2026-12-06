@@ -20,7 +20,7 @@ export const options = {
   kind: { type: "string" },
   range: { type: "string" },
   run: { type: "string" },
-  issue: { type: "string" },
+  key: { type: "string", multiple: true },
   limit: { type: "string" },
   cursor: { type: "string" },
   days: { type: "string" },
