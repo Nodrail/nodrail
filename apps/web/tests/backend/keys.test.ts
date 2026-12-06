@@ -10,9 +10,9 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { beforeAll, beforeEach, describe, expect, test, vi } from "vitest";
 import { GET as accessRoute } from "@/app/api/v1/runtime/access/route";
-import { GET as scorecardRoute } from "@/app/api/v1/insights/scorecard/route";
 import { GET as spendRoute } from "@/app/api/v1/insights/spend/route";
 import { GET as runsRoute } from "@/app/api/v1/runs/route";
+import { GET as stepsRoute } from "@/app/api/v1/runs/steps/route";
 import { withWorkspace } from "@/server/db/context";
 import { outcomeRunKey } from "@/server/modules/outcomes/ingest";
 import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
@@ -336,42 +336,50 @@ describe("two runs with the same value add up", () => {
     expect(none.runs).toEqual([]);
   });
 
-  test("scorecards join a value's completions, telemetry and pull request outcomes", async () => {
+  test("the step query groups a value's steps and the runs of it that merged", async () => {
     const reader = await readerToken(w);
+    const measures = "count,per_merged(usage.usd)";
     const result = await getJson(
-      scorecardRoute,
-      "http://localhost/api/v1/insights/scorecard?by=key.issue&days=30",
+      stepsRoute,
+      `http://localhost/api/v1/runs/steps?group_by=key.issue&since=30d&measures=${measures}`,
       reader,
     );
     expect(result.status).toBe(200);
-    expect(result.json.by).toBe("key.issue");
-    expect(
-      result.json.rows.find((row: { key: string }) => row.key === "ENG-7"),
-    ).toMatchObject({
-      steps: 3,
-      measured_usage: { cost_usd: "2.5" },
-      outcomes: {
-        merged: 2,
-        surviving: 1,
-        cost_per_merged_usd: "1.25",
-        cost_per_surviving_usd: "2.5",
+    expect(result.json.group_by).toBe("key.issue");
+    expect(result.json.rows).toEqual([
+      {
+        group: "ENG-7",
+        values: {
+          count: 3,
+          "per_merged(usage.usd)": { sum: null, merged: 2 },
+        },
       },
-    });
-    // Filtered by a value: only that value's runs, usage and outcomes.
+      {
+        group: "ENG-8",
+        values: {
+          count: 1,
+          "per_merged(usage.usd)": { sum: null, merged: 1 },
+        },
+      },
+      {
+        group: null,
+        values: {
+          count: 1,
+          "per_merged(usage.usd)": { sum: null, merged: 1 },
+        },
+      },
+    ]);
+    // Filtered by a value: only that value's runs.
     const filtered = await getJson(
-      scorecardRoute,
-      "http://localhost/api/v1/insights/scorecard?by=key.issue&days=30&key.issue=ENG-8",
+      stepsRoute,
+      "http://localhost/api/v1/runs/steps?group_by=agent&since=30d&key.issue=ENG-7",
       reader,
     );
     expect(filtered.status).toBe(200);
-    expect(filtered.json.rows.map((row: { key: string }) => row.key)).toEqual([
-      "ENG-8",
+    expect(filtered.json.rows).toEqual([
+      { group: "qa", values: { count: 2 } },
+      { group: "reviewer", values: { count: 1 } },
     ]);
-    expect(filtered.json.rows[0]).toMatchObject({
-      steps: 1,
-      measured_usage: { cost_usd: "4" },
-      outcomes: { merged: 1 },
-    });
   });
 
   test("PR outcomes by key: both PRs under it, at both runs' cost", async () => {

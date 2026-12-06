@@ -1,3 +1,4 @@
+import type { QueryAnswer } from "@nodrail/sdk";
 import { DEFAULT_CONTROL_PLANE_URL } from "@nodrail/sdk/yaml";
 /**
  * A small client for Nodrail's personal API (`/api/v1`, `ndp_` tokens). The
@@ -310,11 +311,9 @@ export class NodrailApi {
     return this.call<Run & { timeline: unknown[] }>("GET", `/runs/${enc(id)}`);
   }
 
-  /** Finished steps' receipts as Cloud kept them: never unshared text. */
-  receipts(query: Query = {}) {
-    return this.call<Page<Record<string, unknown>>>("GET", "/runs/receipts", {
-      query,
-    });
+  /** The step query, over what Cloud keeps: never unshared text. */
+  steps(query: Query = {}) {
+    return this.call<QueryAnswer>("GET", "/runs/steps", { query });
   }
 
   /** A run's whole page but its timeline: usage, budgets, guards, stop, live, overlaps, PR. */
@@ -349,9 +348,6 @@ export class NodrailApi {
     return this.insight("", { days });
   }
 
-  scorecard(query: Query = {}) {
-    return this.insight("scorecard", query);
-  }
   runReport(days?: number) {
     return this.insight("report", { days });
   }

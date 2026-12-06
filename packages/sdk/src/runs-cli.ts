@@ -5,9 +5,10 @@ import {
   readRuns,
   type Environment,
 } from "./ledger.ts";
-import { localScorecard } from "./local-scorecard.ts";
-import { pinnedKeys } from "./run-keys.ts";
 import type { RunEvent } from "./runs.ts";
+import type { StepQuery } from "./step-query.ts";
+import { queryRuns } from "./step-reducer.ts";
+import { pinnedKeys } from "./run-keys.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
 
@@ -80,15 +81,44 @@ function show(run: string, events: RunEvent[], out: Out) {
   flush();
 }
 
-/** Per agent: steps, verdicts, and how many of its actions were held. */
+/** The whole ledger: the report reads every run it keeps, however old. */
+const WHOLE_LEDGER = "9999d";
+
+/**
+ * Per agent: steps and verdicts (the step query, by verdict), and how many
+ * of its actions were held.
+ */
 function report(runs: { run: string; events: RunEvent[] }[], out: Out) {
   out.log(`${runs.length} runs`);
-  for (const { key, steps, verdicts, held } of localScorecard(runs).rows) {
+  const held = new Map<string, number>();
+  for (const { events } of runs)
+    for (const event of events)
+      if (event.type === "action")
+        held.set(
+          event.agent,
+          (held.get(event.agent) ?? 0) + (event.outcome === "allow" ? 0 : 1),
+        );
+  const byVerdict = (agent: string) =>
+    queryRuns(runs, {
+      agent,
+      since: WHOLE_LEDGER,
+      group_by: "verdict",
+      measures: ["count"],
+    } satisfies StepQuery).rows;
+  const agents = queryRuns(runs, {
+    since: WHOLE_LEDGER,
+    group_by: "agent",
+    measures: ["count"],
+  }).rows.map((row) => String(row.group));
+  for (const agent of [...new Set([...agents, ...held.keys()])].sort()) {
+    const verdicts = byVerdict(agent);
+    const count = (row: (typeof verdicts)[number]) => Number(row.values.count);
+    const steps = verdicts.reduce((sum, row) => sum + count(row), 0);
     const said = verdicts.map(
-      ({ verdict, count }) => `${verdict ?? "no receipt"} ${count}`,
+      (row) => `${row.group ?? "no receipt"} ${count(row)}`,
     );
     out.log(
-      `  ${key}: ${steps} steps${said.length ? ` (${said.join(", ")})` : ""}, ${held} actions held`,
+      `  ${agent}: ${steps} steps${said.length ? ` (${said.join(", ")})` : ""}, ${held.get(agent) ?? 0} actions held`,
     );
   }
 }

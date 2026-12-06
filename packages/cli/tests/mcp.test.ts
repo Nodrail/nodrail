@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -79,9 +79,8 @@ const ROADMAP_TOOLS = [
 ];
 
 const READ_TOOLS = [
-  "get_agent_scorecard",
   "get_activity_event",
-  "list_receipts",
+  "query_steps",
   "get_insights",
   "get_rules_yaml",
   "get_run_report",
@@ -330,7 +329,7 @@ function ledgerFolder() {
   return { cwd, env };
 }
 
-describe("receipts", () => {
+describe("query_steps", () => {
   test("without a token, only this machine's ledger is served, with its notes", async () => {
     const notes: string[] = [];
     const { cwd, env } = ledgerFolder();
@@ -341,42 +340,62 @@ describe("receipts", () => {
     });
     const { client, call } = await clientOf(server);
     const { tools } = await client.listTools();
-    expect(tools.map((tool) => tool.name).sort()).toEqual([
-      "get_agent_scorecard",
-      "list_receipts",
-    ]);
+    expect(tools.map((tool) => tool.name)).toEqual(["query_steps"]);
     expect(tools[0]?.annotations).toMatchObject({ readOnlyHint: true });
     expect(notes.join("")).toContain("run ledger only");
-    const scorecard = JSON.parse(
-      (await call("get_agent_scorecard", { days: 90 })).text,
+    const byAgent = JSON.parse(
+      (await call("query_steps", { group_by: "agent", since: "90d" })).text,
     );
-    expect(scorecard).toMatchObject({
+    expect(byAgent).toMatchObject({
       source: "local",
-      rows: [
-        { key: "qa", steps: 1, verdicts: [{ verdict: "fail", count: 1 }] },
-      ],
+      rows: [{ group: "qa", values: { count: 1 } }],
     });
     const listed = JSON.parse(
-      (await call("list_receipts", { agent: "qa" })).text,
+      (await call("query_steps", { agent: "qa", list: 5 })).text,
     );
-    expect(listed.items).toMatchObject([
+    expect(listed.steps).toMatchObject([
       {
         run: "acme/app/feat-a",
-        verdict: "fail",
-        reason: "two tests time out on CI",
-        lesson: "run the slow suite before handing back",
+        record: {
+          verdict: "fail",
+          reason: "two tests time out on CI",
+          lesson: "run the slow suite before handing back",
+        },
       },
     ]);
     const none = JSON.parse(
-      (await call("list_receipts", { verdict: "pass" })).text,
+      (await call("query_steps", { where: { verdict: "pass" } })).text,
     );
-    expect(none.items).toEqual([]);
-    const cloud = await call("list_receipts", { source: "cloud" });
+    expect(none.rows).toEqual([]);
+    const cloud = await call("query_steps", { source: "cloud" });
     expect(cloud.isError).toBe(true);
     expect(cloud.text).toContain("need a token");
-    expect((await call("list_receipts", { since: "a week" })).isError).toBe(
-      true,
+    expect((await call("query_steps", { since: "120d" })).isError).toBe(true);
+    expect((await call("query_steps", { query: "nope" })).text).toContain(
+      'no query called "nope"',
     );
+  });
+
+  test("runs a query nodrail.yaml saves, adding to it", async () => {
+    const { cwd, env } = ledgerFolder();
+    writeFileSync(
+      join(cwd, "nodrail.yaml"),
+      "kind: nodrail/project\nqueries:\n  scorecard:\n    group_by: verdict\n    measures: [count, sum(usage.tokens)]\n",
+    );
+    const server = await serverFor([], env, { home: emptyHome(), cwd });
+    const { client, call } = await clientOf(server);
+    const { tools } = await client.listTools();
+    expect(tools[0]?.description).toContain("Saved queries: scorecard.");
+    const answer = JSON.parse(
+      (await call("query_steps", { query: "scorecard", agent: "qa" })).text,
+    );
+    expect(answer).toMatchObject({
+      group_by: "verdict",
+      measures: ["count", "sum(usage.tokens)"],
+      rows: [
+        { group: "fail", values: { count: 1, "sum(usage.tokens)": null } },
+      ],
+    });
   });
 
   test("publishing still needs a token", async () => {
@@ -395,19 +414,34 @@ describe("receipts", () => {
     );
     const { call } = await clientOf(server);
     const cloud = JSON.parse(
-      (await call("list_receipts", { agent: "qa", since: "7d", limit: 5 }))
-        .text,
+      (
+        await call("query_steps", {
+          agent: "qa",
+          since: "7d",
+          group_by: "key.issue",
+          key: { issue: "ENG-1" },
+          where: { verdict: ["pass", "ship"] },
+          measures: ["count", "first_pass"],
+        })
+      ).text,
     );
-    expect(cloud.items[0]).toMatchObject({ agent: "qa", value: null });
+    expect(cloud).toMatchObject({ source: "cloud" });
     expect(api.seen.at(-1)).toMatchObject({
       method: "GET",
-      path: "/runs/receipts",
-      query: { agent: "qa", since: "7d", limit: "5" },
+      path: "/runs/steps",
+      query: {
+        agent: "qa",
+        since: "7d",
+        group_by: "key.issue",
+        "key.issue": "ENG-1",
+        "where.verdict": "pass,ship",
+        measures: "count,first_pass",
+      },
     });
     const local = JSON.parse(
-      (await call("list_receipts", { source: "local" })).text,
+      (await call("query_steps", { source: "local", list: 1 })).text,
     );
-    expect(local.items[0]).toMatchObject({
+    expect(local.steps[0].record).toMatchObject({
       reason: "two tests time out on CI",
     });
   });

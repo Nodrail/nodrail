@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { ListSummary } from "@/components/app/data-table";
-import { scorecardQuery } from "@/contracts/v1/public-api";
+import { stepQuery } from "@nodrail/sdk";
 import { reportWindow } from "@/contracts/v1/reports";
 import { InsightSections } from "@/features/reports/components/insight-sections";
 import { WindowSwitch } from "@/features/reports/components/window-switch";
@@ -27,9 +27,9 @@ export default async function InsightsPage({
   const { workspace, environment } = await params;
   const days = reportWindow(firstParam((await searchParams).days));
   const query = await searchParams;
-  // An empty box groups by agent; a path that isn't one is said, not dropped.
-  const field = firstParam(query.field)?.trim() || undefined;
-  const selected = scorecardQuery.safeParse({ days: String(days), field });
+  // An empty box groups by agent; a grouping that isn't one is said, not dropped.
+  const groupBy = firstParam(query.group_by)?.trim() || undefined;
+  const selected = stepQuery.safeParse({ group_by: groupBy });
   const view = await loadWorkspaceView(workspace);
   const base = appPath(workspace, environment);
   return (
@@ -45,8 +45,8 @@ export default async function InsightsPage({
         workspace={workspace}
         environment={environment}
         days={days}
-        field={selected.success ? selected.data.field : undefined}
-        invalidField={selected.success ? undefined : field}
+        groupBy={selected.success ? selected.data.group_by : undefined}
+        invalidGroup={selected.success ? undefined : groupBy}
         canImport={view.capabilities.includes("policies:write")}
       />
     </>

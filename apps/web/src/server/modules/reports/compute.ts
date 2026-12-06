@@ -37,7 +37,6 @@ export type ReportStep = {
 export type ReportAction = {
   id: string;
   runId: string;
-  stepKey?: string | null;
   decidedBy: "server" | "host";
   at: Date;
   /** The step's agent, or `main` outside any step. */
@@ -79,7 +78,7 @@ function groupBy<T>(items: T[], key: (item: T) => string) {
 }
 
 /** Each agent a requirement names, with the verdicts and `since` agents it accepts. */
-export function requirementsByAgent(gates: PolicyGate[]) {
+function requirementsByAgent(gates: PolicyGate[]) {
   const accepted = new Map<string, Set<string>>();
   const since = new Map<string, Set<string>>();
   for (const { agent, verdicts, since: after } of gates.flatMap(
@@ -105,7 +104,7 @@ const isAccepted = (
 ) => verdict !== null && (rules.accepted.get(agent)?.has(verdict) ?? false);
 
 /** A gate covers an action the way it matches one when deciding. */
-export function covers(gate: PolicyGate, action: ReportAction) {
+function covers(gate: PolicyGate, action: ReportAction) {
   if (action.hold?.kind === "gate" && action.hold.id === gate.id) return true;
   const rule = {
     logicalRuleId: gate.id,
@@ -320,7 +319,7 @@ function reworkLoops(inRun: ReportStep[], rules: Requirements) {
 }
 
 /** Per check agent, per run: was its first verdict accepted, and any of them. */
-export function checkReports(
+function checkReports(
   steps: ReportStep[],
   rules: Requirements,
 ): CheckReportDto[] {

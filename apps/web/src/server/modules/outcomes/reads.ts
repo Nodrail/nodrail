@@ -326,20 +326,13 @@ const perValue = (stats: OutcomeStats, spent: string | null | undefined) =>
  * and once in the totals; a PR no measured usage worked on counts under
  * "No measured usage".
  */
-async function outcomeInsightsByKey(
+export async function outcomeInsights(
   context: WorkspaceContext,
   environmentSlug: string,
   range: OutcomeRange,
-  {
-    by,
-    key,
-    keyIsLabel = false,
-  }: {
-    by: OutcomeBreakdown;
-    key: string;
-    keyIsLabel?: boolean;
-  },
+  by: OutcomeBreakdown,
 ): Promise<OutcomeInsightsDto> {
+  const { key } = breakdownOf(by);
   requireCapability(context, "workspace:read");
   const environment = await findEnvironment(context, environmentSlug);
   const read = await mergedIn(context, environment.id, range, MAX_COUNTED + 1);
@@ -364,9 +357,7 @@ async function outcomeInsightsByKey(
     );
   }
   const named = [...prs.keys()].filter((each) => each !== UNMEASURED_KEY);
-  const label = keyIsLabel
-    ? (value: string) => value
-    : await breakdownLabels(context, by, named);
+  const label = await breakdownLabels(context, by, named);
   const spent =
     breakdownKey(by) !== null
       ? await valueSpend(context, environment.id, { range, by })
@@ -390,32 +381,6 @@ async function outcomeInsightsByKey(
     truncated,
     rows: answer,
   };
-}
-
-/** Existing insights keep grouping agents by their Nodrail credential ID. */
-export function outcomeInsights(
-  context: WorkspaceContext,
-  environmentSlug: string,
-  range: OutcomeRange,
-  by: OutcomeBreakdown,
-): Promise<OutcomeInsightsDto> {
-  return outcomeInsightsByKey(context, environmentSlug, range, {
-    by,
-    key: breakdownOf(by).key,
-  });
-}
-
-/** Scorecards align PR attribution with the agent names on run receipts. */
-export function outcomeInsightsByAgentName(
-  context: WorkspaceContext,
-  environmentSlug: string,
-  range: OutcomeRange,
-): Promise<OutcomeInsightsDto> {
-  return outcomeInsightsByKey(context, environmentSlug, range, {
-    by: "agent",
-    key: "coalesce(lower(p.agent_name), '')",
-    keyIsLabel: true,
-  });
 }
 
 /**

@@ -3,6 +3,7 @@ import { agentConnectionsField, connectionsField } from "./connections.ts";
 import { agentPluginsField, pluginsField } from "./plugins.ts";
 import { connectField } from "./connect-schema.ts";
 import { telemetryField } from "./telemetry-schema.ts";
+import { queriesField } from "./step-query.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -205,6 +206,12 @@ export const setupFields = {
    * the file it led to at import, and destroy puts that file's content back.
    */
   links: z.enum(["replace", "write-through"]).optional(),
+  /**
+   * Reads the team saves by name, such as a scorecard: each a step query
+   * (filters, `group_by` and measures) that `nodrail runs query <name>`
+   * and MCP `query_steps` run, locally or against Cloud.
+   */
+  queries: queriesField.optional(),
 };
 
 /** nodrail.yaml, or a local manifest it imports. */

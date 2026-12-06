@@ -166,18 +166,15 @@ export function fakeApi(options: Options = {}) {
       status: 200,
       body: { runs: [], conflicts: [], merge_order: [] },
     }),
-    "GET /runs/receipts": () => ({
+    "GET /runs/steps": () => ({
       status: 200,
       body: {
-        items: [
-          {
-            run: "acme/app/feat-a",
-            agent: "qa",
-            verdict: "pass",
-            value: null,
-          },
-        ],
-        next_cursor: null,
+        source: "cloud",
+        since: "7d",
+        group_by: "agent",
+        measures: ["count"],
+        rows: [{ group: "qa", values: { count: 2 } }],
+        truncated: false,
       },
     }),
     "GET /outcomes": () => ({

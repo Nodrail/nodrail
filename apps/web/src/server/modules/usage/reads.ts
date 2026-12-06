@@ -128,21 +128,6 @@ export async function usageBy(
 }
 
 /** Whose usage the person may read: everyone's, or their own. */
-/**
- * Each key filter on the usage's run (`AND ... = $n`), as a breakdown by
- * that key reads it, its value the parameter numbered from `first` on.
- */
-export const usageKeyFilters = (
-  keys: Record<string, string> | undefined,
-  first: number,
-) =>
-  Object.keys(keys ?? {})
-    .map(
-      (name, index) =>
-        `AND ${breakdownOf(`key.${name}`).key} = $${first + index}`,
-    )
-    .join(" ");
-
 export const visible = (context: WorkspaceContext, at: number) => ({
   where: `($${at} OR p.user_id = $${at + 1})`,
   params: [seesWholeWorkspace(context.role), context.principal.userId],
