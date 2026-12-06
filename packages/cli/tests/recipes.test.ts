@@ -17,6 +17,7 @@ import { expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 import { stepQuery } from "@nodrail/sdk";
 import { queryRuns } from "@nodrail/sdk/ledger";
+import { PASSED_ENV } from "../src/mcp/check-tools.ts";
 import { serverFor } from "../src/mcp/main.ts";
 import { projectFolder } from "./support/project-folder.ts";
 import { codexTools, locked, planFor } from "./support/setup-project.ts";
@@ -210,7 +211,16 @@ test.each(recipes.filter(([, recipe]) => recipe["nodrail.yaml"].queries))(
 async function applied(heading: string, recipe: Recipe, runtime: string) {
   // The checks folder (~/.nodrail/checks) is in a home of the test's own.
   const home = mkdtempSync(join(tmpdir(), "nodrail-recipes-home-"));
-  const env = {
+  // What a check sees of the server's environment, as a person's server
+  // has it: on Windows, npm.cmd needs PATHEXT, SystemRoot, ComSpec, the
+  // temp and profile folders. A fake claude and codex first on PATH.
+  const env: Record<string, string> = {
+    ...Object.fromEntries(
+      PASSED_ENV.filter((key) => !/^(PATH|Path|HOME)$/.test(key)).flatMap(
+        (key) =>
+          process.env[key] === undefined ? [] : [[key, process.env[key]!]],
+      ),
+    ),
     PATH: `${codexTools()}${delimiter}${process.env.PATH}`,
     HOME: home,
   };
@@ -293,20 +303,25 @@ test.each(gated)(
         ...host,
       );
     let calls = 0;
+    // The decision, and why, so a failure says what held the command.
     const decide = async (command: string) => {
-      const { out } = await event({
+      const { out, err } = await event({
         hook_event_name: "PreToolUse",
         tool_name: "Bash",
         tool_use_id: `call_${++calls}`,
         tool_input: { command },
       });
-      return out
-        ? JSON.parse(out).hookSpecificOutput.permissionDecision
-        : "allow";
+      const answer = out ? JSON.parse(out).hookSpecificOutput : null;
+      return {
+        decision: answer?.permissionDecision ?? "allow",
+        why: `${answer?.permissionDecisionReason ?? ""} ${err}`.trim(),
+      };
     };
+    const checked: string[] = [];
     for (const gate of recipe.policy!.filter((entry) => "gate" in entry)) {
       const command = gate.command.prefix as string;
-      expect(await decide(command), `${command} before`).toBe("deny");
+      const before = await decide(command);
+      expect(before.decision, `${command} before: ${before.why}`).toBe("deny");
       for (const need of gate.requires as Record<string, any>[]) {
         if (need.evidence) {
           const server = await serverFor(["--allow-checks"], p.env, {
@@ -323,8 +338,11 @@ test.each(gated)(
           });
           await client.close();
           const [first] = result.content as { text: string }[];
+          checked.push(first!.text);
+          // The check ran and passed: its own exit code, with its output.
           expect(JSON.parse(first!.text), first!.text).toMatchObject({
             recorded: true,
+            observed: { exit_code: 0 },
             validation: { state: "valid" },
           });
         } else {
@@ -337,7 +355,11 @@ test.each(gated)(
           });
         }
       }
-      expect(await decide(command), `${command} after`).toBe("allow");
+      const after = await decide(command);
+      expect(
+        after.decision,
+        `${command} after: ${after.why}\n${checked.join("\n")}`,
+      ).toBe("allow");
     }
   },
 );
