@@ -47,7 +47,7 @@ const RULE = `- rule: Edit
 `;
 const LEVEL = "- required_engine_version: 6\n";
 
-/** A brief with one field of each kind a grouped limit may or may not read. */
+/** A brief with one field of each kind a limit per brief field may or may not read. */
 const briefs = (shapes = "", agents = "") => `- contracts:
     shapes:
       work-brief:
@@ -142,17 +142,18 @@ describe("run limits and path locks in rule files", () => {
     ]);
   });
 
-  test("a run limit across a key keeps mode: warn and require_key; their defaults are left out", () => {
+  test("a run limit per key keeps mode: warn and missing: deny; their defaults are left out", () => {
     const result = compile(`${LEVEL}${KEYS}- run_limit: Solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
   mode: warn
-  require_key: true
+  missing: deny
 - run_limit: Deny by default
   max_active_runs: 2
-  across: key.issue
+  per: key.issue
   mode: deny
-  require_key: false
+  missing: skip
+  count: sessions
 - run_limit: Watched
   max_active_runs: 9
   across: environment
@@ -163,15 +164,17 @@ describe("run limits and path locks in rule files", () => {
         id: "solo",
         name: "Solo",
         max: 1,
-        across: "key.issue",
+        across: "project",
+        per: "key.issue",
+        missing: "deny",
         mode: "warn",
-        require_key: true,
       },
       {
         id: "deny-by-default",
         name: "Deny by default",
         max: 2,
-        across: "key.issue",
+        across: "project",
+        per: "key.issue",
       },
       {
         id: "watched",
@@ -190,11 +193,13 @@ describe("run limits and path locks in rule files", () => {
       compile(`${LEVEL}${BRIEFS}- run_limit: One active task per customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 - run_limit: One migration per repository
   max_active_runs: 1
   across: environment
-  group_by: { brief: migration, missing: skip }
+  per: brief.migration
+  missing: skip
 `);
     expect(result.ok && runLimitsOf(result.document)).toEqual([
       {
@@ -202,14 +207,15 @@ describe("run limits and path locks in rule files", () => {
         name: "One active task per customer",
         max: 1,
         across: "project",
-        group_by: { brief: "customer_ref", missing: "deny" },
+        per: "brief.customer_ref",
+        missing: "deny",
       },
       {
         id: "one-migration-per-repository",
         name: "One migration per repository",
         max: 1,
         across: "environment",
-        group_by: { brief: "migration", missing: "skip" },
+        per: "brief.migration",
       },
     ]);
   });
@@ -218,48 +224,50 @@ describe("run limits and path locks in rule files", () => {
     [
       "a typo",
       "customer_rf",
-      "group_by.brief customer_rf is declared by no agent's brief",
+      "per brief field customer_rf is declared by no agent's brief",
     ],
     [
       "a field only another kind of contract declares",
       "verdict",
-      "group_by.brief verdict is declared by no agent's brief",
+      "per brief field verdict is declared by no agent's brief",
     ],
     [
       "an unreported field",
       "notes",
-      "group_by.brief notes must be a reported (report: true), unclassified scalar, and worker's brief declares it otherwise.",
+      "per brief field notes must be a reported (report: true), unclassified scalar, and worker's brief declares it otherwise.",
     ],
     [
       "a classified field",
       "owner_email",
-      "group_by.brief owner_email must be a reported (report: true), unclassified scalar, and worker's brief declares it otherwise.",
+      "per brief field owner_email must be a reported (report: true), unclassified scalar, and worker's brief declares it otherwise.",
     ],
     [
       "an object",
       "ticket",
-      "group_by.brief ticket must be a reported (report: true), unclassified scalar",
+      "per brief field ticket must be a reported (report: true), unclassified scalar",
     ],
     [
       "a list",
       "tags",
-      "group_by.brief tags must be a reported (report: true), unclassified scalar",
+      "per brief field tags must be a reported (report: true), unclassified scalar",
     ],
-  ])("a grouped limit on %s doesn't compile", (_, field, message) => {
+  ])("a limit per brief field on %s doesn't compile", (_, field, message) => {
     const text = `${LEVEL}${BRIEFS}- run_limit: Grouped
   max_active_runs: 1
-  group_by: { brief: ${field}, missing: deny }
+  per: brief.${field}
+  missing: deny
 `;
     expect(issues(text).join("\n")).toContain(message);
   });
 
-  test("a grouped limit needs a declared brief, and every brief that declares its field to report it", () => {
+  test("a limit per brief field needs a declared brief, and every brief that declares its field to report it", () => {
     expect(
       issues(`${LEVEL}- run_limit: Grouped
   max_active_runs: 1
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `).join("\n"),
-    ).toContain("group_by.brief customer_ref is declared by no agent's brief");
+    ).toContain("per brief field customer_ref is declared by no agent's brief");
     // Declared unreported by a second brief: an error, though the first reports it.
     expect(
       issues(`${LEVEL}${briefs(
@@ -270,7 +278,8 @@ describe("run limits and path locks in rule files", () => {
         "      reviewer: { brief: private-brief }\n",
       )}- run_limit: Grouped
   max_active_runs: 1
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `).join("\n"),
     ).toContain("reviewer's brief declares it otherwise");
     // A nested reported scalar is a field to group by; a brief without it is left to `missing`.
@@ -283,7 +292,8 @@ describe("run limits and path locks in rule files", () => {
         "      reviewer: { brief: other-brief }\n",
       )}- run_limit: Grouped
   max_active_runs: 1
-  group_by: { brief: ticket.id, missing: skip }
+  per: brief.ticket.id
+  missing: skip
 `),
     ).toEqual([]);
   });
@@ -302,7 +312,8 @@ describe("run limits and path locks in rule files", () => {
         "      reviewer: { brief: private-brief }\n",
       )}- run_limit: Grouped
   max_active_runs: 1
-  group_by: { brief: customer_ref, missing: ${missing} }
+  per: brief.customer_ref
+  missing: ${missing}
 `;
       expect(issues(policy("skip"))).toEqual([]);
       expect(issues(policy("deny")).join("\n")).toContain(
@@ -317,32 +328,29 @@ describe("run limits and path locks in rule files", () => {
           ),
         ).join("\n"),
       ).toContain(
-        "group_by.brief customer_ref is declared by no agent's brief",
+        "per brief field customer_ref is declared by no agent's brief",
       );
     },
   );
 
-  test("a document's run limit requires a value only across a key", () => {
-    const limit = { id: "a", name: "A", max: 1, require_key: true };
-    expect(runLimit.safeParse({ ...limit, across: "key.issue" }).success).toBe(
-      true,
-    );
-    expect(runLimit.safeParse({ ...limit, across: "issue" }).success).toBe(
-      false,
-    );
-    expect(runLimit.safeParse({ ...limit, across: "project" }).success).toBe(
-      false,
-    );
-    expect(
-      runLimit.safeParse({ ...limit, across: "key.issue", mode: "deny" })
-        .success,
-    ).toBe(false);
+  test("a document's run limit asks for a value only with per, and counts dispatches per brief field", () => {
+    const limit = { id: "a", name: "A", max: 1, across: "project" } as const;
+    const ok = (extra: object) =>
+      runLimit.safeParse({ ...limit, ...extra }).success;
+    expect(ok({ per: "key.issue", missing: "deny" })).toBe(true);
+    expect(ok({ missing: "deny" })).toBe(false);
+    expect(ok({ per: "issue" })).toBe(false);
+    expect(ok({ per: "brief.ticket.id", count: "dispatches" })).toBe(true);
+    expect(ok({ per: "brief.ticket", count: "sessions" })).toBe(false);
+    expect(ok({ per: "key.issue", count: "dispatches" })).toBe(true);
+    expect(ok({ per: "key.issue", mode: "deny" })).toBe(false);
+    expect(ok({ across: "key.issue" })).toBe(false);
   });
 
   test.each([
     [
-      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  require_key: true\n`,
-      'Run limit "R": require_key is for a limit across: key.<name>, which counts runs per value of a declared key.',
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  missing: deny\n`,
+      'Run limit "R": missing is for a limit with per, which names what has a value.',
     ],
     [
       `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: issue\n`,
@@ -350,7 +358,15 @@ describe("run limits and path locks in rule files", () => {
     ],
     [
       `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: key.issue\n`,
-      'Run limit "R": across: key.issue names no declared key',
+      "across",
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  per: key.issue\n`,
+      'Run limit "R": per: key.issue names no declared key',
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  per: issue\n`,
+      "per is key.<name>, a declared key, or brief.<field>",
     ],
     [
       `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  across: repo\n`,
@@ -358,12 +374,20 @@ describe("run limits and path locks in rule files", () => {
     ],
     [`${LEVEL}- run_limit: R\n  max_active_runs: 1\n  mode: block\n`, "mode"],
     [
-      `${LEVEL}${KEYS}- run_limit: R\n  max_active_runs: 1\n  across: key.issue\n  group_by: { brief: issue, missing: deny }\n`,
-      "group_by selects a brief field within a project or environment limit",
+      `${LEVEL}${BRIEFS}- run_limit: R\n  max_active_runs: 1\n  per: brief.customer_ref\n  count: sessions\n`,
+      "a limit per brief field counts dispatches",
     ],
     [
-      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  group_by: { brief: issue, missing: ignore }\n`,
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  per: brief.issue\n  missing: ignore\n`,
+      "missing",
+    ],
+    [
+      `${LEVEL}- run_limit: R\n  max_active_runs: 1\n  group_by: { brief: issue, missing: deny }\n`,
       "group_by",
+    ],
+    [
+      `${LEVEL}${KEYS}- run_limit: R\n  max_active_runs: 1\n  per: key.issue\n  require_key: true\n`,
+      "require_key",
     ],
   ])("refuses %j", (text, message) => {
     expect(issues(text).join("\n")).toContain(message);
@@ -510,23 +534,49 @@ describe("matching path globs", () => {
     ).toBe(
       "Nodrail: warning: run limit r: 3 of 2 runs are active in project. This call goes ahead: the limit only warns.",
     );
-    // Per key: the live run, its age and its lease; or none known.
+    // Per a value: the oldest holder, its age and its lease; or none known.
     expect(
       runLimitReason({
         id: "solo",
         max: 2,
         active: 2,
-        across: "key.issue",
-        key: "ENG-1",
+        across: "project",
+        per: "key.issue",
+        value: "ENG-1",
         holder: { run: null, idle_seconds: 30, expires_in_seconds: 0 },
       }),
     ).toBe(
-      "Nodrail: run limit solo: issue ENG-1 already has 2 of 2 live sessions: another run was last active less than a minute ago. Stop that run or end its session; else its lease runs out 1 min from now if it stays quiet. Then retry.",
+      "Nodrail: run limit solo: 2 of 2 live sessions with key.issue ENG-1 are active in project; the oldest is another run's, last active less than a minute ago. Stop that run or end its session; else its lease runs out 1 min from now if it stays quiet. Then retry.",
     );
     expect(
-      runLimitReason({ id: "solo", max: 1, active: 1, across: "key.issue" }),
+      runLimitReason({
+        id: "one",
+        max: 1,
+        active: 1,
+        across: "project",
+        per: "brief.customer",
+        value: "acme",
+        holder: {
+          run: "feat/a",
+          session: "0123456789ab",
+          idle_seconds: 90,
+          expires_in_seconds: 500,
+        },
+      }),
     ).toBe(
-      "Nodrail: run limit solo: issue (unknown) already has 1 of 1 live session. Stop that run or end its session; else its lease runs out once it stays quiet. Then retry.",
+      "Nodrail: run limit one: 1 of 1 subagent dispatches with brief.customer acme are active in project; the oldest is run feat/a's, last active 2 min ago. It is given back when that dispatch finishes or its session stops or ends; else its lease runs out 9 min from now if it stays quiet. If that session has ended, `nodrail leases release 0123456789ab --confirm-ended` frees it now. Then retry.",
+    );
+    expect(
+      runLimitReason({
+        id: "solo",
+        max: 1,
+        active: 0,
+        across: "project",
+        per: "key.issue",
+        missing_value: true,
+      }),
+    ).toBe(
+      "Nodrail: run limit solo counts live sessions per key.issue, and this call has no value for it. Give it one from a source key issue declares (see keys: in nodrail.yaml).",
     );
     expect(pathLockReason({ id: "db", holder: null })).toContain(
       "held by another active run",

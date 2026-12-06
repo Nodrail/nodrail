@@ -1,7 +1,7 @@
 // Run limits and path locks (engine level 6) in the CLI: plan refuses to
-// activate them without a control-plane connection (except limits per key,
-// grouped project dispatches and those that only warn); apply installs their
-// session and outcome hooks.
+// activate them without a control-plane connection (except limits the hook
+// counts itself, per key or brief field across the project, and those that
+// only warn); apply installs their session and outcome hooks.
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
 import { nodrailDirectory } from "@nodrail/sdk/ledger";
-import { claimDispatch } from "../../sdk/src/dispatch-leases.ts";
+import { admitLeases } from "../../sdk/src/lease-store.ts";
 import { accountablePlan } from "../src/setup/accountable.ts";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
 import type { Runtime } from "../src/setup/state.ts";
@@ -38,7 +38,7 @@ afterEach(() => {
 });
 
 describe("run limits and path locks", () => {
-  test("dispatch recovery requires confirmation and only releases the named session", async () => {
+  test("lease recovery requires confirmation and only releases the named session", async () => {
     const p = projectFolder();
     cleanup.push(() => {
       rmSync(p.cwd, { recursive: true, force: true });
@@ -48,22 +48,25 @@ describe("run limits and path locks", () => {
     const directory = nodrailDirectory(p.cwd);
     for (const id of ["one", "two"])
       expect(
-        claimDispatch(directory, {
-          limit: "parallel",
-          field: "case",
-          value: 1234,
-          callId: id,
-          sessionId: id,
-          attemptId: id,
-          max: 2,
+        admitLeases(directory, {
+          session: id,
+          run: `acme/app/${id}`,
           now: new Date(),
-        }).admitted,
-      ).toBe(true);
+          claims: [
+            {
+              limit: { id: "parallel", max: 2, count: "dispatches" },
+              value: "1234",
+              call: id,
+            },
+          ],
+          counted: [],
+        }).full,
+      ).toEqual([]);
 
-    expect((await p.run("dispatch", "release", "one")).code).toBe(2);
+    expect((await p.run("leases", "release", "one")).code).toBe(2);
     const release = async (id: string) => {
       const result = await p.run(
-        "dispatch",
+        "leases",
         "release",
         id,
         "--confirm-ended",
@@ -74,21 +77,21 @@ describe("run limits and path locks", () => {
     };
     expect(await release("one")).toEqual({ released: 1 });
     expect(await release("one")).toEqual({ released: 0 });
-    // The short ref a refusal and `dispatch list` show releases it too.
-    const listed = await p.run("dispatch", "list", "--json");
+    // The short ref a refusal and `leases list` show releases it too.
+    const listed = await p.run("leases", "list", "--json");
     expect(listed.code, listed.err).toBe(0);
-    const { dispatches } = JSON.parse(listed.out) as {
-      dispatches: { session: string; limit: string; expired: boolean }[];
+    const { leases } = JSON.parse(listed.out) as {
+      leases: { session: string; limit: string; expired: boolean }[];
     };
     const ref = createHash("sha256").update("two").digest("hex").slice(0, 12);
-    expect(dispatches).toMatchObject([
-      { session: ref, limit: "parallel", expired: false },
+    expect(leases).toMatchObject([
+      { session: ref, holds: "dispatch", limit: "parallel", expired: false },
     ]);
-    const shown = await p.run("dispatch", "list");
+    const shown = await p.run("leases", "list");
     expect(shown.out).toContain(`${ref} `);
     expect(await release(ref)).toEqual({ released: 1 });
-    expect((await p.run("dispatch", "list")).out).toContain(
-      "No grouped dispatch leases are held in this clone.",
+    expect((await p.run("leases", "list")).out).toContain(
+      "No run limit leases are held in this clone.",
     );
   });
 
@@ -144,7 +147,7 @@ describe("run limits and path locks", () => {
 - run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
 - run_limit: Watch the project
   id: watched
   max_active_runs: 3
@@ -184,7 +187,7 @@ describe("run limits and path locks", () => {
     ).toEqual([["SessionEnd", "is gone"]]);
   });
 
-  test("a grouped local project limit installs outcome and SessionEnd hooks", async () => {
+  test("a local limit per brief field installs outcome and SessionEnd hooks", async () => {
     const p = await locked({
       ...RESOURCES,
       "policies/base.yaml": `- required_engine_version: 6
@@ -199,7 +202,8 @@ describe("run limits and path locks", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `,
     });
     expect((await p.run("plan")).out).not.toContain(
@@ -218,7 +222,7 @@ describe("run limits and path locks", () => {
       ).toBe(true);
   });
 
-  test("plan names a grouped limit that would deny where it can't be counted", () => {
+  test("plan names a limit per brief field that would deny where it can't be counted", () => {
     const grouped = (fields = "") => `- required_engine_version: 6
 - contracts:
     shapes:
@@ -230,7 +234,8 @@ describe("run limits and path locks", () => {
 - run_limit: One dispatch per customer
   id: one-per-customer
   max_active_runs: 1
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 ${fields}`;
     const problems = (
       effective: string,
@@ -242,20 +247,19 @@ ${fields}`;
         cloud: false,
         ...where,
       }).problems;
-    const denies = (reason: string) =>
-      `Run limit one-per-customer groups by brief field customer_ref: ${reason}; the hook would deny every dispatch. Use mode: warn, or remove group_by.`;
     expect(problems(grouped(), { host: "claude-code" })).toEqual([]);
     expect(problems(grouped(), { connected: "local" })).toEqual([]);
-    expect(problems(grouped(), { connected: "cloud" })).toEqual([
-      denies("the control plane can't count dispatches by brief field yet"),
-    ]);
+    // The control plane counts them, across the project or the environment.
+    expect(problems(grouped(), { connected: "cloud" })).toEqual([]);
+    expect(
+      problems(grouped("  across: environment\n"), { connected: "cloud" }),
+    ).toEqual([]);
     expect(problems(grouped(), { host: "codex" })).toEqual([
-      denies(
-        "codex can't report a dispatch's outcome, so only local Claude Code counts them",
-      ),
+      "Run limit one-per-customer counts dispatches, and codex doesn't report when a dispatch ends; the hook would deny every dispatch. Use mode: warn, or Claude Code.",
     ]);
+    // On this machine only a project's dispatches are counted.
     expect(problems(grouped("  across: environment\n"))).toEqual([
-      denies("only a project's dispatches are counted, on this machine"),
+      `Run limit one-per-customer: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every dispatch.`,
     ]);
     // A limit that only warns denies nothing, wherever it is.
     for (const where of [
@@ -273,7 +277,7 @@ ${fields}`;
 - run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
 ${fields}`;
     const problems = (effective: string, connected?: "cloud" | "local") =>
       accountablePlan({
@@ -283,7 +287,7 @@ ${fields}`;
         connected,
       }).problems;
     const unshared =
-      "Run limit solo counts runs per key issue, which stays on this machine, so the control plane never sees its values. Declare it with share: cloud under keys:, or use mode: warn.";
+      "Run limit solo counts per key issue, which stays on this machine, so the control plane never sees its values. Declare it with share: cloud under keys:, or use mode: warn.";
     expect(problems(perKey(""), "cloud")).toEqual([unshared]);
     expect(problems(perKey(", share: local"), "cloud")).toEqual([unshared]);
     expect(problems(perKey(", share: cloud"), "cloud")).toEqual([]);

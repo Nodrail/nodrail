@@ -11,10 +11,12 @@ import {
   PATCH as environmentPatch,
 } from "@/app/api/v1/environments/[slug]/route";
 import { readWorkspace, withWorkspace } from "@/server/db/context";
+import { withRuntime } from "@/server/db/runtime-context";
 import { pauseAgent } from "@/server/modules/agents";
 import { createApiToken } from "@/server/modules/api-tokens";
 import {
   environmentSettings,
+  admitRun,
   listActiveRuns,
   updateEnvironmentSettings,
 } from "@/server/modules/coordination";
@@ -29,6 +31,7 @@ import {
 import { asMaintenance } from "@/server/db/context";
 import {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   IDLE_AFTER_DEFAULT_SECONDS,
   IDLE_AFTER_MAX_SECONDS,
 } from "@/contracts/v1/coordination";
@@ -85,7 +88,7 @@ type Access = {
   status: number;
   json: {
     run_limit?: { id: string; max: number; active: number; across: string };
-    run_limit_warning?: { id: string; unsupported_group_by?: string };
+    run_limit_warning?: { id: string };
     paused: boolean;
   };
 };
@@ -429,9 +432,20 @@ describe("max_active_runs", () => {
         })
       ).json.run_limit,
     ).toBeNull();
+    // Named with the oldest run that fills it, as before plus its holder.
     expect(
       (await access(second, { ...b, event: "PreToolUse" })).json.run_limit,
-    ).toEqual({ id: "runs", max: 1, active: 1, across: "environment" });
+    ).toEqual({
+      id: "runs",
+      max: 1,
+      active: 1,
+      across: "environment",
+      holder: {
+        run: ref(a.run),
+        idle_seconds: expect.any(Number),
+        expires_in_seconds: expect.any(Number),
+      },
+    });
     // Refused, it holds no slot: the count stays one.
     expect(
       (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
@@ -460,31 +474,17 @@ describe("max_active_runs", () => {
     ).toBeNull();
   });
 
-  test("a slot whose lease ran out is released, and the run is admitted again later", async () => {
+  test("a run whose lease ran out holds nothing, and is admitted again later", async () => {
     const { w, token } = await coordinated(1);
     const a = { run: "feat/a", session: session() };
     const b = { run: "feat/b", session: session() };
     await access(token, { ...a, event: "PreToolUse" });
-    await admin.query(
-      `UPDATE nodrail.budget_reservations SET expires_at = clock_timestamp() - interval '1 second'
-       WHERE workspace_id = $1`,
-      [w.id],
-    );
+    await elapse(w, 11);
     expect(
       (await access(token, { ...b, event: "PreToolUse" })).json.run_limit,
     ).toBeNull();
-    const [released] = await admin.query(
-      `SELECT r.state, r.settled_by, l.call_key FROM nodrail.budget_reservations r
-       JOIN nodrail.budget_leases l ON l.id = r.lease_id
-       WHERE r.workspace_id = $1 AND l.call_key = $2`,
-      [w.id, `run:${ref(a.run)}`],
-    );
-    expect(released).toMatchObject({
-      state: "released",
-      settled_by: "runtime",
-    });
-    // Back after b ends, and again after a ends and resumes: a takes back
-    // its own slot each time, so its rows don't grow with each return.
+    // Back after b ends, and again after a ends and resumes: a's session
+    // starts again each time, so its rows don't grow with each return.
     await access(token, { ...b, event: "SessionEnd" });
     for (let round = 0; round < 3; round++) {
       expect(
@@ -495,18 +495,76 @@ describe("max_active_runs", () => {
     expect(
       (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
     ).toBeNull();
-    const slots = await admin.query(
-      `SELECT l.call_key, r.state FROM nodrail.budget_leases l
-       JOIN nodrail.budget_reservations r ON r.lease_id = l.id
-       WHERE l.workspace_id = $1 ORDER BY l.call_key`,
-      [w.id],
-    );
-    expect(slots).toEqual(
+    expect(
+      await admin.query(
+        `SELECT run_ref, ended_at IS NULL AS live FROM nodrail.active_sessions
+         WHERE workspace_id = $1 ORDER BY run_ref`,
+        [w.id],
+      ),
+    ).toEqual(
       [
-        { call_key: `run:${ref(a.run)}`, state: "reserved" },
-        { call_key: `run:${ref(b.run)}`, state: "released" },
-      ].sort((x, y) => (x.call_key < y.call_key ? -1 : 1)),
+        { run_ref: ref(a.run), live: true },
+        { run_ref: ref(b.run), live: false },
+      ].sort((x, y) => (x.run_ref < y.run_ref ? -1 : 1)),
     );
+    // Nothing is reserved: the registry is the count.
+    expect(
+      await admin.query(
+        "SELECT 1 FROM nodrail.budget_windows WHERE workspace_id = $1",
+        [w.id],
+      ),
+    ).toEqual([]);
+  });
+
+  test("a session whose run key changed keeps its place, never behind its own old run", async () => {
+    const { w, token } = await coordinated(1);
+    const a = { run: "feat/a", session: session() };
+    expect(
+      (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    // Its branch moved: the same session, now in another run.
+    const moved = { ...a, run: "feat/a-renamed" };
+    expect(
+      (await access(token, { ...moved, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    expect(
+      await admin.query(
+        `SELECT run_ref, ended_at IS NULL AS live FROM nodrail.active_sessions
+         WHERE workspace_id = $1`,
+        [w.id],
+      ),
+    ).toEqual([{ run_ref: ref(moved.run), live: true }]);
+    // Another run still finds the limit full.
+    expect(
+      (
+        await access(token, {
+          run: "feat/b",
+          session: session(),
+          event: "PreToolUse",
+        })
+      ).json.run_limit,
+    ).toMatchObject({ active: 1, holder: { run: ref(moved.run) } });
+  });
+
+  test("admission waits on a lock briefly, and leaves the request's own lock timeout as it was", async () => {
+    const { token } = await coordinated(1);
+    const settings = await withRuntime(
+      token,
+      "policy:read",
+      async (context) => {
+        await context.manager.query("SET LOCAL lock_timeout = '7s'");
+        await admitRun(
+          context,
+          { run: "feat/a", session: session(), event: "PreToolUse" },
+          { digest: null },
+        );
+        const [row] = await context.manager.query(
+          "SELECT current_setting('lock_timeout') AS lock_timeout",
+        );
+        return row.lock_timeout;
+      },
+    );
+    expect(settings).toBe("7s");
   });
 
   test("a newly published run limit counts the runs already active, at once", async () => {
@@ -533,7 +591,13 @@ describe("max_active_runs", () => {
     const d = { run: "feat/d", session: session() };
     expect(
       (await access(token, { ...d, event: "PreToolUse" })).json.run_limit,
-    ).toEqual({ id: "runs", max: 2, active: 3, across: "environment" });
+    ).toMatchObject({
+      id: "runs",
+      max: 2,
+      active: 3,
+      across: "environment",
+      holder: { run: ref(a.run) },
+    });
     // Of the runs already at work, the first two go on and the third waits.
     expect(
       (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
@@ -606,7 +670,7 @@ const PER_ISSUE = (fields = "") => `- required_engine_version: 6
 - run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
 ${fields}`;
 
 async function perIssue(fields = "") {
@@ -628,7 +692,7 @@ const onIssue = (
   event = "PreToolUse",
 ) => access(token, { ...place, event }, issue ? { "key.issue": issue } : {});
 
-describe("grouped run-limit capability diagnostics", () => {
+describe("max_active_runs per: brief.customer_ref", () => {
   const grouped = (mode = "") => `- required_engine_version: 6
 - contracts:
     shapes:
@@ -646,7 +710,8 @@ describe("grouped run-limit capability diagnostics", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 ${mode}`;
   /** A workspace with the policy published, and a token of its agent. */
   const published = async (policy: string) => {
@@ -662,72 +727,225 @@ ${mode}`;
       [w.id, ref(run)],
     );
 
-  test("a grouped limit leaves every call but a dispatch alone, and fails a dispatch closed", async () => {
+  /** A dispatch of `place`'s session: its call, and its brief value's digest. */
+  const dispatched = (
+    token: string,
+    place: { run: string; session: string },
+    call: string,
+    customer?: string,
+  ) =>
+    access(
+      token,
+      { ...place, event: "PreToolUse" },
+      {
+        call,
+        dispatch: "1",
+        ...(customer ? { "brief.customer_ref": sha(customer) } : {}),
+      },
+    );
+  /** The dispatch's outcome, which gives its place back. */
+  const finished = (
+    token: string,
+    place: { run: string; session: string },
+    call: string,
+  ) => access(token, { ...place, event: "PostToolUse" }, { call });
+  const held = async (w: { id: string }) =>
+    (
+      await admin.query(
+        `SELECT count(*)::int AS n FROM nodrail.active_dispatches
+         WHERE workspace_id = $1`,
+        [w.id],
+      )
+    )[0].n;
+
+  test("counts each dispatch per brief value, never other calls, until its outcome", async () => {
     const { w, token } = await published(grouped());
-    const place = {
-      run: "feat/customer-work",
-      session: session(),
-      event: "PreToolUse",
-    };
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
     // Reads, edits and heartbeats go on, and keep the session active.
-    for (const beat of [
-      place,
-      { ...place, event: "UserPromptSubmit" },
-      { ...place, event: "SessionStart" },
-    ]) {
-      const answer = await access(token, beat);
+    for (const event of ["PreToolUse", "UserPromptSubmit", "SessionStart"]) {
+      const answer = await access(token, { ...a, event });
       expect(answer.status).toBe(200);
       expect(answer.json.run_limit).toBeNull();
       expect(answer.json.run_limit_warning).toBeUndefined();
     }
-    expect(await activeSessions(w, "feat/customer-work")).toEqual([{ n: 1 }]);
-    // A dispatch can't be counted by brief field yet: it is refused.
-    const dispatch = await access(token, place, { dispatch: "1" });
-    expect(dispatch.json.run_limit).toEqual({
+    expect(await activeSessions(w, a.run)).toEqual([{ n: 1 }]);
+    expect(
+      (await dispatched(token, a, "claude-code:d1", "acme")).json.run_limit,
+    ).toBeNull();
+    // The same call asked again keeps its place.
+    expect(
+      (await dispatched(token, a, "claude-code:d1", "acme")).json.run_limit,
+    ).toBeNull();
+    expect(await held(w)).toBe(1);
+    // Another dispatch on the same value waits, its value never named.
+    await access(token, { ...b, event: "PreToolUse" });
+    const refused = await dispatched(token, b, "claude-code:d2", "acme");
+    expect(refused.json.run_limit).toEqual({
+      id: "one-per-customer",
+      max: 1,
+      active: 1,
+      across: "project",
+      per: "brief.customer_ref",
+      holder: {
+        run: ref(a.run),
+        idle_seconds: expect.any(Number),
+        expires_in_seconds: expect.any(Number),
+      },
+    });
+    // A refused dispatch leaves its session's own place alone.
+    expect(await activeSessions(w, b.run)).toEqual([{ n: 1 }]);
+    expect(
+      (await dispatched(token, b, "claude-code:d3", "globex")).json.run_limit,
+    ).toBeNull();
+    // Its outcome gives it back; nothing but digests is kept.
+    await finished(token, a, "claude-code:d1");
+    expect(
+      (await dispatched(token, b, "claude-code:d2", "acme")).json.run_limit,
+    ).toBeNull();
+    const digests = await admin.query(
+      `SELECT value_digest FROM nodrail.active_dispatches
+       WHERE workspace_id = $1 ORDER BY value_digest`,
+      [w.id],
+    );
+    expect(digests).toEqual(
+      // Salted by workspace: the digest of its id and of what the hook sent.
+      [
+        { value_digest: sha(`${w.id}\n${sha("acme")}`) },
+        { value_digest: sha(`${w.id}\n${sha("globex")}`) },
+      ].sort((x, y) => (x.value_digest < y.value_digest ? -1 : 1)),
+    );
+  });
+
+  test("a turn's end gives back its session's dispatches, and a lease runs out", async () => {
+    const { w, token } = await published(grouped());
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    await dispatched(token, a, "claude-code:d1", "acme");
+    await access(token, { ...a, event: "Stop" });
+    expect(
+      (await dispatched(token, b, "claude-code:d2", "acme")).json.run_limit,
+    ).toBeNull();
+    await access(token, { ...b, event: "SessionEnd" });
+    expect(await held(w)).toBe(0);
+    // A crashed session's dispatch runs out with its lease, and the sweep
+    // removes it.
+    await dispatched(token, a, "claude-code:d3", "acme");
+    await admin.query(
+      `UPDATE nodrail.active_dispatches
+       SET started_at = started_at - interval '20 minutes',
+           lease_expires_at = clock_timestamp() - interval '1 second'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(
+      (await dispatched(token, b, "claude-code:d4", "acme")).json.run_limit,
+    ).toBeNull();
+    expect(
+      (await sweepCoordination()).coordination.dispatches,
+    ).toBeGreaterThanOrEqual(1);
+    expect(await held(w)).toBe(1);
+  });
+
+  test("a dispatch's lease is the long one, and lasts through its session's silence", async () => {
+    const { w, token } = await published(grouped());
+    const a = { run: "feat/a", session: session() };
+    await dispatched(token, a, "claude-code:d1", "acme");
+    const [lease] = await admin.query(
+      `SELECT EXTRACT(EPOCH FROM lease_expires_at - clock_timestamp())::float8 AS left
+       FROM nodrail.active_dispatches WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(DISPATCH_LEASE_SECONDS).toBe(3600);
+    expect(lease.left).toBeGreaterThan(DISPATCH_LEASE_SECONDS - 60);
+    expect(lease.left).toBeLessThanOrEqual(DISPATCH_LEASE_SECONDS);
+    // 45 silent minutes: the session's own lease ran out, the dispatch holds.
+    await elapse(w, 45);
+    await admin.query(
+      `UPDATE nodrail.active_dispatches
+       SET started_at = started_at - interval '45 minutes',
+           lease_expires_at = lease_expires_at - interval '45 minutes'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    const b = { run: "feat/b", session: session() };
+    expect(
+      (await dispatched(token, b, "claude-code:d2", "acme")).json.run_limit,
+    ).toMatchObject({ id: "one-per-customer", active: 1 });
+  });
+
+  test("the next prompt and a resume end a session's dispatches; a compaction doesn't", async () => {
+    const { w, token } = await published(grouped());
+    const a = { run: "feat/a", session: session() };
+    await dispatched(token, a, "claude-code:d1", "acme");
+    // Interrupted with Esc: no Stop; the person types again.
+    await access(token, { ...a, event: "UserPromptSubmit" });
+    expect(await held(w)).toBe(0);
+    // The session isn't refused by what it held before.
+    expect(
+      (await dispatched(token, a, "claude-code:d2", "acme")).json.run_limit,
+    ).toBeNull();
+    await access(token, { ...a, event: "SessionStart" });
+    expect(await held(w)).toBe(1);
+    await access(token, { ...a, event: "SessionStart" }, { resume: "1" });
+    expect(await held(w)).toBe(0);
+  });
+
+  test("a dispatch with no value is refused with missing: deny, else not counted", async () => {
+    const denied = await published(grouped());
+    const place = { run: "feat/a", session: session() };
+    expect(
+      (await dispatched(denied.token, place, "claude-code:d1")).json.run_limit,
+    ).toEqual({
       id: "one-per-customer",
       max: 1,
       active: 0,
       across: "project",
-      unsupported_group_by: "customer_ref",
+      per: "brief.customer_ref",
+      missing_value: true,
     });
-    // A refused dispatch never counts its parent session as the child worker.
-    const other = "feat/other-customer";
-    await access(
-      token,
-      { run: other, session: session(), event: "PreToolUse" },
-      { dispatch: "1" },
-    );
-    expect(await activeSessions(w, other)).toEqual([{ n: 0 }]);
+    const skipped = await published(grouped().replace("  missing: deny\n", ""));
+    for (const call of ["claude-code:d1", "claude-code:d2"])
+      expect(
+        (await dispatched(skipped.token, place, call)).json.run_limit,
+      ).toBeNull();
+    expect(await held(skipped.w)).toBe(0);
   });
 
-  test("a grouped limit that only warns warns of dispatches alone", async () => {
-    const { token } = await published(grouped("  mode: warn\n"));
-    const place = {
-      run: "feat/warned",
-      session: session(),
-      event: "PreToolUse",
-    };
-    expect((await access(token, place)).json.run_limit_warning).toBeUndefined();
-    const dispatch = await access(token, place, { dispatch: "1" });
-    expect(dispatch.json.run_limit).toBeNull();
-    expect(dispatch.json.run_limit_warning).toMatchObject({
+  test("a limit that only warns lets the dispatch in, counted", async () => {
+    const { w, token } = await published(grouped("  mode: warn\n"));
+    const a = { run: "feat/a", session: session() };
+    const b = { run: "feat/b", session: session() };
+    expect(
+      (await access(token, { ...a, event: "PreToolUse" })).json
+        .run_limit_warning,
+    ).toBeUndefined();
+    await dispatched(token, a, "claude-code:d1", "acme");
+    const warned = await dispatched(token, b, "claude-code:d2", "acme");
+    expect(warned.json.run_limit).toBeNull();
+    expect(warned.json.run_limit_warning).toMatchObject({
       id: "one-per-customer",
-      unsupported_group_by: "customer_ref",
+      active: 1,
     });
+    expect(await held(w)).toBe(2);
   });
 
-  test("dispatch is only ever 1", async () => {
+  test("dispatch is only ever 1, and a brief value only a digest", async () => {
     const { token } = await published(grouped());
-    const answer = await access(
-      token,
-      { run: "feat/x", session: session(), event: "PreToolUse" },
-      { dispatch: "yes" },
-    );
-    expect(answer.status).toBe(422);
+    const place = { run: "feat/x", session: session(), event: "PreToolUse" };
+    expect((await access(token, place, { dispatch: "yes" })).status).toBe(422);
+    expect(
+      (
+        await access(token, place, {
+          dispatch: "1",
+          "brief.customer_ref": "acme",
+        })
+      ).status,
+    ).toBe(422);
   });
 });
 
-describe("max_active_runs across: key.issue", () => {
+describe("max_active_runs per: key.issue", () => {
   test("a second session on the issue is refused, even on the same branch, naming the live run", async () => {
     const { w, token, second } = await perIssue();
     await dispatch(token, "dev", { key: "feat/ENG-1-login" });
@@ -742,8 +960,9 @@ describe("max_active_runs across: key.issue", () => {
       id: "solo",
       max: 1,
       active: 1,
-      across: "key.issue",
-      key: "ENG-1",
+      across: "project",
+      per: "key.issue",
+      value: "ENG-1",
       holder: {
         run: "feat/ENG-1-login",
         idle_seconds: expect.any(Number),
@@ -774,7 +993,7 @@ describe("max_active_runs across: key.issue", () => {
     await onIssue(token, a, "ENG-1", "SessionEnd");
     expect((await onIssue(second, b, "ENG-1")).json.run_limit).toBeNull();
     expect((await onIssue(token, a, "ENG-1")).json.run_limit).toMatchObject({
-      key: "ENG-1",
+      value: "ENG-1",
       active: 1,
     });
   });
@@ -797,7 +1016,7 @@ describe("max_active_runs across: key.issue", () => {
     expect(admitted).toHaveLength(1);
     for (const { status, json } of answers)
       if (status === 200 && json.run_limit)
-        expect(json.run_limit).toMatchObject({ key: "ENG-8", active: 1 });
+        expect(json.run_limit).toMatchObject({ value: "ENG-8", active: 1 });
   });
 
   test("a session whose lease ran out lets the next one in, and is then refused itself", async () => {
@@ -853,15 +1072,16 @@ describe("max_active_runs across: key.issue", () => {
     ).toEqual([]);
   });
 
-  test("require_key refuses a run with no value for the key", async () => {
-    const { token } = await perIssue("  require_key: true\n");
+  test("missing: deny refuses a run with no value for the key", async () => {
+    const { token } = await perIssue("  missing: deny\n");
     const place = { run: "feat/a", session: session() };
     expect((await onIssue(token, place)).json.run_limit).toEqual({
       id: "solo",
       max: 1,
       active: 0,
-      across: "key.issue",
-      missing_key: true,
+      across: "project",
+      per: "key.issue",
+      missing_value: true,
     });
     expect((await onIssue(token, place, "ENG-6")).json.run_limit).toBeNull();
   });
@@ -876,8 +1096,8 @@ describe("max_active_runs across: key.issue", () => {
       run_limit: null,
       run_limit_warning: {
         id: "solo",
-        across: "key.issue",
-        key: "ENG-7",
+        per: "key.issue",
+        value: "ENG-7",
         active: 1,
       },
     });
@@ -894,7 +1114,7 @@ describe("max_active_runs across: key.issue", () => {
     );
   });
 
-  test("a full limit across the environment that only warns lets a run in without a slot", async () => {
+  test("a full limit across the environment that only warns lets a run in behind the one ahead", async () => {
     const w = await createWorkspace();
     const bot = await createAgent(w, "bot");
     await publish(
@@ -924,14 +1144,23 @@ describe("max_active_runs across: key.issue", () => {
         across: "environment",
       },
     });
+    // Both are active; the first is still the one ahead, so it isn't warned.
     expect(
       await admin.query(
-        `SELECT l.call_key FROM nodrail.budget_reservations r
-         JOIN nodrail.budget_leases l ON l.id = r.lease_id
-         WHERE r.workspace_id = $1 AND r.state = 'reserved'`,
+        `SELECT count(*)::int AS n FROM nodrail.active_sessions
+         WHERE workspace_id = $1 AND ended_at IS NULL`,
         [w.id],
       ),
-    ).toEqual([{ call_key: `run:${ref("feat/a")}` }]);
+    ).toEqual([{ n: 2 }]);
+    expect(
+      (
+        await access(token, {
+          run: "feat/a",
+          session: session(),
+          event: "PreToolUse",
+        })
+      ).json,
+    ).not.toHaveProperty("run_limit_warning");
   });
 });
 
@@ -1307,20 +1536,13 @@ describe("an enrolled project next to installations for the whole environment", 
     expect((await check(tokens.project, p1)).json.run_limit).toBeNull();
     // The environment's installation counts in its own window.
     expect((await check(tokens.environment, e1)).json.run_limit).toBeNull();
-    expect((await check(tokens.project, p2)).json.run_limit).toEqual({
+    expect((await check(tokens.project, p2)).json.run_limit).toMatchObject({
       id: "runs",
       max: 1,
       active: 1,
       across: "project",
+      holder: { run: ref(p1.run) },
     });
-    const windows = await admin.query(
-      `SELECT window_key FROM nodrail.budget_windows WHERE workspace_id = $1
-       ORDER BY window_key`,
-      [w.id],
-    );
-    expect(
-      windows.map((row: { window_key: string }) => row.window_key),
-    ).toEqual([`active-runs:${project}`, "active-runs:environment"].sort());
     // One project's runs, by its real project row; the refused run isn't one.
     const reader = await readerToken(w);
     const listed = await activeRoute(
@@ -1514,24 +1736,24 @@ describe("settings, reads and the sweep", () => {
        WHERE workspace_id = $1`,
       [w.id],
     );
+    // An admission window from before admission queued on a lock, held by
+    // no run slot.
     await admin.query(
-      `UPDATE nodrail.budget_reservations SET expires_at = clock_timestamp() - interval '1 second'
-       WHERE workspace_id = $1`,
+      `INSERT INTO nodrail.budget_windows
+         (workspace_id, environment_id, budget_key, window_key, per, across, unit)
+       SELECT workspace_id, environment_id, 'runs', 'active-runs:environment',
+              'run', 'environment', 'runs'
+       FROM nodrail.active_sessions WHERE workspace_id = $1 LIMIT 1`,
       [w.id],
     );
     const first = await sweepCoordination();
     expect(first.coordination.ended).toBeGreaterThanOrEqual(1);
-    expect(first.coordination.released).toBeGreaterThanOrEqual(1);
+    expect(first.coordination.windows).toBeGreaterThanOrEqual(1);
     const [session_] = await admin.query(
       "SELECT ended_at FROM nodrail.active_sessions WHERE workspace_id = $1",
       [w.id],
     );
     expect(session_.ended_at).not.toBeNull();
-    const [slot] = await admin.query(
-      "SELECT state FROM nodrail.budget_reservations WHERE workspace_id = $1",
-      [w.id],
-    );
-    expect(slot.state).toBe("released");
     await admin.query(
       `UPDATE nodrail.active_sessions SET ended_at = ended_at - interval '40 days'
        WHERE workspace_id = $1`,
@@ -1547,26 +1769,12 @@ describe("settings, reads and the sweep", () => {
          expires_at = clock_timestamp() - interval '40 days' WHERE workspace_id = $1`,
       [w.id],
     );
-    // The run slot given back stays a month, then goes with its lease.
-    expect((await sweepCoordination()).coordination).toMatchObject({
-      slots: 0,
-      leases: 0,
-    });
-    await admin.query(
-      `UPDATE nodrail.budget_reservations SET settled_at = settled_at - interval '40 days'
-       WHERE workspace_id = $1`,
-      [w.id],
-    );
-    expect((await sweepCoordination()).coordination).toMatchObject({
-      slots: 1,
-      leases: 1,
-    });
+    await sweepCoordination();
     for (const table of [
       "active_sessions",
       "run_touches",
       "path_locks",
-      "budget_reservations",
-      "budget_leases",
+      "budget_windows",
     ])
       expect(
         await admin.query(
@@ -1585,11 +1793,8 @@ describe("settings, reads and the sweep", () => {
       event: "PreToolUse",
     });
     const [slot] = await admin.query(
-      `SELECT r.lease_id, i.id AS installation
-       FROM nodrail.budget_reservations r
-       JOIN nodrail.budget_leases l ON l.id = r.lease_id
-       JOIN nodrail.installations i ON i.id = l.installation_id
-       WHERE r.workspace_id = $1`,
+      `SELECT installation_id AS installation FROM nodrail.active_sessions
+       WHERE workspace_id = $1`,
       [w.id],
     );
     // Another lease of the installation, not a run's.
@@ -1598,11 +1803,6 @@ describe("settings, reads and the sweep", () => {
          (workspace_id, installation_id, call_key, body_digest, policy_digest)
        VALUES ($1, $2, 'claude-code:abc', $3, $3)`,
       [w.id, slot.installation, "a".repeat(64)],
-    );
-    await admin.query(
-      `UPDATE nodrail.budget_reservations SET state = 'released', settled_by = 'runtime',
-         settled_at = clock_timestamp() - interval '40 days' WHERE workspace_id = $1`,
-      [w.id],
     );
     await sweepCoordination();
     expect(

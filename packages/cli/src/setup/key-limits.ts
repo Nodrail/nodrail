@@ -1,6 +1,6 @@
 import {
   keysOf,
-  limitKey,
+  limitPer,
   type PolicyDocument,
   runLimitsOf,
 } from "@nodrail/sdk";
@@ -16,10 +16,10 @@ export function unsharedKeyLimits(
 ) {
   const keys = keysOf(document);
   return limits.flatMap((limit) => {
-    const name = limitKey(limit);
-    if (name === null || keys[name]?.share === "cloud") return [];
+    const name = limitPer(limit)?.key;
+    if (name === undefined || keys[name]?.share === "cloud") return [];
     return [
-      `Run limit ${limit.id} counts runs per key ${name}, which stays on this machine, so the control plane never sees its values. Declare it with share: cloud under keys:, or use mode: warn.`,
+      `Run limit ${limit.id} counts per key ${name}, which stays on this machine, so the control plane never sees its values. Declare it with share: cloud under keys:, or use mode: warn.`,
     ];
   });
 }

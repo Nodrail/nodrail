@@ -153,7 +153,25 @@ export const runtimeOperations = [
         keys: runKeys
           .optional()
           .describe(
-            "The run's keys declared share: cloud, each as key.<name>=<value> (key.issue=ENG-123); run limits across: key.<name> count the live sessions with each value",
+            "The run's keys declared share: cloud, each as key.<name>=<value> (key.issue=ENG-123); run limits per: key.<name> count per value",
+          ),
+        dispatch: z
+          .literal("1")
+          .optional()
+          .describe(
+            "The call starts a subagent: run limits that count dispatches count it until its outcome, its session's Stop or SessionEnd, or its lease runs out",
+          ),
+        brief: z
+          .string()
+          .optional()
+          .describe(
+            "With dispatch: each brief field a run limit counts by, as brief.<path>=<sha256 hex of the value> (brief.customer_ref=<64 hex>). Only a field the team already reports (report: true) can be one; it is sent as a digest, not the value, but a short value's digest can be guessed",
+          ),
+        resume: z
+          .literal("1")
+          .optional()
+          .describe(
+            "With event SessionStart: the session resumed in a new process, so what it dispatched before is over",
           ),
       }),
       result: z.object({

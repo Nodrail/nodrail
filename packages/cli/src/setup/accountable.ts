@@ -11,7 +11,9 @@ import {
   isAccountable,
   limitsOf,
   pathLocksOf,
-  limitKey,
+  countedLocally,
+  limitCount,
+  type RunLimit,
   runLimitsOf,
   declaredGateId,
   declaredGates,
@@ -241,16 +243,15 @@ export const evidenceText = (line: EvidenceLine) =>
   `gate ${line.gate} #${line.index + 1}: ${line.evidence}, ${line.authority}; producers ${line.producers.join(", ")}; ${line.failure ? `! ${line.failure}` : line.read}`;
 
 /**
- * Run limits and path locks (engine level 6) count runs on every machine,
- * so only a control-plane-managed connection enforces them; anywhere else
- * the hook would deny what they cover, so plan refuses to activate them.
- * A limit per key works without one: this machine keeps its leases; with
- * one, only on a key shared with it (`share: cloud`), the only values it
- * ever sees. A
- * limit grouped by a brief field counts synchronous dispatches, which only
- * the local Claude Code hook can do: connected, or on another host, or
- * across the environment, it would deny every dispatch. A limit that only
- * warns says it isn't counted and denies nothing.
+ * Run limits and path locks (engine level 6) count what no machine sees
+ * alone, so a control-plane-managed connection enforces them; anywhere
+ * else the hook would deny what they cover, so plan refuses to activate
+ * them. A limit across the project that counts sessions or dispatches is
+ * the exception: this machine keeps its leases. Connected, a limit per key
+ * counts only a key shared with the control plane (`share: cloud`), the
+ * only values it ever sees. Dispatches are counted only on Claude Code,
+ * whose synchronous Agent calls end in an outcome the hook sees. A limit
+ * that only warns says it isn't counted and denies nothing.
  */
 function coordinationProblems(
   document: PolicyDocument | null,
@@ -259,29 +260,24 @@ function coordinationProblems(
 ) {
   if (!document) return [];
   const limits = runLimitsOf(document).filter(({ mode }) => mode !== "warn");
-  const grouped = limits.flatMap(({ id, across, group_by }) => {
-    if (!group_by) return [];
-    const where = connected
-      ? "the control plane can't count dispatches by brief field yet"
-      : across !== "project"
-        ? "only a project's dispatches are counted, on this machine"
-        : host && host !== "claude-code"
-          ? `${host} can't report a dispatch's outcome, so only local Claude Code counts them`
-          : null;
-    return where
-      ? [
-          `Run limit ${id} groups by brief field ${group_by.brief}: ${where}; the hook would deny every dispatch. Use mode: warn, or remove group_by.`,
-        ]
+  const dispatching = (limit: RunLimit) => limitCount(limit) === "dispatches";
+  const elsewhere =
+    host && host !== "claude-code"
+      ? limits
+          .filter(dispatching)
+          .map(
+            ({ id }) =>
+              `Run limit ${id} counts dispatches, and ${host} doesn't report when a dispatch ends; the hook would deny every dispatch. Use mode: warn, or Claude Code.`,
+          )
       : [];
-  });
-  if (connected) return [...grouped, ...unsharedKeyLimits(document, limits)];
+  if (connected) return [...elsewhere, ...unsharedKeyLimits(document, limits)];
   return [
-    ...grouped,
+    ...elsewhere,
     ...limits
-      .filter((limit) => limitKey(limit) === null && !limit.group_by)
+      .filter((limit) => !countedLocally(limit))
       .map(
-        ({ id }) =>
-          `Run limit ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every call.`,
+        (limit) =>
+          `Run limit ${limit.id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every ${dispatching(limit) ? "dispatch" : "call"}.`,
       ),
     ...pathLocksOf(document).map(
       ({ id }) =>
@@ -346,7 +342,7 @@ export function accountablePlan(input: {
   /** Whether the hook gets `--evidence`, so Cloud can be asked. */
   cloud: boolean;
   connected?: "cloud" | "local";
-  /** The host whose hook enforces it: grouped limits count only Claude Code's dispatches. */
+  /** The host whose hook enforces it: limits that count dispatches count only Claude Code's. */
   host?: Runtime;
 }) {
   const document = effectiveDocument(input.effective);

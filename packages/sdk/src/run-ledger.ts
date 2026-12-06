@@ -20,11 +20,7 @@ export {
   type Environment,
 } from "./ledger.ts";
 export { checksDirectory, git, nodrailDirectory } from "./run-key.ts";
-export {
-  DISPATCH_REF,
-  listDispatches,
-  releaseDispatchSession,
-} from "./dispatch-leases.ts";
+export { LEASE_REF, listLeases, releaseLeases } from "./lease-store.ts";
 export { currentKeys, reportedKeys } from "./hook-keys.ts";
 export { pinKey, pinnedKey, pinnedKeys, type RunKey } from "./run-keys.ts";
 export { queryRuns, type QueryContext } from "./step-reducer.ts";

@@ -360,7 +360,7 @@ A key's name is a lowercase letter, then lowercase letters, digits and `_`, at m
 
 Each key's value is pinned in the run's ledger, a `run.key` event with its `name`, `value` and `source` (the declared source, as written), so the run doesn't change value halfway. Before each call the hook reads the sources it can: the environment and the branch. After a dispatch that goes ahead, it reads the keys with a `brief:` source again, with the brief, in the key's own order. A source listed earlier replaces a value a later one gave, once, even with the same value; from the same or a later source, the same value records nothing, and a different one is recorded as ignored (`nodrail-policy runs show` says so) and the hook warns, except from the branch: a session that switches branch keeps its run, quietly. To work on another value, start another run (`NODRAIL_RUN`). The branch is read at most once per hook call, and once a run's branch gives a key no value it isn't read again for that key in that run, until the key's branch sources or pattern change or the run starts again (its ledger file removed). No branch at all (a detached HEAD, a rebase) is read again on the next call. Runs keep a ledger when the rules have gates, budgets or contracts, or when the folder is connected; keys need the policy's contracts, so a policy that declares one always keeps a ledger.
 
-To keep one session at a time on a value, a [run limit `across: key.<name>`](rules.md#run-limits-and-path-locks) refuses (or, with `mode: warn`, warns) a second session on it, with or without a control plane, naming the run that holds it and how to free it.
+To keep one session at a time on a value, a [run limit `per: key.<name>`](rules.md#run-limits-and-path-locks) refuses (or, with `mode: warn`, warns) a second session on it, with or without a control plane, naming the run that holds it and how to free it.
 
 **What leaves the machine.** Only keys declared `share: cloud`, and only their values:
 
@@ -368,7 +368,7 @@ To keep one session at a time on a value, a [run limit `across: key.<name>`](rul
 - **Reports** (OTLP spans from `telemetry:` or `--report`) carry them as `nodrail.key.<name>` on decision and run event spans, a call's outcome included when the hook can read the repository's policy.
 - **PR outcomes**: `nodrail outcome submit` reads each merged PR's head branch in CI with the `branch:` sources of the `share: cloud` keys in the repository's nodrail.yaml, and sends their values with it (see [PR outcomes](../../cli/docs/outcomes.md)). A PR received any other way has no keys.
 
-The control plane keeps only the names its environment's live policy declares `share: cloud`, whatever a hook or a report sends, and a connected project's run limit `across: key.<name>` needs that key shared: `nodrail plan` and `apply` refuse one kept local, which the control plane would never see.
+The control plane keeps only the names its environment's live policy declares `share: cloud`, whatever a hook or a report sends, and a connected project's run limit `per: key.<name>` needs that key shared: `nodrail plan` and `apply` refuse one kept local, which the control plane would never see.
 
 A control plane from before keys refuses a decision or step that carries them; the hook sends it once more without them, and leaves keys out for a day.
 

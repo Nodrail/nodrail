@@ -20,10 +20,6 @@ export function hostOf(call: string | undefined) {
   return host && HOST.test(host) ? host : "claude-code";
 }
 
-/** Where a run limit counts: the enrolled project, or the environment. */
-export const scopeKeyOf = (context: RuntimeContext) =>
-  context.enrollmentProjectId ?? "environment";
-
 /**
  * Where a path lock counts: the enrolled project, else the repository the
  * change is in (by digest), so a lock in one repository of an environment
@@ -40,12 +36,6 @@ export const lockScopeOf = (context: RuntimeContext, repository: string) =>
  */
 export const shownRun = (key: string | null, ref: string) =>
   key && !key.startsWith("session:") ? key : ref;
-
-/** The lease keys that hold a run's slots: `run:<ref>`, then `run:<ref>:<n>`. */
-export const RUN_LEASE = (ref: string) => ({
-  exact: `run:${ref}`,
-  later: `run:${ref}:%`,
-});
 
 /** The lease expiry SQL: now plus the active lease. */
 export const leaseEnd = (seconds: number) =>
