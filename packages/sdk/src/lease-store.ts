@@ -17,6 +17,7 @@ import {
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -28,6 +29,7 @@ import {
 } from "./coordination-rules.ts";
 import { carryOver, leasesToCarry, type KeyLimitOf } from "./lease-carry.ts";
 import { LOCK_WAIT_MS } from "./ledger.ts";
+import { LockTakenOver } from "./lock-holder.ts";
 import { withProcessLock } from "./local-lock.ts";
 import { sessionRef } from "./session-ref.ts";
 
@@ -107,8 +109,20 @@ function read(file: string): Lease[] {
   }
 }
 
-function write(file: string, leases: Lease[]) {
+/** Which store file is in place: none, or its inode, last change and size. */
+const identity = (file: string) => {
+  const state = statSync(file, { throwIfNoEntry: false });
+  return state ? `${state.ino}:${state.mtimeMs}:${state.size}` : "none";
+};
+
+/**
+ * Writes the store whole, fenced: only while this process still holds the
+ * lock and the store is the one it read, so a writer that stalled past the
+ * lock's cap never replaces what the one that took over wrote.
+ */
+function write(file: string, leases: Lease[], fence: () => void) {
   if (!leases.length) {
+    fence();
     rmSync(file, { force: true });
     return;
   }
@@ -118,6 +132,7 @@ function write(file: string, leases: Lease[]) {
       flag: "wx",
       mode: 0o600,
     });
+    fence();
     renameSync(temporary, file);
   } finally {
     rmSync(temporary, { force: true });
@@ -137,7 +152,15 @@ function changing<T>(
   const file = fileOf(directory);
   return withProcessLock(
     `${file}.lock`,
-    () => {
+    (lock) => {
+      const readAt = identity(file);
+      const fence = () => {
+        lock.fence();
+        if (identity(file) !== readAt)
+          throw new LockTakenOver(
+            `${file} changed while this nodrail was stalled, so nothing was written. Retry.`,
+          );
+      };
       const carried = leasesToCarry(directory)
         ? carryOver(directory, keyLimits).flatMap((lease) => {
             const valid = entryShape.safeParse(lease);
@@ -146,8 +169,8 @@ function changing<T>(
         : [];
       const stored = [...read(file), ...carried];
       const { leases, result } = change(stored);
-      if (leases) write(file, leases);
-      else if (carried.length) write(file, stored);
+      if (leases) write(file, leases, fence);
+      else if (carried.length) write(file, stored, fence);
       return result;
     },
     undefined,
@@ -451,7 +474,10 @@ export function releaseLeases(
     } catch (error) {
       if (
         attempt >= RELEASE_TRIES ||
-        !(error as Error).message.startsWith(BUSY)
+        !(
+          error instanceof LockTakenOver ||
+          (error as Error).message.startsWith(BUSY)
+        )
       )
         throw error;
     }

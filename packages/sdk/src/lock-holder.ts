@@ -4,6 +4,8 @@
 // system gave to another process since doesn't hold a lock.
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import type * as fs from "node:fs";
+import type { Stats } from "node:fs";
 
 /** When a process started, in ms, as `ps` tells it (POSIX); null when it can't. */
 export function startOf(pid: number): number | null {
@@ -33,7 +35,7 @@ const startSlackMs = 3_000;
 const unverifiedMs = 3_600_000;
 
 /** When this process started, recorded in its markers. */
-export const ownStart = () => Math.round(Date.now() - process.uptime() * 1000);
+export const ownStart = () => Math.round(performance.timeOrigin);
 
 /** A marker's name: its holder's id and start time, and a name never reused. */
 export const markerName = (pid: number, start: number) =>
@@ -70,3 +72,55 @@ export function holderLives(
     return Math.abs(started - recorded) <= startSlackMs;
   return signalled || age < unverifiedMs;
 }
+
+/**
+ * This process stalled holding a lock past its cap, and another took it
+ * over: what it was about to write could replace newer work, so it
+ * writes nothing. Never retried here; the call can be made again.
+ */
+export class LockTakenOver extends Error {}
+
+/** A lock held while `work` runs: `fence` throws LockTakenOver once it is no longer this process's. */
+export type HeldLock = { fence: () => void };
+
+/** Throws LockTakenOver unless this process's marker is still in place. */
+export function fenced(folder: string, marker: () => Stats | undefined) {
+  let state: Stats | undefined;
+  try {
+    state = marker();
+  } catch {
+    state = undefined;
+  }
+  if (!state)
+    throw new LockTakenOver(
+      `Another nodrail took over ${folder} while this one was stalled, so nothing was written. Retry.`,
+    );
+}
+
+/** An earlier nodrail's lock file, as observed: which one, and when touched. */
+export const legacyOf = (state: Stats) =>
+  `legacy:${state.ino}:${state.mtimeMs}` as const;
+
+/** The filesystem and process calls a local lock makes. */
+export type LockIO = {
+  fs: Pick<
+    typeof fs,
+    | "mkdirSync"
+    | "mkdtempSync"
+    | "readdirSync"
+    | "linkSync"
+    | "renameSync"
+    | "rmdirSync"
+    | "rmSync"
+    | "statSync"
+    | "unlinkSync"
+    | "utimesSync"
+    | "writeFileSync"
+  >;
+  kill: typeof process.kill;
+  /** When a process started, in ms; null when it can't be told. */
+  startOf?: (pid: number) => number | null;
+  platform?: NodeJS.Platform;
+  pause?: (ms: number) => void;
+  warn?: (message: string) => void;
+};

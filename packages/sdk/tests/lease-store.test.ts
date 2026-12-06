@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -19,6 +20,7 @@ import {
   ACTIVE_LEASE_SECONDS,
   DISPATCH_LEASE_SECONDS,
 } from "../src/coordination-rules.ts";
+import { LockTakenOver } from "../src/lock-holder.ts";
 import {
   RENEW_SECONDS,
   admitLeases,
@@ -218,6 +220,46 @@ describe("session leases", () => {
     writeFileSync(file, JSON.stringify({ leases: [{ limit: "solo" }] }));
     expect(() => take(root, "a")).toThrow(file);
   });
+
+  test.each([
+    ["its marker was taken", true],
+    ["the store changed under it", false],
+  ])(
+    "a writer that stalled past the lock's cap writes nothing once %s",
+    (_, markerTaken) => {
+      const root = folder();
+      const file = join(root, "leases.json");
+      take(root, "a", { claims: [{ limit: two, value: "ENG-1" }] });
+      const newer = JSON.stringify({
+        leases: [],
+        by: "the one that took over",
+      });
+      let stalled = false;
+      // Runs inside the locked change: the stall, and another nodrail's
+      // takeover and write meanwhile.
+      const stopped = () => {
+        const lock = `${file}.lock`;
+        if (stalled || !existsSync(lock)) return false;
+        stalled = true;
+        if (markerTaken)
+          for (const name of readdirSync(lock)) rmSync(join(lock, name));
+        writeFileSync(file, newer);
+        return false;
+      };
+      expect(() =>
+        take(root, "b", {
+          claims: [{ limit: two, value: "ENG-1" }],
+          stopped,
+        }),
+      ).toThrow(LockTakenOver);
+      expect(stalled).toBe(true);
+      expect(readFileSync(file, "utf8")).toBe(newer);
+      // Retried, it counts against what the one that took over wrote.
+      expect(
+        take(root, "b", { claims: [{ limit: two, value: "ENG-1" }] }),
+      ).toEqual([]);
+    },
+  );
 
   test("fields a later nodrail adds are read past", () => {
     const root = folder();
@@ -478,7 +520,11 @@ describe("leases an earlier nodrail kept", () => {
     expect(holders(take(root, "b", { now: at(1), keyLimits }))).toEqual([
       ["solo", 1, "acme/app/a"],
     ]);
-    expect(readdirSync(root).sort()).toEqual(["leases.json"]);
+    // The files are gone; an earlier nodrail's lock file is its own.
+    expect(readdirSync(root).sort()).toEqual(["leases", "leases.json"]);
+    expect(readdirSync(join(root, "leases"))).toEqual([
+      "key-0123456789abcdef.json.lock",
+    ]);
     // So is the dispatch, matched by the digest it was grouped by.
     const perCustomer: LeaseLimit = {
       id: "per-customer",

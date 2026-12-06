@@ -196,7 +196,7 @@ test.each(["deleted", "already protected"] as const)(
         expect(folder).toBe(`${file}.secret-lock`);
         if (result === "deleted") rmSync(file);
         else windowsStore().writeSecretFile(file, '{"new":true}');
-        return work();
+        return work({ fence: () => undefined });
       },
     });
     expect(store.readSecretFile(file)).toBe(

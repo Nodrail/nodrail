@@ -3,6 +3,10 @@ import * as fs from "node:fs";
 import { dirname, join } from "node:path";
 import {
   holderLives,
+  fenced,
+  legacyOf,
+  type HeldLock,
+  type LockIO,
   MARKER,
   markerName,
   ownStart,
@@ -17,28 +21,6 @@ const native = {
   pause: (ms: number) =>
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
   warn: (message: string) => process.emitWarning(message),
-};
-type LockIO = {
-  fs: Pick<
-    typeof fs,
-    | "mkdirSync"
-    | "mkdtempSync"
-    | "readdirSync"
-    | "linkSync"
-    | "renameSync"
-    | "rmdirSync"
-    | "rmSync"
-    | "statSync"
-    | "unlinkSync"
-    | "utimesSync"
-    | "writeFileSync"
-  >;
-  kill: typeof process.kill;
-  /** When a process started, in ms; null when it can't be told. */
-  startOf?: (pid: number) => number | null;
-  platform?: NodeJS.Platform;
-  pause?: (ms: number) => void;
-  warn?: (message: string) => void;
 };
 
 const leaseMs = 30_000;
@@ -157,10 +139,6 @@ function holds(
   return holderLives(owner, age, io);
 }
 
-/** An earlier nodrail's lock file, as observed: which one, and when touched. */
-const legacyOf = (state: fs.Stats) =>
-  `legacy:${state.ino}:${state.mtimeMs}` as const;
-
 /** Reclaim only the marker observed. A replacement always arrives nonempty. */
 function observedStale(folder: string, holding: Holding, io: LockIO) {
   let names: string[];
@@ -262,6 +240,7 @@ function reclaim(folder: string, holding: Holding, io: LockIO, time: Budget) {
 }
 
 export class LocalLockBusy extends Error {}
+
 /** The lock this process held is gone: never waited on, never retried. */
 class Expired extends LocalLockBusy {}
 
@@ -273,7 +252,7 @@ class Expired extends LocalLockBusy {}
  */
 export function withProcessLock<T>(
   folder: string,
-  work: () => T,
+  work: (lock: HeldLock) => T,
   io: LockIO = native,
   { wait = 0, busy }: { wait?: number; busy?: string } = {},
 ): T {
@@ -299,13 +278,13 @@ export function withProcessLock<T>(
 /** Runs `work` under a process lock taken, and given back, within `time`. */
 function guarded<T>(
   folder: string,
-  work: () => T,
+  work: (lock: HeldLock) => T,
   io: LockIO,
   { time, stale }: { time: Budget; stale?: number },
 ) {
   const lock = acquire(folder, { leased: false, stale }, io, time);
   try {
-    return work();
+    return work({ fence: () => lock.fence() });
   } catch (error) {
     // Not the lock's own busy: `work` failed, and is never run again.
     if (error instanceof LocalLockBusy && !(error instanceof Expired))
@@ -473,6 +452,12 @@ function acquire(
         { time },
       );
     },
+    fence: () =>
+      fenced(folder, () =>
+        settle(io, () =>
+          io.fs.statSync(join(folder, name), { throwIfNoEntry: false }),
+        ),
+      ),
     release() {
       clearInterval(heartbeat);
       if (marker.remove(shared ?? budget(settleMs))) removeEmpty(folder, io);

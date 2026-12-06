@@ -75,7 +75,18 @@ export const legacyGroup = (
 
 /** Whether an earlier nodrail's leases are still waiting to be carried over. */
 export const leasesToCarry = (directory: string) =>
-  existsSync(dispatchesFile(directory)) || existsSync(keysFolder(directory));
+  existsSync(dispatchesFile(directory)) || keyFiles(directory).length > 0;
+
+/** An earlier nodrail's key lease files; their lock files are left alone. */
+function keyFiles(directory: string) {
+  try {
+    return readdirSync(keysFolder(directory)).filter(
+      (name) => name.startsWith("key-") && name.endsWith(".json"),
+    );
+  } catch {
+    return [];
+  }
+}
 
 /** A file's JSON as `shape` reads it, or null: one unreadable holds nothing. */
 function parsed<T>(file: string, shape: z.ZodType<T>): T | null {
@@ -109,23 +120,17 @@ function carryDispatches(directory: string): CarriedLease[] {
       ];
     },
   );
+  // Its lock file is an earlier nodrail's to take and give back: left alone.
   rmSync(file, { force: true });
-  rmSync(`${file}.lock`, { force: true });
   return leases;
 }
 
 function carryKeys(directory: string, limits: readonly KeyLimitOf[]) {
   const folder = keysFolder(directory);
-  let names: string[];
-  try {
-    names = readdirSync(folder).filter((name) => name.startsWith("key-"));
-  } catch {
-    return [];
-  }
   const leases: CarriedLease[] = [];
-  for (const name of names) {
+  for (const name of keyFiles(directory)) {
     const file = join(folder, name);
-    const lease = name.endsWith(".json") ? parsed(file, keyFile) : null;
+    const lease = parsed(file, keyFile);
     const split = lease ? lease.key.indexOf("=") : -1;
     if (lease && split > 0) {
       const key = lease.key.slice(0, split);
@@ -151,7 +156,7 @@ function carryKeys(directory: string, limits: readonly KeyLimitOf[]) {
   try {
     rmdirSync(folder);
   } catch {
-    // Something else is in it: left as it is.
+    // Something else is in it, such as a lock file: left as it is.
   }
   return leases;
 }

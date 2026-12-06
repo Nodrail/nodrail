@@ -17,6 +17,7 @@ import {
   processAlive,
   withProcessLock,
 } from "../src/local-lock.ts";
+import { LockTakenOver } from "../src/lock-holder.ts";
 
 let io: {
   fs: typeof fs;
@@ -548,4 +549,28 @@ describe("a holder's liveness", () => {
       readdirSync(folder).filter((name) => name.includes("stale")),
     ).toEqual([]);
   });
+});
+
+test("a holder that stalled past the cap and was taken over is fenced from writing", () => {
+  const directory = join(folder, "fenced");
+  const written: string[] = [];
+  expect(() =>
+    withProcessLock(
+      directory,
+      (lock) => {
+        lock.fence();
+        written.push("before");
+        // Another nodrail found the marker past the cap and took the lock.
+        for (const name of readdirSync(directory))
+          rmSync(join(directory, name));
+        writeFileSync(join(directory, `42-${"0".repeat(8)}`), "");
+        lock.fence();
+        written.push("after");
+      },
+      io,
+    ),
+  ).toThrow(LockTakenOver);
+  expect(written).toEqual(["before"]);
+  // The new holder's marker is left as it is.
+  expect(readdirSync(directory)).toEqual([`42-${"0".repeat(8)}`]);
 });
