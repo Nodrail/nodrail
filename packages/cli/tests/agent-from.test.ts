@@ -268,7 +268,12 @@ describe.skipIf(windows)("an Agent read from a host file", () => {
       expect(readlinkSync(join(p.cwd, `.claude/agents/${name}.md`))).toBe(
         `../../${sourceOf(name)}`,
       );
-    expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
+    // The import's record stays, so apply takes the links over again.
+    expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(true);
+    const again = await p.run("apply", "--yes");
+    expect(again.err).toBe("");
+    expect(again.code).toBe(0);
+    expect(lstatSync(join(p.cwd, applied)).isSymbolicLink()).toBe(false);
   });
 
   test("a field nodrail.yaml sets wins over the file's, and plan names what it replaces", async () => {
