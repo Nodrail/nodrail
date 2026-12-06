@@ -466,7 +466,8 @@ test("publication pins the gate addresses and sorted external verifier names", (
         evidence: "ci-tests",
         authority: "externally-verified",
         subject: "revision",
-        where: [],
+        // No `where` on a check's result asks for it to have passed.
+        where: [{ path: ["status"], op: "eq", value: "passed" }],
       },
     ]),
   });
@@ -681,7 +682,7 @@ describe(
         "    - { evidence: qa, authority: runtime-observed, subject: revision }\n";
       const all = impacts(
         gate(ci("externally-verified")),
-        gate(ci("runtime-observed", ", where: { status: passed }") + qa),
+        gate(ci("runtime-observed", ", where: { status: failed }") + qa),
       ).join("\n");
       expect(all).toContain(
         "loosened: ci authority externally-verified → runtime-observed",
@@ -694,6 +695,13 @@ describe(
           gate(ci("runtime-observed")),
         ).join("\n"),
       ).toContain("loosened: no longer needs qa");
+      // A bare requirement on a check already asks for status: passed.
+      expect(
+        impacts(
+          gate(ci("runtime-observed")),
+          gate(ci("runtime-observed", ", where: { status: passed }")),
+        ).join("\n"),
+      ).not.toContain("conditions or contract changed");
     });
   },
 );

@@ -95,10 +95,7 @@ checks:
       exit_code: 0,
     });
     expect(
-      readEvidence(
-        ledgerDirectory(project.cwd, {}),
-        "documentation-review",
-      )[0],
+      readEvidence(ledgerDirectory(project.cwd, {}), "documentation-review")[0],
     ).toMatchObject({
       subject: { kind: "revision" },
       value: { status: "passed", exit_code: 0 },
@@ -208,6 +205,104 @@ checks:
     expect((await call("typecheck")).isError).toBe(true);
     expect(readEvidence(ledger, "typecheck")).toHaveLength(1);
     await enabled.client.close();
+  });
+});
+
+describe("a check's failure never opens a gate", () => {
+  test("a bare requirement on a check asks for status: passed, and a passed-only contract still loads", async () => {
+    const node = JSON.stringify(process.execPath);
+    const project = projectFolder({
+      "nodrail.yaml": `kind: nodrail.project/v1
+imports: ["./policy.yaml"]
+checks:
+  lint:
+    command: [${node}, "-e", "process.exit(0)"]
+  typecheck:
+    command: [${node}, "-e", "process.exit(1)"]
+  qa-tests:
+    command: [${node}, "-e", "process.exit(1)"]
+`,
+      "policy.yaml": `- required_engine_version: 6
+- contracts:
+    shapes:
+      command-result:
+        properties:
+          status: { values: [passed, failed] }
+          exit_code: { type: integer, min: 0 }
+      passed-only:
+        properties:
+          status: { values: [passed] }
+    evidence:
+      lint:
+        shape: command-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      typecheck:
+        shape: command-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      qa-tests:
+        shape: passed-only
+        producers: [{ class: runtime-observed }]
+        subject: revision
+- gate: Checked before deployment
+  command: { prefix: deploy }
+  requires:
+    - { evidence: lint, authority: runtime-observed, subject: revision }
+    - { evidence: typecheck, authority: runtime-observed, subject: revision }
+    - { evidence: qa-tests, authority: runtime-observed, subject: revision }
+  otherwise: deny
+`,
+    });
+    onTestFinished(() => {
+      rmSync(project.cwd, { recursive: true, force: true });
+      rmSync(project.home, { recursive: true, force: true });
+    });
+    const git = (...args: string[]) =>
+      execFileSync("git", args, { cwd: project.cwd });
+    git("init", "--quiet");
+    const lock = await project.run("policy", "lock");
+    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
+    git("add", "nodrail.yaml", "nodrail.lock.yaml");
+    git(
+      "-c",
+      "user.name=Test",
+      "-c",
+      "user.email=user@example.com",
+      "commit",
+      "-qm",
+      "checks",
+    );
+    // The passed-only contract (as written for the earlier recipe) loads.
+    const client = await clientOf(
+      await serverFor(
+        ["--allow-checks"],
+        {},
+        {
+          cwd: project.cwd,
+          home: project.home,
+        },
+      ),
+    );
+    const run = async (name: string) =>
+      JSON.parse((await client.call("nodrail_run_check", { name })).text);
+    expect(await run("lint")).toMatchObject({ status: "passed" });
+    expect(await run("typecheck")).toMatchObject({ status: "failed" });
+    expect(await run("qa-tests")).toMatchObject({ status: "failed" });
+    const ledger = ledgerDirectory(project.cwd, {});
+    // A failure is still recorded: valid where the contract can say so.
+    expect(readEvidence(ledger, "typecheck")).toMatchObject([
+      { validation: { state: "valid" }, value: { status: "failed" } },
+    ]);
+    expect(readEvidence(ledger, "qa-tests")).toMatchObject([
+      { validation: { state: "invalid" }, value: null },
+    ]);
+    const shown = async (name: string) =>
+      (await project.run("evidence", "show", name)).out;
+    expect(await shown("lint")).toContain("met here");
+    expect(await shown("typecheck")).toContain("not met");
+    expect(await shown("qa-tests")).toContain("not met");
+    await client.client.close();
   });
 });
 

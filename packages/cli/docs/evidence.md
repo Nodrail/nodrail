@@ -33,10 +33,10 @@ A requirement is met only by the latest event about **this** revision: the commi
 
 ## Who produces it
 
-| Producer              | Command                                                     | Where it is kept                                                               | What it can satisfy                                                   |
-| --------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| `runtime-observed`    | `nodrail evidence run <name> -- <command>`, on this machine | the ledger folder (`.git/nodrail/runs/evidence/<name>.jsonl`), never committed | local gates asking for `runtime-observed` or less; never a control-plane gate |
-| `externally-verified` | `nodrail evidence submit <name>` in a GitHub Actions job    | The control plane, checked against a verifier                                              | every authority, local (the hook asks the control plane) and the control plane                |
+| Producer              | Command                                                     | Where it is kept                                                               | What it can satisfy                                                            |
+| --------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `runtime-observed`    | `nodrail evidence run <name> -- <command>`, on this machine | the ledger folder (`.git/nodrail/runs/evidence/<name>.jsonl`), never committed | local gates asking for `runtime-observed` or less; never a control-plane gate  |
+| `externally-verified` | `nodrail evidence submit <name>` in a GitHub Actions job    | The control plane, checked against a verifier                                  | every authority, local (the hook asks the control plane) and the control plane |
 
 A URL, a provider name or an exit code in the payload proves nothing: who produced the evidence is the runtime's or the verifier's to say, never the value's.
 
@@ -80,7 +80,7 @@ Git itself changes `.git` as usual: `git commit` names no path there.
 
 The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool.
 
-Each check name must also be declared as runtime-observed evidence in the policy. Its shape must accept `{ status: passed|failed, exit_code: integer }`. The runtime records the observed exit code and timestamps, validates that value against the pinned evidence contract, and binds it to the work revision only when the revision stays unchanged for the duration of the check. A nonzero exit is valid evidence of a failed check. A revision change has no usable subject and cannot satisfy a revision-bound requirement.
+Each check name must also be declared as runtime-observed evidence in the policy. Its shape must accept `{ status: passed }`, with an integer `exit_code` when it declares one. Declare `status: { values: [passed, failed] }` to keep failures as valid evidence. The runtime records the status, the observed exit code and timestamps, validates that value against the pinned evidence contract, and binds it to the work revision only when the revision stays unchanged for the duration of the check. A nonzero exit is valid evidence of a failed check where the contract accepts `failed`, and invalid evidence where it doesn't. Neither ever opens a gate: a requirement without `where` on a check asks for `status: passed`. A revision change has no usable subject and cannot satisfy a revision-bound requirement.
 
 ```yaml
 checks:
@@ -91,6 +91,40 @@ checks:
     command: [python, scripts/check_migrations.py]
     timeout_seconds: 120
 ```
+
+A gate names the checks it waits for. This one holds a deployment until both checks passed on the revision being deployed:
+
+```yaml
+- required_engine_version: 6
+- contracts:
+    shapes:
+      check-result:
+        properties:
+          status: { values: [passed, failed], report: true }
+          exit_code: { type: integer, min: 0 }
+    evidence:
+      typecheck:
+        shape: check-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      migration-review:
+        shape: check-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+- gate: Checked before deploying
+  command: { prefix: pnpm deploy }
+  requires:
+    # No `where`: the check must have passed on this revision.
+    - { evidence: typecheck, authority: runtime-observed, subject: revision }
+    - {
+        evidence: migration-review,
+        authority: runtime-observed,
+        subject: revision,
+      }
+  otherwise: deny
+```
+
+A failed `typecheck` is recorded, and `nodrail evidence show typecheck` says the gate is not met. Rerun the check after the fix: only the latest result for the current revision counts.
 
 The project chooses evidence names, check commands, gates, allowed agents, action scopes and sequencing. The same check can be gated on a tool call, a dispatch or another supported action. A project can also use `nodrail evidence run` when it needs a custom result payload. As with other runtime-observed evidence, this executes project code with the MCP process's permissions. Use an appropriately isolated environment for untrusted check commands.
 
