@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,6 +14,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   cleanRevision,
+  gitEnvironment,
+  hardenedArgs,
+  PROBLEMS,
   readWorkRevision,
   readWorkRevisionAsync,
   workRevision,
@@ -83,7 +87,7 @@ describe("cleanRevision", () => {
   });
 });
 
-describe("a reading can't be steered by git config or the index", () => {
+describe("a reading can't be steered by what the repository configures", () => {
   const git = (folder: string, ...args: string[]) =>
     spawnSync("git", args, { cwd: folder, encoding: "utf8" });
   /** A program that leaves a mark when run, as config could name. */
@@ -93,88 +97,206 @@ describe("a reading can't be steered by git config or the index", () => {
     writeFileSync(script, `#!/bin/sh\ntouch '${mark}'\ncat\n`, { mode: 0o755 });
     return { mark, script };
   };
-
-  test.skipIf(process.platform === "win32")(
-    "fsmonitor, textconv, external diff and filter drivers never run, and content is compared as stored",
-    async () => {
-      const { folder, head } = repository();
-      const outside = mkdtempSync(join(tmpdir(), "nodrail-programs-"));
-      folders.push(outside);
-      const programs = [
-        "fsmonitor",
-        "textconv",
-        "external",
-        "clean",
-        "smudge",
-      ].map((name) => [name, marker(outside, name)] as const);
-      const at = Object.fromEntries(programs);
-      writeFileSync(join(folder, ".gitattributes"), "* filter=x diff=t\n");
-      git(folder, "add", ".gitattributes");
-      git(folder, "commit", "-qm", "attributes");
-      git(folder, "config", "core.fsmonitor", at.fsmonitor!.script);
-      git(folder, "config", "diff.t.textconv", at.textconv!.script);
-      git(folder, "config", "diff.external", at.external!.script);
-      git(folder, "config", "filter.x.clean", at.clean!.script);
-      git(folder, "config", "filter.x.smudge", at.smudge!.script);
-      expect(workRevision(folder)).toBe(cleanRevision(head()));
-      writeFileSync(join(folder, "a.txt"), "two\n");
-      const sync = readWorkRevision(folder);
-      expect(sync.digest).toMatch(/^sha256:/);
-      expect(sync.filters).toEqual(["x"]);
-      expect((await readWorkRevisionAsync(folder)).digest).toBe(sync.digest);
-      for (const [, { mark }] of programs) expect(existsSync(mark)).toBe(false);
-    },
-  );
-
-  test("assume-unchanged, skip-worktree, sparse checkout and config includes make it unknown", () => {
-    for (const [setup, problem] of [
-      [
-        (f: string) => git(f, "update-index", "--assume-unchanged", "a.txt"),
-        "assume-unchanged",
-      ],
-      [
-        (f: string) => git(f, "update-index", "--skip-worktree", "a.txt"),
-        "skip-worktree",
-      ],
-      [
-        (f: string) => git(f, "config", "core.sparseCheckout", "true"),
-        "sparse checkout",
-      ],
-      [
-        (f: string) => git(f, "config", "include.path", "elsewhere"),
-        "includes other files",
-      ],
-      [
-        (f: string) => git(f, "config", "includeIf.gitdir:/.path", "elsewhere"),
-        "includes other files",
-      ],
-    ] as const) {
-      const { folder } = repository();
-      setup(folder);
-      const read = readWorkRevision(folder);
-      expect(read.digest).toBeNull();
-      expect(read.problem).toContain(problem);
-    }
-  });
-
-  test("the caller's GIT_ variables and the person's global config don't reach git", () => {
-    const { folder, head } = repository();
-    const clean = cleanRevision(head());
-    const home = mkdtempSync(join(tmpdir(), "nodrail-home-"));
-    folders.push(home);
-    writeFileSync(
-      join(home, ".gitconfig"),
-      "[core]\n\tfsmonitor = /bin/false-not-here\n",
-    );
+  const scratch = (prefix: string) => {
+    const folder = mkdtempSync(join(tmpdir(), prefix));
+    folders.push(folder);
+    return folder;
+  };
+  /** Runs `body` with a home whose global git config is `config`. */
+  const withHome = <T>(config: string, body: (home: string) => T): T => {
+    const home = scratch("nodrail-home-");
+    writeFileSync(join(home, ".gitconfig"), config);
     const saved = { ...process.env };
     try {
       process.env.HOME = home;
-      process.env.GIT_DIR = join(home, "nowhere");
-      process.env.GIT_CONFIG_PARAMETERS =
-        "'core.fsmonitor=/bin/false-not-here'";
-      expect(workRevision(folder)).toBe(clean);
+      process.env.XDG_CONFIG_HOME = join(home, "xdg");
+      return body(home);
     } finally {
       process.env = saved;
     }
+  };
+
+  test.skipIf(process.platform === "win32")(
+    "fsmonitor, textconv and external diff never run from any config",
+    async () => {
+      const outside = scratch("nodrail-programs-");
+      const global = marker(outside, "global-fsmonitor");
+      await withHome(
+        `[core]\n\tfsmonitor = ${global.script}\n`,
+        async () => {
+          const { folder, head } = repository();
+          const programs = ["fsmonitor", "textconv", "external"].map(
+            (name) => [name, marker(outside, name)] as const,
+          );
+          const at = Object.fromEntries(programs);
+          writeFileSync(join(folder, ".gitattributes"), "* diff=t\n");
+          git(folder, "add", ".gitattributes");
+          git(folder, "commit", "-qm", "attributes");
+          git(folder, "config", "core.fsmonitor", at.fsmonitor!.script);
+          git(folder, "config", "diff.t.textconv", at.textconv!.script);
+          git(folder, "config", "diff.external", at.external!.script);
+          // Setting up ran git as the person would; from here only readings run.
+          rmSync(global.mark, { force: true });
+          expect(workRevision(folder)).toBe(cleanRevision(head()));
+          writeFileSync(join(folder, "a.txt"), "two\n");
+          const sync = readWorkRevision(folder);
+          expect(sync.digest).toMatch(/^sha256:/);
+          expect((await readWorkRevisionAsync(folder)).digest).toBe(
+            sync.digest,
+          );
+          for (const [, { mark }] of [...programs, ["global", global] as const])
+            expect(existsSync(mark)).toBe(false);
+        },
+      );
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a filter driver the repository defines for its tracked files makes it unknown, and never runs",
+    () => {
+      const outside = scratch("nodrail-programs-");
+      const clean = marker(outside, "clean");
+      const smudge = marker(outside, "smudge");
+      const { folder } = repository();
+      git(folder, "config", "filter.x.clean", clean.script);
+      git(folder, "config", "filter.x.smudge", smudge.script);
+      // Defined, but no tracked file uses it: read, with the driver off.
+      writeFileSync(join(folder, "a.txt"), "two\n");
+      const unused = readWorkRevision(folder);
+      expect(unused.digest).toMatch(/^sha256:/);
+      expect(unused.filters).toEqual(["x"]);
+      writeFileSync(join(folder, ".gitattributes"), "*.txt filter=x\n");
+      const used = readWorkRevision(folder);
+      expect(used.digest).toBeNull();
+      expect(used.problem).toContain('filter driver "x"');
+      expect(used.problem).toContain("global git config");
+      expect(existsSync(clean.mark)).toBe(false);
+      expect(existsSync(smudge.mark)).toBe(false);
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "the person's global filter driver applies: a clean tree is its commit, and touching a file changes nothing",
+    () => {
+      // A stand-in for Git LFS: stores text upper-cased, checks it out lower.
+      const filter =
+        '[filter "up"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n\trequired = true\n';
+      withHome(filter, () => {
+        const { folder, head } = repository();
+        writeFileSync(join(folder, ".gitattributes"), "*.dat filter=up\n");
+        writeFileSync(join(folder, "big.dat"), "large content\n");
+        git(folder, "add", ".gitattributes", "big.dat");
+        git(folder, "commit", "-qm", "filtered");
+        expect(git(folder, "cat-file", "blob", "HEAD:big.dat").stdout).toBe(
+          "LARGE CONTENT\n",
+        );
+        const clean = cleanRevision(head());
+        expect(workRevision(folder)).toBe(clean);
+        const later = new Date(Date.now() + 60_000);
+        utimesSync(join(folder, "big.dat"), later, later);
+        expect(workRevision(folder)).toBe(clean);
+        writeFileSync(join(folder, "big.dat"), "other content\n");
+        expect(workRevision(folder)).not.toBe(clean);
+        // The repository redefining the person's driver is refused…
+        writeFileSync(join(folder, "big.dat"), "large content\n");
+        git(folder, "config", "filter.up.clean", "cat");
+        expect(readWorkRevision(folder).problem).toContain('filter driver "up"');
+        // …but repeating it as it is (`git lfs install --local`) isn't.
+        git(folder, "config", "filter.up.clean", "tr a-z A-Z");
+        expect(workRevision(folder)).toBe(clean);
+      });
+    },
+  );
+
+  test("includes are refused only in the repository's own config", () => {
+    withHome("[include]\n\tpath = ~/more.gitconfig\n", () => {
+      const { folder, head } = repository();
+      expect(workRevision(folder)).toBe(cleanRevision(head()));
+      for (const key of ["include.path", "includeIf.gitdir:/.path"]) {
+        const { folder: other } = repository();
+        git(other, "config", key, "elsewhere");
+        const read = readWorkRevision(other);
+        expect(read.digest).toBeNull();
+        expect(read.problem).toContain("includes other files");
+      }
+    });
+  });
+
+  test("assume-unchanged and skip-worktree files are read from the work tree", () => {
+    for (const flag of ["--assume-unchanged", "--skip-worktree"]) {
+      const { folder, head } = repository();
+      const clean = cleanRevision(head());
+      git(folder, "update-index", flag, "a.txt");
+      // Nothing hidden differs: still the commit.
+      expect(workRevision(folder)).toBe(clean);
+      writeFileSync(join(folder, "a.txt"), "hidden edit\n");
+      expect(git(folder, "diff", "HEAD", "--stat").stdout).toBe("");
+      const edited = readWorkRevision(folder);
+      expect(edited.digest).toMatch(/^sha256:/);
+      expect(edited.digest).not.toBe(clean);
+      expect(edited.hidden.changed).toEqual(["a.txt"]);
+      // Stable: the same hidden edit reads the same.
+      expect(workRevision(folder)).toBe(edited.digest);
+      writeFileSync(join(folder, "a.txt"), "another\n");
+      expect(workRevision(folder)).not.toBe(edited.digest);
+      rmSync(join(folder, "a.txt"));
+      const gone = readWorkRevision(folder);
+      if (flag === "--assume-unchanged") {
+        expect(gone.hidden.removed).toEqual(["a.txt"]);
+        expect(gone.digest).not.toBe(clean);
+      } else expect(gone.digest).toBe(clean); // left out, as sparse does
+    }
+  });
+
+  test("a sparse checkout reads as its commit", () => {
+    const { folder, head } = repository();
+    mkdirSync(join(folder, "in"));
+    mkdirSync(join(folder, "out"));
+    writeFileSync(join(folder, "in", "kept.txt"), "kept\n");
+    writeFileSync(join(folder, "out", "left.txt"), "left out\n");
+    git(folder, "add", ".");
+    git(folder, "commit", "-qm", "folders");
+    expect(git(folder, "sparse-checkout", "set", "in").status).toBe(0);
+    expect(existsSync(join(folder, "out", "left.txt"))).toBe(false);
+    expect(workRevision(folder)).toBe(cleanRevision(head()));
+    writeFileSync(join(folder, "in", "kept.txt"), "changed\n");
+    expect(workRevision(folder)).not.toBe(cleanRevision(head()));
+  });
+
+  test("the caller's GIT_ variables don't reach git; the person's excludes do", () => {
+    withHome("[core]\n\texcludesFile = ~/ignore\n", (home) => {
+      writeFileSync(join(home, "ignore"), "*.local\n");
+      const { folder, head } = repository();
+      const clean = cleanRevision(head());
+      writeFileSync(join(folder, "notes.local"), "mine\n");
+      expect(workRevision(folder)).toBe(clean);
+      process.env.GIT_DIR = join(home, "nowhere");
+      process.env.GIT_CONFIG_PARAMETERS = "'core.excludesFile=/dev/null'";
+      expect(workRevision(folder)).toBe(clean);
+    });
+  });
+
+  test("the person's safe.directory applies to a repository another user owns", () => {
+    const { folder } = repository();
+    // Git's own switch for a repository owned by someone else.
+    const owned = () =>
+      spawnSync(
+        "git",
+        [...hardenedArgs(), "rev-parse", "--show-toplevel"],
+        {
+          cwd: folder,
+          env: { ...gitEnvironment(), GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" },
+          encoding: "utf8",
+        },
+      ).status;
+    withHome("", () => expect(owned()).not.toBe(0));
+    withHome("[safe]\n\tdirectory = *\n", () => expect(owned()).toBe(0));
+  });
+
+  test("an unreadable revision says why", () => {
+    const outside = scratch("nodrail-plain-");
+    const read = readWorkRevision(outside);
+    expect(read.digest).toBeNull();
+    expect(read.problem).toBe(PROBLEMS.repository);
   });
 });

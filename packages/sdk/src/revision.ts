@@ -3,16 +3,21 @@
 // changes (tracked diffs, and untracked files that git doesn't ignore, by
 // name and content). Two readings are equal only when nothing in the work
 // tree changed between them. Anything that can't be read makes the
-// revision unknown, never a match. Node only.
+// revision unknown, never a match, with the reason and what to do. Node only.
 //
-// Git runs hardened (gitEnvironment, hardenedArgs): no system or global
-// config, no fsmonitor, hooks, textconv, external diff or filter driver, and
-// no replace refs, so the repository's or the user's config can neither run
-// a program nor change the bytes git compares. A repository whose config
-// includes other files, or whose index hides changes (assume-unchanged,
-// skip-worktree, sparse checkout), has no readable revision.
+// What git reads is the person's: their system and global config apply as
+// they do for them (safe.directory, core.excludesFile, line endings, Git
+// LFS's filter driver). What an agent can change with an ordinary git
+// command in the repository can't steer a reading: no fsmonitor, hook,
+// textconv or external diff runs from any config, the caller's GIT_*
+// variables are dropped, and the repository's own config may neither
+// include other files nor define a filter driver its tracked files use.
+// Files the index hides (assume-unchanged, skip-worktree, sparse checkout)
+// are read from the work tree as their own part of the revision.
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { lstatSync, readlinkSync } from "node:fs";
+import { join } from "node:path";
 
 /** All of git's work for one reading, so a hook stays inside its host's time limit. */
 const TOTAL_MS = 5000;
@@ -32,9 +37,9 @@ export const DIFF_FLAGS = [
 ] as const;
 
 /**
- * Git's environment, without the caller's `GIT_*` variables (which can
- * point git elsewhere or inject config) and without system or global
- * config, which anyone running as this user can write.
+ * Git's environment, without the caller's `GIT_*` variables, which can
+ * point git at another repository or inject config. The person's own
+ * system and global config still apply.
  */
 export function gitEnvironment(
   env: Record<string, string | undefined> = process.env,
@@ -45,53 +50,19 @@ export function gitEnvironment(
   );
   const hardened: Record<string, string> = {
     ...Object.fromEntries(kept),
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_CONFIG_GLOBAL: NOTHING,
-    GIT_ATTR_NOSYSTEM: "1",
     GIT_NO_REPLACE_OBJECTS: "1",
     GIT_TERMINAL_PROMPT: "0",
+    GIT_OPTIONAL_LOCKS: "0",
   };
   return hardened as NodeJS.ProcessEnv;
 }
 
-let lineEndings: string[] | null = null;
 /**
- * The person's own line-ending settings (`core.autocrlf`, `core.eol`), read
- * once from their system and global config and passed back explicitly: the
- * only part of that config a reading keeps, and only known values.
+ * The `-c` options before every git command: nothing any config names runs
+ * (fsmonitor, hooks), and each filter driver in `emptied` (the
+ * repository's own, which no tracked file uses) is turned off.
  */
-function lineEndingConfig(): string[] {
-  if (lineEndings) return lineEndings;
-  const allowed: Record<string, RegExp> = {
-    "core.autocrlf": /^(?:true|false|input)$/i,
-    "core.eol": /^(?:lf|crlf|native)$/i,
-  };
-  const read = (scope: string, key: string) => {
-    const result = spawnSync("git", ["config", scope, "--get", key], {
-      encoding: "utf8",
-      timeout: 2000,
-      env: Object.fromEntries(
-        Object.entries(process.env).filter(
-          ([name]) => !name.toUpperCase().startsWith("GIT_"),
-        ),
-      ) as NodeJS.ProcessEnv,
-    });
-    const value = result.status === 0 ? result.stdout.trim() : "";
-    return allowed[key]!.test(value) ? value : null;
-  };
-  lineEndings = Object.keys(allowed).flatMap((key) => {
-    const value = read("--global", key) ?? read("--system", key);
-    return value ? ["-c", `${key}=${value.toLowerCase()}`] : [];
-  });
-  return lineEndings;
-}
-
-/**
- * The `-c` options before every git command: nothing the repository's
- * config names runs, and each filter driver it defines is emptied, so
- * content is compared and copied as stored.
- */
-export function hardenedArgs(filters: string[] = []): string[] {
+export function hardenedArgs(emptied: string[] = []): string[] {
   return [
     "-c",
     "core.fsmonitor=false",
@@ -99,8 +70,7 @@ export function hardenedArgs(filters: string[] = []): string[] {
     `core.hooksPath=${NOTHING}`,
     "-c",
     "core.untrackedCache=false",
-    ...lineEndingConfig(),
-    ...filters.flatMap((name) =>
+    ...emptied.flatMap((name) =>
       ["clean", "smudge", "process"]
         .flatMap((key) => ["-c", `filter.${name}.${key}=`])
         .concat(["-c", `filter.${name}.required=false`]),
@@ -108,130 +78,281 @@ export function hardenedArgs(filters: string[] = []): string[] {
   ];
 }
 
-/**
- * What the repository's own config means for a reading: the filter drivers
- * to empty, or why its revision can't be read. `listed` is
- * `git config -z --no-includes --list` with gitEnvironment.
- */
-export function repositoryConfig(listed: Buffer | string): {
+/** Config an agent can write with `git config` in the repository. */
+const UNTRUSTED = new Set(["local", "worktree"]);
+
+/** Why a reading stops, and what the person can do about it. */
+export const PROBLEMS = {
+  repository:
+    "this folder isn't in a git work tree with a commit git trusts (check safe.directory)",
+  config: "git couldn't list its config here; Nodrail needs git 2.26 or later",
+  include:
+    "the repository's own git config includes other files; move the include to your global git config",
+  index: "git couldn't read the index",
+  diff: "git couldn't diff the work tree against HEAD, or the changes are over 32 MB; commit some of them",
+  untracked:
+    "there are more than 2000 untracked files, or one with a newline in its name; ignore, commit or rename them",
+  hashing: "git couldn't read the untracked or hidden files",
+  time: "git took more than its time to read the work tree",
+} as const;
+
+const filterProblem = (name: string) =>
+  `the repository's own git config defines the filter driver "${name}" that tracked files use; define it in your global git config (for Git LFS, \`git lfs install\`) and remove it from the repository's`;
+
+type Config = {
+  /** The repository's own filter drivers, which a reading turns off. */
   filters: string[];
+  /** The person's (system and global), which apply. */
+  drivers: string[];
   problem: string | null;
-} {
-  const filters = new Set<string>();
+};
+
+/**
+ * What the config means for a reading. `listed` is
+ * `git config --list -z --show-scope`: scope, then key and value.
+ */
+export function repositoryConfig(listed: Buffer | string): Config {
+  const items = listed.toString().split("\0");
+  const trusted = new Map<string, string>();
+  const drivers = new Set<string>();
+  const local: [string, string, string][] = [];
   let problem: string | null = null;
-  for (const item of listed.toString().split("\0")) {
-    if (!item) continue;
+  for (let at = 0; at + 1 < items.length; at += 2) {
+    const item = items[at + 1]!;
     const newline = item.indexOf("\n");
-    const key = (newline < 0 ? item : item.slice(0, newline)).toLowerCase();
-    const value = newline < 0 ? "true" : item.slice(newline + 1);
-    if (/^include(?:if\..*)?\.path$/.test(key))
-      problem ??= "the repository's git config includes other files";
-    if (key === "core.sparsecheckout" && /^(?:true|yes|on|1)$/i.test(value))
-      problem ??= "the work tree is a sparse checkout";
-    const filter = /^filter\.(.+)\.(?:clean|smudge|process|required)$/.exec(
-      // Subsection names keep their case.
-      item.slice(0, newline < 0 ? undefined : newline),
-    );
-    if (filter?.[1]) filters.add(filter[1]);
+    const key = newline < 0 ? item : item.slice(0, newline);
+    const value = newline < 0 ? "" : item.slice(newline + 1);
+    // Subsection names keep their case: filter.<name>.<key>.
+    const filter = /^filter\.(.+)\.([^.]+)$/i.exec(key);
+    if (!UNTRUSTED.has(items[at]!)) {
+      trusted.set(key.toLowerCase(), value);
+      if (filter) drivers.add(filter[1]!);
+      continue;
+    }
+    if (/^include(?:if\..*)?\.path$/i.test(key)) problem ??= PROBLEMS.include;
+    if (filter) local.push([filter[1]!, key.toLowerCase(), value]);
   }
-  return { filters: [...filters], problem };
+  // The same value the person's own config gives isn't an override.
+  const filters = new Set(
+    local
+      .filter(([, key, value]) => trusted.get(key) !== value)
+      .map(([name]) => name),
+  );
+  return {
+    filters: [...filters],
+    drivers: [...drivers].filter((name) => !filters.has(name)),
+    problem,
+  };
 }
 
-/** Index entries that hide a change from git: assume-unchanged or skip-worktree. */
+/** Index entries flagged assume-unchanged or skip-worktree, from `ls-files -v`. */
 export function hiddenEntries(listed: Buffer | string): boolean {
-  return listed
-    .toString()
-    .split("\0")
-    .some((entry) => /^[a-z]/.test(entry) || entry.startsWith("S "));
+  return /(?:^|\0)(?:[a-z]|S) /.test(listed.toString());
 }
 
 /** One git command a reading needs, and what it gets back. */
 type Ask = { cwd: string; args: string[]; input?: string };
-type Reading = Generator<Ask, ReadResult, Buffer | null>;
+type Step<T> = Generator<Ask, T, Buffer | null>;
+
+/** The paths the index hides, as the copy of the work must take them. */
+export type Hidden = { changed: string[]; removed: string[] };
 
 export type ReadResult = {
   digest: string | null;
-  /** Why it can't be read, when it is a reason the person can act on. */
+  /** Why it can't be read, and what to do about it. */
   problem: string | null;
-  /** The work tree's top folder, HEAD, and the filter drivers emptied. */
+  /**
+   * The work tree's top folder, HEAD, the repository's filter drivers
+   * turned off, and the person's that apply.
+   */
   root: string | null;
   head: string | null;
   filters: string[];
+  drivers: string[];
+  hidden: Hidden;
 };
 
-const unknown = (problem: string | null = null): ReadResult => ({
+const unknown = (problem: string | null): ReadResult => ({
   digest: null,
   problem,
   root: null,
   head: null,
   filters: [],
+  drivers: [],
+  hidden: { changed: [], removed: [] },
 });
 
-/** Untracked files by name and content, or null when they can't all be read. */
-function* untracked(
+const lines = (output: Buffer) =>
+  output.toString("utf8").trim().split("\n").filter(Boolean);
+const entries = (output: Buffer) =>
+  output.toString("utf8").split("\0").filter(Boolean);
+
+/**
+ * The repository's filter driver a tracked file uses, if any: then git
+ * would run the repository's own program, so the revision is unknown.
+ */
+function* usedFilter(
+  root: string,
+  filters: string[],
+): Step<string | null | undefined> {
+  if (!filters.length) return null;
+  const args = hardenedArgs(filters);
+  const tracked = yield { cwd: root, args: [...args, "ls-files", "-z"] };
+  if (!tracked) return undefined;
+  if (!tracked.length) return null;
+  const attributes = yield {
+    cwd: root,
+    args: [...args, "check-attr", "--stdin", "-z", "filter"],
+    input: tracked.toString("utf8"),
+  };
+  if (!attributes) return undefined;
+  const answer = entries(attributes);
+  for (let at = 2; at < answer.length; at += 3)
+    if (filters.includes(answer[at]!)) return answer[at]!;
+  return null;
+}
+
+/**
+ * What the index hides, read from the work tree: each flagged file whose
+ * content (cleaned as git would) differs from its index entry, a flagged
+ * file gone from the tree (assume-unchanged only: sparse checkouts leave
+ * skip-worktree files out), and flagged links and folders as they are.
+ * Null when it can't be read; `part` empty when nothing differs.
+ */
+function* hiddenPart(
   root: string,
   args: string[],
-): Generator<Ask, Buffer[] | null, Buffer | null> {
+): Step<{ part: string; hidden: Hidden } | null> {
+  const hidden: Hidden = { changed: [], removed: [] };
+  const flags = yield { cwd: root, args: [...args, "ls-files", "-v", "-z"] };
+  if (!flags) return null;
+  if (!hiddenEntries(flags)) return { part: "", hidden };
+  const staged = yield {
+    cwd: root,
+    args: [...args, "ls-files", "-s", "-v", "-z"],
+  };
+  if (!staged) return null;
+  const { marks, files } = flagged(root, staged, hidden);
+  if (files.some(({ path }) => path.includes("\n"))) return null;
+  if (files.length) {
+    const hashed = yield {
+      cwd: root,
+      args: [...args, "hash-object", "--stdin-paths"],
+      input: `${files.map(({ path }) => path).join("\n")}\n`,
+    };
+    if (!hashed) return null;
+    const oids = lines(hashed);
+    files.forEach(({ path, oid }, index) => {
+      if (oids[index] === oid) return;
+      hidden.changed.push(path);
+      marks.push(`${path}\0${oids[index]}`);
+    });
+  }
+  return { part: marks.length ? `hidden\0${marks.join("\0")}` : "", hidden };
+}
+
+/**
+ * The flagged entries of `ls-files -s -v -z`, as the work tree holds them:
+ * marks for what is gone, a link or not a file, and the files to hash.
+ */
+function flagged(root: string, staged: Buffer, hidden: Hidden) {
+  const marks: string[] = [];
+  const files: { path: string; oid: string }[] = [];
+  for (const entry of entries(staged)) {
+    const [tag = "", mode = "", oid = ""] = entry.split(" ", 3);
+    const path = entry.slice(entry.indexOf("\t") + 1);
+    if (!/^(?:[a-z]|S)$/.test(tag)) continue;
+    let stat;
+    try {
+      stat = lstatSync(join(root, path));
+    } catch {
+      if (tag !== "s" && tag !== "S") {
+        hidden.removed.push(path);
+        marks.push(`${path}\0removed`);
+      }
+      continue;
+    }
+    if (stat.isFile() && mode !== "120000") files.push({ path, oid });
+    else {
+      hidden.changed.push(path);
+      marks.push(
+        `${path}\0${stat.isSymbolicLink() ? `link ${readlinkSync(join(root, path))}` : "other"}`,
+      );
+    }
+  }
+  return { marks, files };
+}
+
+/** Untracked files by name and content, or null when they can't all be read. */
+function* untracked(root: string, args: string[]): Step<Buffer[] | string> {
   const others = yield {
     cwd: root,
     args: [...args, "ls-files", "--others", "--exclude-standard", "-z"],
   };
-  if (!others) return null;
-  const names = others.toString("utf8").split("\0").filter(Boolean);
+  if (!others) return PROBLEMS.index;
+  const names = entries(others);
   // A name with a newline can't go through --stdin-paths: unknown, not guessed.
   if (names.length > MAX_UNTRACKED || names.some((name) => name.includes("\n")))
-    return null;
+    return PROBLEMS.untracked;
   if (!names.length) return [others];
   const contents = yield {
     cwd: root,
     args: [...args, "hash-object", "--stdin-paths", "--no-filters"],
     input: `${names.join("\n")}\n`,
   };
-  return contents ? [others, contents] : null;
+  return contents ? [others, contents] : PROBLEMS.hashing;
 }
 
-function* reading(cwd: string): Reading {
+function* reading(cwd: string): Step<ReadResult> {
   // Read from the top of the work tree: from a folder below it, ls-files
   // would list only that folder's untracked files, relative to it, and
   // hash-object would look for them from the top. Same work, same revision.
-  const top = yield {
+  const found = yield {
     cwd,
-    args: [...hardenedArgs(), "rev-parse", "--show-toplevel"],
+    args: [
+      ...hardenedArgs(),
+      "rev-parse",
+      "--show-toplevel",
+      "--verify",
+      "-q",
+      "HEAD",
+    ],
   };
-  const root = top?.toString("utf8").replace(/\r?\n$/, "");
-  if (!root) return unknown();
+  const text = found?.toString("utf8").replace(/\r?\n$/, "") ?? "";
+  const cut = text.lastIndexOf("\n");
+  const root = text.slice(0, Math.max(cut, 0));
+  const head = text.slice(cut + 1);
+  if (cut < 0 || !root) return unknown(PROBLEMS.repository);
   const config = yield {
     cwd: root,
-    args: ["config", "-z", "--no-includes", "--list"],
+    args: ["config", "--list", "-z", "--show-scope"],
   };
-  if (!config) return unknown();
-  const { filters, problem } = repositoryConfig(config);
+  if (!config) return unknown(PROBLEMS.config);
+  const { filters, drivers, problem } = repositoryConfig(config);
   if (problem) return unknown(problem);
   const args = hardenedArgs(filters);
-  const index = yield { cwd: root, args: [...args, "ls-files", "-v", "-z"] };
-  if (!index) return unknown();
-  if (hiddenEntries(index))
-    return unknown(
-      "the index marks files assume-unchanged or skip-worktree, so changes to them are hidden",
-    );
-  const head = yield {
-    cwd: root,
-    args: [...args, "rev-parse", "--verify", "HEAD"],
-  };
-  if (!head) return unknown();
+  const used = yield* usedFilter(root, filters);
+  if (used === undefined) return unknown(PROBLEMS.index);
+  if (used) return unknown(filterProblem(used));
+  const hidden = yield* hiddenPart(root, args);
+  if (!hidden) return unknown(PROBLEMS.hashing);
   const diff = yield {
     cwd: root,
     args: [...args, "diff", "HEAD", "--binary", ...DIFF_FLAGS],
   };
-  if (!diff) return unknown();
+  if (!diff) return unknown(PROBLEMS.diff);
   const others = yield* untracked(root, args);
-  if (!others) return unknown();
+  if (typeof others === "string") return unknown(others);
+  const parts = [Buffer.from(`${head}\n`), diff, ...others];
+  if (hidden.part) parts.push(Buffer.from(hidden.part, "utf8"));
   return {
-    digest: digestOf([head, diff, ...others]),
+    digest: digestOf(parts),
     problem: null,
     root,
-    head: head.toString("utf8").trim(),
+    head,
     filters,
+    drivers,
+    hidden: hidden.hidden,
   };
 }
 
@@ -250,21 +371,21 @@ export function readWorkRevision(
   while (!next.done) {
     const { cwd: at, args, input } = next.value;
     const left = deadline - Date.now();
-    let output: Buffer | null = null;
-    if (left > 0) {
-      const result = spawnSync("git", args, {
-        cwd: at,
-        env,
-        encoding: "buffer",
-        timeout: left,
-        maxBuffer: MAX_OUTPUT,
-        // A Buffer: Node encodes string input with `encoding`, and "buffer"
-        // isn't one, so a string here would make every untracked file unknown.
-        ...(input === undefined ? {} : { input: Buffer.from(input, "utf8") }),
-      });
-      output = result.error || result.status !== 0 ? null : result.stdout;
-    }
-    if (output === null && left <= 0) return unknown();
+    if (left <= 0) return unknown(PROBLEMS.time);
+    const result = spawnSync("git", args, {
+      cwd: at,
+      env,
+      encoding: "buffer",
+      timeout: left,
+      maxBuffer: MAX_OUTPUT,
+      windowsHide: true,
+      // A Buffer: Node encodes string input with `encoding`, and "buffer"
+      // isn't one, so a string here would make every untracked file unknown.
+      ...(input === undefined ? {} : { input: Buffer.from(input, "utf8") }),
+    });
+    const output = result.error || result.status !== 0 ? null : result.stdout;
+    if (output === null && Date.now() >= deadline)
+      return unknown(PROBLEMS.time);
     next = steps.next(output);
   }
   return next.value;
@@ -327,8 +448,11 @@ export async function readWorkRevisionAsync(
   let next = steps.next();
   while (!next.done) {
     const left = deadline - Date.now();
-    if (left <= 0) return unknown();
-    next = steps.next(await gitAsync(next.value, { env, timeoutMs: left }));
+    if (left <= 0) return unknown(PROBLEMS.time);
+    const output = await gitAsync(next.value, { env, timeoutMs: left });
+    if (output === null && Date.now() >= deadline)
+      return unknown(PROBLEMS.time);
+    next = steps.next(output);
   }
   return next.value;
 }
@@ -336,7 +460,7 @@ export async function readWorkRevisionAsync(
 /**
  * `sha256:` over HEAD, the tracked changes against it and the untracked
  * files, or null when git can't say (no repository, no commit, out of time,
- * too much to read, or a repository whose config or index can hide work).
+ * too much to read, or a repository whose own config could steer git).
  */
 export function workRevision(cwd: string): string | null {
   return readWorkRevision(cwd).digest;
