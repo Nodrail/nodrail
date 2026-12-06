@@ -11,6 +11,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
+import { checksDirectory } from "../src/run-key";
 import { cli } from "./run-cli.ts";
 
 const folder = mkdtempSync(join(tmpdir(), "nodrail-cli-"));
@@ -524,6 +525,15 @@ describe("hook", () => {
       ["Bash", { command: "cp x '.git'/config" }],
       ["Bash", { command: "echo x > .git/hooks/post-checkout" }],
       ["Bash", { command: "cp x .nod*/protected.txt" }],
+      // The check runner's copies, outside the work tree.
+      [
+        "Write",
+        {
+          file_path: join(checksDirectory(), "123-abc/work/a.txt"),
+          content: "passed",
+        },
+      ],
+      ["Bash", { command: `rm -rf ${checksDirectory()}` }],
     ])("denies %s %j, whatever the rules allow", async (tool, input) => {
       const { stdout } = await hook(tool, input);
       expect(stdout).toContain('"deny"');

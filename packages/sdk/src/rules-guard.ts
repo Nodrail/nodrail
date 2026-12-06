@@ -20,6 +20,7 @@ import { GLOB, wildcardParts } from "./shell-globs.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
 import {
   git,
+  checksDirectory,
   ledgerDirectory,
   nodrailDirectory,
   type Environment,
@@ -148,6 +149,7 @@ export function withLedger(
 ): SetupGuard {
   const roots = [
     canonicalPath(join(guard.root, ".git")),
+    canonicalPath(checksDirectory()),
     ...[...new Set(cwds)].flatMap((cwd) => [
       ledgerGuardPath(cwd, env),
       ...gitFolders(cwd),

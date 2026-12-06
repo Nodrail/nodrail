@@ -453,7 +453,7 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
       "producers: [{ class: runtime-observed }, { class: externally-verified, verifier: github-actions }]",
     ).replace("authority: externally-verified", "authority: runtime-observed");
     const document = documentOf(
-      `${LOCAL}- sources: { ci-tests: runtime:check }\n`,
+      `${LOCAL}- sources: { evidence: { ci-tests: runtime:check } }\n`,
     ) as Extract<PolicyDocument, { version: 4 }>;
     expect(document.evidence["ci-tests"]?.producers).toEqual([
       { class: "runtime-observed", verifier: null, id: "runtime:check" },
@@ -465,22 +465,41 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
       const result = compilePolicies([{ name: "rules.yaml", text }]);
       return result.ok ? [] : result.issues.map((issue) => issue.message);
     };
-    expect(refused(`${LOCAL}- sources: { lint: runtime:check }\n`)).toContain(
-      "sources pins lint to runtime:check, but no contracts entry declares evidence lint.",
-    );
     expect(
-      refused(`${VERIFIED}- sources: { ci-tests: runtime:check }\n`),
+      refused(`${LOCAL}- sources: { evidence: { lint: runtime:check } }\n`),
     ).toContain(
-      "sources pins ci-tests to runtime:check, but ci-tests has no runtime-observed producer.",
+      "sources pins evidence lint to runtime:check, but no contracts entry declares evidence lint.",
     );
     expect(
       refused(
-        `${LOCAL}- sources: { ci-tests: runtime:check }\n- sources: { ci-tests: cli:evidence-run }\n`,
-      ).join("\n"),
-    ).toContain("sources already pins ci-tests");
+        `${VERIFIED}- sources: { evidence: { ci-tests: runtime:check } }\n`,
+      ),
+    ).toContain(
+      "sources pins evidence ci-tests to runtime:check, but ci-tests has no runtime-observed producer.",
+    );
     expect(
-      refused(`${LOCAL}- sources: { ci-tests: Runtime }\n`).join("\n"),
+      refused(
+        `${LOCAL}- sources: { evidence: { ci-tests: runtime:check } }\n- sources: { evidence: { ci-tests: cli:evidence-run } }\n`,
+      ).join("\n"),
+    ).toContain("sources already pins evidence ci-tests");
+    expect(
+      refused(`${LOCAL}- sources: { evidence: { ci-tests: Runtime } }\n`).join(
+        "\n",
+      ),
     ).toContain("A producer id such as runtime:check");
+    // Its own file asks for engine level 5, so older engines refuse it.
+    const low = compilePolicies([
+      { name: "rules.yaml", text: LOCAL },
+      {
+        name: "pins.yaml",
+        text: "- required_engine_version: 4\n- sources: { evidence: { ci-tests: runtime:check } }\n",
+      },
+    ]);
+    expect(
+      low.ok ? [] : low.issues.map((i) => `${i.file}: ${i.message}`),
+    ).toContain(
+      "pins.yaml: Evidence sources need required_engine_version: 5 in this file, so older engines refuse it.",
+    );
   });
 
   test("evidence files skip unreadable lines and dedupe events", () => {

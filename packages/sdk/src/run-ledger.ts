@@ -19,7 +19,7 @@ export {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
-export { git, issueKey, nodrailDirectory } from "./run-key.ts";
+export { checksDirectory, git, issueKey, nodrailDirectory } from "./run-key.ts";
 export {
   DISPATCH_REF,
   listDispatches,
@@ -65,7 +65,6 @@ export {
   type DayWindow,
 } from "./budget-windows.ts";
 export {
-  CHECK_ISOLATIONS,
   CHECK_PRODUCER,
   EVIDENCE_RUN_PRODUCER,
   evidenceDirectory,

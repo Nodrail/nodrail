@@ -110,6 +110,13 @@ const tooLowFor = (what: string) =>
   `${what} need required_engine_version: ${ACCOUNTABLE_ENGINE_LEVEL} in this file, so older engines refuse it.`;
 
 /** Contract fields need engine version 4 in their own file, so older engines refuse it. */
+/** A `sources` entry needs engine level 5 in its own file. */
+function checkSourceLevels(compiling: Compiling) {
+  for (const place of compiling.state.sources?.values() ?? [])
+    if (levelOf(compiling, place.file) < ACCOUNTABLE_ENGINE_LEVEL)
+      compiling.collector.error(place, tooLowFor("Evidence sources"));
+}
+
 function checkLevels(compiling: Compiling, items: Item[]) {
   const { contracts } = compiling.state;
   const { collector } = compiling;
@@ -304,8 +311,8 @@ function pinSources(
       compiling.collector.error(
         place,
         contract
-          ? `sources pins ${name} to ${id}, but ${name} has no runtime-observed producer.`
-          : `sources pins ${name} to ${id}, but no contracts entry declares evidence ${name}.`,
+          ? `sources pins evidence ${name} to ${id}, but ${name} has no runtime-observed producer.`
+          : `sources pins evidence ${name} to ${id}, but no contracts entry declares evidence ${name}.`,
       );
       continue;
     }
@@ -411,6 +418,7 @@ export function compileGateContracts(
   const pinned = compiling.state.sources ?? new Map();
   if (!compiling.state.contracts && !used && !pinned.size) return null;
   checkLevels(compiling, items);
+  checkSourceLevels(compiling);
   if (!compiling.state.contracts) {
     pinSources(compiling, {});
     return null;

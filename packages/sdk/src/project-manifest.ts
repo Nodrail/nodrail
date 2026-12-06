@@ -62,7 +62,7 @@ export const CHECK_OBSERVATION = [
   "exit_code",
   "started_at",
   "finished_at",
-  "isolation",
+  "definition",
 ] as const;
 
 const argv = z.array(z.string().min(1).max(2048)).min(1).max(64);
@@ -75,7 +75,7 @@ const recordedScalar = z.union([z.string().max(200), z.number(), z.boolean()]);
  * `"*"` records nothing.
  */
 const recordedField = z.strictObject({
-  from: z.enum(["exit_code", "isolation"]),
+  from: z.enum(["exit_code"]),
   map: z
     .record(z.string().min(1).max(64), recordedScalar)
     .refine((map) => Object.keys(map).length >= 1, "Map at least one value")
@@ -99,6 +99,12 @@ export const declaredChecks = z
           timeout_seconds: z.number().int().min(1).max(1800).default(300),
         })
         .optional(),
+      /**
+       * What the result is about: `work`, the commit plus its tracked and
+       * untracked, not-ignored changes (the default); `commit`, the commit
+       * alone, so the check runs only on a clean tree.
+       */
+      subject: z.enum(["work", "commit"]).default("work"),
       /** Fields derived from the observation, for contracts that ask for them. */
       record: z
         .record(

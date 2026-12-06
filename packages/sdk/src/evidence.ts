@@ -30,13 +30,6 @@ export const CHECK_PRODUCER = "runtime:check";
 /** The producer id of `nodrail evidence run`. */
 export const EVIDENCE_RUN_PRODUCER = "cli:evidence-run";
 
-/**
- * Where the check runner ran a check: `worktree`, a clean copy of the
- * observed revision with no ignored files; `worktree-setup`, the same after
- * the check's declared setup command.
- */
-export const CHECK_ISOLATIONS = ["worktree", "worktree-setup"] as const;
-
 export const evidenceEvent = z
   .object({
     type: z.literal("evidence.recorded"),
@@ -62,8 +55,8 @@ export const evidenceEvent = z
         exit_code: z.number().int(),
         started_at: time,
         finished_at: time,
-        /** The check runner's isolation; absent for `nodrail evidence run`. */
-        isolation: z.enum(CHECK_ISOLATIONS).optional(),
+        /** The check runner's: the digest of the check's definition as it ran. */
+        definition: digest.optional(),
       })
       .strict(),
     validation: z

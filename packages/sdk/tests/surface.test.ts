@@ -14,7 +14,6 @@ import { pathLockItem, runLimitItem } from "../src/compile-coordination";
 import { BUILT_IN } from "../src/connections";
 import { runLimitModes, runLimitScopes } from "../src/coordination-rules";
 import {
-  CHECK_ISOLATIONS,
   CHECK_PRODUCER,
   EVIDENCE_RUN_PRODUCER,
   evidenceEvent,
@@ -309,7 +308,6 @@ function reservedSurface() {
     "run limit scopes": [...runLimitScopes],
     "run limit modes": [...runLimitModes],
     "check observation fields": [...CHECK_OBSERVATION],
-    "check isolations": [...CHECK_ISOLATIONS],
     "local evidence producer ids": [CHECK_PRODUCER, EVIDENCE_RUN_PRODUCER],
   };
 }

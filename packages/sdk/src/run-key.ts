@@ -3,7 +3,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir, userInfo } from "node:os";
 import { basename, isAbsolute, join, resolve } from "node:path";
 import {
   DEFAULT_ISSUE_PATTERN,
@@ -51,6 +51,19 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
   const common = git(cwd, ["rev-parse", "--git-common-dir"]);
   if (!common) return join(env.HOME || homedir(), ".nodrail");
   return join(isAbsolute(common) ? common : resolve(cwd, common), "nodrail");
+}
+
+/**
+ * Where the check runner makes its clean copies: a folder of this user's,
+ * outside every work tree, so nothing a language's resolver finds by
+ * climbing from a copy (a `node_modules` above it, say) is in the project.
+ * The setup guard protects it like the ledger.
+ */
+export function checksDirectory() {
+  const user =
+    process.getuid?.() ??
+    createHash("sha256").update(userInfo().username).digest("hex").slice(0, 12);
+  return join(tmpdir(), `nodrail-checks-${user}`);
 }
 
 /** Resolve the run and its on-disk location from a host event. */

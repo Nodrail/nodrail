@@ -18,7 +18,7 @@ import {
   type Place,
   type Where,
 } from "./positions.ts";
-import { addSources, sourcesItem } from "./sources-entry.ts";
+import { addSources, sourcesItem, type SourcesEntry } from "./sources-entry.ts";
 import {
   pathLockItem,
   runLimitItem,
@@ -360,7 +360,7 @@ function addEntry(
     return addFileEntry({ kind, value }, here, state, collector);
   if (kind === "sources")
     return addSources(
-      value.sources as Record<string, string>,
+      value.sources as SourcesEntry,
       here,
       (state.sources ??= new Map()),
       collector,
