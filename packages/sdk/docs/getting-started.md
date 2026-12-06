@@ -1,6 +1,6 @@
 # Write and test rules locally
 
-Use one YAML file to answer three questions. May an agent inspect the working tree? May it remove untracked files? What happens if it asks to read the commit history? You can try all three on your machine without a Nodrail account.
+Nodrail is the open control plane for AI coding agents: a team declares its agents, data and rules in `nodrail.yaml`, and `nodrail apply` sets them up on each host (see the [`nodrail` CLI](../../cli/README.md)). Underneath, an open rules engine decides each action. This page starts with that engine on its own. Use one YAML file to answer three questions. May an agent inspect the working tree? May it remove untracked files? What happens if it asks to read the commit history? You can try all three on your machine without a Nodrail account.
 
 ## Install
 

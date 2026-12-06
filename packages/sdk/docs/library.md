@@ -1,6 +1,6 @@
 # Integrate your own harness
 
-This page shows how to use the engine from TypeScript: compile rule files, decide a call, and describe tool calls the way the hooks do.
+The engine is what enforces a team's declarations in Nodrail, the open control plane for AI coding agents: its shapes, keys, gates, limits and rules. This page shows how to embed it from TypeScript: compile rule files, decide a call, and describe tool calls the way the hooks do.
 
 ```ts
 import { simulate } from "@nodrail/sdk";

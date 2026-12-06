@@ -1,10 +1,13 @@
 # nodrail mcp
 
-`nodrail mcp` runs [Nodrail](https://nodrail.com) as an MCP server: ask Claude Code, or any MCP
-client, what an agent did, why a call was denied, or what your rules file
-says. It reads your Nodrail control plane, self-hosted or Nodrail Cloud,
-through the management API. It runs over stdio with a personal API token, and
-it is read-only unless you opt in.
+`nodrail mcp` runs [Nodrail](https://nodrail.com), the open control plane
+for AI coding agents, as an MCP server: ask Claude Code, or any MCP client,
+what your agents did, grouped and filtered by the fields and keys your team
+declared in `nodrail.yaml`, what a run cost, why a call was held, or what
+your rules say. It reads this machine's run ledger, or your Nodrail control
+plane, self-hosted or Nodrail Cloud, through the management API. It runs over
+stdio, with a personal API token for the control plane, and it is read-only
+unless you opt in.
 
 ## Querying steps
 

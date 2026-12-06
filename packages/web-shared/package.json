@@ -3,7 +3,12 @@
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,
-  "description": "What the console (apps/web) and the website (apps/site) both use: brand, design tokens, the analytics consent and its privacy filter, the site's constants and the URL namespace both apps share. Source only: each app compiles it.",
+  "description": "Shared by the console (apps/web) and the website of Nodrail, the open control plane for AI coding agents: brand, design tokens, the analytics consent and its privacy filter, the site's constants and the URL namespace both use. Source only: each app compiles it.",
+  "keywords": [
+    "nodrail",
+    "design-tokens",
+    "brand"
+  ],
   "type": "module",
   "sideEffects": [
     "**/*.css"

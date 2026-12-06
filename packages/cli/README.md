@@ -1,15 +1,14 @@
 # @nodrail/cli
 
 Nodrail is the open control plane for AI coding agents, and `nodrail` is its
-command line. Your repository holds the desired state: `nodrail.yaml` declares
-the agents, their skills, the tools they connect to and the rules they work
-under, locked in `nodrail.lock.yaml`. `nodrail plan` shows what would change on
-each agent host (Claude Code, Codex, Copilot), and `nodrail apply` sets it up
-the same way on every machine, with a hook that checks every action before it
-runs. Connected to your Nodrail server, the team shares one policy and sees
-every run: what each run really cost, stuck loops stopped, agents working in
-parallel coordinated, measured spend limited and which pull requests survive.
-`nodrail mcp` brings those runs to your assistant.
+command. A team declares its agents, skills, connections, data and rules in
+one `nodrail.yaml`: its own receipt shapes, keys, limits, gates, checks and
+saved queries, with no built-in meanings. `nodrail plan` shows what that
+changes on Claude Code, Codex and Copilot, and `nodrail apply` sets it up the
+same way on every machine, locked in `nodrail.lock.yaml`. The hook it installs
+enforces the rules on every action, and your Nodrail server, self-hosted or
+Nodrail Cloud, shows every run. `nodrail runs query` and `nodrail mcp` read
+those runs your way, grouped by any field or key you declared.
 
 ```sh
 nodrail example support-desk ./desk
@@ -23,6 +22,11 @@ CLI. On macOS or Linux you can also select
 `--runtime codex` or `--runtime copilot`.
 On Windows, `PATH` can point to a directory containing the Claude Code
 `.cmd` launcher. Windows system directories can be omitted from that `PATH`.
+
+See [Recipes](docs/recipes.md) for common team needs written as
+configuration: runs grouped by a ticket, one session per ticket, a scorecard,
+opt-in sharing of reasons, gates backed by evidence or by your own receipt
+fields, and more.
 
 A rule only allows or denies. Gates, budgets and evidence say when a call is
 allowed; until they are met, the call is denied with what is missing, so the
@@ -73,14 +77,16 @@ See [PR outcomes](docs/outcomes.md).
 Rules files at engine level 6 add four entries, each of which only denies,
 with a reason the agent can act on:
 
-| Entry                             | What it does                                                                                                     | Guide                                                                       |
-| --------------------------------- | ---------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `guard` (`repeats`, `failures`)   | Denies the same call repeated with the same input, or one that keeps failing; `then: stop_run` stops the run too | [Loop guards](../sdk/docs/rules.md#loop-guards)                             |
-| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment, or the sessions on one issue; can only warn          | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
-| `path_lock` (`exclusive_paths`)   | Lets one active run at a time change matching files                                                              | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
-| `budget` with `source: telemetry` | Limits measured spend or tokens per run or day, for a run, the environment or a person                           | [Telemetry budgets](docs/budgets.md#telemetry-budgets)                      |
+| Entry                             | What it does                                                                                                                                                                    | Guide                                                                       |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `guard` (`repeats`, `failures`)   | Denies the same call repeated with the same input, or one that keeps failing; `then: stop_run` stops the run too                                                                | [Loop guards](../sdk/docs/rules.md#loop-guards)                             |
+| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment, or the sessions or subagent dispatches per value of a declared key or brief field (`per:`); `mode: warn` only warns | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `path_lock` (`exclusive_paths`)   | Lets one active run at a time change matching files                                                                                                                             | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `budget` with `source: telemetry` | Limits measured spend or tokens per run or day, for a run, the environment or a person                                                                                          | [Telemetry budgets](docs/budgets.md#telemetry-budgets)                      |
 
-Run limits, path locks and telemetry budgets need a connected project
+A run limit `per:` a key or brief field keeps its leases in the clone
+without a control plane ([run limit leases](docs/cli.md#run-limit-leases)).
+Other run limits, path locks and telemetry budgets need a connected project
 (`decide: cloud`): without one the hook denies the calls they cover and
 `plan` refuses to activate them. The console's **Overview** shows spend
 today, cost per surviving PR and the active, stuck and stopped runs;
@@ -285,6 +291,7 @@ The management API is documented at
 | Guide                                       |                                                                           |
 | ------------------------------------------- | ------------------------------------------------------------------------- |
 | [CLI reference](docs/cli.md)                | Every `nodrail` command, including `stop`, `resume` and `otel-headers`    |
+| [Recipes](docs/recipes.md)                  | Common team needs as `nodrail.yaml`, each one compiled by the tests       |
 | [Bring your existing setup](docs/import.md) | `nodrail import`: your agents, skills and MCP servers into `nodrail.yaml` |
 | [Playbooks](docs/playbooks.md)              | `nodrail.yaml`, the catalog, the lock and connecting a control plane      |
 | [Agent usage telemetry](docs/telemetry.md)  | The opt-in, what is written where, what is sent and what Nodrail keeps    |
