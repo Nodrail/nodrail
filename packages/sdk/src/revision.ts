@@ -38,12 +38,12 @@ export const DIFF_FLAGS = [
  */
 export function gitEnvironment(
   env: Record<string, string | undefined> = process.env,
-): Record<string, string> {
+): NodeJS.ProcessEnv {
   const kept = Object.entries(env).filter(
     (entry): entry is [string, string] =>
       entry[1] !== undefined && !entry[0].toUpperCase().startsWith("GIT_"),
   );
-  return {
+  const hardened: Record<string, string> = {
     ...Object.fromEntries(kept),
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_CONFIG_GLOBAL: NOTHING,
@@ -51,6 +51,7 @@ export function gitEnvironment(
     GIT_NO_REPLACE_OBJECTS: "1",
     GIT_TERMINAL_PROMPT: "0",
   };
+  return hardened as NodeJS.ProcessEnv;
 }
 
 let lineEndings: string[] | null = null;
@@ -73,7 +74,7 @@ function lineEndingConfig(): string[] {
         Object.entries(process.env).filter(
           ([name]) => !name.toUpperCase().startsWith("GIT_"),
         ),
-      ),
+      ) as NodeJS.ProcessEnv,
     });
     const value = result.status === 0 ? result.stdout.trim() : "";
     return allowed[key]!.test(value) ? value : null;
@@ -273,7 +274,7 @@ export function readWorkRevision(
 export function gitAsync(
   ask: Ask,
   options: {
-    env: Record<string, string>;
+    env: NodeJS.ProcessEnv;
     timeoutMs: number;
     maxBytes?: number;
   },
