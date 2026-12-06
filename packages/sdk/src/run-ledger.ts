@@ -65,6 +65,8 @@ export {
   type DayWindow,
 } from "./budget-windows.ts";
 export {
+  CHECK_ISOLATIONS,
+  CHECK_PRODUCER,
   evidenceDirectory,
   evidenceEvent,
   evidenceFile,
@@ -92,6 +94,7 @@ export {
 export {
   describeEvidence,
   evidenceShortfall,
+  pinnedProducer,
   type EvidenceReader,
   type RemoteStatus,
 } from "./run-evidence.ts";

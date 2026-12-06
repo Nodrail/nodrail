@@ -288,6 +288,37 @@ function evidenceContracts(
   return found;
 }
 
+/**
+ * Each evidence a `sources` entry pins, with its runtime-observed producers
+ * pinned to that one local producer. A pin on an evidence that isn't
+ * declared, or has no runtime-observed producer, is refused: it would pin
+ * nothing.
+ */
+function pinSources(
+  compiling: Compiling,
+  evidence: Record<string, EvidenceContract>,
+): Record<string, EvidenceContract> {
+  for (const [name, { id, ...place }] of compiling.state.sources ?? []) {
+    const contract = Object.hasOwn(evidence, name) ? evidence[name] : undefined;
+    if (!contract?.producers.some((p) => p.class === "runtime-observed")) {
+      compiling.collector.error(
+        place,
+        contract
+          ? `sources pins ${name} to ${id}, but ${name} has no runtime-observed producer.`
+          : `sources pins ${name} to ${id}, but no contracts entry declares evidence ${name}.`,
+      );
+      continue;
+    }
+    evidence[name] = {
+      ...contract,
+      producers: contract.producers.map((producer) =>
+        producer.class === "runtime-observed" ? { ...producer, id } : producer,
+      ),
+    };
+  }
+  return evidence;
+}
+
 type Outputs = {
   rules: { output: unknown }[];
   gates: { output: unknown }[];
@@ -377,9 +408,13 @@ export function compileGateContracts(
       "budget" in entry ||
       ("gate" in entry && (entry.requires ?? []).some(usesContracts)),
   );
-  if (!compiling.state.contracts && !used) return null;
+  const pinned = compiling.state.sources ?? new Map();
+  if (!compiling.state.contracts && !used && !pinned.size) return null;
   checkLevels(compiling, items);
-  if (!compiling.state.contracts) return null;
+  if (!compiling.state.contracts) {
+    pinSources(compiling, {});
+    return null;
+  }
   const result = compileContracts(sources(compiling, items));
   for (const issue of result.issues)
     compiling.collector.error(
@@ -388,9 +423,12 @@ export function compileGateContracts(
     );
   if (!result.contracts) return null;
   const receipts = receiptContracts(result.contracts);
-  const evidence = evidenceContracts(
-    result.contracts,
-    compiling.state.contracts.contracts.evidence,
+  const evidence = pinSources(
+    compiling,
+    evidenceContracts(
+      result.contracts,
+      compiling.state.contracts.contracts.evidence,
+    ),
   );
   const conditions = new Map(
     result.contracts.consumers

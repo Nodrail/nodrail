@@ -39,17 +39,33 @@ export const evidenceNeed = z
   .strict();
 export type EvidenceNeed = z.infer<typeof evidenceNeed>;
 
-/** Who may produce an evidence, as its declaration lists them. */
+/** A local producer's id, as it records itself: `runtime:check`, `cli:evidence-run`. */
+export const producerId = z
+  .string()
+  .regex(
+    /^[a-z][a-z0-9-]{0,30}:[a-z][a-z0-9-]{0,62}$/,
+    "A producer id such as runtime:check",
+  );
+
+/**
+ * Who may produce an evidence, as its declaration lists them. `id`, from a
+ * `sources` entry, is the one local producer whose runtime-observed events
+ * count; without it, any local producer's do.
+ */
 const evidenceProducer = z
   .object({
     class: z.enum(["runtime-observed", "externally-verified"]),
     verifier: z.string().min(1).max(63).nullable(),
+    id: producerId.optional(),
   })
   .strict()
   .refine(
     (p) => (p.class === "externally-verified") === (p.verifier !== null),
     { message: "externally-verified names its verifier, and only it does" },
-  );
+  )
+  .refine((p) => p.id === undefined || p.class === "runtime-observed", {
+    message: "Only a runtime-observed producer is pinned to a local producer",
+  });
 
 /** One evidence's contract, pinned like a receipt's. */
 export const evidenceContract = z

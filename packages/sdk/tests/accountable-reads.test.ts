@@ -411,6 +411,78 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
     ).toContain("only Cloud can confirm");
   });
 
+  test("an evidence pinned to one local producer counts only that producer's events", () => {
+    const event = (id: string) =>
+      ({
+        type: "evidence.recorded",
+        event: randomUUID(),
+        evidence: "ci-tests",
+        contract: need.contract,
+        projection: need.contract,
+        producer: { class: "runtime-observed", id },
+        subject: { kind: "revision", digest: "sha256:" + "d".repeat(64) },
+        observed: { exit_code: 0, started_at: at, finished_at: at },
+        validation: { state: "valid", issues: [] },
+        value: { status: "passed" },
+      }) as never;
+    const pinned = {
+      producers: [
+        {
+          class: "runtime-observed" as const,
+          verifier: null,
+          id: "runtime:check",
+        },
+      ],
+    };
+    const shortfall = (id: string, contract?: typeof pinned) =>
+      evidenceShortfall(need, where, {
+        ...reading(null, [event(id)]),
+        contract,
+      });
+    expect(shortfall("cli:evidence-run", pinned)).toBe(
+      "the latest ci-tests for this revision was recorded by cli:evidence-run; only runtime:check records it",
+    );
+    expect(shortfall("runtime:check", pinned)).toBeNull();
+    // Without a pin, any local producer's event counts.
+    expect(shortfall("cli:evidence-run")).toBeNull();
+  });
+
+  test("a sources entry pins the evidence's runtime-observed producers, and only a declared one", () => {
+    const LOCAL = VERIFIED.replace(
+      "producers: [{ class: externally-verified, verifier: github-actions }]",
+      "producers: [{ class: runtime-observed }, { class: externally-verified, verifier: github-actions }]",
+    ).replace("authority: externally-verified", "authority: runtime-observed");
+    const document = documentOf(
+      `${LOCAL}- sources: { ci-tests: runtime:check }\n`,
+    ) as Extract<PolicyDocument, { version: 4 }>;
+    expect(document.evidence["ci-tests"]?.producers).toEqual([
+      { class: "runtime-observed", verifier: null, id: "runtime:check" },
+      { class: "externally-verified", verifier: "github-actions" },
+    ]);
+    // The pin is local: what Cloud is asked about stays the same.
+    expect(evidencePins(document)).toEqual(evidencePins(documentOf(LOCAL)));
+    const refused = (text: string) => {
+      const result = compilePolicies([{ name: "rules.yaml", text }]);
+      return result.ok ? [] : result.issues.map((issue) => issue.message);
+    };
+    expect(refused(`${LOCAL}- sources: { lint: runtime:check }\n`)).toContain(
+      "sources pins lint to runtime:check, but no contracts entry declares evidence lint.",
+    );
+    expect(
+      refused(`${VERIFIED}- sources: { ci-tests: runtime:check }\n`),
+    ).toContain(
+      "sources pins ci-tests to runtime:check, but ci-tests has no runtime-observed producer.",
+    );
+    expect(
+      refused(
+        `${LOCAL}- sources: { ci-tests: runtime:check }\n- sources: { ci-tests: cli:evidence-run }\n`,
+      ).join("\n"),
+    ).toContain("sources already pins ci-tests");
+    expect(
+      refused(`${LOCAL}- sources: { ci-tests: Runtime }\n`).join("\n"),
+    ).toContain("A producer id such as runtime:check");
+  });
+
   test("evidence files skip unreadable lines and dedupe events", () => {
     const repo = committed(VERIFIED);
     const ledger = join(repo.repo, ".ledger");

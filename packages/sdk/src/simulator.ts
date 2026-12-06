@@ -196,6 +196,9 @@ function unmetEvidence(gate: PolicyGate, checked: Checked, applies: boolean) {
         // A gate that doesn't cover the action never costs a look at the work.
         subject: applies ? (checked.subject?.() ?? null) : null,
         evidence: checked.evidence,
+        contract: isAccountable(checked.document)
+          ? checked.document.evidence[need.evidence]
+          : undefined,
       },
     );
     return reason === null ? [] : [{ need, index, reason }];
