@@ -145,15 +145,8 @@ function compileRunLimit(
       [["require_issue"]],
       "require_issue is for a limit across: issue, which counts runs per issue.",
     );
-  if (entry.group_by && across === "issue")
-    return fail(
-      [["group_by"]],
-      "group_by selects a brief field within a project or environment limit.",
-    );
-  const grouping = entry.group_by
-    ? groupByProblem(entry.group_by.brief, compiling.briefs)
-    : null;
-  if (grouping) return fail([["group_by", "brief"], ["group_by"]], grouping);
+  const grouping = groupingProblem(entry, across, compiling.briefs);
+  if (grouping) return fail(...grouping);
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
   // Defaults are left out, so a limit without them compiles as before.
   const output = {
@@ -169,6 +162,22 @@ function compileRunLimit(
   if (!parsed.success)
     return fail([["id"]], "its id is lowercase letters, digits, _ and -.");
   return { output: parsed.data, compiled };
+}
+
+/** Where and why a limit's `group_by` can't compile, or null. */
+function groupingProblem(
+  entry: RunLimitEntry,
+  across: string,
+  briefs: Readonly<Record<string, BriefContract>>,
+): [(string | number)[][], string] | null {
+  if (!entry.group_by) return null;
+  if (across === "issue")
+    return [
+      [["group_by"]],
+      "group_by selects a brief field within a project or environment limit.",
+    ];
+  const problem = groupByProblem(entry.group_by.brief, briefs);
+  return problem ? [[["group_by", "brief"], ["group_by"]], problem] : null;
 }
 
 /**
@@ -277,12 +286,15 @@ export function compileCoordination(compiling: Compiling) {
 
 /** Run limits and path locks of what was read, with ids not yet used. */
 export const coordinationOf = (
-  state: Pick<State, "runLimits" | "pathLocks" | "levels">,
-  shared: {
-    collector: Collector;
-    slug: (text: string) => string;
-    briefs?: Readonly<Record<string, BriefContract>>;
+  {
+    state,
+    contracts,
+  }: {
+    state: Pick<State, "runLimits" | "pathLocks" | "levels">;
+    /** Compiled contracts: the briefs a grouped limit's field must be in. */
+    contracts?: { briefs: Readonly<Record<string, BriefContract>> } | null;
   },
+  shared: { collector: Collector; slug: (text: string) => string },
   used: Record<string, { compiled: { id: string } }[]>,
 ) =>
   compileCoordination({
@@ -290,7 +302,7 @@ export const coordinationOf = (
     pathLocks: state.pathLocks ?? new Map(),
     levels: state.levels,
     ...shared,
-    briefs: shared.briefs ?? {},
+    briefs: contracts?.briefs ?? {},
     taken: new Set(
       Object.values(used).flatMap((items) =>
         items.map((item) => item.compiled.id),

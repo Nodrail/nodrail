@@ -657,7 +657,14 @@ ${mode}`,
   const event = (hook_event_name: string, session_id: string, more = {}) =>
     JSON.stringify({ hook_event_name, session_id, cwd, ...more });
   const leases = () => join(cwd, ".git", "nodrail", "dispatch-leases.json");
-  return { cwd, compiled, place, dispatch, event, leases };
+  /** A dispatch's PostToolUse, as the hook settles it. */
+  const outcome = (session_id: string, tool_use_id: string) =>
+    runHook(
+      event("PostToolUse", session_id, { tool_name: "Agent", tool_use_id }),
+      { document: compiled.document, now: place().now, unmatched: "allow" },
+      place().env,
+    );
+  return { place, dispatch, event, leases, outcome };
 }
 
 describe("grouped dispatch leases end with the turn that took them", () => {
@@ -731,7 +738,7 @@ describe("grouped dispatch leases end with the turn that took them", () => {
   });
 
   test("an outcome that finds the lease busy tries again", () => {
-    const { cwd, compiled, place, dispatch, leases } = grouped();
+    const { place, dispatch, leases, outcome } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
     // A lock its dead holder left 23 s ago: busy for the first try, taken
     // back as stale (after 30 s) during the second.
@@ -739,17 +746,7 @@ describe("grouped dispatch leases end with the turn that took them", () => {
     writeFileSync(lock, "");
     const left = new Date(Date.now() - 23_000);
     utimesSync(lock, left, left);
-    const result = runHook(
-      JSON.stringify({
-        hook_event_name: "PostToolUse",
-        session_id: "s1",
-        tool_name: "Agent",
-        tool_use_id: "call-1",
-        cwd,
-      }),
-      { document: compiled.document, now: place().now, unmatched: "allow" },
-      place().env,
-    );
+    const result = outcome("s1", "call-1");
     expect(result.stderr).toBe("");
     expect(runLimitGate(dispatch("s2", "call-2"), place()).refusal).toBe(
       undefined,
@@ -757,21 +754,11 @@ describe("grouped dispatch leases end with the turn that took them", () => {
   }, 30_000);
 
   test("an outcome that never gets the lease says so, and its Stop gives it back", () => {
-    const { cwd, compiled, place, dispatch, event, leases } = grouped();
+    const { place, dispatch, event, leases, outcome } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
     // A lock held by a live hook for longer than every try.
     writeFileSync(`${leases()}.lock`, "");
-    const result = runHook(
-      JSON.stringify({
-        hook_event_name: "PostToolUse",
-        session_id: "s1",
-        tool_name: "Agent",
-        tool_use_id: "call-1",
-        cwd,
-      }),
-      { document: compiled.document, now: place().now, unmatched: "allow" },
-      place().env,
-    );
+    const result = outcome("s1", "call-1");
     const ref = createHash("sha256").update("s1").digest("hex").slice(0, 12);
     expect(result.stderr).toContain(
       `grouped run limit slot couldn't be given back`,

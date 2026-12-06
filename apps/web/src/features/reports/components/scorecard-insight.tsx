@@ -51,6 +51,25 @@ function ScorecardGrouping({
   );
 }
 
+const COUNTED =
+  "Executions and distinct agents are counted separately. First verdicts are compared with the current gate requirements.";
+const SPEND = "Spend includes measured and estimated usage.";
+const FIELD_SOURCE =
+  "Field values come from the receipts agents report about their own work.";
+
+function FieldCoverage({
+  coverage,
+}: {
+  coverage: { attributed: number; executions: number };
+}) {
+  return (
+    <p className="mb-3 text-sm text-muted-foreground">
+      {coverage.attributed} of {coverage.executions} executions have a value for
+      this field.
+    </p>
+  );
+}
+
 export function ScorecardInsight({
   scorecard,
   days,
@@ -63,11 +82,7 @@ export function ScorecardInsight({
   return (
     <InsightSection
       question="Agent scorecard"
-      description={
-        scorecard.field
-          ? "Executions and distinct agents are counted separately. First verdicts are compared with the current gate requirements. Field values come from the receipts agents report about their own work."
-          : "Executions and distinct agents are counted separately. First verdicts are compared with the current gate requirements. Spend includes measured and estimated usage."
-      }
+      description={`${COUNTED} ${scorecard.field ? FIELD_SOURCE : SPEND}`}
     >
       <ScorecardGrouping
         field={scorecard.field}
@@ -75,11 +90,7 @@ export function ScorecardInsight({
         invalid={invalidField}
       />
       {scorecard.fieldCoverage && (
-        <p className="mb-3 text-sm text-muted-foreground">
-          {scorecard.fieldCoverage.attributed} of{" "}
-          {scorecard.fieldCoverage.executions} executions have a value for this
-          field.
-        </p>
+        <FieldCoverage coverage={scorecard.fieldCoverage} />
       )}
       <InsightTable
         label="Agent scorecard"

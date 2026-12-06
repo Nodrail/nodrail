@@ -24,10 +24,35 @@ type Setup = {
 
 const emptyHome = () => mkdtempSync(join(tmpdir(), "nodrail-mcp-"));
 
+/** A project with these files, its policy locked and committed, removed after the test. */
+async function lockedProject(files: Record<string, string>) {
+  const project = projectFolder(files);
+  onTestFinished(() => {
+    rmSync(project.cwd, { recursive: true, force: true });
+    rmSync(project.home, { recursive: true, force: true });
+  });
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project.cwd });
+  git("init", "--quiet");
+  const lock = await project.run("policy", "lock");
+  expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
+  git("add", "--all");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=user@example.com",
+    "commit",
+    "-qm",
+    "checks",
+  );
+  return project;
+}
+
 describe("declared project checks", () => {
   test("a different project can bind its own check name to its own gate", async () => {
     const node = JSON.stringify(process.execPath);
-    const project = projectFolder({
+    const project = await lockedProject({
       "nodrail.yaml": `kind: nodrail.project/v1
 imports: ["./rules/policy.yaml"]
 checks:
@@ -59,25 +84,6 @@ checks:
   otherwise: deny
 `,
     });
-    onTestFinished(() => {
-      rmSync(project.cwd, { recursive: true, force: true });
-      rmSync(project.home, { recursive: true, force: true });
-    });
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: project.cwd });
-    git("init", "--quiet");
-    const lock = await project.run("policy", "lock");
-    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
-    git("add", "nodrail.yaml", "rules/policy.yaml", "nodrail.lock.yaml");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=user@example.com",
-      "commit",
-      "-qm",
-      "project checks",
-    );
     const client = await clientOf(
       await serverFor(
         ["--allow-checks"],
@@ -105,7 +111,7 @@ checks:
 
   test("records only the result of a named, operator-enabled command for its revision", async () => {
     const node = JSON.stringify(process.execPath);
-    const project = projectFolder({
+    const project = await lockedProject({
       "nodrail.yaml": `kind: nodrail.project/v1
 imports: ["./policy.yaml"]
 checks:
@@ -142,25 +148,6 @@ checks:
   otherwise: deny
 `,
     });
-    onTestFinished(() => {
-      rmSync(project.cwd, { recursive: true, force: true });
-      rmSync(project.home, { recursive: true, force: true });
-    });
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: project.cwd });
-    git("init", "--quiet");
-    const lock = await project.run("policy", "lock");
-    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
-    git("add", "nodrail.yaml", "nodrail.lock.yaml");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=user@example.com",
-      "commit",
-      "-qm",
-      "recipe",
-    );
     const options = { cwd: project.cwd, home: project.home };
     const found = await clientOf(await serverFor([], {}, options));
     expect(await found.names()).not.toContain("nodrail_run_check");
@@ -211,7 +198,7 @@ checks:
 describe("a check's failure never opens a gate", () => {
   test("a bare requirement on a check asks for status: passed, and a passed-only contract still loads", async () => {
     const node = JSON.stringify(process.execPath);
-    const project = projectFolder({
+    const project = await lockedProject({
       "nodrail.yaml": `kind: nodrail.project/v1
 imports: ["./policy.yaml"]
 checks:
@@ -254,25 +241,6 @@ checks:
   otherwise: deny
 `,
     });
-    onTestFinished(() => {
-      rmSync(project.cwd, { recursive: true, force: true });
-      rmSync(project.home, { recursive: true, force: true });
-    });
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: project.cwd });
-    git("init", "--quiet");
-    const lock = await project.run("policy", "lock");
-    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
-    git("add", "nodrail.yaml", "nodrail.lock.yaml");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=user@example.com",
-      "commit",
-      "-qm",
-      "checks",
-    );
     // The passed-only contract (as written for the earlier recipe) loads.
     const client = await clientOf(
       await serverFor(

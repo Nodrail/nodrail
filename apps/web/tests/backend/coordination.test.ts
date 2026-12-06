@@ -645,6 +645,13 @@ describe("grouped run-limit capability diagnostics", () => {
   across: project
   group_by: { brief: customer_ref, missing: deny }
 ${mode}`;
+  /** A workspace with the policy published, and a token of its agent. */
+  const published = async (policy: string) => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(w, policy);
+    return { w, token: await issueToken(w, bot) };
+  };
   const activeSessions = async (w: { id: string }, run: string) =>
     admin.query(
       `SELECT count(*)::int AS n FROM nodrail.active_sessions
@@ -653,10 +660,7 @@ ${mode}`;
     );
 
   test("a grouped limit leaves every call but a dispatch alone, and fails a dispatch closed", async () => {
-    const w = await createWorkspace();
-    const bot = await createAgent(w, "bot");
-    await publish(w, grouped());
-    const token = await issueToken(w, bot);
+    const { w, token } = await published(grouped());
     const place = {
       run: "feat/customer-work",
       session: session(),
@@ -694,10 +698,7 @@ ${mode}`;
   });
 
   test("a grouped limit that only warns warns of dispatches alone", async () => {
-    const w = await createWorkspace();
-    const bot = await createAgent(w, "bot");
-    await publish(w, grouped("  mode: warn\n"));
-    const token = await issueToken(w, bot);
+    const { token } = await published(grouped("  mode: warn\n"));
     const place = {
       run: "feat/warned",
       session: session(),
@@ -713,10 +714,7 @@ ${mode}`;
   });
 
   test("dispatch is only ever 1", async () => {
-    const w = await createWorkspace();
-    const bot = await createAgent(w, "bot");
-    await publish(w, grouped());
-    const token = await issueToken(w, bot);
+    const { token } = await published(grouped());
     const answer = await access(
       token,
       { run: "feat/x", session: session(), event: "PreToolUse" },
