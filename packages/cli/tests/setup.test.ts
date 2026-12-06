@@ -20,7 +20,9 @@ import {
   codexStepCommand,
   hookActivation,
 } from "../src/setup/codex.ts";
+import { codexUnmanaged } from "../src/setup/inventory.ts";
 import { planSetup } from "../src/setup/plan.ts";
+import { readState } from "../src/setup/state.ts";
 import { heldByAnother, killed } from "./support/writers.ts";
 import {
   codexTools,
@@ -724,6 +726,56 @@ describe.skipIf(windows)("Codex", () => {
     const call = codexHookCommand(p.cwd, "lead", p.plan());
     expect(hooks.PreToolUse![0]!.hooks[0]!.command).toBe(call);
     expect(call.startsWith(`${step} || printf `)).toBe(true);
+  });
+
+  test("status counts none of the hooks apply wrote as another's, on any event", async () => {
+    const p = await codexProject(false, GATED);
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const written = JSON.parse(p.read(".codex/hooks.json")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    // As Codex lists them: every hook in the project's file, and one of the
+    // person's own beside them.
+    const listed = Object.entries(written.hooks).flatMap(([event, groups]) =>
+      groups.flatMap((group) =>
+        group.hooks.map(({ command }) => ({
+          source: "project",
+          eventName: event[0]!.toLowerCase() + event.slice(1),
+          command,
+          trustStatus: "trusted",
+        })),
+      ),
+    );
+    expect(listed.map((hook) => hook.eventName).sort()).toEqual([
+      "preToolUse",
+      "sessionStart",
+      "subagentStart",
+      "subagentStop",
+      "userPromptSubmit",
+    ]);
+    const unmanaged = codexUnmanaged({
+      root: p.cwd,
+      home: p.home,
+      env: p.env,
+      entry: readState(p.cwd)?.hosts.codex ?? null,
+      hooks: [
+        ...listed,
+        {
+          source: "user",
+          eventName: "userPromptSubmit",
+          command: "echo mine",
+          trustStatus: "trusted",
+        },
+      ],
+    });
+    expect(unmanaged.filter((item) => item.kind === "hook")).toEqual([
+      {
+        kind: "hook",
+        name: "userPromptSubmit: echo mine",
+        scope: "user",
+        where: "user",
+      },
+    ]);
   });
 
   test.each([

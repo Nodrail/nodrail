@@ -162,7 +162,6 @@ async function hostStatus(
       ...place,
       entry,
       hooks: listed,
-      ourHook: ours,
     }),
   };
 }

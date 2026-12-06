@@ -6,7 +6,12 @@ import {
 } from "./launcher.ts";
 import { connectRead } from "./connect.ts";
 import { evidenceRead } from "./accountable.ts";
-import { observeCommand, usesLimits, usesRuns } from "./claude-code.ts";
+import {
+  isObserveHook,
+  observeCommand,
+  usesLimits,
+  usesRuns,
+} from "./claude-code.ts";
 import { realpathSync } from "node:fs";
 import { codexMarketplace, codexPluginLines } from "./plugins.ts";
 import { join } from "node:path";
@@ -329,11 +334,24 @@ const STEP_EVENTS = {
   SubagentStop: "subagentStop",
 };
 
+/**
+ * Every hook in `.codex/hooks.json` that is nodrail's, by event as the file
+ * names it: the policy hook, on each event apply writes it for, and the
+ * session-start observation. Status, activation and the step checks all
+ * read nodrail's hooks from here.
+ */
+export function nodrailCodexHooks(root: string) {
+  return hooksIn(json(join(root, CODEX_HOOKS))).filter(
+    ({ command }) =>
+      launcherTail(command).startsWith("policy hook ") ||
+      isObserveHook(command),
+  );
+}
+
 /** The step hooks `.codex/hooks.json` holds: each event and its command. */
 export function codexStepHooks(root: string): StepHook[] {
-  return hooksIn(json(join(root, CODEX_HOOKS))).flatMap(({ event, command }) =>
-    Object.hasOwn(STEP_EVENTS, event) &&
-    launcherTail(command).startsWith("policy hook ")
+  return nodrailCodexHooks(root).flatMap(({ event, command }) =>
+    Object.hasOwn(STEP_EVENTS, event) && !isObserveHook(command)
       ? [{ eventName: STEP_EVENTS[event as keyof typeof STEP_EVENTS], command }]
       : [],
   );
