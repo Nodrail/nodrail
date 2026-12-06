@@ -109,7 +109,6 @@ const tooLow = `Contract fields need required_engine_version: ${CONTRACTS_ENGINE
 const tooLowFor = (what: string) =>
   `${what} need required_engine_version: ${ACCOUNTABLE_ENGINE_LEVEL} in this file, so older engines refuse it.`;
 
-/** Contract fields need engine version 4 in their own file, so older engines refuse it. */
 /** A `sources` entry needs engine level 5 in its own file. */
 function checkSourceLevels(compiling: Compiling) {
   for (const place of compiling.state.sources?.values() ?? [])
@@ -117,6 +116,7 @@ function checkSourceLevels(compiling: Compiling) {
       compiling.collector.error(place, tooLowFor("Evidence sources"));
 }
 
+/** Contract fields need engine version 4 in their own file, so older engines refuse it. */
 function checkLevels(compiling: Compiling, items: Item[]) {
   const { contracts } = compiling.state;
   const { collector } = compiling;
