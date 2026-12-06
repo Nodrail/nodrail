@@ -465,6 +465,20 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 - A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
 - In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing. The one exception: when a loop guard stopped the run and the control plane refused the stop (a control plane without the route yet, a token without the scope), the console never saw it and the ledger alone holds it, so `nodrail resume` lifts it there.
 
+## Grouped dispatch leases
+
+A run limit with [`group_by`](../../sdk/docs/rules.md#run-limits-and-path-locks) counts synchronous agent dispatches in this Git clone. The hook gives a dispatch's slot back at its outcome, or at its session's `Stop` or `SessionEnd`, and a lease expires an hour after its session's last sign of life. To free a slot sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
+
+```sh
+nodrail dispatch list
+nodrail dispatch release 3f9a0c2e7b41 --confirm-ended   # the short session ref a refusal and the list show
+```
+
+| Command                                      | Does                                                                                     |
+| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `dispatch list`                              | Lists each lease: its session ref, limit, start, last sign of life and expiry            |
+| `dispatch release <session> --confirm-ended` | Releases every lease of that session, named by its short ref or its full host session id |
+
 ## Receipts
 
 `nodrail runs receipts` lists the receipts the local run ledger kept, newest first. It reads this machine only, so it needs no login or connection, and it shows what stays here: a receipt's verdict, findings and usage, a fixed receipt's `reason` and `lesson`, a declared receipt's state, issues and text.

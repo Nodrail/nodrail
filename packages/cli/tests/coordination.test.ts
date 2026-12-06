@@ -3,6 +3,7 @@
 // grouped project dispatches and those that only warn); apply installs their
 // session and outcome hooks.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -71,7 +72,22 @@ describe("run limits and path locks", () => {
     };
     expect(await release("one")).toEqual({ released: 1 });
     expect(await release("one")).toEqual({ released: 0 });
-    expect(await release("two")).toEqual({ released: 1 });
+    // The short ref a refusal and `dispatch list` show releases it too.
+    const listed = await p.run("dispatch", "list", "--json");
+    expect(listed.code, listed.err).toBe(0);
+    const { dispatches } = JSON.parse(listed.out) as {
+      dispatches: { session: string; limit: string; expired: boolean }[];
+    };
+    const ref = createHash("sha256").update("two").digest("hex").slice(0, 12);
+    expect(dispatches).toMatchObject([
+      { session: ref, limit: "parallel", expired: false },
+    ]);
+    const shown = await p.run("dispatch", "list");
+    expect(shown.out).toContain(`${ref} `);
+    expect(await release(ref)).toEqual({ released: 1 });
+    expect((await p.run("dispatch", "list")).out).toContain(
+      "No grouped dispatch leases are held in this clone.",
+    );
   });
 
   test("plan refuses them locally, and apply writes nothing", async () => {

@@ -181,8 +181,17 @@ export type FullRunLimit = {
   unsupported_group_by?: string;
   /** A local grouped limit counts synchronous dispatch calls rather than runs. */
   unit?: "dispatches";
-  /** An outcome was not received before the dispatch's safety horizon. */
-  unknown_dispatch?: boolean;
+  /**
+   * A local grouped limit: the oldest dispatch lease that fills it, by its
+   * parent session's short ref, and whether that session has been quiet
+   * longer than a heartbeat lease. Never on the wire.
+   */
+  dispatch_holder?: {
+    session: string | null;
+    idle_seconds: number;
+    expires_in_seconds: number;
+    quiet: boolean;
+  };
   /**
    * Counted by the control plane: its runs are stopped in the console, not
    * with `nodrail stop` on this machine. Never on the wire.
@@ -219,20 +228,40 @@ function issueReason(limit: FullRunLimit) {
   return `run limit ${limit.id}: issue ${limit.issue ?? "(unknown)"} already has ${sessions}${who}. ${free}`;
 }
 
+/** What a full local grouped limit says: whose dispatch holds it, and how it is freed. */
+function dispatchReason(limit: FullRunLimit) {
+  const count = `run limit ${limit.id}: ${limit.active} of ${limit.max} synchronous agent dispatches are active in ${limit.across}`;
+  const holder = limit.dispatch_holder;
+  if (!holder) return { said: `${count}.`, free: "" };
+  const session = holder.session ? `session ${holder.session}` : "a session";
+  const who = holder.quiet
+    ? `; the oldest is ${session}'s, whose status is unknown: it was last active ${ago(holder.idle_seconds)}`
+    : `; the oldest is ${session}'s, last active ${ago(holder.idle_seconds)}`;
+  const release = holder.session
+    ? ` If that session has ended, \`nodrail dispatch release ${holder.session} --confirm-ended\` frees it now.`
+    : " If that session has ended, `nodrail dispatch list` names it to release.";
+  return {
+    said: `${count}${who}.`,
+    free: `It is given back when that dispatch finishes or its session stops or ends; else ${within(holder.expires_in_seconds)} from now if the session stays quiet.${release}`,
+  };
+}
+
 /**
  * The reason the hook gives when a run limit is full; with `mode: warn`,
  * the warning it gives as the call goes ahead.
  */
 export const runLimitReason = (limit: FullRunLimit) => {
-  const said = limit.unknown_dispatch
-    ? `run limit ${limit.id} has an unresolved synchronous dispatch lease; it still counts until its parent session ends or the call outcome arrives`
-    : limit.unsupported_group_by
-      ? `run limit ${limit.id} groups by brief field ${limit.unsupported_group_by}, which this runtime cannot enforce yet`
-      : limit.across === "issue"
-        ? issueReason(limit)
-        : limit.unit === "dispatches"
-          ? `run limit ${limit.id}: ${limit.active} of ${limit.max} synchronous agent dispatches are active in ${limit.across}`
-          : `run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}.`;
+  if (limit.unit === "dispatches" && !limit.unsupported_group_by) {
+    const { said, free } = dispatchReason(limit);
+    return limit.mode === "warn"
+      ? `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`
+      : `Nodrail: ${said} ${free ? `${free} ` : ""}Wait for one to finish, then retry.`;
+  }
+  const said = limit.unsupported_group_by
+    ? `run limit ${limit.id} groups by brief field ${limit.unsupported_group_by}, which this runtime cannot enforce yet`
+    : limit.across === "issue"
+      ? issueReason(limit)
+      : `run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}.`;
   if (limit.mode === "warn")
     return `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`;
   if (limit.unsupported_group_by)

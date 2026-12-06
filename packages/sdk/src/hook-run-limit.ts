@@ -20,6 +20,7 @@ import {
 } from "./issue-leases.ts";
 import {
   releaseDispatchSession,
+  renewDispatchSession,
   rollbackDispatchAttempt,
 } from "./dispatch-leases.ts";
 import { groupedDispatchLimit } from "./grouped-dispatch.ts";
@@ -248,7 +249,34 @@ function endGroupedDispatches(
     const cwd = nonEmptyText(event.cwd) ?? process.cwd();
     releaseDispatchSession(nodrailDirectory(cwd, env), sessionId);
   } catch {
-    // A lost completion still holds its slot; never free it on a timer.
+    // Kept until the session's next stop or end, or its lease's expiry.
+  }
+}
+
+/**
+ * A sign of life of a session, for its grouped dispatch leases. Its Stop
+ * ends the turn, and a synchronous dispatch never outlives its turn: what
+ * it still holds was never run (refused at the permission prompt, denied
+ * by another hook, interrupted), so it is given back, as path locks' are.
+ * A resumed session's earlier process is gone, and so are its dispatches.
+ * Any other sign of life renews its leases, which expire only once the
+ * session stays quiet.
+ */
+function groupedSignOfLife(
+  event: Record<string, unknown>,
+  env: Environment,
+  now: Date,
+) {
+  const name = event.hook_event_name;
+  if (name === "Stop" || (name === "SessionStart" && event.source === "resume"))
+    return endGroupedDispatches(event, env);
+  const sessionId = nonEmptyText(event.session_id);
+  if (!sessionId) return;
+  try {
+    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+    renewDispatchSession(nodrailDirectory(cwd, env), sessionId, now);
+  } catch {
+    // One renewal missed: the lease runs out only after a long silence.
   }
 }
 
@@ -301,6 +329,8 @@ export function runLimitGate(
     return {};
   }
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
+  if (limits.some((limit) => limit.group_by))
+    groupedSignOfLife(event, env, place.now ?? new Date());
   // Those it can't count say so to calls only, as they always have.
   const answers =
     name === "PreToolUse"

@@ -1,9 +1,12 @@
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   mkdtempSync,
   readdirSync,
+  readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -113,6 +116,8 @@ describe("run limits at a hook without a control plane", () => {
         host: "codex",
       }).refusal,
     ).toContain("cannot enforce grouped dispatches on codex");
+    // A host that can't count dispatches still runs every other call.
+    expect(runLimitGate(call(cwd), { ...place, host: "codex" })).toEqual({});
     expect(runLimitGate(call(cwd), place)).toEqual({});
     expect(
       runLimitGate(dispatch("s1", "call-1", "acme"), place).refusal,
@@ -138,7 +143,7 @@ describe("run limits at a hook without a control plane", () => {
     ).toBeUndefined();
   });
 
-  test("an unresolved dispatch stays counted after the safety horizon until SessionEnd", () => {
+  test("an unresolved dispatch stays counted, named by its session, until SessionEnd", () => {
     const cwd = gitHome();
     const compiled = compilePolicies([
       {
@@ -183,8 +188,9 @@ describe("run limits at a hook without a control plane", () => {
       ...place,
       now: new Date("2026-01-01T00:11:00Z"),
     });
-    expect(afterHorizon.refusal).toContain(
-      "unresolved synchronous dispatch lease",
+    const ref = createHash("sha256").update("s1").digest("hex").slice(0, 12);
+    expect(afterHorizon.refusal).toBe(
+      `Nodrail: run limit one-per-customer: 1 of 1 synchronous agent dispatches are active in project; the oldest is session ${ref}'s, whose status is unknown: it was last active 11 min ago. It is given back when that dispatch finishes or its session stops or ends; else 49 min from now if the session stays quiet. If that session has ended, \`nodrail dispatch release ${ref} --confirm-ended\` frees it now. Wait for one to finish, then retry.`,
     );
     expect(
       runLimitGate(
@@ -595,5 +601,212 @@ describe("run limits at a hook without a control plane", () => {
     const result = { stdout: "", stderr: "x\n", exitCode: 0 };
     expect(withWarning(result, undefined)).toBe(result);
     expect(withWarning(result, "careful").stderr).toBe("x\ncareful\n");
+  });
+});
+
+/** A project grouped by a brief field, with a worker that declares it and a helper that doesn't. */
+function grouped(missing: "deny" | "skip" = "deny", mode = "") {
+  const cwd = gitHome();
+  const compiled = compilePolicies([
+    {
+      name: "rules.yaml",
+      text: `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+      helper-brief:
+        properties:
+          topic: { type: string, max: 80 }
+    agents:
+      worker: { brief: work-brief }
+      helper: { brief: helper-brief }
+- run_limit: One active task per customer
+  id: one-per-customer
+  max_active_runs: 1
+  across: project
+  group_by: { brief: customer_ref, missing: ${missing} }
+${mode}`,
+    },
+  ]);
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+  const at = (minutes: number) =>
+    new Date(Date.parse("2026-01-01T00:00:00Z") + minutes * 60_000);
+  const place = (minutes = 0) => ({
+    document: compiled.document,
+    connected: false,
+    env: { HOME: cwd },
+    now: at(minutes),
+  });
+  const dispatch = (
+    session_id: string,
+    tool_use_id: string,
+    agent = "worker",
+    brief = "customer_ref: acme",
+  ) =>
+    call(cwd, {
+      session_id,
+      tool_use_id,
+      tool_name: "Agent",
+      tool_input: {
+        subagent_type: agent,
+        prompt: `\`\`\`nodrail-brief\n${brief}\n\`\`\``,
+      },
+    });
+  const event = (hook_event_name: string, session_id: string, more = {}) =>
+    JSON.stringify({ hook_event_name, session_id, cwd, ...more });
+  const leases = () => join(cwd, ".git", "nodrail", "dispatch-leases.json");
+  return { cwd, compiled, place, dispatch, event, leases };
+}
+
+describe("grouped dispatch leases end with the turn that took them", () => {
+  test("a dispatch rejected at the permission prompt is given back at its session's Stop", () => {
+    const { place, dispatch, event } = grouped();
+    // PreToolUse claims; the person rejects the call, so no PostToolUse comes.
+    expect(runLimitGate(dispatch("s1", "call-1"), place()).refusal).toBe(
+      undefined,
+    );
+    expect(runLimitGate(dispatch("s2", "call-2"), place()).refusal).toContain(
+      "1 of 1",
+    );
+    expect(runLimitGate(event("Stop", "s1"), place(1))).toEqual({});
+    expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toBe(
+      undefined,
+    );
+  });
+
+  test("another session's Stop gives back nothing", () => {
+    const { place, dispatch, event } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    runLimitGate(event("Stop", "s3"), place(1));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toContain(
+      "1 of 1",
+    );
+  });
+
+  test("an interrupted dispatch stays counted while its session lives, and its next Stop gives it back", () => {
+    const { place, dispatch, event } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    // Interrupted: no outcome and no Stop. The person types again.
+    runLimitGate(event("UserPromptSubmit", "s1"), place(30));
+    runLimitGate(call(place().env.HOME, { session_id: "s1" }), place(80));
+    // Renewed by its session's signs of life, it hasn't expired.
+    expect(
+      runLimitGate(dispatch("s2", "call-2"), place(120)).refusal,
+    ).toContain("1 of 1");
+    runLimitGate(event("Stop", "s1"), place(121));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(121)).refusal).toBe(
+      undefined,
+    );
+  });
+
+  test("a crashed session's dispatch expires an hour after its last sign of life", () => {
+    const { place, dispatch, leases } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    expect(runLimitGate(dispatch("s2", "call-2"), place(59)).refusal).toContain(
+      "1 of 1",
+    );
+    expect(runLimitGate(dispatch("s2", "call-2"), place(60))).toMatchObject({
+      dispatchClaims: expect.any(Array),
+    });
+    // The expired lease is gone from the file, and only the new one stays.
+    expect(
+      (JSON.parse(readFileSync(leases(), "utf8")) as { entries: unknown[] })
+        .entries,
+    ).toHaveLength(1);
+  });
+
+  test("a resumed session gives back what its earlier process held", () => {
+    const { place, dispatch, event } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    runLimitGate(event("SessionStart", "s1", { source: "compact" }), place(1));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toContain(
+      "1 of 1",
+    );
+    runLimitGate(event("SessionStart", "s1", { source: "resume" }), place(2));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(2)).refusal).toBe(
+      undefined,
+    );
+  });
+
+  test("an outcome that finds the lease busy tries again", () => {
+    const { cwd, compiled, place, dispatch, leases } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    // A lock its dead holder left 23 s ago: busy for the first try, taken
+    // back as stale (after 30 s) during the second.
+    const lock = `${leases()}.lock`;
+    writeFileSync(lock, "");
+    const left = new Date(Date.now() - 23_000);
+    utimesSync(lock, left, left);
+    const result = runHook(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s1",
+        tool_name: "Agent",
+        tool_use_id: "call-1",
+        cwd,
+      }),
+      { document: compiled.document, now: place().now, unmatched: "allow" },
+      place().env,
+    );
+    expect(result.stderr).toBe("");
+    expect(runLimitGate(dispatch("s2", "call-2"), place()).refusal).toBe(
+      undefined,
+    );
+  }, 30_000);
+
+  test("an outcome that never gets the lease says so, and its Stop gives it back", () => {
+    const { cwd, compiled, place, dispatch, event, leases } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    // A lock held by a live hook for longer than every try.
+    writeFileSync(`${leases()}.lock`, "");
+    const result = runHook(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s1",
+        tool_name: "Agent",
+        tool_use_id: "call-1",
+        cwd,
+      }),
+      { document: compiled.document, now: place().now, unmatched: "allow" },
+      place().env,
+    );
+    const ref = createHash("sha256").update("s1").digest("hex").slice(0, 12);
+    expect(result.stderr).toContain(
+      `grouped run limit slot couldn't be given back`,
+    );
+    expect(result.stderr).toContain(`until session ${ref} stops or ends`);
+    rmSync(`${leases()}.lock`);
+    runLimitGate(event("Stop", "s1"), place(1));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toBe(
+      undefined,
+    );
+  }, 30_000);
+});
+
+describe("agents whose brief doesn't declare the grouped field", () => {
+  test("missing: skip lets their dispatches go uncounted", () => {
+    const { place, dispatch } = grouped("skip");
+    expect(
+      runLimitGate(dispatch("s1", "call-1", "helper", "topic: docs"), place()),
+    ).toEqual({});
+    expect(
+      runLimitGate(dispatch("s2", "call-2", "helper", "topic: docs"), place()),
+    ).toEqual({});
+    // An agent with no declared brief at all is skipped too.
+    expect(
+      runLimitGate(dispatch("s3", "call-3", "general-purpose", ""), place()),
+    ).toEqual({});
+  });
+
+  test("missing: deny refuses them, naming the brief", () => {
+    const { place, dispatch } = grouped("deny");
+    expect(
+      runLimitGate(dispatch("s1", "call-1", "helper", "topic: docs"), place())
+        .refusal,
+    ).toBe(
+      "Nodrail: run limit one-per-customer requires brief field customer_ref, which helper's brief doesn't declare",
+    );
   });
 });

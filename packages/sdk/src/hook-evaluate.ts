@@ -17,6 +17,8 @@ import {
   telemetryRefusal,
   type StandingTarget,
 } from "./hook-budget-standing.ts";
+import { rollbackDeniedDispatch } from "./dispatch-leases.ts";
+import { nonEmptyText } from "./text.ts";
 import {
   runLimitGate,
   runLimitPlace,
@@ -302,64 +304,122 @@ function prepareCalls(input: {
   /** Where telemetry budgets are asked about; undefined when watched. */
   standing: StandingTarget | null | undefined;
 }): PrepareTool {
-  const { run, base, env, connected, watch, access, execution, runs } = input;
-  const coordinated = { document: run.document, connected: !!input.target };
-  const limited = runLimitPlace(run, base, coordinated.connected, env);
+  const { run, base, env, access } = input;
+  const limited = runLimitPlace(run, base, !!input.target, env);
   return async (event) => {
-    const { accessWarning, ...caller } = await callerOf(
-      event,
-      await access(event),
-      { limited, run, standing: input.standing, env },
-    );
-    const integrity = watch ? toolIntegrity(event, base) : null;
-    const evidence =
-      integrity || caller.accessRefusal
-        ? null
-        : await hookEvidence(event, base, {
-            env,
-            file: run.values.evidence,
-            config: connected ? connected.evidence : undefined,
-          });
-    // Rules that keep no ledger still honour a local `nodrail stop`.
-    const stopped = unledgeredStop(event, env, {
-      ledgered: runs || !!base.controlPlaneStops,
-      refused: !!caller.accessRefusal,
-    });
-    const options = {
-      ...base,
-      ...caller,
-      ...stopped,
-      watch: watch && !integrity && !caller.accessRefusal,
-      evidence,
-    };
-    const prepared = caller.accessRefusal
-      ? options
-      : await execution.prepare(event, options);
-    // Path locks come after the rules: only a change they allow tells the
-    // control plane what it touches, or takes a lock. Watched, the rules
-    // deny nothing, so every change that goes ahead is told.
-    const plan = caller.accessRefusal ? null : touchPlan(event, coordinated);
-    const allows = () =>
-      watch ? !integrity : wouldAllow(event, prepared, { runs, env });
-    const asked = plan !== null && allows();
-    const coordination: Coordination = asked
-      ? await sendTouches(plan, { target: input.target, env })
-      : {};
-    return () => {
-      const decide = (options: LocalHookOptions) =>
-        runs ? runHook(event, options, env) : decideToolCall(event, options);
-      const locked =
-        coordination.refusal ??
-        coordination.held ??
-        (plan && !asked && locksAsked(plan) && allows() ? raced : undefined);
-      const result = withWarning(
-        decide(locked ? lockedOut(prepared, coordination, locked) : prepared),
-        accessWarning,
+    // Grouped dispatch claims are taken before the rules: until the call is
+    // decided, an exception gives them back, so none leaks a slot.
+    let claims: string[] | undefined;
+    let decided = false;
+    const giveBack = () => {
+      if (decided || !claims?.length) return;
+      const parsed = parseEvent(event) ?? {};
+      rollbackDeniedDispatch(
+        { cwd: nonEmptyText(parsed.cwd) ?? process.cwd(), env },
+        claims,
       );
-      return watch && !caller.accessRefusal
-        ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
-        : result;
     };
+    try {
+      const { accessWarning, ...caller } = await callerOf(
+        event,
+        await access(event),
+        { limited, run, standing: input.standing, env },
+      );
+      claims = (caller as { dispatchClaims?: string[] }).dispatchClaims;
+      return await decideCall(
+        event,
+        { ...input, limited },
+        {
+          caller,
+          accessWarning,
+          done: () => {
+            decided = true;
+          },
+          giveBack,
+        },
+      );
+    } catch (error) {
+      giveBack();
+      throw error;
+    }
+  };
+}
+
+/** The rest of a call's preparation, once its run limits have answered. */
+async function decideCall(
+  event: string,
+  input: Parameters<typeof prepareCalls>[0] & {
+    limited: ReturnType<typeof runLimitPlace>;
+  },
+  context: {
+    caller: Omit<Awaited<ReturnType<typeof callerOf>>, "accessWarning">;
+    accessWarning: string | undefined;
+    done: () => void;
+    giveBack: () => void;
+  },
+) {
+  const { run, base, env, connected, watch, execution, runs } = input;
+  const { caller, accessWarning } = context;
+  const coordinated = { document: run.document, connected: !!input.target };
+  const integrity = watch ? toolIntegrity(event, base) : null;
+  const evidence =
+    integrity || caller.accessRefusal
+      ? null
+      : await hookEvidence(event, base, {
+          env,
+          file: run.values.evidence,
+          config: connected ? connected.evidence : undefined,
+        });
+  // Rules that keep no ledger still honour a local `nodrail stop`.
+  const stopped = unledgeredStop(event, env, {
+    ledgered: runs || !!base.controlPlaneStops,
+    refused: !!caller.accessRefusal,
+  });
+  const options = {
+    ...base,
+    ...caller,
+    ...stopped,
+    watch: watch && !integrity && !caller.accessRefusal,
+    evidence,
+  };
+  const prepared = caller.accessRefusal
+    ? options
+    : await execution.prepare(event, options);
+  // Path locks come after the rules: only a change they allow tells the
+  // control plane what it touches, or takes a lock. Watched, the rules
+  // deny nothing, so every change that goes ahead is told.
+  const plan = caller.accessRefusal ? null : touchPlan(event, coordinated);
+  const allows = () =>
+    watch ? !integrity : wouldAllow(event, prepared, { runs, env });
+  const asked = plan !== null && allows();
+  const coordination: Coordination = asked
+    ? await sendTouches(plan, { target: input.target, env })
+    : {};
+  return () => {
+    const decide = (options: LocalHookOptions) => {
+      try {
+        // runHook gives back what a denied call claimed; past here, the call owns them.
+        const result = runs
+          ? runHook(event, options, env)
+          : decideToolCall(event, options);
+        context.done();
+        return result;
+      } catch (error) {
+        context.giveBack();
+        throw error;
+      }
+    };
+    const locked =
+      coordination.refusal ??
+      coordination.held ??
+      (plan && !asked && locksAsked(plan) && allows() ? raced : undefined);
+    const result = withWarning(
+      decide(locked ? lockedOut(prepared, coordination, locked) : prepared),
+      accessWarning,
+    );
+    return watch && !caller.accessRefusal
+      ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
+      : result;
   };
 }
 

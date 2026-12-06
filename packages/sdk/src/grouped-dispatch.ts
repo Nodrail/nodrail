@@ -2,7 +2,7 @@
 // to count the child session's lifetime; Cloud admission remains unsupported.
 import { describeToolCall, nonEmptyText, type ToolInput } from "./actions.ts";
 import { runLimitReason, type RunLimit } from "./coordination-rules.ts";
-import { claimDispatch } from "./dispatch-leases.ts";
+import { claimDispatch, DISPATCH_EXPIRY_SECONDS } from "./dispatch-leases.ts";
 import type { RunLimitAnswer } from "./hook-run-limit.ts";
 import { hasContracts, type PolicyDocument } from "./policies.ts";
 import type { ActionDescriptor } from "./protocol.ts";
@@ -172,13 +172,22 @@ function claimGroup(
     });
     if (result.admitted)
       return result.created ? { dispatchClaims: [place.attemptId] } : {};
+    const seen = Date.parse(result.holder.seen_at ?? result.holder.started_at);
+    const seconds = (ms: number) => Math.max(0, ms / 1000);
     const full = {
       id: limit.id,
       max: limit.max,
       active: result.active,
       across: limit.across,
       unit: "dispatches" as const,
-      ...(result.unknown ? { unknown_dispatch: true } : {}),
+      dispatch_holder: {
+        session: result.holder.ref ?? null,
+        idle_seconds: seconds(place.now.getTime() - seen),
+        expires_in_seconds: seconds(
+          seen + DISPATCH_EXPIRY_SECONDS * 1000 - place.now.getTime(),
+        ),
+        quiet: result.unknown,
+      },
     };
     return limit.mode === "warn"
       ? { warning: runLimitReason({ ...full, mode: "warn" }) }
