@@ -6,12 +6,14 @@
 // revision unknown, never a match, with the reason and what to do. Node only.
 //
 // What git reads is the person's: their system and global config apply as
-// they do for them (safe.directory, core.excludesFile, line endings, Git
-// LFS's filter driver). What an agent can change with an ordinary git
-// command in the repository can't steer a reading: no fsmonitor, hook,
-// textconv or external diff runs from any config, the caller's GIT_*
-// variables are dropped, and the repository's own config may neither
-// include other files nor define a filter driver its tracked files use.
+// they do for them (safe.directory, core.excludesFile, line endings). What
+// an agent can change with an ordinary git command in the repository can't
+// steer a reading: no fsmonitor, hook, textconv or external diff runs from
+// any config, the caller's GIT_* variables are dropped, and the
+// repository's own config may not include other files. The only filter
+// driver that runs, from any config, is Git LFS's as `git lfs install`
+// writes it; tracked files using any other make the revision unknown. The
+// setup guard keeps agents from writing the person's git config.
 // Files the index hides (assume-unchanged, skip-worktree, sparse checkout)
 // are read from the work tree as their own part of the revision.
 import { spawn, spawnSync } from "node:child_process";
@@ -96,13 +98,26 @@ export const PROBLEMS = {
   time: "git took more than its time to read the work tree",
 } as const;
 
-const filterProblem = (name: string) =>
-  `the repository's own git config defines the filter driver "${name}" that tracked files use; define it in your global git config (for Git LFS, \`git lfs install\`) and remove it from the repository's`;
+/**
+ * The only filter driver a reading lets run: Git LFS's, exactly as `git lfs
+ * install` writes it. Any other, from any config, could clean a changed
+ * file into the commit's blob, so the agent's edit would read as clean.
+ */
+export const GIT_LFS_FILTER: Record<string, string> = {
+  clean: "git-lfs clean -- %f",
+  smudge: "git-lfs smudge -- %f",
+  process: "git-lfs filter-process",
+  required: "true",
+};
+
+/** Why a filter driver a tracked file uses stops a reading. */
+export const filterProblem = (name: string) =>
+  `tracked files use the git filter driver "${name}", and Nodrail trusts only the standard Git LFS filter as \`git lfs install\` writes it; remove the driver or restore Git LFS's`;
 
 type Config = {
-  /** The repository's own filter drivers, which a reading turns off. */
+  /** Filter drivers that aren't Git LFS's, which a reading turns off. */
   filters: string[];
-  /** The person's (system and global), which apply. */
+  /** Git LFS's, which applies. */
   drivers: string[];
   problem: string | null;
 };
@@ -113,36 +128,31 @@ type Config = {
  */
 export function repositoryConfig(listed: Buffer | string): Config {
   const items = listed.toString().split("\0");
-  const trusted = new Map<string, string>();
-  const drivers = new Set<string>();
-  const local: [string, string, string][] = [];
+  // Each driver's keys as git resolves them: the last level wins.
+  const defined = new Map<string, Map<string, string>>();
   let problem: string | null = null;
   for (let at = 0; at + 1 < items.length; at += 2) {
     const item = items[at + 1]!;
     const newline = item.indexOf("\n");
     const key = newline < 0 ? item : item.slice(0, newline);
     const value = newline < 0 ? "" : item.slice(newline + 1);
+    if (UNTRUSTED.has(items[at]!) && /^include(?:if\..*)?\.path$/i.test(key))
+      problem ??= PROBLEMS.include;
     // Subsection names keep their case: filter.<name>.<key>.
     const filter = /^filter\.(.+)\.([^.]+)$/i.exec(key);
-    if (!UNTRUSTED.has(items[at]!)) {
-      trusted.set(key.toLowerCase(), value);
-      if (filter) drivers.add(filter[1]!);
-      continue;
-    }
-    if (/^include(?:if\..*)?\.path$/i.test(key)) problem ??= PROBLEMS.include;
-    if (filter) local.push([filter[1]!, key.toLowerCase(), value]);
+    if (!filter) continue;
+    const keys = defined.get(filter[1]!) ?? new Map<string, string>();
+    defined.set(filter[1]!, keys.set(filter[2]!.toLowerCase(), value));
   }
-  // The same value the person's own config gives isn't an override.
-  const filters = new Set(
-    local
-      .filter(([, key, value]) => trusted.get(key) !== value)
-      .map(([name]) => name),
-  );
-  return {
-    filters: [...filters],
-    drivers: [...drivers].filter((name) => !filters.has(name)),
-    problem,
-  };
+  const filters: string[] = [];
+  const drivers: string[] = [];
+  for (const [name, keys] of defined)
+    (keys.size === 4 &&
+    Object.entries(GIT_LFS_FILTER).every(([key, value]) => keys.get(key) === value)
+      ? drivers
+      : filters
+    ).push(name);
+  return { filters, drivers, problem };
 }
 
 /** Index entries flagged assume-unchanged or skip-worktree, from `ls-files -v`. */

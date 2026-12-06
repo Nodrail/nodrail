@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import {
+  filterProblem,
   gitEnvironment,
   hardenedArgs,
   repositoryConfig,
@@ -93,6 +94,10 @@ function changedFromHead(top: string, path: string): string | null {
   if (!listed) return "git couldn't list its config here";
   const { filters, problem } = repositoryConfig(listed);
   if (problem) return problem;
+  const covering = git(top, ["check-attr", "-z", "filter", "--", path], filters)
+    ?.toString("utf8")
+    .split("\0")[2];
+  if (covering && filters.includes(covering)) return filterProblem(covering);
   const committed = git(top, ["rev-parse", "--verify", "-q", `HEAD:${path}`]);
   const current = git(top, ["hash-object", "--", path], filters);
   const same =

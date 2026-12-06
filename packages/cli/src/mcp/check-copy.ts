@@ -3,11 +3,10 @@
 // never by a checkout: every file of HEAD from `git cat-file --batch`, and
 // with `subject: work`, each tracked change (hidden ones included: files
 // marked assume-unchanged or skip-worktree that differ) and untracked,
-// not-ignored file as the live tree holds it. A file a filter driver of the
-// person's own config stores (Git LFS) is copied as the live tree holds
-// it, which git compares equal to its blob. No hook, fsmonitor, textconv or
-// filter of the repository's own runs (see sdk/src/revision.ts), and
-// nothing git ignores is copied.
+// not-ignored file as the live tree holds it. A file Git LFS stores is
+// copied as the live tree holds it, which git compares equal to its blob.
+// No hook, fsmonitor, textconv or filter driver other than Git LFS's runs
+// (see sdk/src/revision.ts), and nothing git ignores is copied.
 //
 // Every file is checked against the blob it should be (`git hash-object
 // --no-filters`) after the copy is made, after setup and after the command,
@@ -159,7 +158,7 @@ type Plan = {
 };
 
 /**
- * HEAD's files a filter driver of the person's stores (Git LFS), present in
+ * HEAD's files Git LFS stores (the one filter driver a reading trusts), present in
  * the live tree: copied as it holds them, not as the stored pointer.
  */
 async function smudged(

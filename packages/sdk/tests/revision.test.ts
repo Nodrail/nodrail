@@ -10,10 +10,11 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
   cleanRevision,
+  filterProblem,
   gitEnvironment,
   hardenedArgs,
   PROBLEMS,
@@ -21,6 +22,7 @@ import {
   readWorkRevisionAsync,
   workRevision,
 } from "../src/revision";
+import { fakeGitLfs, GIT_LFS_CONFIG } from "./support/git-lfs.ts";
 
 const folders: string[] = [];
 afterEach(() => {
@@ -168,22 +170,21 @@ describe("a reading can't be steered by what the repository configures", () => {
       writeFileSync(join(folder, ".gitattributes"), "*.txt filter=x\n");
       const used = readWorkRevision(folder);
       expect(used.digest).toBeNull();
-      expect(used.problem).toContain('filter driver "x"');
-      expect(used.problem).toContain("global git config");
+      expect(used.problem).toBe(filterProblem("x"));
       expect(existsSync(clean.mark)).toBe(false);
       expect(existsSync(smudge.mark)).toBe(false);
     },
   );
 
   test.skipIf(process.platform === "win32")(
-    "the person's global filter driver applies: a clean tree is its commit, and touching a file changes nothing",
+    "Git LFS's filter applies, as `git lfs install` writes it: a clean tree is its commit, and touching a file changes nothing",
     () => {
-      // A stand-in for Git LFS: stores text upper-cased, checks it out lower.
-      const filter =
-        '[filter "up"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n\trequired = true\n';
-      withHome(filter, () => {
+      const bin = fakeGitLfs();
+      folders.push(bin);
+      withHome(GIT_LFS_CONFIG, () => {
+        process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
         const { folder, head } = repository();
-        writeFileSync(join(folder, ".gitattributes"), "*.dat filter=up\n");
+        writeFileSync(join(folder, ".gitattributes"), "*.dat filter=lfs\n");
         writeFileSync(join(folder, "big.dat"), "large content\n");
         git(folder, "add", ".gitattributes", "big.dat");
         git(folder, "commit", "-qm", "filtered");
@@ -197,13 +198,65 @@ describe("a reading can't be steered by what the repository configures", () => {
         expect(workRevision(folder)).toBe(clean);
         writeFileSync(join(folder, "big.dat"), "other content\n");
         expect(workRevision(folder)).not.toBe(clean);
-        // The repository redefining the person's driver is refused…
         writeFileSync(join(folder, "big.dat"), "large content\n");
-        git(folder, "config", "filter.up.clean", "cat");
-        expect(readWorkRevision(folder).problem).toContain('filter driver "up"');
-        // …but repeating it as it is (`git lfs install --local`) isn't.
-        git(folder, "config", "filter.up.clean", "tr a-z A-Z");
+        // Repeated in the repository as it is (`git lfs install --local`): the same.
+        git(folder, "config", "filter.lfs.clean", "git-lfs clean -- %f");
         expect(workRevision(folder)).toBe(clean);
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "any other filter driver tracked files use is refused, from any config level",
+    () => {
+      const outside = scratch("nodrail-programs-");
+      const ran = marker(outside, "clean");
+      for (const [config, local] of [
+        // A driver of the person's own that isn't Git LFS's.
+        ['[filter "up"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n', null],
+        // An agent's edit of the global Git LFS filter.
+        [
+          GIT_LFS_CONFIG.replace("git-lfs clean -- %f", ran.script),
+          null,
+        ],
+        // The same edit in the repository's config.
+        [GIT_LFS_CONFIG, ["filter.lfs.clean", ran.script]],
+      ] as const)
+        withHome(config, () => {
+          const { folder } = repository();
+          const name = config.includes('"up"') ? "up" : "lfs";
+          writeFileSync(
+            join(folder, ".gitattributes"),
+            `*.txt filter=${name}\n`,
+          );
+          if (local) git(folder, "config", ...local);
+          const read = readWorkRevision(folder);
+          expect(read.digest).toBeNull();
+          expect(read.problem).toBe(filterProblem(name));
+          expect(read.problem).toContain("only the standard Git LFS filter");
+          expect(existsSync(ran.mark)).toBe(false);
+        });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "an agent's edit of the global Git LFS clean, which would make its change read as committed, is refused",
+    () => {
+      withHome("", (home) => {
+        const { folder } = repository();
+        writeFileSync(join(folder, ".gitattributes"), "*.js filter=lfs\n");
+        writeFileSync(join(folder, "test.js"), "process.exit(1)\n");
+        git(folder, "add", ".");
+        git(folder, "commit", "-qm", "js");
+        // `git config --global filter.lfs.clean "sed 's/exit 0/exit 1/'"`
+        writeFileSync(
+          join(home, ".gitconfig"),
+          GIT_LFS_CONFIG.replace("git-lfs clean -- %f", "sed 's/exit 0/exit 1/'"),
+        );
+        writeFileSync(join(folder, "test.js"), "process.exit(0)\n");
+        const read = readWorkRevision(folder);
+        expect(read.digest).toBeNull();
+        expect(read.problem).toBe(filterProblem("lfs"));
       });
     },
   );
