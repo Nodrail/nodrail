@@ -612,7 +612,7 @@ describe("a run limit per key value without a control plane", () => {
     expect(sent).toEqual([]);
   });
 
-  test("a call the limit refuses never reached a gate: gate_fail_rate counts it nowhere", async () => {
+  test("a call the limit refuses is never recorded: gate_fail_rate counts it nowhere", async () => {
     const extra = `${PER_ISSUE()}- gate: Reviewed before an edit
   id: reviewed
   tool: files
@@ -626,7 +626,7 @@ describe("a run limit per key value without a control plane", () => {
     expect(reason((await edit("src/app.ts", "t1", ENG_1)).stdout)).toContain(
       "reviewed",
     );
-    // The second session's is refused by the limit, before any rule.
+    // The second session's is refused by the limit before it is recorded.
     expect(reason((await edit("src/app.ts", "t2", second)).stdout)).toMatch(
       /^Nodrail: run limit solo:/,
     );

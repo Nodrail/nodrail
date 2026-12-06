@@ -7,6 +7,7 @@ import { recordRuntimeDecision } from "@/server/modules/audit";
 import { existingRun } from "@/server/modules/runtime/pause-decisions";
 import { liveRevision } from "@/server/modules/runtime/policy-revision";
 import { insertRequest } from "@/server/modules/runtime/records";
+import { NOT_RECORDED } from "@/server/modules/runtime/unrecorded";
 
 // A stopped run's calls that Cloud decides (a submit, a permit) are denied
 // here, as the hook denies them on its host: recorded in the run, with the
@@ -58,7 +59,7 @@ export async function recordStopDenial(
     agentId: context.agentId,
     environmentId: context.environmentId,
     policyVersionId: live.id,
-    payload: { detail: stopDetail(input.stop) },
+    payload: { detail: stopDetail(input.stop), ...NOT_RECORDED },
   });
   return id;
 }

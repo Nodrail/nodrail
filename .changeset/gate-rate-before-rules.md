@@ -1,5 +1,6 @@
 ---
+"@nodrail/sdk": patch
 "@nodrail/cli": patch
 ---
 
-`query_steps` and `nodrail runs query` docs: `gate_fail_rate` leaves out a call refused before any rule reads it (a paused agent, a stopped run, a full run limit, a held path lock or a used-up telemetry budget), from the local ledger and from the control plane alike, since such a call never reached a gate.
+`gate_fail_rate` counts the same calls from the local ledger and from the control plane: a call the hook refused before recording it (a paused agent, a stopped run, a full run limit, a held path lock, a used-up or unknown telemetry budget, an unnamed run, an unreachable control plane) is in no run's ledger, so neither counts it. A connected hook now marks such a call `recorded: false` when it reports it; the control plane reads that mark, or, from an older hook, the kind of refusal it names.

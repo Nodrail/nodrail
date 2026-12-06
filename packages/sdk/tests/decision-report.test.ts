@@ -279,6 +279,8 @@ describe("what the hook queues", () => {
         run: { key: "feat/a" },
         rule,
         denial,
+        // Refused before it was recorded: no run ledger has it.
+        recorded: false,
       });
       // Sent without arguments, it still says nothing of the call's values.
       expect(JSON.stringify(redactDecision(item!))).not.toContain("private");
@@ -319,6 +321,31 @@ describe("what the hook queues", () => {
     expect(
       denied({ outcome: "deny", reason: "explicit_rule", matchedRuleId: "r" }),
     ).not.toHaveProperty("denial");
+    // The rules decided each: the run ledger records it.
+    expect(
+      denied({ outcome: "deny", reason: "budget", matchedRuleId: "calls" }),
+    ).not.toHaveProperty("recorded");
+  });
+
+  test("any refusal before the record says the call wasn't recorded, with or without a kind", () => {
+    // An unnamed run, an unreachable control plane, another project's
+    // policy, an unknown standing: refused with no kind to name.
+    const item = decisionItem(
+      {
+        judged: {
+          ...allowedWrite("src/a.ts", {}, null),
+          refusal: "Nodrail: the control plane couldn't be reached",
+          result: deny("Nodrail: the control plane couldn't be reached"),
+        },
+        event: null,
+        agent: "dev",
+        run: null,
+        step: null,
+      },
+      { host: "claude-code", document: compiled(), policyDigest: null },
+    );
+    expect(item).toMatchObject({ verdict: "deny", recorded: false });
+    expect(item).not.toHaveProperty("denial");
   });
 
   test("records a watch deny without resource identifiers, arguments or explanations", () => {

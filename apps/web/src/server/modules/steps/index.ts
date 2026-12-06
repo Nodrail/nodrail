@@ -22,7 +22,7 @@ import { baseRunRefs } from "@/server/modules/outcomes/reads";
 import { covers, type ReportAction } from "@/server/modules/reports/compute";
 import { actionRow, paramKeys, toAction } from "@/server/modules/reports/index";
 import { logicalIdFor } from "@/server/modules/policies/logical-id";
-import { BEFORE_THE_RULES } from "@/server/modules/runtime/host-denials";
+import { UNRECORDED_CODES } from "@/server/modules/runtime/unrecorded";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
 import { findEnvironment } from "@/server/modules/workspaces";
 import {
@@ -148,9 +148,8 @@ function bounded(groups: CallGroups) {
  * them, narrowed to the gates' tools and operations, or held by a gate
  * (Cloud's hold, or a host's denial naming one of `hostGates`), with the
  * group and filters of the step each was made in. A call refused before
- * the rules (BEFORE_THE_RULES) never reached a gate, and a hook's ledger
- * never has it: it is left out, as a local read leaves it out. The
- * cursor's parameters: its time, then its id.
+ * it was recorded (see unrecorded.ts) is in no hook's ledger: past the
+ * cheap filters above, it is left out, as a local read leaves it out. The cursor's parameters: its time, then its id.
  */
 function callBatch(
   { params, query, agent }: Scope,
@@ -158,7 +157,7 @@ function callBatch(
   hostGates: readonly string[],
 ) {
   const hosts = params.add(hostGates);
-  const beforeRules = params.add(BEFORE_THE_RULES);
+  const unrecorded = params.add(UNRECORDED_CODES);
   const tools = params.add(gates.map((gate) => gate.toolKey));
   const operations = params.add(gates.map((gate) => gate.operationKey));
   const keys = params.add(paramKeys([...gates]));
@@ -194,17 +193,17 @@ function callBatch(
         AND s.step_key = ar.step_key
        WHERE ar.workspace_id = $1 AND ar.environment_id = $2
          AND ar.created_at >= $3 AND ar.created_at >= ${after}::timestamptz
-         AND (ar.created_at, ar.id) > (${after}::timestamptz, ${afterId}::uuid)
-         AND NOT EXISTS (
-           SELECT 1 FROM nodrail.audit_events e
-           WHERE e.workspace_id = ar.workspace_id AND e.action_request_id = ar.id
-             AND (e.decision_code = ANY(${beforeRules}::text[])
-               OR e.payload_safe->>'before_rules' = 'true')))
+         AND (ar.created_at, ar.id) > (${after}::timestamptz, ${afterId}::uuid))
      SELECT id, run_id, decided_by, created_at, step_agent AS agent, agent_id,
             installation_id, tool_key, operation_key, resource_kind,
             resource_id, run_hold, params_safe, bare, held, host_denied_by, ${group} AS g,
             created_at::text AS at_text
-     FROM calls WHERE (gated OR held OR host_denied_by IS NOT NULL) AND ${where}
+     FROM calls c WHERE (gated OR held OR host_denied_by IS NOT NULL) AND ${where}
+       AND NOT EXISTS (
+         SELECT 1 FROM nodrail.audit_events e
+         WHERE e.workspace_id = $1 AND e.action_request_id = c.id
+           AND (e.payload_safe->>'recorded' = 'false'
+             OR e.decision_code = ANY(${unrecorded}::text[])))
      ORDER BY created_at, id LIMIT ${CALL_BUDGET.batch}`,
   };
 }

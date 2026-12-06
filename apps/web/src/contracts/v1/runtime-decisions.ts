@@ -96,6 +96,13 @@ export const hostDecisionInput = submitActionInput
       .optional(),
     reason: z.string().max(MAX_HOST_REASON).optional(),
     denial: hostDenial.optional(),
+    /**
+     * False when the hook refused the call before recording it in its run's
+     * ledger (an access refusal: a paused agent, a stopped run, a full run
+     * limit, a held path lock, an unknown run or standing, an unreachable
+     * control plane): no run ledger has it. Absent from older hooks.
+     */
+    recorded: z.literal(false).optional(),
     decided_at: z.iso.datetime({ offset: true }),
     policy_digest: policyDigest.nullable(),
   })

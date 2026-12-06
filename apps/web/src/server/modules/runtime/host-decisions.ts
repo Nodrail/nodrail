@@ -35,6 +35,7 @@ import {
 import { existingRun, pauseDetail } from "./pause-decisions";
 import { recordSubject } from "./subject";
 import { hostDenial } from "./host-denials";
+import { hostUnrecorded, NOT_RECORDED } from "./unrecorded";
 import { touch } from "./touch";
 
 /**
@@ -274,7 +275,7 @@ function decisionAudit(
       ...(input.check_token ? { check_token: input.check_token } : {}),
       ...(detail ? { detail } : {}),
       ...(denied?.hold ? { hold: denied.hold } : {}),
-      ...(denied?.beforeRules ? { before_rules: true } : {}),
+      ...(hostUnrecorded(input) ? NOT_RECORDED : {}),
     },
   };
 }
