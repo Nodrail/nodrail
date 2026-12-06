@@ -41,7 +41,8 @@ export type ReceiptReading =
       state: "valid";
       format: ReceiptContract["format"];
       value: Record<string, unknown>;
-      verdict: string;
+      /** Null when the value holds none: Cloud's, for a verdict kept local. */
+      verdict: string | null;
       /** Derived by the runtime from the findings role; null without one. */
       findings: number | null;
       /** Agent-reported, from the usage role: never a trusted measurement. */
@@ -189,11 +190,13 @@ function header(
     : { value: mapped.value };
 }
 
+/** The verdict a value holds: null without one, as when it was kept local. */
 const verdictOf = (shape: ResolvedShape, value: Record<string, unknown>) => {
   const name = Object.keys(shape.properties).find(
     (key) => shape.properties[key]!.role === "verdict",
   );
-  return name === undefined ? null : value[name];
+  const found = name === undefined ? undefined : value[name];
+  return typeof found === "string" ? found : null;
 };
 
 const usageOf = (shape: ResolvedShape, value: Record<string, unknown>) => {
@@ -242,10 +245,29 @@ function checkedValue(
     state: "valid",
     format: contract.format,
     value,
-    verdict: verdictOf(contract.shape, value) as string,
-    findings: findingsCount(contract.shape, value),
-    usage: usageOf(contract.shape, value),
+    ...rolesOf(contract.shape, value),
   };
+}
+
+/** What a value's roles read: its verdict, findings count and usage. */
+const rolesOf = (shape: ResolvedShape, value: Record<string, unknown>) => ({
+  verdict: verdictOf(shape, value),
+  findings: findingsCount(shape, value),
+  usage: usageOf(shape, value),
+});
+
+/**
+ * A reading as it may leave the machine: a valid value with only what the
+ * contract shares (`cloudValue`), and its verdict, findings and usage read
+ * from that value, so a role kept local is absent (null, or no usage).
+ */
+export function sharedReading(
+  reading: ReceiptReading,
+  shape: ResolvedShape,
+): ReceiptReading {
+  if (reading.state !== "valid") return reading;
+  const value = cloudValue(shape, reading.value);
+  return { ...reading, value, ...rolesOf(shape, value) };
 }
 
 /**

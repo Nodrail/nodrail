@@ -1,13 +1,15 @@
 // The capability handshake: the sender asks the control plane what it
 // reads (`GET /runtime/capabilities`), keeps the answer for a while, and
-// sends each item in that form, never refused and resent. A control plane
-// without the route reads what every server since 0.12.0 reads: no run
-// keys, no checked receipts.
+// sends each item in that form. A control plane without the route reads
+// what every server since 0.12.0 reads: no run keys, no checked receipts.
+// A refusal for its input asks again once, so a server rolled back since
+// its answer was kept loses nothing.
 import {
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -196,17 +198,52 @@ describe("the sender and what the control plane reads", () => {
     expect(upgraded.seen.map((s) => s.issue)).toEqual(["ENG-7", "ENG-7"]);
   });
 
-  test("a control plane that fails to answer keeps the queue for later", async () => {
+  test.each([503, 401, 403, 400])(
+    "a control plane that answers %i keeps the queue for later",
+    async (status) => {
+      const { file, folder, work } = setup();
+      const plane = controlPlane([...CONTROL_PLANE_FEATURES], status);
+      work();
+      await sendDecisionQueue(folder, file, env, plane.send);
+      expect(plane.seen).toEqual([]);
+      expect(readStatus(folder)).toMatchObject({ sent: 0, rejected: 0 });
+      expect(readStatus(folder)?.error).toMatch(String(status));
+      expect(existsSync(join(folder, "capabilities.json"))).toBe(false);
+      expect(readdirSync(folder).some((name) => name.endsWith(".jsonl"))).toBe(
+        true,
+      );
+    },
+  );
+
+  test("a control plane rolled back since its answer was kept: asked again, and the refused items resent", async () => {
     const { file, folder, work } = setup();
-    const plane = controlPlane([...CONTROL_PLANE_FEATURES], 503);
+    writeFileSync(
+      join(folder, "capabilities.json"),
+      JSON.stringify({
+        until: Date.now() + CAPABILITIES_TTL_MS / 2,
+        features: [...CONTROL_PLANE_FEATURES],
+      }),
+    );
+    const plane = controlPlane(null);
+    work();
     work();
     await sendDecisionQueue(folder, file, env, plane.send);
-    expect(plane.seen).toEqual([]);
-    expect(readStatus(folder)).toMatchObject({ sent: 0, rejected: 0 });
-    expect(existsSync(join(folder, "capabilities.json"))).toBe(false);
+    expect(plane.asked()).toBe(1);
+    expect(plane.seen.map((s) => s.issue)).toEqual([
+      "ENG-7",
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(readStatus(folder)).toMatchObject({ sent: 4, rejected: 0 });
+    expect(
+      JSON.parse(readFileSync(join(folder, "capabilities.json"), "utf8"))
+        .features,
+    ).toEqual([]);
   });
 
-  test("a refusal stays refused: nothing is resent in another form", async () => {
+  test("a refusal for its input asks once more, and resends nothing when the answer is the same", async () => {
     const { file, folder, work } = setup();
     const seen: string[] = [];
     const send = (async (url: string, init: RequestInit) => {
@@ -233,6 +270,7 @@ describe("the sender and what the control plane reads", () => {
     expect(seen.filter((path) => !path.endsWith("/heartbeat"))).toEqual([
       "/api/v1/runtime/capabilities",
       "/api/v1/runtime/steps",
+      "/api/v1/runtime/capabilities",
       "/api/v1/runtime/decisions",
     ]);
   });
@@ -247,7 +285,7 @@ describe("capabilities", () => {
     expect(featuresOf(401, { features: ["run.keys"] })).toBeNull();
   });
 
-  test("kept for the TTL, and an answer that says nothing isn't kept", async () => {
+  test("kept for the TTL, never past it, and an answer that says nothing fails unkept", async () => {
     const folder = mkdtempSync(join(tmpdir(), "nodrail-capabilities-"));
     let asked = 0;
     const ask = async () => {
@@ -262,9 +300,25 @@ describe("capabilities", () => {
     await serverFeatures(folder, ask, 1_000 + CAPABILITIES_TTL_MS);
     expect(asked).toBe(2);
 
+    // A kept answer that runs past one TTL from now isn't trusted.
+    writeFileSync(
+      join(folder, "capabilities.json"),
+      JSON.stringify({ until: 10 * CAPABILITIES_TTL_MS, features: [] }),
+    );
+    expect([...(await serverFeatures(folder, ask, 0))]).toEqual([
+      "receipt.checked",
+    ]);
+    expect(asked).toBe(3);
+
     const other = mkdtempSync(join(tmpdir(), "nodrail-capabilities-"));
-    const refused = async () => ({ status: 403, json: null });
-    expect((await serverFeatures(other, refused)).size).toBe(0);
+    for (const answer of [
+      { status: 403, json: null },
+      { status: 401, json: { features: [] } },
+      { status: 200, json: { features: "run.keys" } },
+    ])
+      await expect(serverFeatures(other, async () => answer)).rejects.toThrow(
+        String(answer.status),
+      );
     expect(existsSync(join(other, "capabilities.json"))).toBe(false);
   });
 

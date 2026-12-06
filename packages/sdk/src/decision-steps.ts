@@ -7,14 +7,19 @@ import { hasContracts, type PolicyDocument } from "./policies.ts";
 import { withKeys, type KeyValues } from "./keys.ts";
 import type { RunEvent } from "./runs.ts";
 import { checkedReceipt } from "./shapes/receipt.ts";
+import { roleShared } from "./shapes/share.ts";
+import type { ResolvedShape } from "./shapes/types.ts";
 
 type Finished = Extract<RunEvent, { type: "step.finished" }>;
 
-/** A finish as a fixed receipt is sent: verdict, findings and usage. */
-const readingOf = (event: Finished) => ({
-  verdict: event.verdict,
-  findings: event.findings,
-  usage: event.usage,
+/**
+ * A finish as a fixed receipt is sent: verdict, findings and usage, each
+ * only when the contract, if any, shares its role's property.
+ */
+const readingOf = (event: Finished, shape?: ResolvedShape) => ({
+  verdict: roleShared(shape, "verdict") ? event.verdict : null,
+  findings: roleShared(shape, "findings") ? event.findings : [],
+  usage: roleShared(shape, "usage") ? event.usage : {},
 });
 
 /**
@@ -63,6 +68,9 @@ export function stepItem(
   if (event.type === "step.started")
     return { item: { ...item, event: "started" } };
   const receipt = sentReceipt(event, input.document);
+  const shape = hasContracts(input.document)
+    ? input.document.receipts[event.agent]?.shape
+    : undefined;
   return {
     item: {
       ...item,
@@ -70,6 +78,8 @@ export function stepItem(
       via: details?.via,
       ...(receipt ? { receipt } : {}),
     },
-    ...(receipt && "checked" in receipt ? { reading: readingOf(event) } : {}),
+    ...(receipt && "checked" in receipt
+      ? { reading: readingOf(event, shape) }
+      : {}),
   };
 }

@@ -209,16 +209,22 @@ A server from this revision answers `GET /api/v1/runtime/capabilities`
 beyond what every server since `@nodrail/sdk` 0.12.0 reads:
 `{ "features": ["run.keys", "receipt.checked"] }`. A connected hook's
 decision sender asks once an hour, keeps the answer beside its queue in
-Nodrail's own folder, and sends each decision and step in that form. A
-server without the route answers 404, and is taken to read neither:
+Nodrail's own folder (`capabilities.json`), and sends each decision and
+step in that form. A server without the route answers 404, and is taken to
+read neither. Any other answer (a 401, a 403, a 200 without a list of
+features) says nothing, so the queue waits for the next sender:
 
 | Feature           | Without it, the sender sends                                                                                    |
 | ----------------- | --------------------------------------------------------------------------------------------------------------- |
 | `run.keys`        | Decisions and steps without the run's `keys`.                                                                   |
 | `receipt.checked` | A declared receipt's step with its verdict, findings and usage, which such a server shows as a refused reading. |
 
-Nothing is sent, refused and sent again in another form, so a refusal is
-counted and final. This replaces the earlier per-feature retries, which sent
+A request the server refuses for its input (`INVALID_INPUT`) makes the
+sender forget the kept answer and ask again, once a send: when the server
+now reads less, as after a rollback, what it refused goes again in that
+form; otherwise the refusal is counted and final. An upgraded server may
+get the older form for up to an hour, until the kept answer runs out. This
+replaces the earlier per-feature retries, which sent
 an item again without keys or text after an `INVALID_INPUT`, and remembered
 that for a day in `no-keys.json` and `fallbacks.json` (those files are no
 longer read; they can be deleted). The `@nodrail/sdk/hooks` Cloud hook
@@ -244,7 +250,16 @@ finished steps for `GET /api/v1/runs/steps`).
 - Publishing a contract with `share`, or with `share` on a shape, is refused
   by an older server: its contract schema doesn't know the key.
 - An SDK older than this one refuses a compiled document whose contract
-  says `share: local`, so update the CLI and the hook together.
+  carries any `share` key: `share: local`, `share: cloud`, or one a
+  property takes from its shape or object. Update the CLI and the hook
+  together.
+- A role's property (`verdict`, `findings`, `usage`) may say `share: local`.
+  The hook then sends the step without it, a telemetry span carries none
+  of it, and this server derives no verdict, findings count or usage from
+  a value it doesn't have: a gate on that receipt is met by the local hook
+  and never here, and `nodrail plan` says so in a connected project.
+- Telemetry spans never carry free text, even text that says
+  `share: cloud`, and this server keeps none from a span.
 - A hook from before this release still sends a receipt block as written;
   this server reads it to judge it and keeps only what the contract
   shares, redacted and capped.

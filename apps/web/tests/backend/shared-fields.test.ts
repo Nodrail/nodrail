@@ -473,8 +473,58 @@ describe("a checked receipt for an agent with no contract now", () => {
   });
 });
 
+describe("a verdict and usage the contract keeps local", () => {
+  const LOCAL_RULES = RULES.replace(
+    "verdict: { values: [ship, fix-first], role: verdict }",
+    "verdict: { values: [ship, fix-first], role: verdict, share: local }\n          usage: { role: usage, share: local, optional: true, properties: { tokens: { type: integer, min: 0 } } }",
+  );
+
+  test("count for nothing in Cloud, as written or checked, and the gate stays shut", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, LOCAL_RULES);
+    const compiled = compilePolicies([
+      { name: "rules.yaml", text: LOCAL_RULES },
+    ]);
+    if (!compiled.ok || !("receipts" in compiled.document))
+      throw new Error("the test's rules don't compile");
+    const contract = compiled.document.receipts.reviewer!.contract;
+    const value = {
+      verdict: "ship",
+      summary: "done",
+      usage: { tokens: 900 },
+    };
+    // A hook sends neither; one that does is read as if it hadn't.
+    for (const receipt of [
+      {
+        text: block("verdict: ship\nsummary: done\nusage: { tokens: 900 }"),
+      },
+      { checked: { contract, state: "valid", value, issues: [] } },
+    ])
+      expect(await finished(token, "feat/local", receipt)).toMatchObject({
+        receipt: { state: "valid" },
+      });
+    const rows = (await admin.query(
+      `SELECT verdict, receipt FROM nodrail.run_steps
+       WHERE workspace_id = $1 AND finished_at IS NOT NULL`,
+      [w.id],
+    )) as {
+      verdict: string | null;
+      receipt: { usage: object; contract: { value: object } };
+    }[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.verdict).toBeNull();
+      expect(row.receipt.usage).toEqual({});
+      expect(row.receipt.contract.value).toEqual({ summary: "done" });
+    }
+    expect(
+      (await dispatch(token, "github", { key: "feat/local" })).code,
+    ).not.toBe("READY");
+  });
+});
+
 describe("a fixed receipt", () => {
-  test("keeps its verdict and never its reason or lesson", async () => {
+  test("keeps its verdict and none of its other keys", async () => {
     const { w, token } = await rig();
     await finished(
       token,

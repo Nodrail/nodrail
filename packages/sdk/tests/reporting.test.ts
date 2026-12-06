@@ -17,6 +17,7 @@ import {
   runRef,
 } from "../src/reporting-spans";
 import { sessionRef } from "../src/session-ref";
+import type { ResolvedShape } from "../src/shapes";
 import { runHook } from "../src/run-hook";
 import type { RunEvent } from "../src/runs";
 import { enqueue, readStatus, sendSpool, spoolFolder } from "../src/telemetry";
@@ -268,7 +269,7 @@ describe("the sender, honest about delivery", () => {
 });
 
 describe("what a run reports", () => {
-  test("receipt events use the pinned projection and keep local text local", () => {
+  test("receipt events use the pinned projection and carry no text, even shared text", () => {
     const shape = {
       for: null,
       properties: {
@@ -369,9 +370,9 @@ describe("what a run reports", () => {
       JSON.parse(projected!.attributes["nodrail.contract.payload"]!),
     ).toEqual({
       verdict: "pass",
-      // Shared text leaves redacted; local text stays.
-      summary: "token=[redacted]",
     });
+    // An OTLP endpoint may be anyone's: `share: cloud` text stays too.
+    expect(JSON.stringify(projected)).not.toContain("token=");
     expect(JSON.stringify(projected)).not.toContain("verysecret");
     expect(JSON.stringify(projected)).not.toContain("do not share");
     expect(JSON.stringify(projected)).not.toContain("classified");
@@ -552,6 +553,75 @@ describe("what a run reports", () => {
     expect(reported.end).toBe(
       String(Date.parse("2026-11-20T10:00:00.000Z") * 1e6),
     );
+  });
+
+  test("a finished step's verdict, findings and usage leave only when its contract shares them", () => {
+    const role = (name: "verdict" | "findings" | "usage", share?: "local") => ({
+      type: "enum" as const,
+      values: ["pass", "fail"],
+      optional: false,
+      for: null,
+      report: null,
+      classification: null,
+      role: name,
+      ...(share ? { share } : {}),
+    });
+    const event = {
+      type: "step.finished" as const,
+      step: "agent-1",
+      agent: "qa",
+      at: "2026-11-20T10:00:00.000Z",
+      verdict: "fail",
+      findings: [],
+      usage: { tokens: 1200, usd: 0.04 },
+      receipt: {
+        name: "qa",
+        contract: `sha256:${"a".repeat(64)}`,
+        state: "valid" as const,
+        via: "stop" as const,
+        value: {},
+        findings: 3,
+        issues: [],
+        reason: null,
+      },
+    };
+    const span = (shape: ResolvedShape | null) =>
+      runEventSpan({
+        run: "r",
+        host: "claude-code",
+        machine: "a".repeat(32),
+        event,
+        shape,
+      }).attributes;
+    const shared = span({
+      for: null,
+      properties: {
+        verdict: role("verdict"),
+        findings: role("findings"),
+        usage: role("usage"),
+      },
+    });
+    expect(shared).toMatchObject({
+      "nodrail.verdict": "fail",
+      "nodrail.findings": "3",
+      "nodrail.usage.tokens": "1200",
+    });
+    const local = span({
+      for: null,
+      properties: {
+        verdict: role("verdict", "local"),
+        findings: role("findings", "local"),
+        usage: role("usage", "local"),
+      },
+    });
+    for (const name of [
+      "nodrail.verdict",
+      "nodrail.findings",
+      "nodrail.usage.tokens",
+      "nodrail.usage.usd",
+    ])
+      expect(local[name]).toBeUndefined();
+    expect(local["nodrail.receipt.state"]).toBe("valid");
   });
 
   test("an action, and a step start with no usage known", () => {

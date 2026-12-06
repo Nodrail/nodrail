@@ -13,10 +13,10 @@ import {
 import { CLOUD_SOURCE_LABEL } from "@/contracts/v1/reporting";
 import {
   CONTRACT_DIALECT,
-  cloudValue,
   isDeclaredPath,
   readCheckedReceipt,
   readContractReceipt,
+  sharedReading,
   type CheckedReceipt,
   type ReceiptContract,
   type ReceiptReading,
@@ -165,17 +165,14 @@ const disclosed = disclosedIssuePath;
 /**
  * A reading as Cloud keeps it: a valid value with only what the contract
  * shares, text redacted and capped (`cloudValue`), whether the hook checked
- * it or sent the block as written. Nothing else is kept, and a gate's
- * `where` reads what is.
+ * it or sent the block as written, and its verdict, findings and usage read
+ * from that value (`sharedReading`): a role kept local counts for nothing
+ * here. Nothing else is kept, and a gate's `where` reads what is.
  */
-export function keptReading(
+export const keptReading = (
   reading: ReceiptReading,
   contract: ReceiptContract,
-): ReceiptReading {
-  return reading.state === "valid"
-    ? { ...reading, value: cloudValue(contract.shape, reading.value) }
-    : reading;
-}
+): ReceiptReading => sharedReading(reading, contract.shape);
 
 /**
  * The record a finished step keeps: the engine's `ReceiptRecord`, its

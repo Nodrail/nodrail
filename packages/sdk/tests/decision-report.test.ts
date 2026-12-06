@@ -767,11 +767,15 @@ describe("the sender", () => {
     });
     expect(queued(folder)).toEqual([]);
     const forbidden = queueFolder([item("k:2")]);
-    await sendDecisionQueue(forbidden.folder, forbidden.file, env, (async () =>
-      Response.json(
-        { error: { code: "FORBIDDEN" } },
-        { status: 403 },
-      )) as unknown as typeof fetch);
+    await sendDecisionQueue(forbidden.folder, forbidden.file, env, (async (
+      url: string,
+    ) =>
+      url.endsWith("/capabilities")
+        ? Response.json({ features: [] })
+        : Response.json(
+            { error: { code: "FORBIDDEN" } },
+            { status: 403 },
+          )) as unknown as typeof fetch);
     expect(readStatus(forbidden.folder)).toMatchObject({
       rejected: 1,
       lastRejection: "FORBIDDEN",

@@ -24,6 +24,8 @@ import {
   projectShape,
   projectValue,
   readCheckedReceipt,
+  readContractReceipt,
+  sharedReading,
   type ReceiptContract,
 } from "../src/shapes/index";
 import { hasContracts } from "../src/policies";
@@ -366,7 +368,7 @@ describe("a fixed receipt", () => {
   const MESSAGE =
     "Done.\n\n```nodrail-receipt\nverdict: pass\nfindings: [correctness]\nreason: the retry loop never ended\nlesson: check the empty case first\n```";
 
-  test("reads its verdict, findings and usage: reason and lesson are notes like any other key", () => {
+  test("reads its verdict, findings and usage, and any other key stays a local note", () => {
     expect(parseReceipt(MESSAGE)).toEqual({
       verdict: "pass",
       findings: ["correctness"],
@@ -414,7 +416,7 @@ const CONTRACT_RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-function sinkFor() {
+function sinkFor(rules = CONTRACT_RULES) {
   const dir = mkdtempSync(join(tmpdir(), "nodrail-receipt-text-"));
   const file = join(dir, "connect.json");
   writeFileSync(
@@ -439,9 +441,7 @@ function sinkFor() {
   mkdirSync(folder, { recursive: true });
   // Holding the sender's lock keeps the queue on disk for the test to read.
   writeFileSync(join(folder, "sending"), "1");
-  const result = compilePolicies([
-    { name: "rules.yaml", text: CONTRACT_RULES },
-  ]);
+  const result = compilePolicies([{ name: "rules.yaml", text: rules }]);
   if (!result.ok) throw new Error(JSON.stringify(result));
   const sink = decisionSink({
     file,
@@ -633,5 +633,89 @@ describe("a control plane from before checked receipts", () => {
         receipt: { checked: expect.objectContaining({ state: "valid" }) },
       }),
     ]);
+  });
+});
+
+describe("roles a contract keeps local", () => {
+  const LOCAL_ROLES = {
+    properties: {
+      verdict: {
+        values: ["ship", "fix-first"],
+        role: "verdict",
+        share: "local",
+      },
+      findings: {
+        role: "findings",
+        share: "local",
+        properties: { blocker: { type: "integer", min: 0 } },
+      },
+      usage: {
+        role: "usage",
+        share: "local",
+        optional: true,
+        properties: { tokens: { type: "integer", min: 0 } },
+      },
+      area: { values: ["api", "ui"] },
+    },
+  };
+  const BLOCK =
+    "```nodrail-receipt\nverdict: ship\nfindings: { blocker: 2 }\nusage: { tokens: 900 }\narea: api\n```";
+
+  test("read on the machine, they count; read again by Cloud, they are absent", () => {
+    const contract = reviewerContract(LOCAL_ROLES);
+    const local = readContractReceipt(BLOCK, contract, "reviewer");
+    expect(local).toMatchObject({
+      state: "valid",
+      verdict: "ship",
+      findings: 2,
+      usage: { tokens: 900 },
+    });
+    if (local.state !== "valid") throw new Error("valid");
+    const sent = checkedReceipt(
+      {
+        contract: contract.contract,
+        state: "valid",
+        value: local.value,
+        issues: [],
+      },
+      contract.shape,
+    );
+    expect(sent.value).toEqual({ area: "api" });
+    const cloud = readCheckedReceipt(sent, contract);
+    expect(cloud).toEqual({
+      state: "valid",
+      format: "fenced",
+      value: { area: "api" },
+      verdict: null,
+      findings: null,
+      usage: {},
+    });
+    // A block sent as written is read the same once Cloud keeps what it may.
+    expect(sharedReading(local, contract.shape)).toEqual(cloud);
+  });
+
+  test("a control plane from before checked receipts gets no verdict, findings or usage", async () => {
+    const at = sinkFor(
+      CONTRACT_RULES.replace(
+        /reviewer-result:\n(.|\n)*?    receipts:/,
+        `reviewer-result: ${JSON.stringify(LOCAL_ROLES)}\n    receipts:`,
+      ),
+    );
+    at.finish(
+      "verdict: ship\nfindings: { blocker: 2 }\nusage: { tokens: 900 }\narea: api",
+    );
+    const [step] = (await at.queued()).filter((entry) => entry.type === "step");
+    expect(step).toMatchObject({
+      reading: { verdict: null, findings: [], usage: {} },
+      item: { receipt: { checked: { value: { area: "api" } } } },
+    });
+  });
+
+  test("telemetry carries no text, even text the contract shares", () => {
+    const contract = reviewerContract();
+    expect(
+      cloudValue(contract.shape, VALUE, { text: false }),
+    ).not.toHaveProperty("summary");
+    expect(cloudValue(contract.shape, VALUE)).toHaveProperty("summary");
   });
 });

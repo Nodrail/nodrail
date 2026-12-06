@@ -14,6 +14,9 @@ import {
   cloudValue,
   projectShape,
   projectValue,
+  roleShared,
+  type ResolvedShape,
+  type Role,
 } from "./shapes/index.ts";
 import type { ReceiptContract } from "./shapes/receipt.ts";
 
@@ -37,20 +40,28 @@ const nanos = (iso: string) =>
 
 type Attributes = Record<string, string>;
 
-/** A finished step: its verdict and counts; a receipt's state and digest only. */
+/**
+ * A finished step: its verdict and counts, each only when its contract
+ * shares the role's property (`roleShared`); a receipt's state and digest.
+ */
 function finishedAttributes(
   event: Extract<RunEvent, { type: "step.finished" }>,
+  shape: ResolvedShape | null,
 ): Attributes {
   const attributes: Attributes = {};
-  if (event.verdict) attributes["nodrail.verdict"] = event.verdict;
+  const shared = (role: Role) => roleShared(shape, role);
+  if (event.verdict && shared("verdict"))
+    attributes["nodrail.verdict"] = event.verdict;
   // A contract's count is the runtime's; past what Cloud takes, it is left out, not clamped.
   const findings = event.receipt?.findings ?? event.findings.length;
-  if (findings <= 1000) attributes["nodrail.findings"] = String(findings);
+  if (findings !== null && findings <= 1000 && shared("findings"))
+    attributes["nodrail.findings"] = String(findings);
   // A contract receipt's state and digest; its values never leave here.
   if (event.receipt) {
     attributes["nodrail.receipt.state"] = event.receipt.state;
     attributes["nodrail.receipt.contract"] = event.receipt.contract;
   }
+  if (!shared("usage")) return attributes;
   if (event.usage.tokens !== undefined)
     attributes["nodrail.usage.tokens"] = String(event.usage.tokens);
   if (event.usage.usd !== undefined)
@@ -81,10 +92,13 @@ function mediatedAttributes(
 }
 
 /** What each kind of event adds to the attributes every one carries. */
-function eventAttributes(event: RunEvent): Attributes {
+function eventAttributes(
+  event: RunEvent,
+  shape: ResolvedShape | null,
+): Attributes {
   switch (event.type) {
     case "step.finished":
-      return finishedAttributes(event);
+      return finishedAttributes(event, shape);
     case "action":
       return {
         "nodrail.tool": event.tool,
@@ -127,6 +141,8 @@ export function runEventSpan(input: {
    * they are (`nodrail.key.<name>`), for cost and outcomes to add up by.
    */
   keys?: Readonly<KeyValues> | null;
+  /** The receipt contract's shape for a finished step: what its roles share. */
+  shape?: ResolvedShape | null;
 }): SpanRecord {
   const { event } = input;
   const attributes: Attributes = {
@@ -140,7 +156,7 @@ export function runEventSpan(input: {
     ...(isAgentEvent(event) && event.step
       ? { "nodrail.step": event.step }
       : {}),
-    ...eventAttributes(event),
+    ...eventAttributes(event, input.shape ?? null),
   };
   if (input.session) attributes["nodrail.session"] = sessionRef(input.session);
   Object.assign(attributes, keyAttributes(input.keys));
@@ -159,7 +175,7 @@ export function runEventSpan(input: {
 /**
  * A report-only receipt event. It carries the pinned contract identity and
  * only the declared reporting projection, without what the contract keeps
- * local (`cloudValue`).
+ * local and without any free text (`cloudValue`).
  */
 export function receiptContractSpan(input: {
   run: string;
@@ -198,7 +214,9 @@ export function receiptContractSpan(input: {
   } else {
     if (!receipt.value) return null;
     const projected = projectValue(projection, receipt.value);
-    const payload = cloudValue(projection.shape, projected);
+    // No free text, even text the contract shares: an OTLP endpoint may be
+    // anyone's, and `share: cloud` names Nodrail's control plane.
+    const payload = cloudValue(projection.shape, projected, { text: false });
     attributes["nodrail.contract.capture"] = "captured";
     attributes["nodrail.contract.validation"] = "valid";
     attributes["nodrail.contract.projection"] = projection.digest;

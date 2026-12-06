@@ -14,7 +14,12 @@ import {
   type QueuedDecision,
   type QueuedOutcome,
 } from "./decision-report.ts";
-import { forServer, serverFeatures, type Features } from "./capabilities.ts";
+import {
+  forServer,
+  forgetFeatures,
+  serverFeatures,
+  type Features,
+} from "./capabilities.ts";
 import { decisionDestination } from "./decision-destination.ts";
 import {
   batches,
@@ -44,9 +49,32 @@ type Sender = {
   counts: Counts;
   ids: Record<string, string>;
   includeArguments?: boolean;
-  /** What the control plane reads: see forServer. */
-  features: Features;
+  /** What the control plane reads: see forServer. Shared by every batch. */
+  server: Server;
 };
+
+/**
+ * What the control plane reads, and how to ask again: once a send, after a
+ * refusal for its input, since a server rolled back reads less than it said.
+ */
+type Server = {
+  features: Features;
+  renew: (() => Promise<Features>) | null;
+};
+
+/**
+ * Whether a request refused for its input (`INVALID_INPUT`) goes again:
+ * when the server, asked afresh, now says it reads something else. Asked
+ * at most once a send.
+ */
+async function renewed(server: Server, code: string) {
+  if (code !== "INVALID_INPUT" || !server.renew) return false;
+  const { renew } = server;
+  server.renew = null;
+  const before = [...server.features].sort().join();
+  server.features = await renew();
+  return [...server.features].sort().join() !== before;
+}
 
 /** A request to the runtime API: a POST of `body`, or a GET without one. */
 async function post(
@@ -126,10 +154,19 @@ function recorded(
   return true;
 }
 
-async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
+async function sendDecisions(
+  sender: Sender,
+  decisions: QueuedDecision[],
+): Promise<void> {
   const { counts } = sender;
-  for (const chunk of chunks(decisions, sender.features)) {
+  let done = 0;
+  for (const chunk of chunks(decisions, sender.server.features)) {
+    const queued = decisions.slice(done, done + chunk.length);
     const answer = await post(sender, "/decisions", { decisions: chunk });
+    // Chunks keep the queue's order: this one and the rest go again.
+    if (!answer.ok && (await renewed(sender.server, answer.code)))
+      return sendDecisions(sender, decisions.slice(done));
+    done += chunk.length;
     if (!answer.ok) {
       // Refused whole (a credential without the scope, say): never resent.
       counts.rejected += chunk.length;
@@ -137,14 +174,26 @@ async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
       continue;
     }
     const results = (answer.json as { results?: Result[] } | null)?.results;
-    chunk.forEach((item, index) => {
+    const refused = chunk.flatMap((item, index) => {
       const result = results?.[index];
-      if (recorded(sender, item, result)) return;
-      if (result?.error) {
-        counts.rejected += 1;
-        counts.lastRejection = String(result.error.code);
-      } else counts.unknown += 1;
+      if (recorded(sender, item, result)) return [];
+      if (result?.error)
+        return [{ decision: queued[index]!, code: String(result.error.code) }];
+      counts.unknown += 1;
+      return [];
     });
+    const input = refused.find((each) => each.code === "INVALID_INPUT");
+    if (input && (await renewed(sender.server, input.code))) {
+      await sendDecisions(
+        sender,
+        refused.map((each) => each.decision),
+      );
+      continue;
+    }
+    for (const { code } of refused) {
+      counts.rejected += 1;
+      counts.lastRejection = code;
+    }
   }
 }
 
@@ -170,11 +219,15 @@ async function sendHistory(sender: Sender, entries: Queued[]) {
     if (entry.type !== "step") continue;
     await sendDecisions(sender, decisions);
     decisions = [];
-    const answer = await post(
-      sender,
-      "/steps",
-      forServer(entry.item, sender.features, entry.reading),
-    );
+    const step = () =>
+      post(
+        sender,
+        "/steps",
+        forServer(entry.item, sender.server.features, entry.reading),
+      );
+    let answer = await step();
+    if (!answer.ok && (await renewed(sender.server, answer.code)))
+      answer = await step();
     if (answer.ok) sender.counts.sent += 1;
     else {
       sender.counts.rejected += 1;
@@ -320,13 +373,20 @@ export async function sendDecisionQueue(
         "the queued decisions belong to another or unbound destination",
       );
     const api = { base: `${url}/api/v1/runtime`, credential, send };
+    const ask = () => post(api, "/capabilities");
     const sender: Sender = {
       ...api,
       counts,
       ids,
       includeArguments:
         settings?.decide === "cloud" && settings.report_arguments,
-      features: await serverFeatures(folder, () => post(api, "/capabilities")),
+      server: {
+        features: await serverFeatures(folder, ask),
+        renew: () => {
+          forgetFeatures(folder);
+          return serverFeatures(folder, ask);
+        },
+      },
     };
     let waiting = batches(folder);
     while (waiting.length > 0 && Date.now() < until) {

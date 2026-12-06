@@ -10,7 +10,7 @@
 // browsers bundle this.
 import { redact } from "../redact.ts";
 import { characters } from "./limits.ts";
-import type { ResolvedProperty, ResolvedShape } from "./types.ts";
+import type { ResolvedProperty, ResolvedShape, Role } from "./types.ts";
 import type { ValueIssue } from "./validate.ts";
 
 export type Share = "local" | "cloud";
@@ -64,6 +64,21 @@ export const isShared = (property: ResolvedProperty) =>
   property.classification === null &&
   (property.share ?? defaultShare(property)) === "cloud";
 
+/**
+ * Whether what a role reads (a verdict, findings, usage) may leave the
+ * machine: its property's own `share`, and true for a fixed receipt or a
+ * shape without the role.
+ */
+export function roleShared(
+  shape: ResolvedShape | null | undefined,
+  role: Role,
+): boolean {
+  const property =
+    shape &&
+    Object.values(shape.properties).find((found) => found.role === role);
+  return !property || isShared(property);
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -97,7 +112,8 @@ function cutBytes(text: string, max: number) {
   return kept ? kept + ELLIPSIS : "";
 }
 
-type Budget = { left: number };
+/** What a value may still spend on text, and whether it may carry any. */
+type Budget = { left: number; text: boolean };
 
 /**
  * One shared string: redacted, then capped. An empty one costs nothing;
@@ -124,7 +140,7 @@ function sharedText(
   value: unknown,
   budget: Budget,
 ) {
-  if (budget.left <= 0) return undefined;
+  if (!budget.text || budget.left <= 0) return undefined;
   if (property.type === "string")
     return typeof value === "string" ? sharedString(value, budget) : undefined;
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
@@ -176,13 +192,18 @@ function keptObject(
  * The part of a value that may leave the machine: only what `isShared`
  * allows, text redacted and capped, in the order the value holds it. The
  * same input always gives the same output, and applying it twice changes
- * nothing more.
+ * nothing more. `text: false` leaves out all text, shared or not: what a
+ * telemetry span carries, since its endpoint may not be Nodrail's.
  */
 export function cloudValue(
   shape: ResolvedShape,
   value: Record<string, unknown>,
+  { text = true }: { text?: boolean } = {},
 ): Record<string, unknown> {
-  return keptObject(shape.properties, value, { left: SHARED_TEXT.value });
+  return keptObject(shape.properties, value, {
+    left: SHARED_TEXT.value,
+    text,
+  });
 }
 
 /**

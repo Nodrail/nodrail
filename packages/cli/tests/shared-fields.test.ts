@@ -49,10 +49,10 @@ const RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-function notes(connect: object | null) {
+function notes(connect: object | null, shapes: object = SHAPES) {
   const items = parse(GATE) as unknown[];
   const result = compileContracts({
-    manifest: { shapes: SHAPES, receipts: { qa: { shape: "qa-result" } } },
+    manifest: { shapes, receipts: { qa: { shape: "qa-result" } } },
     resources: [
       {
         apiVersion: "nodrail.com/v1alpha1",
@@ -85,6 +85,48 @@ describe("plan's note on gate conditions over receipt values", () => {
 
   test("a project that isn't connected has nothing to be told", () => {
     expect(notes(null)).toEqual([]);
+  });
+
+  test("a gate on a receipt whose verdict the contract keeps local is never met in Cloud", () => {
+    const local = {
+      "qa-result": {
+        properties: {
+          ...SHAPES["qa-result"].properties,
+          verdict: {
+            values: ["pass", "fail"],
+            role: "verdict",
+            share: "local",
+          },
+        },
+      },
+    };
+    const lines = notes({ decide: "cloud" }, local);
+    expect(lines[0]).toContain("its verdict included");
+    expect(lines[1]).toBe(
+      '  gate "QA before the pull request": on receipt:qa, but the contract keeps its verdict local (verdict)',
+    );
+  });
+
+  test("a reported value that isn't text and is kept local is named", () => {
+    const reported = {
+      "qa-result": {
+        properties: {
+          ...SHAPES["qa-result"].properties,
+          team: {
+            values: ["a", "b"],
+            optional: true,
+            share: "local",
+            report: true,
+          },
+          notes: { type: "string", optional: true, report: true },
+        },
+      },
+    };
+    const lines = notes({ decide: "cloud" }, reported);
+    const at = lines.findIndex((line) => line.includes("report: true"));
+    expect(lines[at]).toContain("share: local");
+    // Text is local unless declared otherwise: not named.
+    expect(lines.slice(at + 1)).toEqual(["  receipt:qa: team"]);
   });
 });
 
