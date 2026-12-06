@@ -204,6 +204,48 @@ describe("the step query in Cloud", () => {
     expect(await rate()).toEqual({ gate_fail_rate: { held: 1, of: 2 } });
   });
 
+  test("a call refused before the rules never reached the gate, as a hook's ledger has it", async () => {
+    const { w, token } = await rig();
+    const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
+    if (!compiled.ok || compiled.document.version === 1)
+      throw new Error("RULES");
+    const gate = compiled.document.gates.find(
+      ({ name }) => name === "QA before a deploy",
+    )!;
+    const hidden = { resource: { kind: "agent", id: "redacted" }, params: {} };
+    await hostDecisions(token, [
+      {
+        ...hidden,
+        verdict: "deny",
+        rule: { id: gate.id },
+        denial: { kind: "gate", id: gate.id },
+      },
+      // Refused before any rule: a local hook records none of these.
+      {
+        ...hidden,
+        verdict: "deny",
+        rule: { id: "solo" },
+        denial: { kind: "run_limit", id: "solo", active: 1, max: 1 },
+      },
+      {
+        ...hidden,
+        verdict: "deny",
+        rule: { id: "migrations" },
+        denial: { kind: "path_lock", id: "migrations" },
+      },
+      {
+        ...hidden,
+        verdict: "deny",
+        rule: { id: "monthly" },
+        denial: { kind: "telemetry_budget", id: "monthly" },
+      },
+    ]);
+    // As the local read counts the same calls (sdk coordination-hook.test.ts).
+    expect(
+      (await rowsOf(w, { measures: ["gate_fail_rate"] }))[0]?.values,
+    ).toEqual({ gate_fail_rate: { held: 1, of: 1 } });
+  });
+
   test("a deny rule on a gated call isn't the gate's hold, and other denials aren't read", async () => {
     const { w, token } = await rig();
     const hidden = { resource: { kind: "agent", id: "redacted" }, params: {} };

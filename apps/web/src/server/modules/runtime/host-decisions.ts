@@ -274,6 +274,7 @@ function decisionAudit(
       ...(input.check_token ? { check_token: input.check_token } : {}),
       ...(detail ? { detail } : {}),
       ...(denied?.hold ? { hold: denied.hold } : {}),
+      ...(denied?.beforeRules ? { before_rules: true } : {}),
     },
   };
 }

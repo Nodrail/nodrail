@@ -13,7 +13,25 @@ type Recorded = {
   /** What Activity says, and the row's reason when the host sent none. */
   detail: string;
   hold?: { kind: "gate" | "budget"; id: string; name: string };
+  /**
+   * Refused before the rules, where its code alone doesn't say so: such a
+   * call never reached a gate (see BEFORE_THE_RULES).
+   */
+  beforeRules?: true;
 };
+
+/**
+ * The decisions that refuse a call before any rule or gate reads it: a
+ * paused agent, a stopped run, a full run limit, a held path lock; and,
+ * marked `before_rules` in its payload, a used-up telemetry budget. A hook
+ * records none of them in its run's ledger, so a gate never covered them.
+ */
+export const BEFORE_THE_RULES: readonly DecisionCode[] = [
+  "denied_agent_paused",
+  "denied_run_stopped",
+  "denied_run_limit",
+  "denied_path_lock",
+];
 
 const runs = (count: number) => `${count} ${count === 1 ? "run" : "runs"}`;
 
@@ -39,6 +57,7 @@ export function hostDenial(denial: HostDenial): Recorded {
         decisionCode: "denied_by_budget",
         detail: `Denied: telemetry budget ${denial.id} is used up`,
         hold: { kind: "budget", id: denial.id, name: denial.id },
+        beforeRules: true,
       };
     case "budget":
       return {

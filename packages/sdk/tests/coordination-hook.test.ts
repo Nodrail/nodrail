@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
 import { hookCommand } from "../src/hook-command.ts";
 import { stopInLedger } from "../src/run-stop.ts";
+import { readRuns } from "../src/ledger.ts";
+import { stepQuery } from "../src/step-query.ts";
+import { queryRuns } from "../src/step-reducer.ts";
 import { compilePolicies } from "../src/yaml.ts";
 import { homeAt } from "./run-cli.ts";
 import {
@@ -607,6 +610,39 @@ describe("a run limit per key value without a control plane", () => {
     expect((await edit("src/app.ts", "t4", ENG_1)).stdout).toBe("");
     // Nothing is asked of a control plane.
     expect(sent).toEqual([]);
+  });
+
+  test("a call the limit refuses never reached a gate: gate_fail_rate counts it nowhere", async () => {
+    const extra = `${PER_ISSUE()}- gate: Reviewed before an edit
+  id: reviewed
+  tool: files
+  operation: file.edit
+  resource: { kind: file, match: any }
+  requires: [{ agent: reviewer, verdict: pass }]
+  otherwise: deny
+`;
+    const { edit, root } = setup({ extra });
+    // The first session's edit reaches the gate, which holds it.
+    expect(reason((await edit("src/app.ts", "t1", ENG_1)).stdout)).toContain(
+      "reviewed",
+    );
+    // The second session's is refused by the limit, before any rule.
+    expect(reason((await edit("src/app.ts", "t2", second)).stdout)).toMatch(
+      /^Nodrail: run limit solo:/,
+    );
+    const compiled = compilePolicies([
+      { name: "rules.yaml", text: policyFor(root, extra) },
+    ]);
+    if (!compiled.ok || compiled.document.version === 1)
+      throw new Error("the policy compiles");
+    const answer = queryRuns(
+      readRuns(join(root, "runs")),
+      stepQuery.parse({ measures: ["gate_fail_rate"] }),
+      { gates: compiled.document.gates, now: new Date() },
+    );
+    expect(answer.rows).toEqual([
+      { group: null, values: { gate_fail_rate: { held: 1, of: 1 } } },
+    ]);
   });
 
   test("with mode: warn the second session goes ahead, told so", async () => {
