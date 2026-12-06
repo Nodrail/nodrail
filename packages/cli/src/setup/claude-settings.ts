@@ -1,4 +1,4 @@
-import { readAdopted, sameEntry } from "./adopted.ts";
+import { readAdopted, removedSince, sameEntry } from "./adopted.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { folderHost } from "../project/host.ts";
@@ -183,6 +183,15 @@ function mcpStep(
         path,
         `${why}; a server named ${name} is there, not written by nodrail`,
       );
+  // A server import took over and the person removed since: theirs.
+  const removed = names.find(
+    (name) =>
+      Object.hasOwn(adopted, name) &&
+      !Object.hasOwn(servers, name) &&
+      !before.includes(name),
+  );
+  if (removed !== undefined)
+    return conflict(path, `${why}; ${removedSince(`the server ${removed}`)}`);
   for (const name of before) delete servers[name];
   Object.assign(servers, want.mcpServers);
   return step(path, why, read, { ...current, mcpServers: servers });

@@ -10,9 +10,8 @@ import { claudeUndoSteps, type UndoStep } from "./claude-settings.ts";
 import type { Step } from "./plan.ts";
 import { readBytes, removalStep, restoreThrough } from "./steps.ts";
 import {
-  ADOPTED_FILE,
   adoptedCopy,
-  adoptedText,
+  adoptionNotes,
   leadsOut,
   readAdopted,
   type Adopted,
@@ -198,6 +197,7 @@ function notesFor(
       data.set(name, paths);
   return [
     "Kept: nodrail.yaml, nodrail.lock.yaml and the files they name.",
+    ...adoptionNotes(input.root),
     ...[...data].map(
       ([name, paths]) =>
         `Kept: the data of connection ${name}, at ${paths.join(", ")}. Agents can reach it with file tools once the hook is gone.`,
@@ -259,25 +259,6 @@ const fingerprint = (plan: DestroyPlan) =>
     restore: plan.restore,
   });
 
-/**
- * The import record without what was just put back: the files restored and,
- * once Claude Code's setup is out, the `.mcp.json` entries; gone when empty.
- */
-function putBackAdoption(
-  root: string,
-  plan: DestroyPlan,
-  change: (path: string, content: Buffer | null) => void,
-) {
-  if (onDisk(root, ADOPTED_FILE) === null) return;
-  const adopted = readAdopted(root);
-  for (const path of plan.restore) delete adopted.files[path];
-  if (plan.hosts.includes("claude-code")) adopted.mcpServers = {};
-  const empty =
-    Object.keys(adopted.files).length === 0 &&
-    Object.keys(adopted.mcpServers).length === 0;
-  change(ADOPTED_FILE, empty ? null : Buffer.from(adoptedText(adopted)));
-}
-
 /** The state once the hosts are out; null when none is left. */
 function nextState(plan: DestroyPlan): SetupState | null {
   const hosts = Object.fromEntries(
@@ -290,7 +271,10 @@ function nextState(plan: DestroyPlan): SetupState | null {
 
 /**
  * A file `nodrail import` took over, put back: the content a link led to,
- * written through it; the link itself; or the file, from its copy.
+ * written through it; the link itself; or the file, from its copy. The
+ * import's record and a file's copy stay, so the project is as import left
+ * it and `apply` can set it up again; only the copy apply made before
+ * writing through a link goes, as that marks the link written through.
  */
 function putBack(
   root: string,
@@ -306,10 +290,12 @@ function putBack(
     return;
   }
   const copy = readBytes(root, adoptedCopy(step.path));
-  if (Buffer.isBuffer(copy))
-    if (step.through === undefined) writer.change(step.path, copy);
-    else writer.changeThrough(step.path, step.through, copy);
-  writer.change(adoptedCopy(step.path), null);
+  if (!Buffer.isBuffer(copy)) return;
+  if (step.through === undefined) writer.change(step.path, copy);
+  else {
+    writer.changeThrough(step.path, step.through, copy);
+    writer.change(adoptedCopy(step.path), null);
+  }
 }
 
 function journalFor(root: string, plan: DestroyPlan) {
@@ -326,8 +312,6 @@ function journalFor(root: string, plan: DestroyPlan) {
         Buffer.from(`${JSON.stringify(plan.merged[step.path], null, 2)}\n`),
       );
   }
-  if (plan.restore.length > 0 || plan.steps.some((s) => s.path === ".mcp.json"))
-    putBackAdoption(root, plan, change);
   const state = nextState(plan);
   if (state === null) {
     if (onDisk(root, STATE_FILE) !== null) change(STATE_FILE, null);

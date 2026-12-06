@@ -79,6 +79,8 @@ export {
   isDeclaredPath,
   isShared,
   isText,
+  sharedText,
+  textBudget,
 } from "./share.ts";
 export {
   anyHeader,

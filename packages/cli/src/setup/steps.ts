@@ -7,6 +7,7 @@ import {
   leadsOut,
   linkWrite,
   readAdopted,
+  removedSince,
   wroteThrough,
 } from "./adopted.ts";
 import type { DesiredFile } from "./claude-code.ts";
@@ -117,7 +118,15 @@ function againstDisk(
       ? { path, action, why: said }
       : { path, action, why: said, through };
   const disk = readBytes(root, path);
-  if (disk === null) return step("create", why);
+  // An imported file gone while nodrail holds none of it is the person's
+  // removal, never put back on its own.
+  const held =
+    hostState(owner.state, owner.runtime)?.files[path] !== undefined ||
+    otherOwners(owner.state, owner.runtime, path).length > 0;
+  if (disk === null)
+    return !held && readAdopted(root).files[path] !== undefined
+      ? step("conflict", `${why}; ${removedSince(path)}`)
+      : step("create", why);
   if (disk === "folder") return step("conflict", `${why}; a folder is there`);
   const now = sha256(disk);
   if (now === sha256(file.content)) return step("keep", why);

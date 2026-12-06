@@ -35,6 +35,7 @@ import {
   combined,
   dispatchValues,
   said,
+  cannotDispatch,
   valueOf,
   type RunLimitAnswer,
 } from "./limit-values.ts";
@@ -163,7 +164,7 @@ function claimsOf(
   for (const limit of asked) {
     const count = limitCount(limit);
     if (count === "dispatches" && start && "unsupported" in start) {
-      answers.push(cannot(limit, start.unsupported));
+      answers.push(cannotDispatch(limit, start));
       continue;
     }
     const valued = valueOf(limit, { ...input, start: counted });

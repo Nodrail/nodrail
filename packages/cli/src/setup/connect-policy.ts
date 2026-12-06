@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { SESSION_AGENT } from "@nodrail/sdk/yaml";
 import type { readHostCredential } from "@nodrail/sdk/command-line";
 import {
   ApiError,
@@ -127,7 +128,7 @@ export async function livePolicy(
       { api, binding },
       {
         yaml,
-        declarations: declarationsOf(projectId, plan.agents),
+        declarations: declarationsOf(projectId, plan),
         intended: {
           ...revisionBody(
             root,
@@ -154,16 +155,27 @@ export async function livePolicy(
 const needsWriter = (what: string) =>
   `${what} requires rules:write. Sign in as a policy manager or workspace admin, or use a personal token with rules:write.`;
 
-function declarationsOf(projectId: string, agents: SetupPlan["agents"]) {
+/**
+ * The agents the published rules name: every Agent, and, when the Team names
+ * no entry, the session itself, which the Team's rules let start any member.
+ */
+export function declarationsOf(
+  projectId: string,
+  { agents, entry }: Pick<SetupPlan, "agents" | "entry">,
+) {
+  const declared = agents.map(({ name, description }) => ({
+    key: name,
+    description:
+      description?.slice(0, 200).replace(/[\uD800-\uDBFF]$/, "") ?? null,
+  }));
+  if (entry === null && !declared.some(({ key }) => key === SESSION_AGENT))
+    declared.push({
+      key: SESSION_AGENT,
+      description: "The session itself: the Team names no entry.",
+    });
   return {
     project_id: projectId,
-    agents: agents
-      .map(({ name, description }) => ({
-        key: name,
-        description:
-          description?.slice(0, 200).replace(/[\uD800-\uDBFF]$/, "") ?? null,
-      }))
-      .sort((a, b) => a.key.localeCompare(b.key)),
+    agents: declared.sort((a, b) => a.key.localeCompare(b.key)),
   };
 }
 

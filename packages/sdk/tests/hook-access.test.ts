@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { accessChecks } from "../src/hook-access.ts";
+import { MAIN_AGENT } from "../src/runs.ts";
 import { sessionRef } from "../src/session-ref.ts";
 import type { HookConnection } from "../src/hook-connection.ts";
 
@@ -61,6 +62,19 @@ describe("connected access checks", () => {
       accessChecks(config, { decide: "local", enforce: "on" })("{}"),
     ).resolves.toEqual({});
     expect(fetch).not.toHaveBeenCalled();
+  });
+
+  test("without an entry, the root session goes out as the session agent", async () => {
+    const asked: (string | null)[] = [];
+    const fetch: typeof globalThis.fetch = async (url, init) => {
+      asked.push(new URL(new Request(url, init).url).searchParams.get("agent"));
+      return Response.json({ ...reply, agent: "main", project_id: null });
+    };
+    const config = { ...remote, fetch };
+    await accessChecks(config, cloud)("{}");
+    await accessChecks(config, cloud)('{"agent_id":"step"}');
+    // As the local hook names it (MAIN_AGENT), never the machine's agent.
+    expect(asked).toEqual([MAIN_AGENT, null]);
   });
 
   test.each([

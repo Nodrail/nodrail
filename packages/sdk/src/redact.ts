@@ -17,13 +17,38 @@ const sensitiveWord =
  */
 const secretValue = `"(?![^"]*[$\`])[^"]*"|'[^']*'|(?![^\\s&;|]*[$\`])[^\\s&;|]+`;
 
-const secretPatterns: [RegExp, string][] = [
+/**
+ * Base64 that decodes to text with a colon, as user:password does: "Basic
+ * TypeScript" decodes to bytes that aren't text, and "basic idea" to none.
+ * The value is one run of base64 characters, so matching it never
+ * backtracks.
+ */
+function basicValue(found: string, scheme: string, value: string) {
+  try {
+    const bytes = Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    // eslint-disable-next-line no-control-regex
+    if (text.includes(":") && !/[\u0000-\u001f\u007f]/.test(text))
+      return `${scheme} ${REDACTED}`;
+  } catch {
+    // Not base64, or not text: a word, not a credential.
+  }
+  return found;
+}
+
+const secretPatterns: [RegExp, string | typeof basicValue][] = [
   // A whole header value, whatever scheme it uses.
   [
     /\b(authorization|proxy-authorization|cookie|set-cookie|x-api-key)(\s*:\s*)[^'"\n]+/gi,
     `$1$2${REDACTED}`,
   ],
-  [/\b(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`],
+  [/\b(Bearer)\s+[A-Za-z0-9._~+/=-]+/gi, `$1 ${REDACTED}`],
+  // Basic credentials: the scheme, in any case, then base64 of
+  // user:password. A word of prose after "basic" isn't that, so a value is
+  // hidden only when it decodes to text holding a colon (see basicValue).
+  // After `Authorization:` the header pattern above has already hidden any
+  // scheme's value.
+  [/\b(basic)[ \t]+([A-Za-z0-9+/=]+)/gi, basicValue],
   [/([?&](?:key|sig|signature|auth|code)=)[^&\s'"]+/gi, `$1${REDACTED}`],
   [/(\s-u\s+)[^\s:]+:\S+/g, `$1${REDACTED}`],
   [/\b(mysql|mysqldump|mariadb)\b([^|;&\n]*\s-p)[^\s]+/g, `$1$2${REDACTED}`],
@@ -106,7 +131,8 @@ export function bounded(value: string) {
  */
 export const redact = (value: string) =>
   secretPatterns.reduce(
-    (current, [pattern, replacement]) => current.replace(pattern, replacement),
+    (current, [pattern, replacement]) =>
+      current.replace(pattern, replacement as string),
     redactNamedValues(bounded(value)),
   );
 

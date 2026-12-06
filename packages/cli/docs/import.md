@@ -84,7 +84,7 @@ import changes none of your host files. It records the agent files, skills and `
 
 - `plan` marks each of those agent files `~`: apply rewrites it from `nodrail.yaml`, with a header naming its source. Its fields and instructions stay the same. The skills it copied are `=`, unchanged. No file is `!` because import took it over.
 - `apply` writes them, and owns them from then on.
-- `destroy` puts each file and server entry back as it was before import, from its copy.
+- `destroy` puts each file and server entry back as it was before import, from its copy. It keeps `.nodrail/adopted.json` and the copies, so the project is as import left it and `apply` sets it up again, and says so. Remove both to treat those files as yours again: `apply` then leaves them as they are. A file or server entry you remove while nodrail holds none of it, after `destroy` or before the first `apply`, stays removed: `plan` names it as a conflict until you restore it or take its entry out of `.nodrail/adopted.json`.
 
 ### Links you keep
 

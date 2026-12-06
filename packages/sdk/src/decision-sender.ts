@@ -4,6 +4,7 @@
 // in or refused, so a failure retries it whole, with the same keys: the
 // control plane answers a retried key with the same row. Each item goes in
 // the form the control plane reads, as it says itself (capabilities.ts).
+import { REDACTED_RESOURCE } from "./protocol.ts";
 import { readHookConnection } from "./hook-connection.ts";
 import { hookCredential } from "./hook-credential.ts";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -202,7 +203,7 @@ async function sendDecisions(
 export function redactDecision(item: QueuedDecision["item"]) {
   const { params: _params, resource, reason: _reason, ...safe } = item;
   const kind = (resource as { kind?: unknown } | null)?.kind;
-  return { ...safe, params: {}, resource: { kind, id: "redacted" } };
+  return { ...safe, params: {}, resource: { kind, id: REDACTED_RESOURCE } };
 }
 
 /** Keep each recorded step in order with the decisions around it. */

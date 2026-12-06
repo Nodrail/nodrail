@@ -100,6 +100,12 @@ function cutBytes(text: string, max: number) {
 /** What a value may still spend on text, and whether it may carry any. */
 type Budget = { left: number; text: boolean };
 
+/** A whole value's budget for shared text, as `cloudValue` starts it. */
+export const textBudget = (): Budget => ({
+  left: SHARED_TEXT.value,
+  text: true,
+});
+
 /**
  * One shared string: redacted, then capped. An empty one costs nothing;
  * undefined once the value's budget is spent.
@@ -119,9 +125,12 @@ function sharedString(value: string, budget: Budget) {
 /**
  * Shared text of the kind its property declares, and nothing else: a string
  * for a string, a list of strings for a list. Anything else is dropped.
+ * Text is redacted and capped, spending `budget`; whoever keeps text a
+ * contract shares (the control plane's scrub of older rows too) cuts it
+ * here.
  */
-function sharedText(
-  property: ResolvedProperty,
+export function sharedText(
+  property: Pick<ResolvedProperty, "type">,
   value: unknown,
   budget: Budget,
 ) {
