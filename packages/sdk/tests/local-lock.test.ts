@@ -17,7 +17,14 @@ import {
   processAlive,
   withProcessLock,
 } from "../src/local-lock.ts";
-import { LockTakenOver } from "../src/lock-holder.ts";
+import {
+  holderLives,
+  LockTakenOver,
+  MARKER,
+  markerName,
+  ownStart,
+  startOf,
+} from "../src/lock-holder.ts";
 
 let io: {
   fs: typeof fs;
@@ -160,12 +167,20 @@ test.each([true, false])(
     const marker = expiredMarker(directory);
     const replacement = join(directory, `${process.pid}-beefdead`);
     const firstObservation = fs.statSync(marker);
-    vi.spyOn(io.fs, "statSync").mockImplementationOnce(() => {
+    const stat = io.fs.statSync;
+    let observed = false;
+    vi.spyOn(io.fs, "statSync").mockImplementation(((
+      path: fs.PathLike,
+      options?: fs.StatSyncOptions,
+    ) => {
+      // The marker's first observation: replaced right after it.
+      if (observed || path !== marker) return stat(path, options);
+      observed = true;
       rmSync(marker);
       writeFileSync(replacement, "");
       if (expired) utimesSync(replacement, 1, 1);
       return firstObservation;
-    });
+    }) as typeof fs.statSync);
     expect(() => acquireLocalLock(directory, { io })).toThrow(
       "Another nodrail",
     );
@@ -573,4 +588,68 @@ test("a holder that stalled past the cap and was taken over is fenced from writi
   expect(written).toEqual(["before"]);
   // The new holder's marker is left as it is.
   expect(readdirSync(directory)).toEqual([`42-${"0".repeat(8)}`]);
+});
+
+describe("on Windows", () => {
+  /** Windows renames a folder over a file in its way; elsewhere that is ENOTDIR. */
+  function windowsRename() {
+    io.platform = "win32";
+    const rename = fs.renameSync;
+    io.fs.renameSync = (from, to) => {
+      const target = fs.statSync(to, { throwIfNoEntry: false });
+      if (fs.statSync(from).isDirectory() && target?.isFile()) rmSync(to);
+      rename(from, to);
+    };
+  }
+
+  test("an earlier nodrail's live lock file is never replaced by a lock folder", () => {
+    windowsRename();
+    const file = join(folder, "legacy.lock");
+    writeFileSync(file, "held");
+    expect(() => withProcessLock(file, () => "never", io)).toThrow(
+      LocalLockBusy,
+    );
+    expect(fs.readFileSync(file, "utf8")).toBe("held");
+    // Once stale it is taken, as anywhere.
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(file, old, old);
+    expect(withProcessLock(file, () => "taken", io)).toBe("taken");
+  });
+
+  test("a live holder is never dead for want of its start time", () => {
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    Object.defineProperty(process, "platform", { value: "win32" });
+    try {
+      // No `ps` there: the start time can't be told, and nothing is run.
+      expect(startOf(process.pid)).toBeNull();
+      const owner = MARKER.exec(markerName(process.pid, ownStart()))!;
+      const hour = 3_600_000;
+      const alive = { kill: () => true as const, startOf };
+      expect(holderLives(owner, 2 * hour, alive)).toBe(true);
+      // Another user's process answers EPERM: it holds, up to an hour.
+      const denied = {
+        kill: () => {
+          throw Object.assign(new Error("denied"), { code: "EPERM" });
+        },
+        startOf,
+      };
+      expect(holderLives(owner, hour / 2, denied)).toBe(true);
+      expect(holderLives(owner, 2 * hour, denied)).toBe(false);
+      // Only a process that is gone (ESRCH) holds nothing.
+      const gone = {
+        kill: () => {
+          throw Object.assign(new Error("gone"), { code: "ESRCH" });
+        },
+        startOf,
+      };
+      expect(holderLives(owner, 0, gone)).toBe(false);
+      // A live lock this process holds is busy to a second claim.
+      const held = join(folder, "held");
+      expect(() =>
+        withProcessLock(held, () => withProcessLock(held, () => 1)),
+      ).toThrow(LocalLockBusy);
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+    }
+  });
 });

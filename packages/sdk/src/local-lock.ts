@@ -325,6 +325,16 @@ function claim(
 ) {
   for (let attempt = 0; attempt < 4;) {
     try {
+      // Windows renames a folder over a file, which would replace an
+      // earlier nodrail's lock file whether it holds or not: a file in
+      // place is taken, as rename says elsewhere, and reclaimed only once stale.
+      if (
+        io.fs.statSync(folder, { throwIfNoEntry: false })?.isDirectory() ===
+        false
+      )
+        throw Object.assign(new Error(`${folder} is a lock file`), {
+          code: "ENOTDIR",
+        });
       io.fs.renameSync(prepared, folder);
       return true;
     } catch (error) {
