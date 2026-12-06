@@ -13,7 +13,9 @@ import {
   type PathLock,
   type RunLimit,
 } from "./coordination-rules.ts";
+import { groupFieldIn } from "./brief-group-field.ts";
 import { pick, type Place, type Where } from "./positions.ts";
+import type { BriefContract } from "./shapes/brief.ts";
 import type { Collector, CompiledRule, State } from "./rules-file.ts";
 
 const shared = {
@@ -74,6 +76,8 @@ type Compiling = {
   slug: (text: string) => string;
   /** Ids rules, gates and budgets already use: a decision names one entry. */
   taken: Set<string>;
+  /** Declared briefs by agent, which a grouped limit's field must be in. */
+  briefs: Readonly<Record<string, BriefContract>>;
 };
 
 type Compiled<T> = { output: T; compiled: CompiledRule };
@@ -146,6 +150,10 @@ function compileRunLimit(
       [["group_by"]],
       "group_by selects a brief field within a project or environment limit.",
     );
+  const grouping = entry.group_by
+    ? groupByProblem(entry.group_by.brief, compiling.briefs)
+    : null;
+  if (grouping) return fail([["group_by", "brief"], ["group_by"]], grouping);
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
   // Defaults are left out, so a limit without them compiles as before.
   const output = {
@@ -161,6 +169,27 @@ function compileRunLimit(
   if (!parsed.success)
     return fail([["id"]], "its id is lowercase letters, digits, _ and -.");
   return { output: parsed.data, compiled };
+}
+
+/**
+ * Why a grouped limit's brief field can't be counted, or null: it must be a
+ * reported, unclassified scalar in every brief that declares it, and at
+ * least one brief must. A brief without it is a dispatch `missing` decides.
+ */
+function groupByProblem(
+  field: string,
+  briefs: Readonly<Record<string, BriefContract>>,
+) {
+  const declared = Object.entries(briefs).flatMap(([agent, contract]) => {
+    const found = groupFieldIn(contract, field);
+    return found === "undeclared" ? [] : [{ agent, found }];
+  });
+  const unusable = declared.find((each) => each.found === "unreportable");
+  if (unusable)
+    return `group_by.brief ${field} must be a reported (report: true), unclassified scalar, and ${unusable.agent}'s brief declares it otherwise.`;
+  if (!declared.length)
+    return `group_by.brief ${field} is declared by no agent's brief; declare it in a contracts brief as a reported, unclassified scalar.`;
+  return null;
 }
 
 function compilePathLock(
@@ -249,7 +278,11 @@ export function compileCoordination(compiling: Compiling) {
 /** Run limits and path locks of what was read, with ids not yet used. */
 export const coordinationOf = (
   state: Pick<State, "runLimits" | "pathLocks" | "levels">,
-  shared: { collector: Collector; slug: (text: string) => string },
+  shared: {
+    collector: Collector;
+    slug: (text: string) => string;
+    briefs?: Readonly<Record<string, BriefContract>>;
+  },
   used: Record<string, { compiled: { id: string } }[]>,
 ) =>
   compileCoordination({
@@ -257,6 +290,7 @@ export const coordinationOf = (
     pathLocks: state.pathLocks ?? new Map(),
     levels: state.levels,
     ...shared,
+    briefs: shared.briefs ?? {},
     taken: new Set(
       Object.values(used).flatMap((items) =>
         items.map((item) => item.compiled.id),

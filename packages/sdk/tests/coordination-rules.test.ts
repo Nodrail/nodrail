@@ -41,6 +41,27 @@ const RULE = `- rule: Edit
 `;
 const LEVEL = "- required_engine_version: 6\n";
 
+/** A brief with one field of each kind a grouped limit may or may not read. */
+const briefs = (shapes = "", agents = "") => `- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+          migration: { type: string, max: 80, report: true, optional: true }
+          notes: { type: string, max: 80, optional: true }
+          owner_email: { type: string, max: 80, classification: pii, optional: true }
+          tags: { type: list, of: { type: string, max: 20 }, max: 5, report: true, optional: true }
+          ticket:
+            type: object
+            report: true
+            optional: true
+            properties:
+              id: { type: string, max: 20 }
+${shapes}    agents:
+      worker: { brief: work-brief }
+${agents}`;
+const BRIEFS = briefs();
+
 /** A path lock on every file. */
 const LOCKED = `${LEVEL}- path_lock: P\n  id: p\n  exclusive_paths: ["**"]\n`;
 
@@ -159,7 +180,7 @@ describe("run limits and path locks in rule files", () => {
   });
 
   test("a declared brief field partitions a project or environment limit", () => {
-    const result = compile(`${LEVEL}- run_limit: One active task per customer
+    const result = compile(`${LEVEL}${BRIEFS}- run_limit: One active task per customer
   max_active_runs: 1
   across: project
   group_by: { brief: customer_ref, missing: deny }
@@ -184,6 +205,80 @@ describe("run limits and path locks in rule files", () => {
         group_by: { brief: "migration", missing: "skip" },
       },
     ]);
+  });
+
+  test.each([
+    [
+      "a typo",
+      "customer_rf",
+      "group_by.brief customer_rf is declared by no agent's brief",
+    ],
+    [
+      "a field only another kind of contract declares",
+      "verdict",
+      "group_by.brief verdict is declared by no agent's brief",
+    ],
+    [
+      "an unreported field",
+      "notes",
+      "group_by.brief notes must be a reported (report: true), unclassified scalar, and worker's brief declares it otherwise.",
+    ],
+    [
+      "a classified field",
+      "owner_email",
+      "group_by.brief owner_email must be a reported (report: true), unclassified scalar, and worker's brief declares it otherwise.",
+    ],
+    [
+      "an object",
+      "ticket",
+      "group_by.brief ticket must be a reported (report: true), unclassified scalar",
+    ],
+    [
+      "a list",
+      "tags",
+      "group_by.brief tags must be a reported (report: true), unclassified scalar",
+    ],
+  ])("a grouped limit on %s doesn't compile", (_, field, message) => {
+    const text = `${LEVEL}${BRIEFS}- run_limit: Grouped
+  max_active_runs: 1
+  group_by: { brief: ${field}, missing: deny }
+`;
+    expect(issues(text).join("\n")).toContain(message);
+  });
+
+  test("a grouped limit needs a declared brief, and every brief that declares its field to report it", () => {
+    expect(
+      issues(`${LEVEL}- run_limit: Grouped
+  max_active_runs: 1
+  group_by: { brief: customer_ref, missing: deny }
+`).join("\n"),
+    ).toContain("group_by.brief customer_ref is declared by no agent's brief");
+    // Declared unreported by a second brief: an error, though the first reports it.
+    expect(
+      issues(`${LEVEL}${briefs(
+        `      private-brief:
+        properties:
+          customer_ref: { type: string, max: 80 }
+`,
+        "      reviewer: { brief: private-brief }\n",
+      )}- run_limit: Grouped
+  max_active_runs: 1
+  group_by: { brief: customer_ref, missing: deny }
+`).join("\n"),
+    ).toContain("reviewer's brief declares it otherwise");
+    // A nested reported scalar is a field to group by; a brief without it is left to `missing`.
+    expect(
+      issues(`${LEVEL}${briefs(
+        `      other-brief:
+        properties:
+          summary: { type: string, max: 80 }
+`,
+        "      reviewer: { brief: other-brief }\n",
+      )}- run_limit: Grouped
+  max_active_runs: 1
+  group_by: { brief: ticket.id, missing: skip }
+`),
+    ).toEqual([]);
   });
 
   test("a document's run limit requires an issue only across an issue", () => {

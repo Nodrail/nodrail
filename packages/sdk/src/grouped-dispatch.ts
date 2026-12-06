@@ -7,9 +7,8 @@ import type { RunLimitAnswer } from "./hook-run-limit.ts";
 import { hasContracts, type PolicyDocument } from "./policies.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 import { git, nodrailDirectory, type Environment } from "./run-key.ts";
+import { briefValueAt, groupFieldIn } from "./brief-group-field.ts";
 import { readBrief, type BriefContract } from "./shapes/brief.ts";
-import { projectShape } from "./shapes/project.ts";
-import type { ResolvedProperty } from "./shapes/types.ts";
 
 const said = (limit: RunLimit, reason: string): RunLimitAnswer =>
   limit.mode === "warn"
@@ -26,52 +25,20 @@ const said = (limit: RunLimit, reason: string): RunLimitAnswer =>
         },
       };
 
-function propertyAt(
-  properties: Record<string, ResolvedProperty>,
-  path: string[],
-) {
-  let propertiesAt: Record<string, ResolvedProperty> | null = properties;
-  let property: ResolvedProperty | undefined;
-  for (const part of path) {
-    property = propertiesAt?.[part];
-    if (!property) return null;
-    propertiesAt = property.type === "object" ? property.properties : null;
-  }
-  return property ?? null;
-}
-
-function valueAt(value: unknown, path: string[]) {
-  let current: unknown = value;
-  for (const part of path) {
-    if (
-      typeof current !== "object" ||
-      current === null ||
-      Array.isArray(current)
-    )
-      return undefined;
-    current = (current as Record<string, unknown>)[part];
-  }
-  return current;
-}
-
+/** A dispatch's group value; `undeclared` when its brief has no such field. */
 function scalarGroupField(
   contract: BriefContract,
   brief: Record<string, unknown>,
   field: string,
-): { value: string | number | boolean } | { missing: true } | null {
-  const path = field.split(".");
-  const property = propertyAt(
-    projectShape(contract.shape).shape.properties,
-    path,
-  );
-  const value = valueAt(brief, path);
-  if (
-    !property ||
-    property.type === "object" ||
-    property.type === "list" ||
-    property.classification !== null
-  )
-    return null;
+):
+  | { value: string | number | boolean }
+  | { missing: true }
+  | { undeclared: true }
+  | null {
+  const declared = groupFieldIn(contract, field);
+  if (declared === "undeclared") return { undeclared: true };
+  if (declared !== "scalar") return null;
+  const value = briefValueAt(brief, field.split("."));
   if (value === undefined) return { missing: true };
   if (
     typeof value !== "string" &&
@@ -81,6 +48,18 @@ function scalarGroupField(
     return null;
   return { value };
 }
+
+/** Every host's tool that starts a subagent: Claude Code's, Copilot's and Codex's. */
+const DISPATCH_TOOLS = new Set([
+  "Agent",
+  "Task",
+  "spawn_agent",
+  "collaborationspawn_agent",
+]);
+
+/** Whether a tool call starts a subagent, on any host. */
+export const isDispatchCall = (event: Record<string, unknown>) =>
+  DISPATCH_TOOLS.has(nonEmptyText(event.tool_name) ?? "");
 
 function targetOf(event: Record<string, unknown>) {
   const tool = nonEmptyText(event.tool_name);
@@ -146,13 +125,15 @@ function valueForGroup(
         `run limit ${limit.id} can group only by a reported, unclassified scalar brief field; ${selector.brief} is unavailable`,
       ),
     };
-  if ("missing" in field)
+  if ("missing" in field || "undeclared" in field)
     return selector.missing === "skip"
       ? { skipped: true }
       : {
           answer: said(
             limit,
-            `run limit ${limit.id} requires brief field ${selector.brief}, which is missing from this dispatch`,
+            "undeclared" in field
+              ? `run limit ${limit.id} requires brief field ${selector.brief}, which ${target.action.resource.id}'s brief doesn't declare`
+              : `run limit ${limit.id} requires brief field ${selector.brief}, which is missing from this dispatch`,
           ),
         };
   return field;
@@ -225,8 +206,8 @@ export function groupedDispatchLimit(
   limit: RunLimit,
   place: { env: Environment; now: Date; attemptId: string; host?: string },
 ): RunLimitAnswer {
-  const selector = limit.group_by;
-  if (!selector) return {};
+  if (!limit.group_by || !isDispatchCall(event)) return {};
+  // Only a dispatch is counted: any other call of any host goes on.
   if (place.host && place.host !== "claude-code")
     return said(
       limit,
