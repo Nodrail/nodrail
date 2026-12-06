@@ -201,7 +201,12 @@ function writeSecret(io: StoreIO, file: string, text: string, commit?: Commit) {
     timeout: DPAPI_TIMEOUT_MS.write,
     commit: (replace) => {
       const guarded = () => {
-        if (io.windows) io.lock(`${file}.secret-lock`, replace);
+        if (io.windows)
+          io.lock(`${file}.secret-lock`, (lock) => {
+            // Stalled past the lock's cap: another writer's secret stays.
+            lock.fence();
+            replace();
+          });
         else replace();
       };
       if (commit) commit(guarded);

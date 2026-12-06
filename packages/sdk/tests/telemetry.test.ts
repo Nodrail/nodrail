@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 // Nodrail's decisions over OpenTelemetry: one span per decision, with only
 // identifiers and the outcome, queued by the hook and sent by a separate
 // process, so a receiver that is down never touches a decision.
@@ -27,6 +28,7 @@ import {
   writeStatus,
 } from "../src/telemetry";
 import { telemetryObserver } from "../src/hook-telemetry";
+import { releaseHeldLock } from "../src/local-lock";
 import { sessionRef } from "../src/session-ref";
 import { hasSecret, secretName, secretValue } from "../src/secret-refs";
 import { cli, homeAt } from "./run-cli.ts";
@@ -190,19 +192,32 @@ describe("the queue", () => {
   test("wakes one sender at a time, takes over a stale one, and waits after a failure", () => {
     const folder = fresh();
     let started = 0;
-    const start = () => void started++;
-    expect(wakeSender(folder, start)).toBe(true);
-    expect(wakeSender(folder, start)).toBe(false);
+    const start = (pid?: number) => () => {
+      started++;
+      return pid;
+    };
+    // Handed to a live sender, it is held until that sender is done.
+    expect(wakeSender(folder, start(process.pid))).toBe(true);
+    expect(wakeSender(folder, start())).toBe(false);
+    releaseHeldLock(join(folder, "sending"));
+    // A sender that died holds nothing.
+    const gone = spawnSync(process.execPath, ["-e", ""]).pid!;
+    expect(wakeSender(folder, start(gone))).toBe(true);
+    expect(wakeSender(folder, start())).toBe(true);
+    expect(started).toBe(3);
+    // An earlier nodrail's lock file holds while it is fresh.
+    const earlier = fresh();
+    writeFileSync(join(earlier, "sending"), "1");
+    expect(wakeSender(earlier, start())).toBe(false);
     const old = new Date(Date.now() - 60_000);
-    utimesSync(join(folder, "sending"), old, old);
-    expect(wakeSender(folder, start)).toBe(true);
-    expect(started).toBe(2);
+    utimesSync(join(earlier, "sending"), old, old);
+    expect(wakeSender(earlier, start())).toBe(true);
     const other = fresh();
     writeFileSync(
       join(other, "status.json"),
       JSON.stringify({ retryAfter: Date.now() + 10_000 }),
     );
-    expect(wakeSender(other, start)).toBe(false);
+    expect(wakeSender(other, start())).toBe(false);
   });
 
   test("lives in the person's home, by the project's real path", () => {
@@ -273,7 +288,8 @@ describe("sending", () => {
       }),
     );
     const folder = mkdtempSync(join(tmpdir(), "nodrail-spool-"));
-    writeFileSync(join(folder, "sending"), "1");
+    // Woken as a hook wakes it: the lock is handed to this sender.
+    wakeSender(folder, () => process.pid);
     return { file, folder };
   };
 

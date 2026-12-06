@@ -1,43 +1,49 @@
-// Run limits at a hook without a control plane. A limit across a project or
-// the environment counts runs no machine sees alone, so the calls it covers
-// are denied (or, with `mode: warn`, said to be uncounted). A limit across
-// `key.<name>` counts the live sessions of one value of that key, and this
-// machine sees those of its repository: it keeps them as lease files
-// (key-leases.ts), so a second session on a value is refused, or warned,
-// without Cloud.
-import { nonEmptyText, type HookResult } from "./actions.ts";
+// Run limits at the hook. A control plane counts every limit; the hook only
+// reads what a dispatch's value is, from its brief, and refuses one it
+// can't read. Without one, a limit across the project that counts sessions
+// or dispatches is counted here, in this clone's lease store
+// (lease-store.ts), by (limit, value); any other limit counts what no
+// machine sees alone, so the calls it covers are denied (or, with
+// `mode: warn`, said to be uncounted). Which events start and end a
+// dispatch is the host adapter's (host-dispatch.ts).
 import { randomUUID } from "node:crypto";
+import { nonEmptyText, type HookResult } from "./actions.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
-  limitKey,
+  countedLocally,
+  limitCount,
+  limitPer,
   runLimitReason,
   SESSION_HEARTBEAT_EVENTS,
   type RunLimit,
 } from "./coordination-rules.ts";
 import type { HostDenial } from "./host-denial.ts";
-import { leaseKey, releaseKeyLeases, type FullKeyLimit } from "./key-leases.ts";
-import {
-  releaseDispatchSession,
-  renewDispatchSession,
-  rollbackDispatchAttempt,
-} from "./dispatch-leases.ts";
-import { groupedDispatchLimit } from "./grouped-dispatch.ts";
+import { dispatchEnd, dispatchStart, turnEnd } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
+import { legacyGroup, type KeyLimitOf } from "./lease-carry.ts";
+import {
+  admitLeases,
+  leaseExpiry,
+  releaseLeases,
+  renewLeases,
+  type FullLease,
+  type LeaseClaim,
+} from "./lease-store.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
+import {
+  cannot,
+  combined,
+  dispatchValues,
+  said,
+  valueOf,
+  type RunLimitAnswer,
+} from "./limit-values.ts";
 import { parseEvent } from "./local-hook.ts";
 import { keysOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { nodrailDirectory, runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
-import { sessionRef } from "./session-ref.ts";
 
-/** What run limits say of a call: it is refused, or it goes ahead warned. */
-export type RunLimitAnswer = {
-  refusal?: string;
-  denial?: HostDenial;
-  warning?: string;
-  /** Private rollback handles carried into policy evaluation. */
-  dispatchClaims?: string[];
-};
+export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
 
 /** Where the hook is: its policy, whether a control plane counts runs, and its settings. */
 export type RunLimitPlace = {
@@ -53,44 +59,6 @@ const SIGNS_OF_LIFE = new Set<unknown>([
   "PreToolUse",
 ]);
 
-/** A limit's refusal, or its warning when it only warns. */
-const said = (
-  limit: RunLimit,
-  reason: string,
-  counts: { active: number } = { active: 0 },
-): RunLimitAnswer =>
-  limit.mode === "warn"
-    ? { warning: reason }
-    : {
-        refusal: reason,
-        denial: {
-          kind: "run_limit",
-          id: limit.id,
-          active: counts.active,
-          max: limit.max,
-        },
-      };
-
-/** The first refusal, else every warning, one per line. */
-function combined(answers: RunLimitAnswer[]): RunLimitAnswer {
-  const refused = answers.find((answer) => answer.refusal);
-  const dispatchClaims = [
-    ...new Set(answers.flatMap((answer) => answer.dispatchClaims ?? [])),
-  ];
-  if (refused)
-    return {
-      ...refused,
-      ...(dispatchClaims.length ? { dispatchClaims } : {}),
-    };
-  const warnings = answers.flatMap((answer) =>
-    answer.warning ? [answer.warning] : [],
-  );
-  return {
-    ...(warnings.length ? { warning: warnings.join("\n") } : {}),
-    ...(dispatchClaims.length ? { dispatchClaims } : {}),
-  };
-}
-
 /** A limit this hook can't count: refused as before, or warned of. */
 const uncounted = (limit: RunLimit): RunLimitAnswer =>
   said(
@@ -100,296 +68,315 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
       : `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
   );
 
-/** A limit per key whose run can't be told: refused, or warned of. */
-const unplaced = (limit: RunLimit, why: string) =>
-  said(
-    limit,
-    limit.mode === "warn"
-      ? `Nodrail: warning: run limit ${limit.id} can't count this call: ${why}.`
-      : `Nodrail: run limit ${limit.id} counts sessions per ${limitKey(limit)}, and ${why}, so this call is blocked.`,
-  );
-
-/** What a lease is for: one value of one key. Hashed into its file's name. */
-const leaseOf = (name: string, value: string) => `${name}=${value}`;
+/** The limits counted here per key: whose an earlier nodrail's key leases are. */
+const keyLimitsOf = (document: PolicyDocument): KeyLimitOf[] =>
+  runLimitsOf(document).flatMap((limit) => {
+    const key = countedLocally(limit) ? limitPer(limit)?.key : undefined;
+    return key === undefined ? [] : [{ id: limit.id, key }];
+  });
 
 /** A run named by a session id is never shown, as the control plane doesn't. */
 const shown = (run: string) => (run.startsWith("session:") ? null : run);
 
 /** Whether a run was stopped in this repository's ledger (`nodrail stop`). */
-function stoppedIn(ledger: string) {
-  return (run: string) => {
-    try {
-      return latestStop(readRun(ledger, run)) !== null;
-    } catch {
-      return false;
-    }
-  };
-}
-
-/**
- * The limits per key for one sign of life of a session: its lease on each
- * value its run has taken or renewed, and the limits it finds full. A run
- * with no value for a key isn't counted by that key's limits, unless one
- * requires a value. Locally any declared key counts, shared or not: its
- * value never leaves the machine here.
- */
-function keyLimits(
-  event: Record<string, unknown>,
-  limits: RunLimit[],
-  place: Required<Pick<RunLimitPlace, "document" | "env" | "now">>,
-): RunLimitAnswer {
-  const session = nonEmptyText(event.session_id);
-  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  const { env, now } = place;
-  let run: string | null;
-  let values: Record<string, string> = {};
+const stoppedIn = (ledger: string) => (run: string) => {
   try {
-    run = runKey(cwd, session, env, { pin: false });
-    if (run) values = currentKeys(cwd, run, env, keysOf(place.document));
-  } catch (error) {
-    const why = `its run couldn't be named (${(error as Error).message})`;
-    return combined(limits.map((limit) => unplaced(limit, why)));
-  }
-  if (!run || !session)
-    return combined(
-      limits.map((limit) =>
-        unplaced(limit, "this call's run can't be told (it has no session id)"),
-      ),
-    );
-  const byKey = new Map<string, RunLimit[]>();
-  for (const limit of limits) {
-    const name = limitKey(limit)!;
-    byKey.set(name, [...(byKey.get(name) ?? []), limit]);
-  }
-  const held = [...byKey.keys()].flatMap((name) =>
-    values[name] ? [leaseOf(name, values[name])] : [],
-  );
-  // A session holds a place on the values it works on now, and no other.
-  // Best effort: a lease not given back still runs out on its own.
-  let leases: string | null = null;
-  try {
-    leases = nodrailDirectory(cwd, env);
-    releaseKeyLeases(leases, sessionRef(session), held);
+    return latestStop(readRun(ledger, run)) !== null;
   } catch {
-    // Kept until its lease runs out.
+    return false;
   }
-  const answers: RunLimitAnswer[] = [];
-  for (const [name, perKey] of byKey) {
-    const value = values[name];
-    if (!value) {
-      for (const limit of perKey.filter((each) => each.require_key))
-        answers.push(
-          said(
-            limit,
-            runLimitReason({
-              ...limit,
-              active: 0,
-              missing_key: true,
-            }),
-          ),
-        );
-      continue;
-    }
-    let full: FullKeyLimit[];
-    try {
-      full = leaseKey(leases ?? nodrailDirectory(cwd, env), {
-        key: leaseOf(name, value),
-        session: sessionRef(session),
-        run,
-        limits: perKey,
-        now,
-        stopped: stoppedIn(ledgerDirectory(cwd, env)),
-      });
-    } catch (error) {
-      const why = `the lease on ${name} ${value} couldn't be kept (${(error as Error).message})`;
-      answers.push(...perKey.map((limit) => unplaced(limit, why)));
-      continue;
-    }
-    answers.push(...full.map((item) => fullAnswer(item, value, now)));
-  }
-  return combined(answers);
-}
+};
 
-/** A limit per key that its live sessions fill, said with the oldest of them. */
+/** A limit its holders fill, said with the oldest of them. */
 function fullAnswer(
-  { limit, active, holder }: FullKeyLimit,
+  { limit, active, holder }: FullLease,
   value: string,
   now: Date,
+  of: RunLimit,
 ) {
-  const seconds = (from: number, to: number) => Math.max(0, (to - from) / 1000);
-  const full = limit as RunLimit;
+  const seconds = (ms: number) => Math.max(0, ms / 1000);
+  const per = limitPer(of);
   return said(
-    full,
+    of,
     runLimitReason({
-      id: full.id,
-      max: full.max,
+      ...of,
+      max: limit.max,
       active,
-      across: full.across,
-      key: value,
-      ...(full.mode ? { mode: full.mode } : {}),
+      ...(per ? { value } : {}),
       holder: {
         run: shown(holder.run),
-        idle_seconds: seconds(Date.parse(holder.seen), now.getTime()),
-        expires_in_seconds: seconds(now.getTime(), Date.parse(holder.expires)),
+        session: holder.session.slice(0, 12),
+        idle_seconds: seconds(now.getTime() - Date.parse(holder.seen_at)),
+        expires_in_seconds: seconds(leaseExpiry(holder) - now.getTime()),
       },
     }),
-    { active },
+    active,
   );
 }
 
-/** As a session ends, its leases are given back: each value is free at once. */
-function endSession(event: Record<string, unknown>, env: Environment) {
+type Here = Required<Pick<RunLimitPlace, "document" | "env" | "now">> & {
+  host?: string;
+  attemptId: string;
+};
+
+/** The call's run and its keys' values, or why its limits can't count it. */
+function runOf(
+  event: Record<string, unknown>,
+  asked: RunLimit[],
+  place: Here,
+):
+  | { run: string; session: string; keys: Record<string, string> }
+  | RunLimitAnswer {
   const session = nonEmptyText(event.session_id);
-  if (!session) return;
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   try {
-    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-    releaseKeyLeases(nodrailDirectory(cwd, env), sessionRef(session));
-  } catch {
-    // Not given back now, the lease still runs out on its own.
+    const run = runKey(cwd, session, place.env, { pin: false });
+    if (!run || !session)
+      return combined(
+        asked.map((limit) =>
+          cannot(limit, "its run can't be told (it has no session id)"),
+        ),
+      );
+    const keys = currentKeys(cwd, run, place.env, keysOf(place.document));
+    return { run, session, keys };
+  } catch (error) {
+    const why = `its run couldn't be named (${(error as Error).message})`;
+    return combined(asked.map((limit) => cannot(limit, why)));
   }
 }
 
-function endGroupedDispatches(
-  event: Record<string, unknown>,
-  env: Environment,
-) {
-  const sessionId = nonEmptyText(event.session_id);
-  if (!sessionId) return;
-  try {
-    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-    releaseDispatchSession(nodrailDirectory(cwd, env), sessionId);
-  } catch {
-    // Kept until the session's next stop or end, or its lease's expiry.
-  }
-}
+type Claim = LeaseClaim & { of: RunLimit };
 
-/**
- * A sign of life of a session, for its grouped dispatch leases. Its Stop
- * ends the turn, and a synchronous dispatch never outlives its turn: what
- * it still holds was never run (refused at the permission prompt, denied
- * by another hook, interrupted), so it is given back, as path locks' are.
- * A resumed session's earlier process is gone, and so are its dispatches.
- * A Stop that carries `agent_id` is a subagent's, not the parent turn's:
- * it ends nothing, and only renews. Any other sign of life renews too, and
- * leases expire only once the session stays quiet. A dispatch the person
- * moves to the background mid-flight outlives its turn, and loses its slot
- * at that turn's Stop.
- */
-function groupedSignOfLife(
-  event: Record<string, unknown>,
-  env: Environment,
-  now: Date,
+/** What each limit claims for the call, and the ones that refuse it first. */
+function claimsOf(
+  asked: RunLimit[],
+  input: {
+    document: PolicyDocument;
+    keys: Record<string, string>;
+    start: ReturnType<typeof dispatchStart>;
+  },
 ) {
-  const name = event.hook_event_name;
-  const turnStop = name === "Stop" && event.agent_id === undefined;
-  if (turnStop || (name === "SessionStart" && event.source === "resume"))
-    return endGroupedDispatches(event, env);
-  const sessionId = nonEmptyText(event.session_id);
-  if (!sessionId) return;
-  try {
-    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-    renewDispatchSession(nodrailDirectory(cwd, env), sessionId, now);
-  } catch {
-    // One renewal missed: the lease runs out only after a long silence.
-  }
-}
-
-function rollBackRefusedDispatch(
-  event: Record<string, unknown>,
-  answer: RunLimitAnswer,
-  env: Environment,
-  attemptId: string,
-) {
-  if (answer.refusal && answer.dispatchClaims?.includes(attemptId)) {
-    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-    try {
-      rollbackDispatchAttempt(nodrailDirectory(cwd, env), attemptId);
-    } catch {
-      // A missed rollback leaves the attempted slot counted.
+  const answers: RunLimitAnswer[] = [];
+  const claims: Claim[] = [];
+  const { start } = input;
+  const counted = start && !("unsupported" in start) ? start : null;
+  for (const limit of asked) {
+    const count = limitCount(limit);
+    if (count === "dispatches" && start && "unsupported" in start) {
+      answers.push(cannot(limit, start.unsupported));
+      continue;
     }
+    const valued = valueOf(limit, { ...input, start: counted });
+    if ("answer" in valued) answers.push(valued.answer);
+    if (!("value" in valued)) continue;
+    const field = limitPer(limit)?.brief;
+    claims.push({
+      of: limit,
+      limit: { id: limit.id, max: limit.max, mode: limit.mode, count },
+      value: valued.value,
+      ...(count === "dispatches" && counted ? { call: counted.call } : {}),
+      ...(field !== undefined && valued.raw !== undefined
+        ? { legacy: legacyGroup(limit.id, field, valued.raw) }
+        : {}),
+    });
   }
-  return answer;
+  return { answers, claims };
 }
 
-function finishSession(
-  event: Record<string, unknown>,
-  perKey: RunLimit[],
-  env: Environment,
-) {
-  if (perKey.length) endSession(event, env);
-  endGroupedDispatches(event, env);
+/** Only a sign of life: what its session holds is renewed. */
+function renew(event: Record<string, unknown>, place: Here) {
+  const session = nonEmptyText(event.session_id);
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+  try {
+    if (session)
+      renewLeases(
+        nodrailDirectory(cwd, place.env),
+        session,
+        place.now,
+        keyLimitsOf(place.document),
+      );
+  } catch {
+    // One renewal missed: a lease runs out only after a long silence.
+  }
 }
 
 /**
- * Run limits for a hook without a control plane, asked before the rules on
- * every sign of life of a session (a call, its start, a prompt, a notice,
- * a stop; its end gives its leases back). A connected hook asks the control
- * plane instead, and this says nothing. Only a call (PreToolUse) can be
- * refused; any other event is told what a call would be.
+ * The limits this machine counts, for one sign of life of a session: the
+ * leases its run and, on a dispatch, the dispatch take, keep or give back,
+ * and the limits it finds full. Locally any declared key counts, shared or
+ * not: its value never leaves the machine here.
+ */
+function countHere(
+  event: Record<string, unknown>,
+  limits: RunLimit[],
+  place: Here,
+): RunLimitAnswer {
+  const start =
+    event.hook_event_name === "PreToolUse"
+      ? dispatchStart(event, place.host)
+      : null;
+  // Dispatch limits say nothing of a call that starts none.
+  const asked = limits.filter(
+    (limit) => limitCount(limit) !== "dispatches" || start,
+  );
+  if (!asked.length) return (renew(event, place), {});
+  const named = runOf(event, asked, place);
+  if (!("run" in named)) return named;
+  const { answers, claims } = claimsOf(asked, {
+    document: place.document,
+    keys: named.keys,
+    start,
+  });
+  // Refused before counting: nothing is taken.
+  if (answers.some((answer) => answer.refusal)) return combined(answers);
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+  let result: ReturnType<typeof admitLeases>;
+  try {
+    result = admitLeases(nodrailDirectory(cwd, place.env), {
+      session: named.session,
+      run: named.run,
+      now: place.now,
+      claims,
+      counted: limits
+        .filter((limit) => limitCount(limit) !== "dispatches")
+        .map((limit) => limit.id),
+      attempt: place.attemptId,
+      stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
+      keyLimits: keyLimitsOf(place.document),
+    });
+  } catch (error) {
+    const why = `its lease couldn't be kept (${(error as Error).message})`;
+    return combined([...answers, ...claims.map(({ of }) => cannot(of, why))]);
+  }
+  for (const full of result.full) {
+    const claim = claims.find((each) => each.limit.id === full.limit.id)!;
+    answers.push(fullAnswer(full, claim.value, place.now, claim.of));
+  }
+  const dispatched =
+    result.created && claims.some((claim) => claim.call !== undefined);
+  return combined([
+    ...answers,
+    ...(dispatched ? [{ dispatchClaims: [place.attemptId] }] : []),
+  ]);
+}
+
+/**
+ * Gives back what the host says has ended: a dispatch at its outcome, a
+ * session's dispatches as its turn ends, and all it holds as it ends.
+ * Never blocks: what isn't given back now still runs out on its own.
+ */
+function giveBack(
+  event: Record<string, unknown>,
+  env: Environment,
+  keyLimits?: readonly KeyLimitOf[],
+) {
+  const ended = dispatchEnd(event);
+  const turn = turnEnd(event);
+  if (!ended && !turn) return null;
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+  const session = ended?.session ?? turn!;
+  try {
+    const directory = nodrailDirectory(cwd, env);
+    releaseLeases(
+      directory,
+      ended
+        ? { session, call: ended.call }
+        : { session, dispatches: event.hook_event_name !== "SessionEnd" },
+      keyLimits,
+    );
+    return null;
+  } catch (error) {
+    return `Nodrail: a run limit lease couldn't be given back (${(error as Error).message}); it stays counted until it runs out.\n`;
+  }
+}
+
+/** A dispatch's outcome gives its lease back; what can't be given back is said. */
+export function releaseDispatchOutcome(
+  event: Record<string, unknown>,
+  place: { env: Environment; document?: PolicyDocument },
+) {
+  return dispatchEnd(event)
+    ? giveBack(event, place.env, place.document && keyLimitsOf(place.document))
+    : null;
+}
+
+/** Gives back the leases one admission took, once its call is denied after all. */
+export function rollbackDeniedDispatch(
+  place: { cwd: string; env: Environment },
+  attempts: string[] | undefined,
+  result?: HookResult,
+) {
+  if (!attempts?.length || (result && !result.stdout && result.exitCode === 0))
+    return;
+  try {
+    const directory = nodrailDirectory(place.cwd, place.env);
+    for (const attempt of attempts) releaseLeases(directory, { attempt });
+  } catch {
+    // Unresolved claims stay counted until the session stops or ends.
+  }
+}
+
+/** On a call, the limits no machine counts alone: refused, or warned of. */
+function notCountedHere(
+  event: Record<string, unknown>,
+  limits: RunLimit[],
+  host: string | undefined,
+) {
+  if (event.hook_event_name !== "PreToolUse") return [];
+  const dispatching = dispatchStart(event, host) !== null;
+  return limits
+    .filter(
+      (limit) =>
+        !countedLocally(limit) &&
+        (limitCount(limit) !== "dispatches" || dispatching),
+    )
+    .map(uncounted);
+}
+
+/**
+ * Run limits for a hook, asked before the rules on every sign of life of
+ * a session (a call, its start, a prompt, a notice, a stop; its end gives
+ * its leases back). Connected, only a dispatch's brief is read here; the
+ * control plane counts. Only a call (PreToolUse) can be refused; any other
+ * event is told what a call would be.
  */
 export function runLimitGate(
   stdin: string,
   place: RunLimitPlace,
 ): RunLimitAnswer {
-  if (place.connected) return {};
   const limits = runLimitsOf(place.document);
   if (!limits.length) return {};
+  if (place.connected) return dispatchValues(stdin, place).answer;
   const event = parseEvent(stdin) as Record<string, unknown> | null;
   const name = event?.hook_event_name;
-  const env = place.env ?? process.env;
-  const perKey = limits.filter((limit) => limitKey(limit) !== null);
-  if (name === "SessionEnd") {
-    finishSession(event!, perKey, env);
-    return {};
-  }
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
-  const now = place.now ?? new Date();
-  if (limits.some((limit) => limit.group_by))
-    groupedSignOfLife(event, env, now);
-  const call =
-    name === "PreToolUse"
-      ? callLimits(event, limits, { ...place, env, now })
-      : null;
-  const answers = call ? [...call.answers] : [];
-  if (perKey.length)
+  const env = place.env ?? process.env;
+  const here = limits.filter(countedLocally);
+  if (here.length) giveBack(event, env, keyLimitsOf(place.document));
+  if (name === "SessionEnd") return {};
+  const answers = notCountedHere(event, limits, place.host);
+  const attemptId = randomUUID();
+  if (here.length)
     answers.push(
-      keyLimits(event, perKey, { document: place.document, env, now }),
+      countHere(event, here, {
+        document: place.document,
+        env,
+        now: place.now ?? new Date(),
+        host: place.host,
+        attemptId,
+      }),
     );
   const answer = combined(answers);
-  return call
-    ? rollBackRefusedDispatch(event, answer, env, call.attemptId)
-    : answer;
-}
-
-/**
- * What a call is told by limits across a project or environment: those it
- * can't count say so, as they always have, and grouped ones claim a
- * dispatch under this attempt.
- */
-function callLimits(
-  event: Record<string, unknown>,
-  limits: RunLimit[],
-  place: RunLimitPlace & { env: Environment; now: Date },
-) {
-  const attemptId = randomUUID();
-  const answers = [
-    ...limits
-      .filter((limit) => limitKey(limit) === null && !limit.group_by)
-      .map(uncounted),
-    ...limits.flatMap((limit) =>
-      limit.group_by
-        ? [
-            groupedDispatchLimit(event, place.document, limit, {
-              env: place.env,
-              host: place.host,
-              now: place.now,
-              attemptId,
-            }),
-          ]
-        : [],
-    ),
-  ];
-  return { answers, attemptId };
+  // Refused by another limit: what this attempt took is given back.
+  if (answer.refusal && answer.dispatchClaims?.length) {
+    rollbackDeniedDispatch(
+      { cwd: nonEmptyText(event.cwd) ?? process.cwd(), env },
+      answer.dispatchClaims,
+    );
+    const { dispatchClaims: _, ...rest } = answer;
+    return rest;
+  }
+  return answer;
 }
 
 /** Where a hook's run limits are asked: its policy and clock. */

@@ -1,4 +1,4 @@
-// What a run limit's `group_by.brief`, or a key's `brief:` source, names in
+// What a run limit's `per: brief.<field>`, or a key's `brief:` source, names in
 // one declared brief: a reported, unclassified scalar it can read, a field
 // this brief doesn't declare, or one it declares but may not use. Compile
 // and the hook read it the same way, so a policy that compiles never meets
@@ -26,7 +26,7 @@ function propertyAt(
   return property ?? null;
 }
 
-/** How one brief declares the dot-separated field a grouped limit reads. */
+/** How one brief declares the dot-separated field a limit or key reads. */
 export function groupFieldIn(
   contract: BriefContract,
   field: string,
@@ -64,7 +64,7 @@ export function briefValueAt(value: unknown, path: string[]) {
 
 /**
  * Why a brief field can't be read by what names it (`what`, such as
- * `group_by.brief`), or null: at least one brief must declare it as a
+ * `per brief field`), or null: at least one brief must declare it as a
  * reported, unclassified scalar. A brief without it gives no value. With
  * `missing: skip`, a brief that declares the same name otherwise
  * (classified, or not reported) is another agent's own field, and counts as

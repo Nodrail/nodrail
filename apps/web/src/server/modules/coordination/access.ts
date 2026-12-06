@@ -1,12 +1,12 @@
 import "server-only";
 import { AppError, type RuntimeContext } from "@/server/db/context";
 import { admitRun, limitsRuns } from "./admission";
-import { heartbeat, type Beat } from "./heartbeat";
+import { endDispatches, heartbeat, type Beat } from "./heartbeat";
 
 /**
- * The access check's part in coordination: its run's admission under the
- * policy's run limits (per key, its session's), then the session's
- * heartbeat. Only a run let in is
+ * The access check's part in coordination: what ended gives back its
+ * dispatches' places, then the call's admission under the policy's run
+ * limits, then the session's heartbeat. Only a run let in is
  * recorded as active: a refused run (a full run limit, or a paused agent,
  * which is denied anyway and so takes no slot) does no work, so it is
  * neither listed nor counted in overlaps, and a SessionEnd always counts.
@@ -30,6 +30,8 @@ export async function coordinateRun(
       );
     return {};
   }
+  // Whatever this call's answer, what has ended gives its place back.
+  await endDispatches(context, beat);
   const admitted = pinned.refused
     ? { refused: null, warned: null }
     : await admitRun(context, beat, pinned);

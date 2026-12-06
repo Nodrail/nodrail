@@ -426,7 +426,7 @@ export function touchSettling(
 }
 
 /** Whether Claude Code is told to deny the call. */
-function deniesCall(result: HookResult) {
+export function deniesCall(result: HookResult) {
   if (!result.stdout) return false;
   try {
     const answer = JSON.parse(result.stdout) as {

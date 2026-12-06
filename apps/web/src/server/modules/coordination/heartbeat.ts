@@ -1,11 +1,12 @@
 import "server-only";
 import {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   type HeartbeatEvent,
 } from "@/contracts/v1/coordination";
 import type { RuntimeContext } from "@/server/db/context";
 import { flagIdle } from "./idle";
-import { RUN_LEASE, connectedRun, hostOf, leaseEnd, runRefOf } from "./refs";
+import { connectedRun, hostOf, leaseEnd, runRefOf } from "./refs";
 
 export type Beat = {
   /** The run's key, as the hook computes it. */
@@ -17,24 +18,34 @@ export type Beat = {
   call?: string;
   /** The run's shared keys (`{issue: "ENG-123"}`), as the hook said. */
   keys?: Record<string, string>;
-  /** The call starts a subagent: the only call a grouped run limit counts. */
+  /** A dispatch's brief fields that limits count by, as digests, by path. */
+  brief?: Record<string, string>;
+  /** The call starts a dispatch a limit counts. */
   dispatch?: boolean;
+  /** A SessionStart that resumes the session in a new process. */
+  resume?: boolean;
 };
 
 /**
  * One sign of life from a session: it is active for another lease from
- * now. A PreToolUse is a tool call, which also clears the idle flag; any
- * other beat (a start, a prompt, a notice, a stop) records the flag when
- * the session is idle by then (reads decide idle from the clock, idle.ts);
- * a SessionEnd ends it, and when no other session works in the run, its
- * run slots and path locks are given back at once rather than at lease
- * expiry.
+ * now, and so is each dispatch it holds. A PreToolUse is a tool call, and
+ * its outcome one too, which also clear the idle flag; any other beat (a
+ * start, a prompt, a notice, a stop) records the flag when the session is
+ * idle by then (reads decide idle from the clock, idle.ts); a SessionEnd
+ * ends it, and when no other session works in the run, its path locks are
+ * given back at once rather than at lease expiry. A session that comes
+ * back after it ended starts again: it queues behind the ones live now.
+ * Its keys are the latest the hook sent: one it no longer has counts no
+ * more, as on the machine.
  */
 export async function heartbeat(context: RuntimeContext, beat: Beat) {
   const { manager, workspaceId, environmentId, installationId } = context;
   const runRef = runRefOf(beat.run);
   const runId = await connectedRun(context, beat.run);
-  const called = beat.event === "PreToolUse";
+  const called =
+    beat.event === "PreToolUse" ||
+    beat.event === "PostToolUse" ||
+    beat.event === "PostToolUseFailure";
   const ended = beat.event === "SessionEnd";
   await manager.query(
     `INSERT INTO nodrail.active_sessions AS s
@@ -48,13 +59,14 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
      FROM nodrail.installations i
      WHERE i.workspace_id = $1 AND i.id = $3
      ON CONFLICT (workspace_id, installation_id, session_ref) DO UPDATE SET
+       started_at = CASE WHEN s.ended_at IS NULL
+                          AND s.lease_expires_at > clock_timestamp()
+                     THEN s.started_at ELSE clock_timestamp() END,
        run_ref = EXCLUDED.run_ref,
        run_id = CASE WHEN s.run_ref = EXCLUDED.run_ref
                      THEN COALESCE(EXCLUDED.run_id, s.run_id)
                      ELSE EXCLUDED.run_id END,
-       keys = CASE WHEN s.run_ref = EXCLUDED.run_ref
-                   THEN s.keys || EXCLUDED.keys
-                   ELSE EXCLUDED.keys END,
+       keys = EXCLUDED.keys,
        project_id = EXCLUDED.project_id,
        host = EXCLUDED.host,
        last_seen_at = clock_timestamp(),
@@ -79,6 +91,13 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
   );
   if (ended) return releaseIfDone(context, runRef);
   await extendLocks(context, runRef);
+  await manager.query(
+    `UPDATE nodrail.active_dispatches
+     SET lease_expires_at = ${leaseEnd(DISPATCH_LEASE_SECONDS)}
+     WHERE workspace_id = $1 AND installation_id = $2 AND session_ref = $3
+       AND lease_expires_at > clock_timestamp()`,
+    [workspaceId, installationId, beat.session],
+  );
   // Alive with no tool call: record the flag once that is idle.
   if (!called)
     await flagIdle(manager, {
@@ -99,7 +118,7 @@ async function extendLocks(context: RuntimeContext, runRef: string) {
   );
 }
 
-/** With no session left in the run, its slots and locks are free now. */
+/** With no session left in the run, its path locks are free now. */
 async function releaseIfDone(context: RuntimeContext, runRef: string) {
   const { manager, workspaceId, environmentId } = context;
   const [live]: { live: boolean }[] = await manager.query(
@@ -111,7 +130,6 @@ async function releaseIfDone(context: RuntimeContext, runRef: string) {
     [workspaceId, environmentId, runRef],
   );
   if (live?.live) return;
-  await releaseRunSlots(context, runRef);
   await manager.query(
     `DELETE FROM nodrail.path_locks
      WHERE workspace_id = $1 AND environment_id = $2 AND run_ref = $3`,
@@ -119,17 +137,36 @@ async function releaseIfDone(context: RuntimeContext, runRef: string) {
   );
 }
 
-/** Settles a run's open `max_active_runs` slots as released by the runtime. */
-export async function releaseRunSlots(context: RuntimeContext, runRef: string) {
-  const lease = RUN_LEASE(runRef);
+/**
+ * Whether a beat ends what its session dispatched, as the hook's host
+ * adapter says (host-dispatch.ts turnEnd): a parent turn's Stop (a
+ * subagent's is sent as no event), the next prompt (an interrupted turn
+ * fires no Stop), its end, or its resume in a new process.
+ */
+const endsTurn = (beat: Beat) =>
+  beat.event === "Stop" ||
+  beat.event === "UserPromptSubmit" ||
+  beat.event === "SessionEnd" ||
+  (beat.event === "SessionStart" && beat.resume === true);
+
+/**
+ * What the host says has ended gives its dispatches' places back: one
+ * dispatch at its outcome, and every one a session made as its turn ends
+ * (endsTurn): one still held then never ran, or was cut short.
+ */
+export async function endDispatches(context: RuntimeContext, beat: Beat) {
+  const outcome =
+    beat.event === "PostToolUse" || beat.event === "PostToolUseFailure";
+  if (!outcome && !endsTurn(beat)) return;
+  if (outcome && !beat.call) return;
   await context.manager.query(
-    `UPDATE nodrail.budget_reservations r
-     SET state = 'released', settled_by = 'runtime', settled_at = clock_timestamp()
-     FROM nodrail.budget_leases l
-     WHERE r.workspace_id = $1 AND r.environment_id = $2
-       AND r.expires_at IS NOT NULL AND r.state = 'reserved'
-       AND l.workspace_id = r.workspace_id AND l.id = r.lease_id
-       AND (l.call_key = $3 OR l.call_key LIKE $4)`,
-    [context.workspaceId, context.environmentId, lease.exact, lease.later],
+    `DELETE FROM nodrail.active_dispatches
+     WHERE workspace_id = $1 AND installation_id = $2
+       AND ${outcome ? "call_key = $3" : "session_ref = $3"}`,
+    [
+      context.workspaceId,
+      context.installationId,
+      outcome ? beat.call : beat.session,
+    ],
   );
 }

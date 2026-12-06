@@ -1,7 +1,8 @@
 import {
   guardsOf,
   limitsOf,
-  limitKey,
+  countedLocally,
+  limitCount,
   runLimitsOf,
   SESSION_HEARTBEAT_EVENTS,
   telemetryBudgetsOf,
@@ -56,7 +57,7 @@ export type DesiredSettings = {
   steps: HookGroup | null;
   /**
    * The same policy hook on PostToolUse and PostToolUseFailure, which settle
-   * a call's numeric budget reservations or local grouped dispatch claims.
+   * a call's numeric budget reservations or local dispatch leases.
    */
   settle: HookGroup | null;
   /**
@@ -133,7 +134,7 @@ export const usesLimits = (effective: string) => {
  * Without the outcome events a breaker would never trip.
  */
 export const usesOutcomes = (effective: string) => {
-  if (usesLimits(effective) || usesGroupedProjectLimits(effective)) return true;
+  if (usesLimits(effective) || usesDispatchLimits(effective)) return true;
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
@@ -155,32 +156,25 @@ export const usesTelemetryBudgets = (effective: string) => {
 };
 
 /**
- * Whether the effective policy needs session events locally: limits per key
- * keep a lease per session, and project-group limits release claims at end.
+ * Whether the hook counts a run limit itself (countedLocally): it keeps a
+ * lease per session, renewed and given back by the session's own events.
  */
 export const usesSessionLeases = (effective: string) => {
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
-  return (
-    compiled.ok &&
-    runLimitsOf(compiled.document).some(
-      (limit) =>
-        limitKey(limit) !== null ||
-        (limit.across === "project" && limit.group_by !== undefined),
-    )
-  );
+  return compiled.ok && runLimitsOf(compiled.document).some(countedLocally);
 };
 
-/** Local grouped admissions release their in-flight dispatch at PostToolUse. */
-export const usesGroupedProjectLimits = (effective: string) => {
+/** Whether it counts dispatches itself: each gives its lease back at its outcome. */
+export const usesDispatchLimits = (effective: string) => {
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
   ]);
   return (
     compiled.ok &&
     runLimitsOf(compiled.document).some(
-      (limit) => limit.across === "project" && limit.group_by !== undefined,
+      (limit) => countedLocally(limit) && limitCount(limit) === "dispatches",
     )
   );
 };

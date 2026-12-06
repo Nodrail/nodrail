@@ -493,24 +493,24 @@ lists the runs on one issue, and `GET /api/v1/insights/spend?by=key.issue`, `/in
 - run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
 ```
 
-**Migrating from `runs:`.** Earlier releases had one built-in issue key, set with `runs.issue_pattern` and `runs.issues`, and limits `across: issue` with `require_issue`. They are gone, with no alias: a nodrail.yaml with `runs:` doesn't lock. The declaration above is what `NODRAIL_ISSUE`, a brief's `issue` and the default branch pattern did; for `runs.issue_pattern: 'gh-(\d+)'` write `"branch:(gh-\\d+)"` (the one capture group is the value); for `runs.issues: false`, declare no key. Write `across: key.issue` for `across: issue`, and `require_key` for `require_issue`. A key leaves the machine only with `share: cloud`; reads take `key.issue` for `issue` (`--key issue=ENG-123`, `by=key.issue`).
+**Migrating from `runs:`.** Earlier releases had one built-in issue key, set with `runs.issue_pattern` and `runs.issues`, and limits `across: issue` with `require_issue`. They are gone, with no alias: a nodrail.yaml with `runs:` doesn't lock. The declaration above is what `NODRAIL_ISSUE`, a brief's `issue` and the default branch pattern did; for `runs.issue_pattern: 'gh-(\d+)'` write `"branch:(gh-\\d+)"` (the one capture group is the value); for `runs.issues: false`, declare no key. Write `per: key.issue` for `across: issue`, and `missing: deny` for `require_issue: true`. A key leaves the machine only with `share: cloud`; reads take `key.issue` for `issue` (`--key issue=ENG-123`, `by=key.issue`).
 
-## Grouped dispatch leases
+## Run limit leases
 
-A run limit with [`group_by`](../../sdk/docs/rules.md#run-limits-and-path-locks) counts synchronous agent dispatches in this Git clone. The hook gives a dispatch's slot back at its outcome, or at its session's `Stop` or `SessionEnd`, and a lease expires an hour after its session's last sign of life. A live dispatch silent for that long loses its slot too: a permission prompt left waiting, a long MCP call, a shell command whose timeout was raised past an hour, or a laptop asleep. To free a slot sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
+Without a control plane, a [run limit](../../sdk/docs/rules.md#run-limits-and-path-locks) that counts sessions or dispatches across the project keeps its leases in this Git clone. A session's lease is given back at its end, a dispatch's at its outcome or at the end of its session's turn (`Stop`, the next prompt, `SessionEnd`, or a resume). A session's lease runs out 10 minutes after its last sign of life, a dispatch's an hour after its session's, so a live session silent for 10 minutes loses its place too: a permission prompt left waiting, a long shell command, or a laptop asleep. To free a place sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
 
 ```sh
-nodrail dispatch list
-nodrail dispatch release 3f9a0c2e7b41 --confirm-ended   # the short session ref a refusal and the list show
+nodrail leases list
+nodrail leases release 3f9a0c2e7b41 --confirm-ended   # the short session ref a refusal and the list show
 ```
 
-| Command                                      | Does                                                                                     |
-| -------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `dispatch list`                              | Lists each lease: its session ref, limit, start, last sign of life and expiry            |
-| `dispatch release <session> --confirm-ended` | Releases every lease of that session, named by its short ref or its full host session id |
+| Command                                    | Does                                                                                                                    |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- |
+| `leases list`                              | Lists each lease: its session ref, whether a session or a dispatch holds it, limit, start, last sign of life and expiry |
+| `leases release <session> --confirm-ended` | Releases every lease of that session, named by its short ref or its full host session id                                |
 
 ## Querying steps
 

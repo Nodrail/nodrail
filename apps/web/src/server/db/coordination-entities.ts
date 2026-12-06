@@ -83,6 +83,63 @@ export class ActiveSession {
   installation!: Relation<Installation>;
 }
 
+/**
+ * One subagent dispatch a run limit counts (`count: dispatches`): held from
+ * its access check until its outcome, its session's turn or end, or its
+ * session's lease runs out. Its value only as a digest.
+ */
+@Entity({ schema, name: "active_dispatches" })
+@Unique("active_dispatches_once", [
+  "workspaceId",
+  "installationId",
+  "callKey",
+  "limitId",
+])
+@Index("active_dispatches_by_value", [
+  "workspaceId",
+  "environmentId",
+  "limitId",
+  "valueDigest",
+  "leaseExpiresAt",
+])
+@Index("active_dispatches_by_session", [
+  "workspaceId",
+  "installationId",
+  "sessionRef",
+])
+@Check("active_dispatches_session_ref", ref32("session_ref"))
+@Check("active_dispatches_run_ref", ref32("run_ref"))
+@Check("active_dispatches_value", `"value_digest" ~ '^[0-9a-f]{64}$'`)
+@Check("active_dispatches_limit", `"limit_id" ~ '^[a-z0-9][a-z0-9_-]{0,62}$'`)
+@Check("active_dispatches_call", `length("call_key") BETWEEN 1 AND 200`)
+@Check("active_dispatches_times", `"lease_expires_at" > "started_at"`)
+export class ActiveDispatch {
+  @Id() id!: string;
+  @Uuid() workspaceId!: string;
+  @Uuid() environmentId!: string;
+  @Uuid() installationId!: string;
+  @Uuid() agentId!: string;
+  @OptionalUuid() projectId!: string | null;
+  /** The run limit that counts it. */
+  @Text() limitId!: string;
+  /** sha256 of the value it is counted under. */
+  @Text() valueDigest!: string;
+  /** The access check's call key, the same at the call's outcome. */
+  @Text() callKey!: string;
+  @Text() sessionRef!: string;
+  @Text() runRef!: string;
+  @OptionalUuid() runId!: string | null;
+  @Clock() startedAt!: Date;
+  @Time() leaseExpiresAt!: Date;
+  @Fk(() => Installation, {
+    workspace_id: "workspaceId",
+    installation_id: "id",
+    agent_id: "agentId",
+    environment_id: "environmentId",
+  })
+  installation!: Relation<Installation>;
+}
+
 /** The repository paths a run changed, by digest, and how often. */
 @Entity({ schema, name: "run_touches" })
 @Unique("run_touches_once", [

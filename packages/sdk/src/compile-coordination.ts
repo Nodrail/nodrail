@@ -3,12 +3,15 @@
 import { z } from "zod";
 import {
   COORDINATION_ENGINE_LEVEL,
+  LIMIT_PER,
   MAX_ACTIVE_RUNS,
   MAX_LOCK_GLOBS,
-  limitKey,
+  limitCount,
+  limitPer,
   pathLock,
   runLimit,
-  runLimitGroupBy,
+  runLimitCounts,
+  runLimitMissing,
   runLimitModes,
   runLimitScope,
   type PathLock,
@@ -31,9 +34,10 @@ const runLimitFields = {
   ...shared,
   max_active_runs: z.number().optional(),
   across: runLimitScope.optional(),
+  per: z.string().optional(),
+  count: z.enum(runLimitCounts).optional(),
+  missing: z.enum(runLimitMissing).optional(),
   mode: z.enum(runLimitModes).optional(),
-  require_key: z.boolean().optional(),
-  group_by: runLimitGroupBy.optional(),
 };
 
 const pathLockFields = {
@@ -78,9 +82,9 @@ type Compiling = {
   slug: (text: string) => string;
   /** Ids rules, gates and budgets already use: a decision names one entry. */
   taken: Set<string>;
-  /** Declared briefs by agent, which a grouped limit's field must be in. */
+  /** Declared briefs by agent, which a limit's `per: brief.<field>` must be in. */
   briefs: Readonly<Record<string, BriefContract>>;
-  /** Declared keys, which a limit across `key.<name>` must name. */
+  /** Declared keys, which a limit's `per: key.<name>` must name. */
   keys: Readonly<KeyDeclarations>;
 };
 
@@ -144,29 +148,20 @@ function compileRunLimit(
       `max_active_runs is a whole number from 1 to ${MAX_ACTIVE_RUNS}.`,
     );
   const across = entry.across ?? "project";
-  const key = limitKey({ across });
-  if (entry.require_key && key === null)
-    return fail(
-      [["require_key"]],
-      "require_key is for a limit across: key.<name>, which counts runs per value of a declared key.",
-    );
-  if (key !== null && !Object.hasOwn(compiling.keys, key))
-    return fail(
-      [["across"]],
-      `across: key.${key} names no declared key; declare it under keys: in nodrail.yaml.`,
-    );
-  const grouping = groupingProblem(entry, across, compiling.briefs);
-  if (grouping) return fail(...grouping);
+  const partition = partitionProblem(entry, compiling);
+  if (partition) return fail(...partition);
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
   // Defaults are left out, so a limit without them compiles as before.
+  const implied = limitCount({ per: entry.per });
   const output = {
     id,
     name: shown,
     max,
     across,
+    ...(entry.per ? { per: entry.per } : {}),
+    ...(entry.count && entry.count !== implied ? { count: entry.count } : {}),
+    ...(entry.missing === "deny" ? { missing: "deny" as const } : {}),
     ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
-    ...(entry.require_key ? { require_key: true as const } : {}),
-    ...(entry.group_by ? { group_by: entry.group_by } : {}),
   };
   const parsed = runLimit.safeParse(output);
   if (!parsed.success)
@@ -174,27 +169,42 @@ function compileRunLimit(
   return { output: parsed.data, compiled };
 }
 
-/** Where and why a limit's `group_by` can't compile, or null. */
-function groupingProblem(
+/** Where and why a limit's `per`, `count` or `missing` can't compile, or null. */
+function partitionProblem(
   entry: RunLimitEntry,
-  across: string,
-  briefs: Readonly<Record<string, BriefContract>>,
+  { keys, briefs }: Compiling,
 ): [(string | number)[][], string] | null {
-  if (!entry.group_by) return null;
-  if (limitKey({ across }) !== null)
+  if (!entry.per)
+    return entry.missing
+      ? [
+          [["missing"]],
+          "missing is for a limit with per, which names what has a value.",
+        ]
+      : null;
+  if (!LIMIT_PER.test(entry.per))
     return [
-      [["group_by"]],
-      "group_by selects a brief field within a project or environment limit.",
+      [["per"]],
+      "per is key.<name>, a declared key, or brief.<field>, a field of the dispatch's brief.",
     ];
-  const problem = groupByProblem(entry.group_by, briefs);
-  return problem ? [[["group_by", "brief"], ["group_by"]], problem] : null;
+  const per = limitPer(entry)!;
+  if (per.key !== undefined)
+    return Object.hasOwn(keys, per.key)
+      ? null
+      : [
+          [["per"]],
+          `per: key.${per.key} names no declared key; declare it under keys: in nodrail.yaml.`,
+        ];
+  if (entry.count && entry.count !== "dispatches")
+    return [
+      [["count"]],
+      "a limit per brief field counts dispatches: a brief is only ever a dispatch's.",
+    ];
+  const problem = briefFieldProblem(per.brief, briefs, {
+    missing: entry.missing ?? "skip",
+    what: "per brief field",
+  });
+  return problem ? [[["per"]], problem] : null;
 }
-
-/** Why a grouped limit's brief field can't be counted, or null. */
-const groupByProblem = (
-  { brief: field, missing }: NonNullable<RunLimitEntry["group_by"]>,
-  briefs: Readonly<Record<string, BriefContract>>,
-) => briefFieldProblem(field, briefs, { missing, what: "group_by.brief" });
 
 function compilePathLock(
   name: string,

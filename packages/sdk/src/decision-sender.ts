@@ -8,6 +8,7 @@ import { readHookConnection } from "./hook-connection.ts";
 import { hookCredential } from "./hook-credential.ts";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { releaseHeldLock } from "./local-lock.ts";
 import {
   type Queued,
   type QueuedDecision,
@@ -19,7 +20,6 @@ import {
   batches,
   countsOf,
   readStatus,
-  stillSending,
   writeStatus,
   type Counts,
 } from "./telemetry.ts";
@@ -334,7 +334,6 @@ export async function sendDecisionQueue(
         await sendBatch(sender, join(folder, name));
         rmSync(join(folder, name), { force: true });
         writeIds(folder, ids);
-        stillSending(folder);
       }
       waiting = batches(folder);
     }
@@ -343,6 +342,6 @@ export async function sendDecisionQueue(
   } finally {
     writeIds(folder, ids);
     writeStatus(folder, counts, error);
-    rmSync(join(folder, LOCK), { force: true });
+    releaseHeldLock(join(folder, LOCK));
   }
 }

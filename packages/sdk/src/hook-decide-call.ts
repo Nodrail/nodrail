@@ -58,7 +58,7 @@ export async function decideCall(
     accessWarning: string | undefined;
     /** The call is decided: its claims are its own now. */
     done: () => void;
-    /** Gives back the call's grouped dispatch claims. */
+    /** Gives back the dispatch leases the call's admission took. */
     giveBack: () => void;
   },
 ) {

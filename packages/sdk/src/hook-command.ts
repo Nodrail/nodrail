@@ -17,11 +17,12 @@ import { evaluateHook, hookOptions } from "./hook-evaluate.ts";
 import { hookIsStep } from "./hook-guard.ts";
 import { hostName, reporterOf, sessionOf, sinkOf } from "./hook-reporting.ts";
 import { toolIntegrity } from "./local-hook.ts";
-import type { PolicyDocument } from "./policies.ts";
+import { keysOf, type PolicyDocument } from "./policies.ts";
 import type { Environment } from "./run-key.ts";
 import { hookGuards, type Guards } from "./hook-setup.ts";
 import { runOutcome } from "./run-hook.ts";
 import { settleTouches } from "./hook-touches.ts";
+import { accessChecks, endDispatch } from "./hook-access.ts";
 import { controlPlaneOrigin } from "./hook-credential.ts";
 import { recordWatchFailure } from "./watch-audit.ts";
 
@@ -310,16 +311,24 @@ async function finishOutcome(
   sink?.outcome(event);
   // A failed call takes back the touches it told before it ran; a call that
   // ran keeps them.
-  if (!copilot && settings?.decide === "cloud" && token)
-    await settleTouches(event, {
-      target: {
-        url: controlPlaneOrigin(settings.url),
-        token,
-        workspaceRevision: settings.workspace_revision,
-        fetch: io.fetch ?? fetch,
-      },
-      env,
+  if (!copilot && settings?.decide === "cloud" && token) {
+    const target = {
+      url: controlPlaneOrigin(settings.url),
+      token,
+      workspaceRevision: settings.workspace_revision,
+      fetch: io.fetch ?? fetch,
+    };
+    await settleTouches(event, { target, env });
+    // A dispatch the control plane counted has ended: its place is free.
+    await endDispatch(event, {
+      document: run.document,
+      access: accessChecks(target, settings, run.values.agent, {
+        host: run.values.host,
+        env,
+        keys: keysOf(run.document),
+      }),
     });
+  }
   const { report } = reporterOf(run, io, sink, {
     settings,
     session: sessionOf(event),

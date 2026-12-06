@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { onlyShared } from "@/server/modules/keys";
 import { z } from "zod";
-import { KEY_NAME } from "@nodrail/sdk";
+import { KEY_NAME, LIMIT_PER } from "@nodrail/sdk";
 import {
   idempotencyKey,
   policyDigest,
@@ -95,6 +95,28 @@ function readKeys(query: URLSearchParams) {
 }
 
 /**
+ * A dispatch's brief fields that limits count by, sent as
+ * `brief.<path>=<sha256 hex>`: each path once, as a limit names it. Only a
+ * field the team already reports (`report: true`, unclassified) can be one,
+ * and it is sent as the sha256 of its value rather than the value: a
+ * digest, not a secret, as a short value's digest can be guessed.
+ */
+function readBrief(query: URLSearchParams) {
+  const brief: Record<string, string> = {};
+  for (const [param, value] of query) {
+    if (!param.startsWith("brief.")) continue;
+    if (!LIMIT_PER.test(param) || param.slice(6) in brief)
+      throw new AppError("INVALID_INPUT", `${param} isn't a brief field.`);
+    if (!/^[0-9a-f]{64}$/.test(value))
+      throw new AppError("INVALID_INPUT", `${param} isn't a digest.`);
+    brief[param.slice("brief.".length)] = value;
+  }
+  if (Object.keys(brief).length > 20)
+    throw new AppError("INVALID_INPUT", "Too many brief fields.");
+  return brief;
+}
+
+/**
  * The run and session a call belongs to, the hook event it is a heartbeat
  * for, and the run's shared keys: so measured usage joins the run and its
  * keys, its stop is told, and the session is kept among the active runs.
@@ -111,7 +133,14 @@ function readPlace(query: URLSearchParams) {
       query.get("event") ?? undefined,
     ),
     keys: readKeys(query),
-    /** `dispatch=1`: the call starts a subagent, which grouped limits count. */
+    brief: readBrief(query),
+    /** `resume=1`: a SessionStart that resumes the session in a new process. */
+    resume:
+      parseInput(
+        z.literal("1").optional(),
+        query.get("resume") ?? undefined,
+      ) === "1",
+    /** `dispatch=1`: the call starts a dispatch a limit counts. */
     dispatch:
       parseInput(
         z.literal("1").optional(),
@@ -123,7 +152,15 @@ function readPlace(query: URLSearchParams) {
 /** What the answer says of the call's run: its stop, and its run limit. */
 async function runAnswer(
   context: RuntimeContext,
-  { run, session, event, keys: sent, dispatch }: ReturnType<typeof readPlace>,
+  {
+    run,
+    session,
+    event,
+    keys: sent,
+    brief,
+    dispatch,
+    resume,
+  }: ReturnType<typeof readPlace>,
   pinned: {
     call: string | undefined;
     digest: string | null;
@@ -138,7 +175,9 @@ async function runAnswer(
   // A stopped run, like a paused agent, is denied anyway: it takes no slot.
   const coordinated = await coordinateRun(
     context,
-    run && session ? { run, session, event, call, keys, dispatch } : null,
+    run && session
+      ? { run, session, event, call, keys, brief, dispatch, resume }
+      : null,
     { ...admission, refused: admission.refused || !!stopped },
   );
   return {

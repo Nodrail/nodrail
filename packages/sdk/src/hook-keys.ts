@@ -242,7 +242,7 @@ export function keysBeforeCall(
 /**
  * A brief field's value for a key, when the started agent's brief declares
  * it as a reported, unclassified scalar, as compile checked: the same
- * check a grouped limit makes. A number is read as its digits.
+ * check a limit per brief field makes. A number is read as its digits.
  */
 export function briefReader(
   document: PolicyDocument,

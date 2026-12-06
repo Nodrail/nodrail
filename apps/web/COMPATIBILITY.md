@@ -85,11 +85,11 @@ with no aliases:
   `nodrail apply`. The hook no longer takes `--runs`, so update the CLI and
   the hook together.
 - Policies: `across: issue` and `require_issue` are refused; write
-  `across: key.issue` and `require_key`, with the key declared under
-  `contracts: keys:`.
-- The access check's `run_limit` answers `key` and `missing_key` for
+  `per: key.issue` and `missing: deny`, with the key declared under
+  `contracts: keys:` (see [One run limit](#one-run-limit)).
+- The access check's `run_limit` answers `value` and `missing_value` for
   `issue` and `missing_issue`. A hook from before this revision can't read a
-  policy with `across: key.<name>`, so it fails closed.
+  policy with `per`, so it fails closed.
 - Ingest: `run.issue` and `issue=` give way to `run.keys` and `key.issue=`;
   the span attribute `nodrail.issue` to `nodrail.key.issue`.
 - Reads: `?issue=` and `by=issue` give way to `?key.issue=` and
@@ -111,48 +111,70 @@ never runs a `branch:` expression or a `pattern`: it checks them against
 the grammar when a policy is published, and the hook and the CLI run
 them.
 
-## Run limits per key
+## One run limit
 
-A policy with a run limit `across: key.<name>`, or any run limit with
-`mode`, is refused by a server from before this revision, which doesn't
-know either: upgrade the server before publishing one. The access check's
-`run_limit` gains `key`, `holder` and `missing_key` for a limit per key, and
-a full limit that only warns answers as `run_limit_warning`; a hook from
-before this revision can't read a policy that has either, so it fails
-closed. A limit per key counts `active_sessions.keys`.
+Every run limit is one shape, counted one way: by (limit, value).
 
-## Run limits grouped by a brief field
-
-A run limit with `group_by` counts synchronous subagent dispatches, never
-runs. The access check counts nothing for it yet, because it lacks the
-validated brief field and the dispatch's outcome. A connected hook from this
-revision marks a call that starts a subagent with `dispatch=1`, and the
-access check answers only that call: with `run_limit` carrying
-`unsupported_group_by` in deny mode, or `run_limit_warning` in `mode: warn`.
-Every other call and heartbeat is admitted as if the grouped limit weren't
-there. The hook marks a call as a dispatch only by its tool's name:
-`Agent`, `Task`, `spawn_agent` or `collaborationspawn_agent`. Cloud enforces
-grouped limits only on the dispatches the hook recognises; a subagent started
-any other way is admitted as an ordinary call. `plan` and `apply` refuse a connected project with a grouped limit in
-deny mode, since every dispatch would be denied; `mode: warn` is allowed.
-
-- A server from before this revision refused every call of a run under a
-  grouped deny limit, and a hook from before it sends no `dispatch`. Upgrade
-  the server and the hook together.
-- An older server ignores `dispatch`.
-- A hook from before `group_by` existed reads the compiled run limit with a
-  strict schema, so it can't read a policy that has one and fails closed:
-  it denies every call until it is updated. Update hooks before publishing
-  such a policy.
-- Local Claude Code counts project-scoped synchronous `Agent` and `Task`
-  calls grouped by a reported, unclassified scalar brief field. A dispatch
-  counts from admission until its matching outcome, its parent session's
-  `Stop` (not a subagent's, which carries `agent_id`) or `SessionEnd`, a
-  resumed session, or an hour after its session's last sign of life, renewed
-  at most once a minute. The leases are kept in `dispatch-leases.json` in the
-  clone's Nodrail folder. A lease file written by this revision carries a
-  session ref and limit id per lease, which a hook from before it can't read,
-  so it fails closed on grouped dispatches until updated.
+- Policies: `per: key.<name>` or `per: brief.<field>` partitions a limit by
+  a declared key's value or a dispatch's brief field; `count: runs |
+  sessions | dispatches` says what it counts, implied by `per` when left
+  out; `missing: skip | deny` says what a call with no value gets.
+  `across: project | environment` and `mode: warn` stay. The unreleased
+  `across: key.<name>`, `require_key` and `group_by` are refused, with no
+  alias: write `per: key.<name>`, `missing: deny` and
+  `per: brief.<field>` (with `missing:`) instead. A released policy, with
+  `max_active_runs`, `across: project | environment` and no `per`,
+  compiles as before and counts runs.
+- A server from before this revision refuses a policy with `per`, `count`
+  or `missing`: upgrade the server before publishing one. A hook from
+  before it reads the compiled limit with a strict schema, so it fails
+  closed on one: update hooks first too.
+- The access check's `run_limit` and `run_limit_warning` answer `across`,
+  `per`, `count`, `value` (a key's, never a brief field's), `holder` and
+  `missing_value`; `key`, `missing_key` and `unsupported_group_by` are
+  gone. A connected hook marks a call that starts a subagent with
+  `dispatch=1` and sends each brief field a limit counts by as
+  `brief.<path>=<sha256 hex>`, never the value; the access check refuses a
+  malformed one (`INVALID_INPUT`). It also beats at `PostToolUse` and
+  `PostToolUseFailure`, which give a dispatch's place back, as `Stop` and
+  `SessionEnd` give back a session's dispatches.
+- Cloud counts every limit from the registry: runs and sessions from
+  `active_sessions` (by `keys` for a key, a stopped run's left out), and
+  dispatches from the new `active_dispatches`, each a row from its access
+  check until its outcome, its session's turn or end, or its lease runs
+  out. Admissions on one (limit, value) queue on a transaction advisory
+  lock (`lock_timeout` 250 ms; a busy one is refused, and retried by the
+  agent) instead of an `active-runs:*` budget window and run slot
+  reservations. A session's lease lasts 10 minutes past its last sign of
+  life, a dispatch's an hour (`DISPATCH_LEASE_SECONDS`, the hook's too). A
+  dispatch also ends at its session's `UserPromptSubmit`, and at a
+  `SessionStart` the hook marks `resume=1`; a hook from before this
+  revision sends no `resume`, so a resumed session's dispatches last until
+  its next prompt or their lease.
+- A dispatch's value is kept as the sha256 of the workspace id and the
+  digest the hook sent, so digests can't be matched across workspaces.
+- A session whose run key changed is counted in its new run at once, never
+  behind its own old row.
+- Deploy the server in one step, not rolling: a server from before this
+  revision counts runs by reserved windows, this one by the registry, and
+  both running at once can each admit up to the limit.
+- A session refused by a limit that counts runs or sessions holds nothing:
+  its `active_sessions` row is ended, so a value it held before is free at
+  once. A session whose keys change replaces them, so a dropped key frees
+  its value, as on the machine; one that comes back after it ended starts
+  again, queueing behind those live.
+- The `OneLimit` migration creates `active_dispatches` (row security as
+  `active_sessions`', its value only as a digest), lets the app reset
+  `active_sessions.started_at`, and lets the maintenance sweep remove
+  expired dispatches and the `active-runs:*` windows no run slot holds any
+  more. Reverting it drops `active_dispatches` and those grants; windows
+  removed stay removed, and a server from before this revision makes them
+  again as it needs them.
+- On the machine one lease store, `leases.json` in the clone's Nodrail
+  folder, replaces `leases/key-*.json` and `dispatch-leases.json`, which
+  are carried into it once, then deleted. A hook from before this revision
+  can't see the new store: update every hook of a clone together. `nodrail dispatch` is now
+  `nodrail leases list | release <ref> --confirm-ended`.
 
 ## The step query
 

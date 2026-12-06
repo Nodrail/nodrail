@@ -1,26 +1,29 @@
 import "server-only";
-import { fingerprint } from "@nodrail/sdk/protocol";
-import { limitKey, type RunLimit } from "@nodrail/sdk";
-import { ACTIVE_LEASE_SECONDS } from "@/contracts/v1/coordination";
-import { AppError, type RuntimeContext } from "@/server/db/context";
+import { createHash } from "node:crypto";
+import {
+  limitCount,
+  limitPer,
+  type RunLimit,
+  type RunLimitCount,
+} from "@nodrail/sdk";
+import { DISPATCH_LEASE_SECONDS } from "@/contracts/v1/coordination";
+import type { RuntimeContext } from "@/server/db/context";
 import { liveRunPolicy } from "@/server/modules/runs/history";
 import {
   liveRevision,
   pinnedRevision,
 } from "@/server/modules/runtime/policy-revision";
 import type { Beat } from "./heartbeat";
-import { admitPerKey } from "./key-admission";
-import { RUN_LEASE, leaseEnd, runRefOf } from "./refs";
-import { knownWindow, lockWindow } from "./windows";
+import { connectedRun, leaseEnd, runRefOf, shownRun } from "./refs";
 
-// Admission for `max_active_runs`: one slot per run in each run limit's
-// window (`active-runs:<project id | environment>`), held as a budget
-// reservation on a lease keyed `run:<run_ref>`. A slot counts while it is
-// reserved and its lease hasn't expired; heartbeats move the lease forward,
-// and a slot whose lease ran out is released before anyone is counted. A
-// run the registry shows active without a slot (it was working before the
-// limit was published) counts too, so a new limit holds at once.
-// A limit `across: key.<name>` counts sessions instead (key-admission.ts).
+// One admission for every run limit, by (limit, value): the value of its
+// `per` (a key's, or a dispatch brief field's digest), or none. What it
+// counts is live in the registry: runs and sessions from active_sessions
+// (a run's sessions count once), dispatches from active_dispatches. Within
+// the limit's scope (the enrolled project, or the environment), the first
+// `max` holders by start keep their place; a new one queues on the
+// (limit, value)'s advisory lock, so two can't both take the last place.
+// Nothing is reserved, so nothing outlives the registry.
 
 /** What the access check answers when a run limit is full. */
 export type RunLimitRefusal = {
@@ -28,17 +31,18 @@ export type RunLimitRefusal = {
   max: number;
   active: number;
   across: RunLimit["across"];
-  /** Per key: the value whose live sessions fill the limit. */
-  key?: string;
-  /** Per key: the oldest of those sessions, which holds its place. */
+  per?: string;
+  count?: RunLimitCount;
+  /** Per key: the value whose holders fill the limit. */
+  value?: string;
+  /** The oldest of them, which holds its place. */
   holder?: {
     run: string | null;
     idle_seconds: number;
     expires_in_seconds: number;
   };
-  /** Per key, with `require_key`: the call's run has no value for it. */
-  missing_key?: true;
-  unsupported_group_by?: string;
+  /** With `missing: deny`: the call has no value for `per`. */
+  missing_value?: true;
 };
 
 /** Whether the run is let in: the limit that refuses it, and one that only warns. */
@@ -46,47 +50,6 @@ export type Admission = {
   refused: RunLimitRefusal | null;
   warned: RunLimitRefusal | null;
 };
-
-/** A grouped limit is reported until validated brief fields reach admission. */
-const unsupportedGroupBy = (limit: RunLimit): RunLimitRefusal => ({
-  id: limit.id,
-  max: limit.max,
-  active: 0,
-  across: limit.across,
-  unsupported_group_by: limit.group_by!.brief,
-});
-
-/**
- * Grouped limits count subagent dispatches, never runs: they say nothing of
- * any other call, nor of a heartbeat. A dispatch fails closed until
- * admission receives brief attributes, or is warned of in `mode: warn`.
- */
-function groupedRefusal(
-  limits: RunLimit[],
-  warned: RunLimitRefusal[],
-  dispatch: boolean,
-): RunLimitRefusal | null {
-  if (!dispatch) return null;
-  const grouped = limits.filter((item) => item.group_by);
-  const blocked = grouped.find((limit) => limit.mode !== "warn");
-  if (blocked) return unsupportedGroupBy(blocked);
-  warned.push(...grouped.map(unsupportedGroupBy));
-  return null;
-}
-
-/** Admit per-key limits in sequence, preserving their lock order. */
-async function keyRefusal(
-  context: RuntimeContext,
-  beat: Beat,
-  limits: RunLimit[],
-  refuses: (limit: RunLimit, full: RunLimitRefusal) => boolean,
-): Promise<RunLimitRefusal | null> {
-  for (const limit of limits.filter((item) => limitKey(item) !== null)) {
-    const full = await admitPerKey(context, beat, limit);
-    if (full && refuses(limit, full)) return full;
-  }
-  return null;
-}
 
 /** The policy a host decides with: the one it pinned, or the live one. */
 async function runLimitsFor(
@@ -101,291 +64,314 @@ async function runLimitsFor(
       )
     : await liveRevision(context);
   const policy = revision ? liveRunPolicy(revision.run_policy) : null;
-  return {
-    limits: policy?.run_limits ?? [],
-    digest: revision?.source_digest ?? pinned.digest ?? "",
-  };
+  return policy?.run_limits ?? [];
 }
-
-/** Moves the run's live slots in a window forward; whether it had any. */
-async function renew(
-  context: RuntimeContext,
-  windowId: string,
-  runRef: string,
-) {
-  const lease = RUN_LEASE(runRef);
-  const renewed: unknown[] = await context.manager.query(
-    `WITH renewed AS (
-       UPDATE nodrail.budget_reservations r
-       SET expires_at = ${leaseEnd(ACTIVE_LEASE_SECONDS)},
-           unknown_after = GREATEST(r.unknown_after, ${leaseEnd(ACTIVE_LEASE_SECONDS)})
-       FROM nodrail.budget_leases l
-       WHERE r.workspace_id = $1 AND r.window_id = $2 AND r.state = 'reserved'
-         AND r.expires_at > clock_timestamp()
-         AND l.workspace_id = r.workspace_id AND l.id = r.lease_id
-         AND (l.call_key = $3 OR l.call_key LIKE $4)
-       RETURNING r.id)
-     SELECT id FROM renewed`,
-    [context.workspaceId, windowId, lease.exact, lease.later],
-  );
-  return renewed.length > 0;
-}
-
-type Standing = { held: boolean; active: number };
 
 /**
- * Where a window stands for this run: whether the run already holds a live
- * slot there (which then lives another lease), and how many other runs are
- * active. Slots whose lease ran out are released first, as the sweep would.
- * A run counts while it holds a slot, and so does a run the registry shows
- * active in the limit's scope that was never admitted under it: one already
- * working when the limit was published, so the limit holds from the first
- * call after it, not from each of those runs' next call. Of those, a run
- * already active only counts the ones that started before it, so the first
- * `max` of them go on.
+ * A value as kept: the sha256 of the workspace's id and the value (for a
+ * brief field, the digest the hook sent), so one workspace's digests can't
+ * be matched against a table made for another's.
+ */
+const digest = (context: RuntimeContext, value: string) =>
+  createHash("sha256")
+    .update(`${context.workspaceId}\n${value}`, "utf8")
+    .digest("hex");
+
+/** A limit's value for this call: none to count by, or missing. */
+function valueOf(limit: RunLimit, beat: Beat): string | null {
+  const per = limitPer(limit);
+  if (!per) return "";
+  const value =
+    per.key !== undefined ? beat.keys?.[per.key] : beat.brief?.[per.brief];
+  return value ?? null;
+}
+
+type Holder = {
+  unit: string;
+  run_key: string | null;
+  run_ref: string;
+  idle_seconds: number;
+  expires_in_seconds: number;
+};
+
+/** Where in the limit's scope: the enrolled project's, or the environment's. */
+const scoped = (limit: RunLimit, context: RuntimeContext) => [
+  limit.across === "project",
+  context.enrollmentProjectId ?? null,
+];
+
+/**
+ * The live holders of a (limit, value), oldest first: runs or sessions of
+ * the registry, with the value's key when `per` is one, or dispatches. A
+ * stopped run's are left out: its calls are refused anyway.
+ */
+async function holders(
+  context: RuntimeContext,
+  limit: RunLimit,
+  value: string,
+  beat: Beat,
+): Promise<Holder[]> {
+  const { manager, workspaceId, environmentId } = context;
+  const count = limitCount(limit);
+  const timing = (table: string, seen: string) =>
+    `EXTRACT(EPOCH FROM clock_timestamp() - ${seen})::float8 AS idle_seconds,
+     EXTRACT(EPOCH FROM ${table}.lease_expires_at - clock_timestamp())::float8 AS expires_in_seconds`;
+  if (count === "dispatches")
+    return manager.query(
+      `SELECT d.installation_id || ':' || d.call_key AS unit, r.key AS run_key,
+              d.run_ref, ${timing("d", "s.last_seen_at")}
+       FROM nodrail.active_dispatches d
+       LEFT JOIN nodrail.active_sessions s
+         ON s.workspace_id = d.workspace_id
+        AND s.installation_id = d.installation_id
+        AND s.session_ref = d.session_ref
+       LEFT JOIN nodrail.runs r
+         ON r.workspace_id = d.workspace_id AND r.id = d.run_id
+       WHERE d.workspace_id = $1 AND d.environment_id = $2
+         AND d.limit_id = $3 AND d.value_digest = $4
+         AND d.lease_expires_at > clock_timestamp()
+         AND (NOT $5::boolean OR d.project_id IS NOT DISTINCT FROM $6::uuid)
+         AND r.stopped_at IS NULL
+       ORDER BY d.started_at, d.id`,
+      [
+        workspaceId,
+        environmentId,
+        limit.id,
+        digest(context, value),
+        ...scoped(limit, context),
+      ],
+    );
+  const key = limitPer(limit)?.key;
+  // The call's own session is matched by its session first: in its run as
+  // the call names it now, so one whose run key changed keeps its place.
+  const unit =
+    count === "runs"
+      ? `CASE WHEN s.installation_id = $6::uuid AND s.session_ref = $7::text
+              THEN $8::text ELSE s.run_ref END`
+      : "s.installation_id || ':' || s.session_ref";
+  return manager.query(
+    `SELECT ${unit} AS unit,
+            (array_agg(r.key ORDER BY s.started_at, s.id))[1] AS run_key,
+            (array_agg(s.run_ref ORDER BY s.started_at, s.id))[1] AS run_ref,
+            min(EXTRACT(EPOCH FROM clock_timestamp() - s.last_seen_at))::float8 AS idle_seconds,
+            max(EXTRACT(EPOCH FROM s.lease_expires_at - clock_timestamp()))::float8 AS expires_in_seconds
+     FROM nodrail.active_sessions s
+     LEFT JOIN nodrail.runs r
+       ON r.workspace_id = s.workspace_id AND r.id = s.run_id
+     WHERE s.workspace_id = $1 AND s.environment_id = $2
+       AND s.ended_at IS NULL AND s.lease_expires_at > clock_timestamp()
+       AND (NOT $3::boolean OR s.project_id IS NOT DISTINCT FROM $4::uuid)
+       AND ($5::jsonb IS NULL OR s.keys @> $5::jsonb)
+       AND r.stopped_at IS NULL
+     GROUP BY 1
+     ORDER BY min(s.started_at), 1`,
+    [
+      workspaceId,
+      environmentId,
+      ...scoped(limit, context),
+      key === undefined ? null : { [key]: value },
+      ...(count === "runs"
+        ? [context.installationId, beat.session, runRefOf(beat.run)]
+        : []),
+    ],
+  );
+}
+
+/** Queues on a (limit, value) until the call commits; a busy one fails it. */
+async function queue(context: RuntimeContext, limit: RunLimit, value: string) {
+  const scope = limit.across === "project" ? scoped(limit, context)[1] : "";
+  await context.manager.query(
+    "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
+    [
+      `run-limit:${context.workspaceId}:${context.environmentId}:${limit.id}:${scope ?? ""}:${digest(context, value)}`,
+    ],
+  );
+}
+
+/**
+ * Null when the call has room under the limit, else the limit full, with
+ * the oldest of what fills it. A holder among the first `max` keeps its
+ * place without queueing; a new one queues first.
  */
 async function standing(
   context: RuntimeContext,
-  input: { windowId: string; runRef: string; limit: RunLimit },
-): Promise<Standing> {
-  const { manager, workspaceId, environmentId } = context;
-  const { windowId, runRef, limit } = input;
-  await manager.query(
-    `UPDATE nodrail.budget_reservations
-     SET state = 'released', settled_by = 'runtime', settled_at = clock_timestamp()
-     WHERE workspace_id = $1 AND window_id = $2 AND state = 'reserved'
-       AND expires_at IS NOT NULL AND expires_at <= clock_timestamp()`,
-    [workspaceId, windowId],
-  );
-  const held = await renew(context, windowId, runRef);
-  const byProject = limit.across === "project";
-  const [{ active }]: { active: number }[] = await manager.query(
-    `WITH slots AS (
-       SELECT split_part(l.call_key, ':', 2) AS run_ref
-       FROM nodrail.budget_reservations r
-       JOIN nodrail.budget_leases l
-         ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
-       WHERE r.workspace_id = $1 AND r.window_id = $2 AND r.state = 'reserved'
-         AND r.expires_at > clock_timestamp()
-     ), live AS (
-       -- Active in the registry, never admitted under this limit: working
-       -- since before it. A run whose slot here ran out isn't one.
-       SELECT s.run_ref, min(s.started_at) AS started_at
-       FROM nodrail.active_sessions s
-       WHERE s.workspace_id = $1 AND s.environment_id = $3
-         AND s.ended_at IS NULL AND s.lease_expires_at > clock_timestamp()
-         -- The window's runs: the environment's, or one project's (an
-         -- installation enrolled for the whole environment has none).
-         AND (NOT $6::boolean OR s.project_id IS NOT DISTINCT FROM $5::uuid)
-         AND NOT EXISTS (
-           SELECT 1 FROM nodrail.budget_reservations r
-           JOIN nodrail.budget_leases l
-             ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
-           WHERE r.workspace_id = $1 AND r.window_id = $2
-             AND split_part(l.call_key, ':', 2) = s.run_ref)
-       GROUP BY s.run_ref
-     ), mine AS (
-       SELECT started_at FROM live WHERE run_ref = $4
-     )
-     SELECT count(*)::int AS active FROM (
-       SELECT run_ref FROM slots
-       UNION
-       SELECT run_ref FROM live
-       WHERE NOT EXISTS (SELECT 1 FROM mine)
-          OR started_at < (SELECT started_at FROM mine)
-     ) runs
-     WHERE run_ref <> $4`,
-    [
-      workspaceId,
-      windowId,
-      environmentId,
-      runRef,
-      context.enrollmentProjectId ?? null,
-      byProject,
-    ],
-  );
-  return { held, active };
+  input: { limit: RunLimit; value: string; mine: string; beat: Beat },
+): Promise<RunLimitRefusal | null> {
+  const { limit, value, mine, beat } = input;
+  const ahead = async () => {
+    const live = await holders(context, limit, value, beat);
+    const at = live.findIndex((holder) => holder.unit === mine);
+    return { held: at >= 0, ahead: at < 0 ? live : live.slice(0, at) };
+  };
+  let found = await ahead();
+  if (!found.held && found.ahead.length < limit.max) {
+    await queue(context, limit, value);
+    found = await ahead();
+  }
+  if (found.ahead.length < limit.max) return null;
+  const [oldest] = found.ahead;
+  const per = limitPer(limit);
+  return {
+    ...said(limit),
+    active: found.ahead.length,
+    ...(per?.key !== undefined ? { value } : {}),
+    ...(oldest
+      ? {
+          holder: {
+            run: shownRun(oldest.run_key, oldest.run_ref),
+            idle_seconds: Math.max(0, Math.round(oldest.idle_seconds)),
+            expires_in_seconds: Math.max(
+              0,
+              Math.round(oldest.expires_in_seconds),
+            ),
+          },
+        }
+      : {}),
+  };
 }
 
-/**
- * Takes back the run's own slot in this window, given back earlier (after
- * a gap or a SessionEnd, then a resume): a run keeps its one lease and its
- * one slot per limit however often it comes and goes. Whether it had one.
- */
-async function rearm(
-  context: RuntimeContext,
-  input: { windowId: string; runRef: string; limit: RunLimit },
-) {
-  const lease = RUN_LEASE(input.runRef);
-  const [slot]: { id: string }[] = await context.manager.query(
-    `SELECT r.id FROM nodrail.budget_reservations r
-     JOIN nodrail.budget_leases l
-       ON l.workspace_id = r.workspace_id AND l.id = r.lease_id
-     WHERE r.workspace_id = $1 AND r.window_id = $2 AND r.budget_key = $3
-       AND r.expires_at IS NOT NULL AND r.state = 'released'
-       AND r.settled_by = 'runtime'
-       AND l.installation_id = $4 AND (l.call_key = $5 OR l.call_key LIKE $6)
-     ORDER BY l.call_key LIMIT 1`,
-    [
-      context.workspaceId,
-      input.windowId,
-      input.limit.id,
-      context.installationId,
-      lease.exact,
-      lease.later,
-    ],
-  );
-  if (!slot) return false;
-  await context.manager.query(
-    `UPDATE nodrail.budget_reservations
-     SET state = 'reserved', settled_by = NULL, settled_at = NULL,
-         expires_at = ${leaseEnd(ACTIVE_LEASE_SECONDS)},
-         unknown_after = GREATEST(unknown_after, ${leaseEnd(ACTIVE_LEASE_SECONDS)})
-     WHERE workspace_id = $1 AND id = $2`,
-    [context.workspaceId, slot.id],
-  );
-  return true;
-}
+/** A limit as a refusal names it. */
+const said = (limit: RunLimit): RunLimitRefusal => ({
+  id: limit.id,
+  max: limit.max,
+  active: 0,
+  across: limit.across,
+  ...(limit.per ? { per: limit.per } : {}),
+  ...(limit.count ? { count: limit.count } : {}),
+});
 
-/**
- * This installation's lease for the run with no slot in this limit yet:
- * `run:<ref>` the first time, `run:<ref>:<n>` only when its slot for this
- * limit is held in another window (the policy moved the limit between
- * project and environment): a lease holds one reservation per budget.
- */
-async function leaseFor(
+/** Takes a place for each dispatch admitted, held until it ends. */
+async function holdDispatches(
   context: RuntimeContext,
-  runRef: string,
-  limit: RunLimit,
-  digest: string,
+  beat: Beat,
+  admitted: { limit: RunLimit; value: string }[],
 ) {
-  const { manager, workspaceId, installationId } = context;
-  const lease = RUN_LEASE(runRef);
-  const leases: { id: string; call_key: string; used: boolean }[] =
-    await manager.query(
-      `SELECT l.id, l.call_key, EXISTS (
-         SELECT 1 FROM nodrail.budget_reservations r
-         WHERE r.workspace_id = l.workspace_id AND r.lease_id = l.id
-           AND r.budget_key = $5) AS used
-       FROM nodrail.budget_leases l
-       WHERE l.workspace_id = $1 AND l.installation_id = $2
-         AND (l.call_key = $3 OR l.call_key LIKE $4)`,
-      [workspaceId, installationId, lease.exact, lease.later, limit.id],
+  if (!admitted.length) return;
+  const runId = await connectedRun(context, beat.run);
+  for (const { limit, value } of admitted)
+    await context.manager.query(
+      `INSERT INTO nodrail.active_dispatches
+         (workspace_id, environment_id, installation_id, agent_id, project_id,
+          limit_id, value_digest, call_key, session_ref, run_ref, run_id,
+          lease_expires_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
+               ${leaseEnd(DISPATCH_LEASE_SECONDS)})
+       ON CONFLICT (workspace_id, installation_id, call_key, limit_id)
+       DO UPDATE SET lease_expires_at = EXCLUDED.lease_expires_at`,
+      [
+        context.workspaceId,
+        context.environmentId,
+        context.installationId,
+        context.agentId,
+        context.enrollmentProjectId ?? null,
+        limit.id,
+        digest(context, value),
+        beat.call,
+        beat.session,
+        runRefOf(beat.run),
+        runId,
+      ],
     );
-  const free = leases.find((row) => !row.used);
-  if (free) return free.id;
-  const callKey = leases.length
-    ? `${lease.exact}:${leases.length}`
-    : lease.exact;
-  const [created]: { id: string }[] = await manager.query(
-    `INSERT INTO nodrail.budget_leases
-       (workspace_id, installation_id, call_key, body_digest, policy_digest, agent_id)
-     VALUES ($1, $2, $3, $4, $5, $6)
-     ON CONFLICT (workspace_id, installation_id, call_key) DO NOTHING
-     RETURNING id`,
-    [
-      workspaceId,
-      installationId,
-      callKey,
-      fingerprint({ run: runRef }),
-      digest,
-      context.agentId,
-    ],
-  );
-  // Another call of this installation made it a moment ago: try again.
-  if (!created) throw new AppError("BUSY");
-  return created.id;
-}
-
-async function reserveSlot(
-  context: RuntimeContext,
-  input: { windowId: string; leaseId: string; limit: RunLimit },
-) {
-  await context.manager.query(
-    `INSERT INTO nodrail.budget_reservations
-       (workspace_id, environment_id, lease_id, window_id, budget_key, source,
-        unit, amount, unknown_after, expires_at)
-     VALUES ($1, $2, $3, $4, $5, 'admission', 'runs', 1,
-             ${leaseEnd(ACTIVE_LEASE_SECONDS)}, ${leaseEnd(ACTIVE_LEASE_SECONDS)})`,
-    [
-      context.workspaceId,
-      context.environmentId,
-      input.leaseId,
-      input.windowId,
-      input.limit.id,
-    ],
-  );
 }
 
 /**
- * Admits a run under every run limit of the host's policy, or names the
- * first one that is full. A run that holds a slot keeps it; a new one takes
- * a slot only when every limit has room, so a refused run holds none.
- * A full limit with `mode: warn` lets it in without a slot, and is named
- * as a warning. Limits per key come first: they reserve nothing. Windows
- * are locked in id order and never waited on for long: a busy one fails
- * this check, and the hook denies with a reason the agent can retry.
+ * A session refused for its own run or session (not one dispatch) holds no
+ * place at all: it does no work. Its row is ended, so it no longer counts
+ * on the value it held; its next admitted call starts it again.
+ */
+async function letGo(context: RuntimeContext, beat: Beat) {
+  await context.manager.query(
+    `UPDATE nodrail.active_sessions SET ended_at = clock_timestamp()
+     WHERE workspace_id = $1 AND installation_id = $2 AND session_ref = $3
+       AND ended_at IS NULL`,
+    [context.workspaceId, context.installationId, beat.session],
+  );
+}
+
+/** What a call holds a place by: its dispatch, its run or its session. */
+function unitOf(context: RuntimeContext, beat: Beat, count: RunLimitCount) {
+  if (count === "dispatches") return `${context.installationId}:${beat.call}`;
+  if (count === "runs") return runRefOf(beat.run);
+  return `${context.installationId}:${beat.session}`;
+}
+
+/** One limit's answer to the call: full or not, and the value it counts. */
+async function check(context: RuntimeContext, beat: Beat, limit: RunLimit) {
+  const value = valueOf(limit, beat);
+  if (value === null)
+    return {
+      value,
+      full:
+        limit.missing === "deny"
+          ? { ...said(limit), missing_value: true as const }
+          : null,
+    };
+  const mine = unitOf(context, beat, limitCount(limit));
+  return {
+    value,
+    full: await standing(context, { limit, value, mine, beat }),
+  };
+}
+
+/** Whether the call starts a dispatch a limit can count. */
+const startsDispatch = (beat: Beat) =>
+  beat.event === "PreToolUse" && !!beat.dispatch && !!beat.call;
+
+/** Events that start nothing to count: they only give back. */
+const ENDS = new Set(["SessionEnd", "PostToolUse", "PostToolUseFailure"]);
+
+/**
+ * Admits a call under every run limit of the host's policy, or names the
+ * first one that is full. Limits that count dispatches say nothing of a
+ * call that starts none. A full limit with `mode: warn` lets it in, and is
+ * named as a warning. Limits are taken in id order, and a busy one fails
+ * this check: the hook denies with a reason the agent can retry.
  */
 export async function admitRun(
   context: RuntimeContext,
   beat: Beat,
   pinned: { digest: string | null; workspaceRevision?: string | null },
 ): Promise<Admission> {
-  const admitted: Admission = { refused: null, warned: null };
-  if (beat.event === "SessionEnd") return admitted;
-  const { limits, digest } = await runLimitsFor(context, pinned);
-  if (!limits.length) return admitted;
+  if (ENDS.has(beat.event ?? "")) return { refused: null, warned: null };
+  const limits = await runLimitsFor(context, pinned);
+  if (!limits.length) return { refused: null, warned: null };
+  // Queueing on a (limit, value) waits briefly; the rest of the request
+  // keeps its own lock timeout. A busy lock aborts the transaction, which
+  // ends the setting with it.
+  const [{ lock_timeout: before }] = await context.manager.query(
+    "SELECT current_setting('lock_timeout') AS lock_timeout",
+  );
   await context.manager.query("SET LOCAL lock_timeout = '250ms'");
-  const runRef = runRefOf(beat.run);
+  const admission = await admitUnder(context, beat, limits);
+  await context.manager.query("SELECT set_config('lock_timeout', $1, true)", [
+    before,
+  ]);
+  return admission;
+}
+
+/** The admission under each limit, in id order: the first that refuses wins. */
+async function admitUnder(
+  context: RuntimeContext,
+  beat: Beat,
+  limits: RunLimit[],
+): Promise<Admission> {
+  const dispatch = startsDispatch(beat);
   const sorted = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
   const warned: RunLimitRefusal[] = [];
-  /** Whether a full limit refuses the run; one that warns is noted. */
-  const refuses = (limit: RunLimit, full: RunLimitRefusal) => {
-    if (limit.mode !== "warn") return true;
-    warned.push(full);
-    return false;
-  };
-  const groupedBlock = groupedRefusal(
-    sorted,
-    warned,
-    beat.event === "PreToolUse" && beat.dispatch === true,
-  );
-  if (groupedBlock) return { refused: groupedBlock, warned: null };
-  const keyBlocked = await keyRefusal(context, beat, sorted, refuses);
-  if (keyBlocked) return { refused: keyBlocked, warned: null };
-  const open: { limit: RunLimit; windowId: string }[] = [];
-  for (const limit of sorted.filter(
-    (item) => limitKey(item) === null && !item.group_by,
-  )) {
-    // A run that holds its slot renews it without locking the window, so
-    // the calls of runs already admitted never queue behind each other.
-    const known = await knownWindow(context, limit);
-    if (known && (await renew(context, known, runRef))) continue;
-    const windowId = await lockWindow(context, limit);
-    const { held, active } = await standing(context, {
-      windowId,
-      runRef,
-      limit,
-    });
-    if (held) continue;
-    if (active < limit.max) open.push({ limit, windowId });
-    else {
-      const full = {
-        id: limit.id,
-        max: limit.max,
-        active,
-        across: limit.across,
-      };
-      if (refuses(limit, full)) return { refused: full, warned: null };
+  const dispatches: { limit: RunLimit; value: string }[] = [];
+  for (const limit of sorted) {
+    const counted = limitCount(limit);
+    if (counted === "dispatches" && !dispatch) continue;
+    const { value, full } = await check(context, beat, limit);
+    if (full && limit.mode !== "warn") {
+      if (counted !== "dispatches") await letGo(context, beat);
+      return { refused: full, warned: null };
     }
+    if (full) warned.push(full);
+    if (value !== null && counted === "dispatches")
+      dispatches.push({ limit, value });
   }
-  for (const { limit, windowId } of open)
-    if (!(await rearm(context, { windowId, runRef, limit })))
-      await reserveSlot(context, {
-        windowId,
-        limit,
-        leaseId: await leaseFor(context, runRef, limit, digest),
-      });
+  await holdDispatches(context, beat, dispatches);
   return { refused: null, warned: warned[0] ?? null };
 }
 
@@ -394,5 +380,5 @@ export async function limitsRuns(
   context: RuntimeContext,
   pinned: { digest: string | null; workspaceRevision?: string | null },
 ) {
-  return (await runLimitsFor(context, pinned)).limits.length > 0;
+  return (await runLimitsFor(context, pinned)).length > 0;
 }
