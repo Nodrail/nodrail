@@ -369,6 +369,8 @@ describe("what a run reports", () => {
       JSON.parse(projected!.attributes["nodrail.contract.payload"]!),
     ).toEqual({
       verdict: "pass",
+      // Shared text leaves redacted; local text stays.
+      summary: "token=[redacted]",
     });
     expect(JSON.stringify(projected)).not.toContain("verysecret");
     expect(JSON.stringify(projected)).not.toContain("do not share");

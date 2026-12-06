@@ -25,6 +25,7 @@ import {
 import { deny } from "../src/actions";
 import { redactDecision, sendDecisionQueue } from "../src/decision-sender";
 import type { Observed } from "../src/hook-telemetry";
+import { CONTROL_PLANE_FEATURES } from "../src/protocol";
 import { compilePolicies } from "../src/yaml";
 import { enqueue, readStatus } from "../src/telemetry";
 import { cli, homeAt, self } from "./run-cli.ts";
@@ -428,7 +429,6 @@ describe("what the hook queues", () => {
         verdict: "pass",
         findings: [],
         usage: { tokens: 12 },
-        reason: "the API key sk-live-secret",
       },
       { message: `Internal notes\n\n${receipt}`, via: "stop" },
       { issue: "ENG-7" },
@@ -503,13 +503,32 @@ describe("what the hook queues", () => {
 
 type Seen = { path: string; body: any };
 
-/** A control plane that records host decisions, deduplicating by key. */
-function controlPlane(options: { failFirst?: number; refuse?: string[] } = {}) {
+/**
+ * A control plane that records host decisions, deduplicating by key. It
+ * advertises `features` (every one unless given; null: it has no
+ * capabilities route), and records every other request in `seen`.
+ */
+function controlPlane(
+  options: {
+    failFirst?: number;
+    refuse?: string[];
+    features?: string[] | null;
+  } = {},
+) {
   const seen: Seen[] = [];
   const rows = new Map<string, string>();
   let failures = options.failFirst ?? 0;
   const send = (async (url: string, init: RequestInit) => {
     const path = new URL(url).pathname;
+    if (path.endsWith("/capabilities")) {
+      const features =
+        options.features === undefined
+          ? [...CONTROL_PLANE_FEATURES]
+          : options.features;
+      return features === null
+        ? new Response("not found", { status: 404 })
+        : Response.json({ features });
+    }
     const body = JSON.parse(init.body as string);
     seen.push({ path, body });
     if (failures > 0) {
@@ -791,16 +810,18 @@ describe("end to end, detached", () => {
       response.setHeader("content-type", "application/json");
       response.end(
         JSON.stringify(
-          request.url?.endsWith("/decisions")
-            ? {
-                results: body.decisions.map(
-                  (entry: { idempotency_key: string }) => ({
-                    key: entry.idempotency_key,
-                    action_id: "row-1",
-                  }),
-                ),
-              }
-            : { recorded: true },
+          request.url?.endsWith("/capabilities")
+            ? { features: CONTROL_PLANE_FEATURES }
+            : request.url?.endsWith("/decisions")
+              ? {
+                  results: body.decisions.map(
+                    (entry: { idempotency_key: string }) => ({
+                      key: entry.idempotency_key,
+                      action_id: "row-1",
+                    }),
+                  ),
+                }
+              : { recorded: true },
         ),
       );
     });
@@ -838,9 +859,12 @@ describe("end to end, detached", () => {
     // well over ten seconds to start, so wait until shortly before the
     // test's own deadline rather than a fixed count.
     const deadline = Date.now() + 25_000;
-    while (got.length === 0 && Date.now() < deadline)
+    const sent = () => got.filter(({ url }) => url.endsWith("/decisions"));
+    while (sent().length === 0 && Date.now() < deadline)
       await new Promise((done) => setTimeout(done, 100));
-    expect(got[0]).toMatchObject({
+    // It asks what the control plane reads first, and keeps the answer.
+    expect(got[0]).toMatchObject({ url: "/api/v1/runtime/capabilities" });
+    expect(sent()[0]).toMatchObject({
       url: "/api/v1/runtime/decisions",
       auth: "Bearer ndr_000000000000_secret",
       body: { decisions: [{ verdict: "allow", tool: "files" }] },

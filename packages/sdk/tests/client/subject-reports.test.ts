@@ -142,7 +142,7 @@ describe("run.subject", () => {
     expect((await nodrail.check(action)).allowed).toBe(true);
   });
 
-  test("a server from before Wave 3 that refuses it is asked again without it", async () => {
+  test("a refusal of it is final: every server since 0.12.0 reads it, so nothing is resent without it", async () => {
     const server = fakeNodrail();
     const strict = (async (url: string, init: RequestInit) => {
       const body = init.body
@@ -161,9 +161,8 @@ describe("run.subject", () => {
       subject: () => REVISION,
       fetch: strict,
     });
-    expect((await nodrail.check(action)).allowed).toBe(true);
-    expect(bodies(server, "/actions")[0]?.run).toEqual({ key: "ENG-7" });
-    expect(bodies(server, "/permit")[0]).not.toHaveProperty("subject");
+    expect((await nodrail.check(action)).allowed).toBe(false);
+    expect(bodies(server, "/actions")).toEqual([]);
   });
 });
 

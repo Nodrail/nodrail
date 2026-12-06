@@ -137,27 +137,35 @@ findings: [flaky-test]
 
 Only the end of the message is read (the last 16 KB), and a block longer than 8 KB, fences included, is no receipt; the control plane takes the same 8 KB. `verdict` and each finding are lowercased, spaces become `_`, and they must be short words: up to 32 characters of `a-z`, `0-9`, `_` and `-`, starting with a letter or digit. A finding that isn't one is dropped; a verdict that isn't one leaves the step with no verdict. `tokens` and `usd` are optional numbers. A receipt followed by more text is treated as a quote and ignored, and so is any `agent` field: who ran comes from what the integration saw dispatched, not from what the agent wrote. Read one with `parseReceipt()` from `@nodrail/sdk/receipts`.
 
-A receipt may also say why, and what to do differently next time, in the agent's own words:
+Any other key in a fixed receipt is the agent's note: the parser ignores it, and nothing keeps it. To record more, such as why, in the agent's own words, declare a receipt contract with those fields ([S01 receipts](contracts.md#s01-receipts)); `reason` and `lesson` are ordinary text fields there, with nothing special about their names:
 
-```nodrail-receipt
-verdict: fail
-findings: [flaky-test]
-reason: two tests time out on CI but pass locally
-lesson: run the slow suite before handing back
+```yaml
+shapes:
+  qa-result:
+    properties:
+      verdict: { values: [pass, fail], role: verdict }
+      reason: { type: string, max: 2000, share: cloud }
+      lesson: { type: string, max: 300, optional: true }
+receipts:
+  qa: { shape: qa-result }
 ```
 
-`reason` and `lesson` are text (at most 2,000 characters each; anything else is ignored and never costs the verdict). The local run ledger keeps them with the step, and `nodrail runs query --list` and the MCP `query_steps` tool (`source: local`, with `list`) list them, so an MCP client you start can read them. A hook from this release never sends them to Nodrail; a hook older than this release sends the block as written, and the control plane keeps neither.
+The local run ledger keeps a declared receipt's whole value with the step, and `nodrail runs query --list` and the MCP `query_steps` tool (`source: local`, with `list`) list it, so an MCP client you start can read it.
 
 ### What leaves the machine
 
-Receipt text is local first. A hook from this release never sends a receipt block as written: the connected hook (`connect: { decide: cloud }`) and the `@nodrail/sdk/hooks` Cloud hook read it here and send that reading. The Cloud hook reads a declared receipt with the contract `nodrail apply` wrote to `.nodrail/contracts.json`:
+A hook from this release never sends a receipt block as written: the connected hook (`connect: { decide: cloud }`) and the `@nodrail/sdk/hooks` Cloud hook read it here and send that reading. The Cloud hook reads a declared receipt with the contract `nodrail apply` wrote to `.nodrail/contracts.json`:
 
-| Receipt                                    | Sent                                                                                                                                                     | Kept here only                                                                                                                       |
-| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Fixed (`nodrail-receipt` with no contract) | `verdict`, `findings`, `tokens`, `usd`                                                                                                                   | `reason`, `lesson`, every other key, the text around the block                                                                       |
-| Declared contract                          | The reading's state and contract digest; issues by declared path and code; for a valid receipt its value without classified values and without free text | Every string and list of strings, unless the contract marks it `share: cloud` **and** the project sets `connect.receipt_text: cloud` |
+| Receipt                                    | Sent                                                                                                                    | Kept here only                                                                                              |
+| ------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| Fixed (`nodrail-receipt` with no contract) | `verdict`, `findings`, `tokens`, `usd`                                                                                  | every other key, the text around the block                                                                  |
+| Declared contract                          | The reading's state and contract digest; issues by declared path and code; for a valid receipt what its contract shares | Every value the contract keeps local (free text, unless it says `share: cloud`), and every classified value |
 
-Shared text is redacted with the redactor decision reports use (tokens, keys, credentials in URLs and headers become `[redacted]`), then capped at 500 characters a field and 2 KB a receipt; text past the cap is cut with `…`. The project's opt-in is the hook's to apply: the control plane enforces the contract's marks, not `connect.receipt_text`. Before it keeps anything it drops classified values and every string the contract doesn't mark `share: cloud`, and redacts and caps the rest, however the receipt arrived, so a hook that sends more still has it dropped. `nodrail apply` is recommended, not required: without the agent's contract in `.nodrail/contracts.json`, the Cloud hook asks the control plane for it (`GET /api/v1/runtime/receipt-contract`), keeps a copy in Nodrail's own folder (the git directory, else `~/.nodrail`; one per Cloud and credential, so projects and environments never share one), and reads the receipt with it. An enrolled installation reads `.nodrail/contracts.json` instead: Cloud answers it `NOT_FOUND`, since its policy is pinned by digest. Only the contracts file says the project shares text, so without it no text goes. The copy only says how to read: the control plane pins the digest and checks the value again, so a changed copy can't make a receipt count. When the control plane says the hook read a receipt with an out-of-date contract, the hook asks for the current one and sends the receipt again, which replaces it (when the agent has no contract any more, the copy goes and the receipt is sent as a fixed one); meanwhile the step shows "contract out of date" and its verdict counts for nothing. When it was the project's `.nodrail/contracts.json` that was out of date, the person is told to run `nodrail apply`, even once the resend counts. If the control plane can't be asked, a fixed reading goes (verdict, findings and usage, no text) and the person is told on screen. If the hook's receipt checker can't load, a fixed receipt in the plain forms above is still read for its verdict, findings and usage by the hook itself (anything it can't be sure it reads as the parser does goes with nothing read), and a declared one goes with nothing read. Only hooks older than this release send a block as written (at most 8 KB): the control plane reads it to judge it and keeps none of its free text, since it can't see the project's choice. Telemetry spans never carried receipt text and still don't. See [Free text: local first](contracts.md#free-text-local-first-share) for `share`.
+Each property's `share` says whether it leaves: free text is local and every other value shared unless the property, its object or its shape says otherwise ([What leaves the machine](contracts.md#what-leaves-the-machine-share)). Shared text is redacted with the redactor decision reports use (tokens, keys, credentials in URLs and headers become `[redacted]`), then capped at 500 characters a field and 2 KB a value; text past the cap is cut with `…`. The control plane applies the same rule before it keeps anything, however the receipt arrived, so a hook that sends more still has it dropped. `nodrail apply` is recommended, not required: without the agent's contract in `.nodrail/contracts.json`, the Cloud hook asks the control plane for it (`GET /api/v1/runtime/receipt-contract`), keeps a copy in Nodrail's own folder (the git directory, else `~/.nodrail`; one per Cloud and credential, so projects and environments never share one), and reads the receipt with it. An enrolled installation reads `.nodrail/contracts.json` instead: Cloud answers it `NOT_FOUND`, since its policy is pinned by digest. The copy only says how to read: the control plane pins the digest and checks the value again, so a changed copy can't make a receipt count. When the control plane says the hook read a receipt with an out-of-date contract, the hook asks for the current one and sends the receipt again, which replaces it (when the agent has no contract any more, the copy goes and the receipt is sent as a fixed one); meanwhile the step shows "contract out of date" and its verdict counts for nothing. When it was the project's `.nodrail/contracts.json` that was out of date, the person is told to run `nodrail apply`, even once the resend counts. If the control plane can't be asked, a fixed reading goes (verdict, findings and usage) and the person is told on screen. If the hook's receipt checker can't load, a fixed receipt in the plain forms above is still read for its verdict, findings and usage by the hook itself (anything it can't be sure it reads as the parser does goes with nothing read), and a declared one goes with nothing read. Telemetry spans (`telemetry.traces.receipts: true`) carry a receipt's projection under the same rule.
+
+### What the control plane reads
+
+The connected hook's decision sender asks the control plane what it reads (`GET /api/v1/runtime/capabilities`) and keeps the answer for an hour beside its queue, in Nodrail's own folder. It sends each decision and step in that form: a run's shared `keys` only to a server that lists `run.keys`, and a declared receipt `checked` only to one that lists `receipt.checked` (to any other, the step goes with its verdict, findings and usage). A server without the route is taken to read what every server since `@nodrail/sdk` 0.12.0 reads, so it gets neither. Nothing is sent, refused and sent again in another form: a refusal is counted and final. An upgraded server is used within the hour.
 
 In Claude Code, tell each subagent to end with a receipt in its definition. For a subagent defined in `.claude/agents/qa.md`, add this at the end of the file:
 
@@ -337,7 +345,7 @@ receipts:
   intake: { shape: intake-result }
 ```
 
-Different steps in the same run can report different cases. A second agent can report the same case under its own receipt contract. Use `report: true` to include a property in the receipt projection. For free strings, also mark the property `share: cloud` and set `connect.receipt_text: cloud` at the project level. Keep classified and local-only values out of the reporting projection.
+Different steps in the same run can report different cases. A second agent can report the same case under its own receipt contract. Use `report: true` to include a property in the receipt projection. A free string leaves the machine only when it is also marked `share: cloud`. Keep classified and local-only values out of the reporting projection.
 
 ### Keys
 
@@ -370,7 +378,7 @@ To keep one session at a time on a value, a [run limit `across: key.<name>`](rul
 
 The control plane keeps only the names its environment's live policy declares `share: cloud`, whatever a hook or a report sends, and a connected project's run limit `across: key.<name>` needs that key shared: `nodrail plan` and `apply` refuse one kept local, which the control plane would never see.
 
-A control plane from before keys refuses a decision or step that carries them; the hook sends it once more without them, and leaves keys out for a day.
+A control plane that doesn't read keys (one that doesn't list `run.keys`, see [What the control plane reads](#what-the-control-plane-reads)) gets decisions and steps without them.
 
 From the main entry, `keysField` checks declarations, `extractKey(declaration, inputs)` reads a value the way the hook does, `keysFromBranch(declarations, branch)` reads a branch the way `nodrail outcome submit` does, and `keyValueOf()` checks a value. `currentKeys(cwd, run, env, keys)` from `@nodrail/sdk/ledger` gives the values a call's run has now, and `pinnedKeys(events)` those its ledger pinned.
 

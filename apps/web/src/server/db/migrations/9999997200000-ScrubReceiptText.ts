@@ -2,12 +2,16 @@ import type { MigrationInterface, QueryRunner } from "typeorm";
 import { scrubbedValue, scrubReceiptText } from "../receipt-scrub";
 
 /**
- * Receipt text is local first. Before it was, a declared receipt's value
- * kept with a run (`run_steps.receipt.contract`), its refusal reason, and
- * the receipt events Cloud kept of it held free text. This takes that text
- * out of every row the new server didn't write (`receipt-scrub.ts` says
- * exactly what stays); `scripts/scrub-receipt-text.ts` runs the same once
- * more after the cutover, for rows an older server wrote meanwhile.
+ * Cloud keeps only what a contract shares. Before it did, a declared
+ * receipt's value kept with a run (`run_steps.receipt.contract`), its
+ * refusal reason, and the receipt events Cloud kept of it held every value,
+ * free text included. This takes what isn't shared out of every row the
+ * new server didn't write (`receipt-scrub.ts` says exactly what stays);
+ * `scripts/scrub-receipt-text.ts` runs the same once more after the
+ * cutover, for rows an older server wrote meanwhile. Where an earlier
+ * version of this migration ran (never in production), a row with neither
+ * its contract revision nor its projection kept its `verdict` and the
+ * values that aren't text, and keeps them: no text, and nothing classified.
  *
  * It also indexes finished steps by time, for the step query
  * (GET /runs/steps).
@@ -30,7 +34,7 @@ export class ScrubReceiptText9999997200000 implements MigrationInterface {
     )) as [{ started: Date }];
     const counts = await scrubReceiptText(runner, started);
     console.info(
-      `ScrubReceiptText: ${counts.steps} steps and ${counts.events} events scrubbed; ${counts.withoutRevision} of them had no contract revision or projection and kept only their verdict and non-text values.`,
+      `ScrubReceiptText: ${counts.steps} steps and ${counts.events} events scrubbed; ${counts.withoutRevision} of them had no contract revision or projection and kept nothing of their value.`,
     );
     // A concurrent build that failed leaves an invalid index of the name,
     // which IF NOT EXISTS would keep: it goes first.

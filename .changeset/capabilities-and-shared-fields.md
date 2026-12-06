@@ -1,0 +1,20 @@
+---
+"@nodrail/sdk": minor
+"@nodrail/cli": minor
+---
+
+One capability handshake replaces the per-feature retries against an older control plane. The decision sender asks `GET /api/v1/runtime/capabilities` what the server reads (`run.keys`, `receipt.checked`), keeps the answer for an hour beside its queue, and sends each decision and step in that form: without the run's `keys`, or with a checked receipt's verdict, findings and usage instead, to a server that doesn't list them. A server without the route is taken to read what every server since `@nodrail/sdk` 0.12.0 reads. Nothing is sent, refused and sent again in another form, so a refusal is counted and final. The Cloud hook client no longer resends a call without `run.subject`, a permit's `subject` or a report's `measured` when a server refuses them: every published server reads them. `@nodrail/sdk/protocol` exports `CONTROL_PLANE_FEATURES`.
+
+Migration from earlier builds of this release line, which were never published to npm and are changed with no aliases:
+
+| Before                                                                   | Now                                                                                             |
+| ------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `connect.receipt_text: cloud` in `nodrail.yaml`                          | Refused. Mark each field that may leave `share: cloud`, or set `share: cloud` on its shape      |
+| `receipt_text` in `.nodrail/contracts.json`                              | Not written or read; run `nodrail apply`                                                        |
+| `share: cloud` only on free text (`share-type`)                          | Any field takes `share: cloud` or `share: local`; a shape takes `share` as its fields' default  |
+| A fixed receipt's `reason` and `lesson`, kept in the local ledger        | Notes like any other key, kept nowhere. Declare them as text fields of a receipt contract       |
+| `reason`, `lesson` on a ledger `step.finished` line and on a step record | Removed; a ledger line with them no longer reads: start the run again or remove its ledger file |
+| `SHARED_TEXT.receipt`                                                    | `SHARED_TEXT.value`                                                                             |
+| `cloudValue(shape, value, text)`, `checkedReceipt(reading, shape, text)` | `cloudValue(shape, value)`, `checkedReceipt(reading, shape)`                                    |
+| The sender's retry without keys, and its `no-keys.json`                  | The capability handshake; the file is no longer read                                            |
+| The sender's retry with a text-free step, and its `fallbacks.json`       | The capability handshake; the file is no longer read                                            |

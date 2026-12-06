@@ -8,11 +8,12 @@
 // Events after the cut-off are the new server's: never touched.
 //
 // It reads resolved shapes as stored, never through the engine, so a later
-// engine can't change what it does: a value keeps its verdict, enums,
-// numbers, dates, booleans and the text its contract marks `share: cloud`,
-// and nothing classified or undeclared. Without its contract revision, an
-// event is read with its registered projection; with neither, a value
-// keeps its `verdict` and no other string. Rows go 500 at a time,
+// engine can't change what it does: a value keeps what its contract shares
+// (the engine's rule: `share` as resolved; free text local and any other
+// value shared when it says nothing), and nothing classified or
+// undeclared. Without its contract revision, an event is read with its
+// registered projection; with neither, nothing is declared, so the value
+// keeps nothing. Rows go 500 at a time,
 // each batch in a transaction that waits at most 3 s for a lock and is
 // tried again a few times when it can't get one; counts are taken only
 // once a batch has committed. Running it again with the same cut-off
@@ -48,24 +49,15 @@ const isText = (property: Property) =>
   property.type === "string" ||
   (property.type === "list" && property.of?.type === "string");
 
-/** Without a contract: every string goes, numbers and booleans stay. */
-function withoutStrings(value: unknown): unknown {
-  if (typeof value === "string") return undefined;
-  if (Array.isArray(value))
-    return value.map(withoutStrings).filter((item) => item !== undefined);
-  if (!isRecord(value)) return value;
-  return Object.fromEntries(
-    Object.entries(value).flatMap(([key, item]) => {
-      const kept = withoutStrings(item);
-      return kept === undefined ? [] : [[key, kept]];
-    }),
-  );
-}
+/** Whether a value may be kept: shared, as declared, and not classified. */
+const isShared = (property: Property) =>
+  !property.classification &&
+  (property.share ?? (isText(property) ? "local" : "cloud")) === "cloud";
 
 function keptValue(property: Property, value: unknown): unknown {
-  if (property.classification) return undefined;
+  if (!isShared(property)) return undefined;
   // Text the contract shares was redacted and capped as it came in.
-  if (isText(property)) return property.share === "cloud" ? value : undefined;
+  if (isText(property)) return value;
   if (property.type === "object")
     return isRecord(value)
       ? keptObject(property.properties ?? {}, value)
@@ -92,20 +84,13 @@ function keptObject(
   );
 }
 
-/**
- * What a stored value keeps: by its contract; without one, its `verdict`
- * and no other string.
- */
+/** What a stored value keeps: what its contract shares; without one, nothing. */
 export function scrubbedValue(
   value: unknown,
   schema: { properties?: Record<string, Property> } | null,
 ) {
   if (!isRecord(value)) return value;
-  if (schema?.properties) return keptObject(schema.properties, value);
-  const kept = withoutStrings(value) as Record<string, unknown>;
-  return typeof value.verdict === "string"
-    ? { verdict: value.verdict, ...kept }
-    : kept;
+  return keptObject(schema?.properties ?? {}, value);
 }
 
 /** The setup is out of date: what a receipt read with another contract says. */
@@ -220,7 +205,7 @@ export type ScrubCounts = {
   /** Steps and events changed. */
   steps: number;
   events: number;
-  /** Of those, rows with no contract revision or projection: only the verdict and non-text values stayed. */
+  /** Of those, rows with no contract revision or projection: nothing of their value stayed. */
   withoutRevision: number;
 };
 

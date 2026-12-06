@@ -100,7 +100,6 @@ function readContracts(file: string): CallContracts | string {
     ...(briefs ? { briefs: briefs as CallContracts["briefs"] } : {}),
     ...(inputs ? { inputs: inputs as CallContracts["inputs"] } : {}),
     ...(receipts ? { receipts: receipts as CallContracts["receipts"] } : {}),
-    ...(raw.receipt_text === "cloud" ? { receipt_text: "cloud" as const } : {}),
   };
 }
 
@@ -272,9 +271,8 @@ function withoutChecker(
  * written. The agent's receipt contract comes from the contracts file
  * `nodrail apply` writes, else from the copy Cloud gave this machine, else
  * from Cloud itself (`current`), which is then kept. With one, the receipt
- * is sent checked: free text only where the contract marks it
- * `share: cloud` and the project shares it (`receipt_text: cloud`, which
- * only the contracts file says), redacted and capped. With none it is read
+ * is sent checked: only what the contract shares, text redacted and
+ * capped. With none it is read
  * as a fixed receipt: verdict, findings and usage. When the checker can't
  * load, a fixed receipt is still read for those, and a declared one goes
  * with nothing read; `note` says what the person should do. Null receipt
@@ -309,7 +307,6 @@ export async function hookReceipt(
   // no copy: Cloud is asked for the real one.
   if (raw && !contract && sources.current && !sources.fresh)
     return hookReceipt(message, agent, where, { ...sources, fresh: true });
-  const shared = contracts?.receipt_text === "cloud";
-  const receipt = chunk.receiptFor(message, contract, agent, shared);
+  const receipt = chunk.receiptFor(message, contract, agent);
   return { receipt, note, source };
 }

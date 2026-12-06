@@ -1,10 +1,10 @@
-// What of a receipt's value may leave the machine. Free text (a string, or a
-// list of strings) is local unless its property says `share: cloud` and the
-// project opts in (`connect.receipt_text: cloud`); then each string is
+// What of a value may leave the machine: each declared property that is
+// shared (`share: cloud`, from the property, its object or its shape; free
+// text is local and any other value shared when nothing says otherwise)
+// and not classified. Shared text (a string, or a list of strings) is
 // redacted with the redactor decisions use and capped: SHARED_TEXT.field
-// characters a field, SHARED_TEXT.receipt bytes a receipt. A classified
-// value never leaves. Everything else (the verdict, findings, usage, enums,
-// numbers, dates, booleans) leaves as before. The hook applies this before
+// characters a field, SHARED_TEXT.value bytes a value. Undeclared,
+// classified and local values never leave. Hooks apply this before
 // sending, and the control plane applies it again before keeping anything,
 // so a client that sends more still has it dropped. Plain TypeScript:
 // browsers bundle this.
@@ -13,11 +13,13 @@ import { characters } from "./limits.ts";
 import type { ResolvedProperty, ResolvedShape } from "./types.ts";
 import type { ValueIssue } from "./validate.ts";
 
+export type Share = "local" | "cloud";
+
 export const SHARED_TEXT = {
   /** Characters (code points) of one shared string. */
   field: 500,
-  /** Bytes (UTF-8) of all shared text in one receipt. */
-  receipt: 2048,
+  /** Bytes (UTF-8) of all shared text in one value. */
+  value: 2048,
 } as const;
 
 const ELLIPSIS = "…";
@@ -26,6 +28,41 @@ const ELLIPSIS = "…";
 export const isText = (property: ResolvedProperty) =>
   property.type === "string" ||
   (property.type === "list" && property.of.type === "string");
+
+/**
+ * Whether a property's value leaves the machine when nothing says: free
+ * text stays (`local`), any other value goes (`cloud`), as before `share`
+ * existed, so no digest changes. A resolved property keeps `share` only
+ * where it differs from this.
+ */
+export const defaultShare = (property: ResolvedProperty) =>
+  isText(property) ? ("local" as const) : ("cloud" as const);
+
+/**
+ * The `share` a property takes: its own, else `inherited`; none for a
+ * classified value, which takes no default and hands none to what it
+ * holds. False after reporting a classified value said to be shared.
+ */
+export function shareOf(
+  decl: { share?: Share; classification?: string },
+  at: (string | number)[],
+  report: (code: string, path: (string | number)[], message: string) => void,
+  inherited: Share | undefined,
+): Share | undefined | false {
+  if (!decl.classification) return decl.share ?? inherited;
+  if (decl.share !== "cloud") return undefined;
+  report(
+    "share-classified",
+    [...at, "share"],
+    "A secret or pii value never leaves the machine; drop share: cloud",
+  );
+  return false;
+}
+
+/** Whether a property's value may leave the machine, as declared. */
+export const isShared = (property: ResolvedProperty) =>
+  property.classification === null &&
+  (property.share ?? defaultShare(property)) === "cloud";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -64,7 +101,7 @@ type Budget = { left: number };
 
 /**
  * One shared string: redacted, then capped. An empty one costs nothing;
- * undefined once the receipt's budget is spent.
+ * undefined once the value's budget is spent.
  */
 function sharedString(value: string, budget: Budget) {
   const clean = cutCharacters(redact(value), SHARED_TEXT.field);
@@ -87,7 +124,7 @@ function sharedText(
   value: unknown,
   budget: Budget,
 ) {
-  if (property.share !== "cloud" || budget.left <= 0) return undefined;
+  if (budget.left <= 0) return undefined;
   if (property.type === "string")
     return typeof value === "string" ? sharedString(value, budget) : undefined;
   if (!Array.isArray(value) || !value.every((item) => typeof item === "string"))
@@ -128,7 +165,7 @@ function keptObject(
     const property = Object.hasOwn(properties, name)
       ? properties[name]
       : undefined;
-    if (!property || property.classification !== null) continue;
+    if (!property || !isShared(property)) continue;
     const item = keptValue(property, found, budget);
     if (item !== undefined) kept[name] = item;
   }
@@ -136,20 +173,16 @@ function keptObject(
 }
 
 /**
- * The part of a value that may leave the machine. Without `text` (the
- * project hasn't opted in) no free text leaves at all; with it, only text
- * marked `share: cloud`, redacted and capped, in the order the value holds
- * it. Undeclared and classified properties never leave. The same input
- * always gives the same output, and applying it twice changes nothing more.
+ * The part of a value that may leave the machine: only what `isShared`
+ * allows, text redacted and capped, in the order the value holds it. The
+ * same input always gives the same output, and applying it twice changes
+ * nothing more.
  */
 export function cloudValue(
   shape: ResolvedShape,
   value: Record<string, unknown>,
-  text: boolean,
 ): Record<string, unknown> {
-  return keptObject(shape.properties, value, {
-    left: text ? SHARED_TEXT.receipt : 0,
-  });
+  return keptObject(shape.properties, value, { left: SHARED_TEXT.value });
 }
 
 /**
@@ -174,7 +207,7 @@ function propertyAt(
       property = here[part]!;
     }
     text ||= isText(property);
-    withheld ||= property.classification !== null || text;
+    withheld ||= !isShared(property) || text;
     here = property.type === "object" ? property.properties : null;
   }
   return property ? { property, withheld, text } : null;
@@ -197,9 +230,9 @@ function valueOn(value: unknown, path: string): unknown {
 
 /**
  * Whether an issue can come from what `cloudValue` did, rather than from
- * the receipt: a classified or unshared value left out (`required`); shared
+ * the value: a classified or local value left out (`required`); shared
  * text redacted or cut (`too-long` while within the field's cap,
- * `too-short`); a shared list cut at the receipt's budget (`too-few`).
+ * `too-short`); a shared list cut at the value's budget (`too-few`).
  * A value of the wrong type, or anything off text, always counts.
  */
 function fromWithholding(
@@ -218,8 +251,8 @@ function fromWithholding(
 }
 
 /**
- * The issues of `value` that still count once free text and classified
- * values may have been held back, redacted or shortened on the way.
+ * The issues of `value` that still count once local and classified values
+ * may have been held back, and shared text redacted or shortened, on the way.
  */
 export function beyondWithheld<Issue extends Pick<ValueIssue, "path" | "code">>(
   shape: ResolvedShape,

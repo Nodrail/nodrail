@@ -103,6 +103,8 @@ export const propertyDecl: z.ZodType<PropertyDecl> = z.lazy(() =>
 export const shapeDecl = z.strictObject({
   extends: shapeName.optional(),
   for: text(LIMITS.forText).optional(),
+  /** What each property that says no `share` of its own takes. */
+  share: z.enum(["local", "cloud"]).optional(),
   properties: propertiesOf(propertyDecl),
 });
 export type ShapeDecl = z.infer<typeof shapeDecl>;

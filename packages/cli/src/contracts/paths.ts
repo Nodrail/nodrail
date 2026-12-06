@@ -2,6 +2,7 @@
 // the CLI: what a projection reports (explain, plan), what a change newly
 // discloses (changes), and whether a `where` reads a reported field.
 import {
+  isShared,
   isText,
   projectShape,
   type CompiledContracts,
@@ -119,28 +120,32 @@ export function unreportedNotes(
   ];
 }
 
-/** The property a `where` path names in a shape, through objects only. */
+/**
+ * The property a `where` path names in a shape, through objects only, and
+ * whether its value reaches the control plane: shared, all the way down.
+ */
 function propertyOn(shape: ResolvedShape, path: string[]) {
   let properties: Record<string, ResolvedProperty> | null = shape.properties;
   let found: ResolvedProperty | null = null;
+  let shared = true;
   for (const name of path) {
     if (!properties || !Object.hasOwn(properties, name)) return null;
     found = properties[name]!;
+    shared &&= isShared(found);
     properties = found.type === "object" ? found.properties : null;
   }
-  return found;
+  return found && { property: found, shared };
 }
 
 /**
- * Each gate condition on a receipt that reads free text the control plane
- * never has: text the contract doesn't mark `share: cloud`, or any text
- * when the project keeps receipt text local (`connect.receipt_text`).
- * Such a condition is met by the local hook and never by Nodrail Cloud.
+ * Each gate condition on a receipt that reads a value the control plane
+ * never has, since the contract keeps it local: met by the local hook and
+ * never by Nodrail Cloud. And each exact comparison on shared text, which
+ * redaction or the cap can break there.
  */
 export function unsharedConditions(
   contracts: CompiledContracts,
   items: unknown[],
-  receiptText: string | undefined,
 ): UnsharedCondition[] {
   return contracts.consumers.flatMap(
     ({ consumer, at, bindings, conditions }) => {
@@ -151,31 +156,24 @@ export function unsharedConditions(
       if (!compiled) return [];
       const item = items[Number(at.split(".")[1])] as Item;
       return conditions.flatMap((condition): UnsharedCondition[] => {
-        const property = propertyOn(compiled.shape, condition.path);
-        if (!property || !isText(property)) return [];
+        const on = propertyOn(compiled.shape, condition.path);
+        if (!on) return [];
         const found = {
           where: itemName(item, at),
           binding,
           field: condition.path.join("."),
         };
-        if (property.share === "cloud" && receiptText === "cloud")
-          return condition.op === "range" ? [] : [{ ...found, why: null }];
-        return [
-          {
-            ...found,
-            why:
-              property.share === "cloud"
-                ? "the project keeps receipt text local (connect.receipt_text)"
-                : "it isn't share: cloud",
-          },
-        ];
+        if (!on.shared) return [{ ...found, why: "the contract keeps it local" }];
+        return isText(on.property) && condition.op !== "range"
+          ? [{ ...found, why: null }]
+          : [];
       });
     },
   );
 }
 
 /**
- * A gate condition on receipt text: never met in Cloud (`why`), or, on
+ * A gate condition on a receipt value: never met in Cloud (`why`), or, on
  * shared text, an exact comparison redaction or the cap can break.
  */
 type UnsharedCondition = {
@@ -192,16 +190,16 @@ type UnsharedCondition = {
 export function unsharedNotes(
   contracts: CompiledContracts | null,
   items: unknown[],
-  connect: { receipt_text?: string } | null | undefined,
+  connect: object | null | undefined,
 ) {
   if (!contracts || !connect) return [];
-  const found = unsharedConditions(contracts, items, connect.receipt_text);
+  const found = unsharedConditions(contracts, items);
   const never = found.filter((each) => each.why !== null);
   const exact = found.filter((each) => each.why === null);
   return [
     ...(never.length
       ? [
-          "In Nodrail Cloud, a gate's where on receipt text reads only text the contract shares: these conditions are met by the local hook and never in Cloud. Mark the field share: cloud and set connect.receipt_text: cloud, or read an enum instead.",
+          "In Nodrail Cloud, a gate's where on a receipt reads only what the contract shares: these conditions are met by the local hook and never in Cloud. Declare the field share: cloud, or gate on a value the contract shares.",
           ...never.map(
             (each) =>
               `  ${each.where}: where ${each.field} on ${each.binding}, but ${each.why}`,

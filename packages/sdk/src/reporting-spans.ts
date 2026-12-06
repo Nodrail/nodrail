@@ -158,8 +158,8 @@ export function runEventSpan(input: {
 
 /**
  * A report-only receipt event. It carries the pinned contract identity and
- * only the declared reporting projection; free text remains local unless
- * the existing project receipt-text opt-in is active.
+ * only the declared reporting projection, without what the contract keeps
+ * local (`cloudValue`).
  */
 export function receiptContractSpan(input: {
   run: string;
@@ -188,7 +188,7 @@ export function receiptContractSpan(input: {
   if (receipt.state === "missing") {
     attributes["nodrail.contract.capture"] = "missing";
   } else if (receipt.state === "invalid") {
-    const checked = checkedReceipt(receipt, contract.shape, false);
+    const checked = checkedReceipt(receipt, contract.shape);
     if (checked.issues.length === 0) return null;
     attributes["nodrail.contract.capture"] = "captured";
     attributes["nodrail.contract.validation"] = "invalid";
@@ -198,7 +198,7 @@ export function receiptContractSpan(input: {
   } else {
     if (!receipt.value) return null;
     const projected = projectValue(projection, receipt.value);
-    const payload = cloudValue(projection.shape, projected, false);
+    const payload = cloudValue(projection.shape, projected);
     attributes["nodrail.contract.capture"] = "captured";
     attributes["nodrail.contract.validation"] = "valid";
     attributes["nodrail.contract.projection"] = projection.digest;

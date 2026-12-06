@@ -8,6 +8,16 @@ export const SCHEMA_VERSION = 1;
 export const CANONICALIZER_VERSION = 1;
 
 /**
+ * What a control plane may read beyond the requests every server since
+ * `@nodrail/sdk` 0.12.0 reads, each named by the field it adds: a run's
+ * shared `keys`, and a declared receipt sent `checked`. A server answers
+ * the ones it reads at `GET /api/v1/runtime/capabilities`; one without that
+ * route reads none of them. Senders leave out what the server doesn't read.
+ */
+export const CONTROL_PLANE_FEATURES = ["run.keys", "receipt.checked"] as const;
+export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
+
+/**
  * How a hand-back is named to the rules: `claude-code subagenthandback`.
  * It delivers the subagent's final report to its caller, as a stop does,
  * and acts on nothing else, so when no rule covers it it goes ahead: a rule

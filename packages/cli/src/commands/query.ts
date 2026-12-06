@@ -229,8 +229,10 @@ export function answerText(answer: QueryAnswer) {
   for (const { run, step, at, record } of answer.steps ?? [])
     lines.push(
       `${at.slice(0, 16).replace("T", " ")}  ${record.agent}  ${record.verdict ?? "no verdict"}  ${run} · ${step}`,
-      ...(record.reason ? [`    reason: ${record.reason}`] : []),
-      ...(record.lesson ? [`    lesson: ${record.lesson}`] : []),
+      // As JSON, so a line break an agent wrote can't pass for another line.
+      ...Object.entries(record.value ?? {}).map(
+        ([name, value]) => `    ${name}: ${JSON.stringify(value)}`,
+      ),
     );
   return lines.join("\n");
 }

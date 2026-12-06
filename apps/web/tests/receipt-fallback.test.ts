@@ -1,12 +1,16 @@
-// A new hook against a control plane from before checked receipts: what it
-// sends first is refused by that server's step input, and the fallback it
-// sends next is taken, with no text in it. The older contract is
+// A new hook against a control plane from before checked receipts and keys:
+// the step in full is refused by that server's step input, and the same
+// step projected to the features it advertises (none: it has no
+// capabilities route) is taken, with no text in it. This server, which
+// advertises every feature, takes the step in full. The older contract is
 // origin/main 07afb56's `stepInput`, copied as it was.
 import { runContext, runEvent } from "@nodrail/sdk";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import { z } from "zod";
 import { describe, expect, test } from "vitest";
 import { stepInput } from "@/contracts/v1/runtime";
+import { CONTROL_PLANE_FEATURES } from "@nodrail/sdk/protocol";
+import { forServer } from "../../../packages/sdk/src/capabilities";
 import { stepItem } from "../../../packages/sdk/src/decision-steps";
 import { finishedEvent } from "../../../packages/sdk/src/run-steps";
 
@@ -54,8 +58,8 @@ const RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-describe("a checked receipt and its fallback", () => {
-  test("the older server refuses the first and takes the second, which has no text", () => {
+describe("a step projected to the server's features", () => {
+  test("the older server refuses it in full and takes it projected, with no text", () => {
     const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
     if (!compiled.ok) throw new Error("rules");
     const event = finishedEvent({
@@ -70,14 +74,21 @@ describe("a checked receipt and its fallback", () => {
     const sent = stepItem(
       "app/feat",
       event,
-      { policyDigest: null, document: compiled.document, shareText: true },
+      {
+        policyDigest: null,
+        document: compiled.document,
+        keys: { issue: "ENG-1" },
+      },
       { message: null, via: "stop" },
     )!;
-    expect(stepInput.safeParse(sent.item).success).toBe(true);
+    const full = new Set<string>(CONTROL_PLANE_FEATURES);
+    expect(stepInput.safeParse(forServer(sent.item, full)).success).toBe(true);
     expect(olderStepInput.safeParse(sent.item).success).toBe(false);
-    expect(olderStepInput.parse(sent.fallback)).toMatchObject({
+    const older = forServer(sent.item, new Set(), sent.reading);
+    expect(olderStepInput.parse(older)).toMatchObject({
+      run: { key: "app/feat" },
       receipt: { verdict: "pass", findings: [], usage: {} },
     });
-    expect(JSON.stringify(sent.fallback)).not.toContain("Acme");
+    expect(JSON.stringify(older)).not.toContain("Acme");
   });
 });

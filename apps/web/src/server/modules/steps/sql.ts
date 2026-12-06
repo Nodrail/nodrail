@@ -31,8 +31,8 @@ export class Params {
 
 /**
  * A step's record as the SDK's `StepRecord` names it. `value` only when the
- * step keeps nothing but shared text; a fixed receipt's notes never reach
- * Cloud.
+ * step keeps nothing but what its contract shares; a fixed receipt's other
+ * keys never reach Cloud.
  */
 export const connectedRecord = (s: string) => `jsonb_build_object(
   'agent', ${s}.agent, 'verdict', ${s}.verdict,

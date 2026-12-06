@@ -59,7 +59,7 @@ const common = {
   report: z.boolean().nullable(),
   classification: z.enum(CLASSIFICATIONS).nullable(),
   role: z.enum(ROLES).nullable(),
-  share: z.literal("cloud").optional(),
+  share: z.enum(["local", "cloud"]).optional(),
 };
 const count = z.number().int().min(0);
 const limit = z.number().finite().nullable();

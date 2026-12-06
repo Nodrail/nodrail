@@ -88,25 +88,6 @@ describe("connected policy", () => {
     expect(() => readHookConnection(setup.file)).toThrow("manifest differs");
   });
 
-  test("receipt text is shared only as the locked manifest says, never as the applied file says", () => {
-    expect(readHookConnection(installed().file)).not.toHaveProperty(
-      "receipt_text",
-      "cloud",
-    );
-    const shared = installed("on", undefined, undefined, {
-      receipt_text: "cloud",
-    });
-    expect(readHookConnection(shared.file)).toMatchObject({
-      receipt_text: "cloud",
-    });
-    const local = installed();
-    local.writeConfig({ receipt_text: "cloud" });
-    expect(readHookConnection(local.file)).not.toHaveProperty(
-      "receipt_text",
-      "cloud",
-    );
-  });
-
   test("compares the canonical origin from the locked manifest and applied hook", () => {
     const setup = installed("on", undefined, "https://APP.nodrail.com:443/");
     expect(readHookConnection(setup.file)).toMatchObject({

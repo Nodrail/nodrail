@@ -11,7 +11,6 @@ import {
   alreadyIn,
   Blocked,
   defaultSleep,
-  refusedNewFields,
   transient,
   REPORT_RETRY_MS,
 } from "./errors.ts";
@@ -145,6 +144,10 @@ type RequestOptions = {
   timeoutMs?: number;
 };
 
+/** The work revision a call is about, when the caller knows (null: unknown). */
+const subjectOf = (subject: string | null | undefined) =>
+  subject === undefined ? {} : { subject: subject ?? null };
+
 export class NodrailClient {
   private readonly base: string;
   private readonly timeoutMs: number;
@@ -250,34 +253,17 @@ export class NodrailClient {
       typeof context === "object" && context !== null
         ? context
         : { subject: context, agent: undefined };
-    const send = (withSubject: boolean) =>
-      this.request("/actions", {
+    return asStatus(
+      await this.request("/actions", {
         body: {
           ...descriptor,
           ...(agent ? { agent } : {}),
-          ...(run
-            ? { run: withSubject ? { ...run, subject: subject ?? null } : run }
-            : {}),
+          ...(run ? { run: { ...run, ...subjectOf(subject) } } : {}),
           adapter_version: this.options.adapterVersion,
         },
         headers: { "idempotency-key": idempotencyKey },
-      });
-    const withSubject = run !== undefined && subject !== undefined;
-    return asStatus(await this.compatible(send, withSubject));
-  }
-
-  /** Sends with the Wave 3 fields, and once without them to a server that refuses them. */
-  private async compatible(
-    send: (withNew: boolean) => Promise<unknown>,
-    withNew: boolean,
-  ) {
-    if (!withNew) return send(false);
-    try {
-      return await send(true);
-    } catch (error) {
-      if (!refusedNewFields(error)) throw error;
-      return send(false);
-    }
+      }),
+    );
   }
 
   /**
@@ -321,17 +307,13 @@ export class NodrailClient {
   ): Promise<PermitAllow> {
     const nonce = randomBytes(24).toString("hex");
     const startedAt = Date.now();
-    const body = await this.compatible(
-      (withSubject) =>
-        this.request(`/actions/${action.action_id}/permit`, {
-          body: {
-            action_digest: action.action_digest,
-            nonce,
-            ...(withSubject ? { subject: subject ?? null } : {}),
-          },
-        }),
-      subject !== undefined,
-    );
+    const body = await this.request(`/actions/${action.action_id}/permit`, {
+      body: {
+        action_digest: action.action_digest,
+        nonce,
+        ...subjectOf(subject),
+      },
+    });
     if (!isRecord(body) || body.code !== "ALLOW")
       throw new Blocked(
         isRecord(body) && typeof body.code === "string"
@@ -388,21 +370,18 @@ export class NodrailClient {
       throw new TypeError(
         "Nodrail: measured takes result. paths with whole, non-negative amounts, each path once.",
       );
-    const send = (withMeasured: boolean) =>
-      this.request(`/actions/${actionId}/reports`, {
-        body: {
-          report_key: report.key,
-          outcome: report.outcome,
-          ...(report.agent ? { agent: report.agent } : {}),
-          ...(report.permitId ? { permit_id: report.permitId } : {}),
-          ...(report.details ? { details: report.details } : {}),
-          ...(withMeasured && measured ? { measured } : {}),
-        },
-      });
+    const body = {
+      report_key: report.key,
+      outcome: report.outcome,
+      ...(report.agent ? { agent: report.agent } : {}),
+      ...(report.permitId ? { permit_id: report.permitId } : {}),
+      ...(report.details ? { details: report.details } : {}),
+      ...(measured?.length ? { measured } : {}),
+    };
     const sleep = options.sleep ?? defaultSleep;
     for (let attempt = 0; ; attempt += 1) {
       try {
-        return await this.compatible(send, Boolean(measured?.length));
+        return await this.request(`/actions/${actionId}/reports`, { body });
       } catch (error) {
         if (alreadyIn(error)) return { recorded: true };
         const pause = REPORT_RETRY_MS[attempt];

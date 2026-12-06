@@ -2,7 +2,8 @@
 // waits in the queue to the control plane, batch by batch, with the host's
 // credential. A batch file stays until every decision and outcome in it is
 // in or refused, so a failure retries it whole, with the same keys: the
-// control plane answers a retried key with the same row.
+// control plane answers a retried key with the same row. Each item goes in
+// the form the control plane reads, as it says itself (capabilities.ts).
 import { readHookConnection } from "./hook-connection.ts";
 import { hookCredential } from "./hook-credential.ts";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -11,20 +12,9 @@ import {
   type Queued,
   type QueuedDecision,
   type QueuedOutcome,
-  type QueuedStep,
 } from "./decision-report.ts";
-import {
-  refusedForm,
-  rememberFallback,
-  usesFallback,
-} from "./sender-fallbacks.ts";
+import { forServer, serverFeatures, type Features } from "./capabilities.ts";
 import { decisionDestination } from "./decision-destination.ts";
-import {
-  keysAccepted,
-  refusedForKeys,
-  withoutKeys,
-  type KeysAccepted,
-} from "./decision-keys.ts";
 import {
   batches,
   countsOf,
@@ -54,25 +44,25 @@ type Sender = {
   counts: Counts;
   ids: Record<string, string>;
   includeArguments?: boolean;
-  /**
-   * Whether the control plane takes a run's `keys` (one from before keys
-   * doesn't): items go without them. Learned from a refusal; see withoutKeys.
-   */
-  keys: KeysAccepted;
-  /** The queue's folder, where refused features are remembered. */
-  folder: string;
+  /** What the control plane reads: see forServer. */
+  features: Features;
 };
 
-async function post(sender: Sender, path: string, body: unknown) {
+/** A request to the runtime API: a POST of `body`, or a GET without one. */
+async function post(
+  sender: Pick<Sender, "base" | "credential" | "send">,
+  path: string,
+  body?: unknown,
+) {
   let response: Response;
   try {
     response = await sender.send(`${sender.base}${path}`, {
-      method: "POST",
+      method: body === undefined ? "GET" : "POST",
       headers: {
         authorization: `Bearer ${sender.credential}`,
-        "content-type": "application/json",
+        ...(body === undefined ? {} : { "content-type": "application/json" }),
       },
-      body: JSON.stringify(body),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(SEND_TIMEOUT),
       redirect: "error",
     });
@@ -96,11 +86,12 @@ async function post(sender: Sender, path: string, body: unknown) {
 }
 
 /** Decisions in requests under the control plane's limits, in order. */
-function chunks(decisions: QueuedDecision[]) {
+function chunks(decisions: QueuedDecision[], features: Features) {
   const out: Record<string, unknown>[][] = [];
   let current: Record<string, unknown>[] = [];
   let size = 0;
-  for (const { item } of decisions) {
+  for (const decision of decisions) {
+    const item = forServer(decision.item, features);
     const bytes = Buffer.byteLength(JSON.stringify(item)) + 1;
     if (
       current.length &&
@@ -137,8 +128,7 @@ function recorded(
 
 async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
   const { counts } = sender;
-  for (const sent of chunks(decisions)) {
-    const chunk = sender.keys.accepted() ? sent : sent.map(withoutKeys);
+  for (const chunk of chunks(decisions, sender.features)) {
     const answer = await post(sender, "/decisions", { decisions: chunk });
     if (!answer.ok) {
       // Refused whole (a credential without the scope, say): never resent.
@@ -147,56 +137,15 @@ async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
       continue;
     }
     const results = (answer.json as { results?: Result[] } | null)?.results;
-    const again: Record<string, unknown>[] = [];
     chunk.forEach((item, index) => {
       const result = results?.[index];
       if (recorded(sender, item, result)) return;
-      if (refusedForKeys(item, result?.error?.code)) again.push(item);
-      else if (result?.error) {
+      if (result?.error) {
         counts.rejected += 1;
         counts.lastRejection = String(result.error.code);
       } else counts.unknown += 1;
     });
-    if (again.length) await resendWithoutKeys(sender, again);
   }
-}
-
-/**
- * Decisions a control plane refused as invalid while they named their
- * run's keys: sent once more without them. When that goes through, it is
- * a control plane from before keys, and later items leave them out.
- */
-async function resendWithoutKeys(
-  sender: Sender,
-  items: Record<string, unknown>[],
-) {
-  const { counts } = sender;
-  const answer = await post(sender, "/decisions", {
-    decisions: items.map(withoutKeys),
-  });
-  const results = answer.ok
-    ? (answer.json as { results?: Result[] } | null)?.results
-    : undefined;
-  items.forEach((item, index) => {
-    const result = results?.[index];
-    if (recorded(sender, item, result)) sender.keys.refused();
-    else {
-      counts.rejected += 1;
-      const code = result?.error?.code;
-      counts.lastRejection = typeof code === "string" ? code : answer.code;
-    }
-  });
-}
-
-/** A step: without its keys when the control plane doesn't take them. */
-async function postStepForm(sender: Sender, item: Record<string, unknown>) {
-  const dropped = !sender.keys.accepted();
-  let answer = await post(sender, "/steps", dropped ? withoutKeys(item) : item);
-  if (!answer.ok && !dropped && refusedForKeys(item, answer.code)) {
-    answer = await post(sender, "/steps", withoutKeys(item));
-    if (answer.ok) sender.keys.refused();
-  }
-  return answer;
 }
 
 /** A decision as it is sent without call arguments: no resource, parameters or reason. */
@@ -204,25 +153,6 @@ export function redactDecision(item: QueuedDecision["item"]) {
   const { params: _params, resource, reason: _reason, ...safe } = item;
   const kind = (resource as { kind?: unknown } | null)?.kind;
   return { ...safe, params: {}, resource: { kind, id: "redacted" } };
-}
-
-/**
- * A step, in the form the control plane takes: a declared receipt checked
- * by the hook, or, where an older control plane refuses that form, the
- * step's fallback, which carries the verdict, findings and usage and no
- * text. An older server's refusal names no field, but the fallback
- * differs only in its receipt: so the refusal is remembered only when the
- * fallback then goes through, and later steps go in that form first.
- */
-async function postStep(sender: Sender, entry: QueuedStep) {
-  const { fallback } = entry;
-  if (fallback && usesFallback(sender.folder, "checked-receipt"))
-    return postStepForm(sender, fallback);
-  const answer = await postStepForm(sender, entry.item);
-  if (!fallback || answer.ok || !refusedForm(answer)) return answer;
-  const older = await postStepForm(sender, fallback);
-  if (older.ok) rememberFallback(sender.folder, "checked-receipt");
-  return older;
 }
 
 /** Keep each recorded step in order with the decisions around it. */
@@ -240,7 +170,11 @@ async function sendHistory(sender: Sender, entries: Queued[]) {
     if (entry.type !== "step") continue;
     await sendDecisions(sender, decisions);
     decisions = [];
-    const answer = await postStep(sender, entry);
+    const answer = await post(
+      sender,
+      "/steps",
+      forServer(entry.item, sender.features, entry.reading),
+    );
     if (answer.ok) sender.counts.sent += 1;
     else {
       sender.counts.rejected += 1;
@@ -385,16 +319,14 @@ export async function sendDecisionQueue(
       throw new Error(
         "the queued decisions belong to another or unbound destination",
       );
+    const api = { base: `${url}/api/v1/runtime`, credential, send };
     const sender: Sender = {
-      base: `${url}/api/v1/runtime`,
-      credential,
-      send,
+      ...api,
       counts,
       ids,
       includeArguments:
         settings?.decide === "cloud" && settings.report_arguments,
-      keys: keysAccepted(folder),
-      folder,
+      features: await serverFeatures(folder, () => post(api, "/capabilities")),
     };
     let waiting = batches(folder);
     while (waiting.length > 0 && Date.now() < until) {

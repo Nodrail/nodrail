@@ -7,6 +7,7 @@ import {
 } from "@/contracts/v1/contract-events";
 import { resolvedShape } from "@/contracts/v1/resolved-shape";
 import {
+  beyondWithheld,
   cloudValue,
   validateValue,
   type ResolvedProperty,
@@ -127,17 +128,22 @@ const NOTHING_KEPT: Kept = {
 
 /**
  * What a captured event keeps after its projection has had its say. A
- * receipt's reported values keep no text the contract doesn't mark
- * `share: cloud`, and shared text is redacted and capped (`cloudValue`), as
- * on the runtime path: a projection may report text the contract keeps local.
+ * receipt's reported values keep only what the contract shares, text
+ * redacted and capped (`cloudValue`), as on the runtime path: a projection
+ * may report a value the contract keeps local, which the hook then left
+ * out, so its absence doesn't make the rest malformed.
  */
 function judged(a: ContractEventAttributes, projection: Projection): Kept {
   const sent = a["nodrail.contract.payload"] ?? {};
-  const conforms = validateValue(projection.shape, sent).length === 0;
+  const receipt = a["nodrail.contract.surface"] === "receipt";
+  const found = validateValue(projection.shape, sent);
+  const conforms =
+    (receipt ? beyondWithheld(projection.shape, found, sent) : found)
+      .length === 0;
   const payload = !conforms
     ? {}
-    : a["nodrail.contract.surface"] === "receipt"
-      ? cloudValue(projection.shape, sent, true)
+    : receipt
+      ? cloudValue(projection.shape, sent)
       : sent;
   const name = verdictProperty(projection.shape);
   const verdict =

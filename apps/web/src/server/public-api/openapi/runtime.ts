@@ -209,6 +209,21 @@ export const runtimeOperations = [
   runtime("get", "/policy", "Read the policy for the host's environment", {
     scope: "policy:read",
   }),
+  runtime(
+    "get",
+    "/capabilities",
+    "Read the request features this server reads beyond the 0.12.0-era ones",
+    {
+      scope: "actions:submit",
+      result: z.object({
+        features: z
+          .array(z.string())
+          .describe(
+            "Each names the field it adds to a request: run.keys, receipt.checked. A hook leaves out what isn't listed; a server without this route reads none",
+          ),
+      }),
+    },
+  ),
   runtime("post", "/steps", "Record a run step", {
     scope: "actions:submit",
     body: stepInput,

@@ -363,7 +363,7 @@ export function bindingNotes({
 }: {
   contracts: CompiledContracts | null;
   items: unknown[];
-  setup?: { connect: { receipt_text?: string } | null };
+  setup?: { connect: object | null };
 }) {
   if (contracts === null) return [];
   const agents = Object.entries(contracts.agents).flatMap(([name, agent]) => {

@@ -56,6 +56,7 @@ function propertyDecl(property: ResolvedProperty): Decl {
       ["report", property.report],
       ["classification", property.classification],
       ["role", property.role],
+      ["share", property.share ?? null],
     ]),
   };
 }

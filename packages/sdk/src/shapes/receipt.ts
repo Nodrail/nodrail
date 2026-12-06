@@ -266,9 +266,9 @@ const SENT_ISSUES = 20;
 
 /**
  * What the hook sends for a step its contract read: never the block as
- * written. `text`: the project opted in to sharing text marked
- * `share: cloud`. An issue's path is sent only when the contract declares
- * it, since an undeclared key is the agent's words.
+ * written, only what the contract shares (`cloudValue`). An issue's path is
+ * sent only when the contract declares it, since an undeclared key is the
+ * agent's words.
  */
 export function checkedReceipt(
   reading: {
@@ -278,13 +278,12 @@ export function checkedReceipt(
     issues: ReceiptIssue[];
   },
   shape: ResolvedShape,
-  text: boolean,
 ): CheckedReceipt {
   const valid = reading.state === "valid" && reading.value !== null;
   return {
     contract: reading.contract,
     state: reading.state,
-    value: valid ? cloudValue(shape, reading.value!, text) : null,
+    value: valid ? cloudValue(shape, reading.value!) : null,
     issues: valid
       ? []
       : reading.issues.slice(0, SENT_ISSUES).map(({ path, code }) => ({
@@ -296,8 +295,8 @@ export function checkedReceipt(
 
 /**
  * A checked receipt as the control plane reads it, against the contract it
- * pinned: a valid one is validated again, apart from the free text and
- * classified values that may have been held back or shortened, and its
+ * pinned: a valid one is validated again, apart from the local and
+ * classified values held back and the shared text shortened, and its
  * verdict, findings and usage come from that value. An invalid or missing
  * one stays so, with its issues.
  */

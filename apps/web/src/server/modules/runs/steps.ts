@@ -19,7 +19,6 @@ import {
   readDeclaredReceipt,
   receiptRecord,
   sameReading,
-  sharesText,
   staleReceipt,
   usable,
   type Capture,
@@ -188,7 +187,7 @@ type Read = {
     findings: string[];
     usage: { tokens?: number; usd?: number };
     contract?: ReceiptRecord;
-    /** The contract's value holds only shared text: lists may show it. */
+    /** The contract's value holds only what it shares: lists may show it. */
     text?: typeof SHARED_ONLY;
     /** Read with an out-of-date contract: shown so, and replaceable. */
     stale?: true;
@@ -240,7 +239,6 @@ function readReceipt(
     const reading = keptReading(
       readDeclaredReceipt(sent, contract, agent),
       contract,
-      sharesText(sent),
     );
     const valid = reading.state === "valid";
     return {

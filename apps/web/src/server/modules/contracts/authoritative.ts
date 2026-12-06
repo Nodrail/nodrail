@@ -120,8 +120,8 @@ export function safeIssues(
 /**
  * The projection of a reading. A valid value keeps its reported values
  * (none if they don't fit the projection or the 8 KiB ceiling); an invalid
- * one keeps none, only its issues. A receipt's value comes without the free
- * text it keeps local, and with shared text shortened (`keptReading`):
+ * one keeps none, only its issues. A receipt's value comes without what it
+ * keeps local, and with shared text shortened (`keptReading`):
  * neither makes its projection malformed. Every other surface's value is
  * checked as it is.
  */

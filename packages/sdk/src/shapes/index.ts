@@ -72,6 +72,7 @@ export {
   beyondWithheld,
   cloudValue,
   isDeclaredPath,
+  isShared,
   isText,
 } from "./share.ts";
 export {

@@ -51,7 +51,7 @@ for at most about 3 seconds; past that the answer is `truncated` and its
 `notes` say so.
 
 Without a token, or with `source: local`, it reads this machine's run
-ledger: whole receipts, a fixed receipt's `reason` and `lesson`, and, for
+ledger: whole receipts, every value a declared receipt holds, and, for
 `first_pass` and `gate_fail_rate`, the gates of the locked policy in the
 folder it started in. The ledger keeps no call's resource or parameters, so
 there a gate in force covers every call of its tool and operation, and a
@@ -207,7 +207,7 @@ Only with `--allow-publish` and a token that can publish:
 | --------------- | ----------------------------------------------------- |
 | `publish_rules` | Publishes a file exactly as `preview_rules` showed it |
 
-Fields named `parameters` and `details`, and a receipt's `reason`, `lesson`,
-`value` and `issues`, hold what agents sent. The tools say
+Fields named `parameters` and `details`, and a receipt's `value` and
+`issues`, hold what agents sent. The tools say
 so, but an assistant can still be misled by text an agent wrote: that is one
 more reason the publishing tool stays off by default.

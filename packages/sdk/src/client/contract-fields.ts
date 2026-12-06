@@ -30,8 +30,6 @@ export type CallContracts = {
   inputs?: Record<string, InputContract>;
   /** Each agent's receipt contract, so a finish is sent as checked here. */
   receipts?: Record<string, ReceiptContract>;
-  /** `connect.receipt_text: cloud`: text marked `share: cloud` may go. */
-  receipt_text?: "local" | "cloud";
 };
 
 export type ContractFields = { action: ActionDescriptor } | { refusal: string };
@@ -93,7 +91,6 @@ export function checkedReceiptFor(
   message: string,
   contract: ReceiptContract,
   agent: string,
-  text: boolean,
 ): CheckedReceipt {
   const reading = readContractReceipt(message, contract, agent);
   const valid = reading.state === "valid";
@@ -105,14 +102,13 @@ export function checkedReceiptFor(
       issues: valid ? [] : reading.issues,
     },
     contract.shape,
-    text,
   );
 }
 
 /**
  * A receipt with no declared contract, as the Cloud hook sends it: read
- * here by the fixed parser, its verdict, findings and usage only. Its
- * `reason`, `lesson` and every other word stay on the machine.
+ * here by the fixed parser, its verdict, findings and usage only. Every
+ * other word stays on the machine.
  */
 export function fixedReceiptFor(message: string) {
   const read = parseReceipt(message);
@@ -131,10 +127,9 @@ export const receiptFor = (
   message: string,
   contract: ReceiptContract | undefined,
   agent: string,
-  text: boolean,
 ) =>
   contract
-    ? { checked: checkedReceiptFor(message, contract, agent, text) }
+    ? { checked: checkedReceiptFor(message, contract, agent) }
     : fixedReceiptFor(message);
 
 /**

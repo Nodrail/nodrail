@@ -323,14 +323,26 @@ function ledgerFolder() {
     verdict: "fail",
     findings: ["tests"],
     usage: {},
-    reason: "two tests time out on CI",
-    lesson: "run the slow suite before handing back",
+    receipt: {
+      name: "qa",
+      contract: `sha256:${"b".repeat(64)}`,
+      state: "valid",
+      via: "stop",
+      value: {
+        verdict: "fail",
+        reason: "two tests time out on CI",
+        lesson: "run the slow suite before handing back",
+      },
+      findings: 1,
+      issues: [],
+      reason: null,
+    },
   });
   return { cwd, env };
 }
 
 describe("query_steps", () => {
-  test("without a token, only this machine's ledger is served, with its notes", async () => {
+  test("without a token, only this machine's ledger is served, with its values", async () => {
     const notes: string[] = [];
     const { cwd, env } = ledgerFolder();
     const server = await serverFor([], env, {
@@ -358,8 +370,10 @@ describe("query_steps", () => {
         run: "acme/app/feat-a",
         record: {
           verdict: "fail",
-          reason: "two tests time out on CI",
-          lesson: "run the slow suite before handing back",
+          value: {
+            reason: "two tests time out on CI",
+            lesson: "run the slow suite before handing back",
+          },
         },
       },
     ]);
@@ -442,7 +456,7 @@ describe("query_steps", () => {
       (await call("query_steps", { source: "local", list: 1 })).text,
     );
     expect(local.steps[0].record).toMatchObject({
-      reason: "two tests time out on CI",
+      value: { reason: "two tests time out on CI" },
     });
   });
 });

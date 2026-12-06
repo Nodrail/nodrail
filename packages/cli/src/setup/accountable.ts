@@ -120,12 +120,9 @@ function evidenceConfig(
 
 /**
  * The brief, input and receipt contracts a version 3 or later document
- * pins, and whether the project shares receipt text; null without any.
+ * pins; null without any.
  */
-function contractsFile(
-  effective: string,
-  receiptText: string | undefined,
-): DesiredFile | null {
+function contractsFile(effective: string): DesiredFile | null {
   const document = effectiveDocument(effective);
   if (!document || !hasContracts(document)) return null;
   const { briefs, inputs } = document;
@@ -138,7 +135,6 @@ function contractsFile(
     ...(briefs ? { briefs } : {}),
     ...(inputs ? { inputs } : {}),
     ...(receipts ? { receipts } : {}),
-    ...(receipts && receiptText === "cloud" ? { receipt_text: "cloud" } : {}),
   };
   return {
     path: CONTRACTS_FILE,
@@ -152,13 +148,13 @@ export function accountableFiles(input: {
   root: string;
   effective: string;
   env?: Env;
-  setup?: { connect: { decide: string; receipt_text?: string } | null };
+  setup?: { connect: { decide: string } | null };
 }): DesiredFile[] {
   return [
     input.setup?.connect
       ? null
       : evidenceConfig(input.root, input.effective, input.env ?? {}),
-    contractsFile(input.effective, input.setup?.connect?.receipt_text),
+    contractsFile(input.effective),
   ].filter((file): file is DesiredFile => file !== null);
 }
 

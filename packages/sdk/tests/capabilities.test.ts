@@ -1,0 +1,289 @@
+// The capability handshake: the sender asks the control plane what it
+// reads (`GET /runtime/capabilities`), keeps the answer for a while, and
+// sends each item in that form, never refused and resent. A control plane
+// without the route reads what every server since 0.12.0 reads: no run
+// keys, no checked receipts.
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import {
+  CAPABILITIES_TTL_MS,
+  featuresOf,
+  forServer,
+  serverFeatures,
+} from "../src/capabilities";
+import { decisionSink } from "../src/decision-report";
+import {
+  decisionDestination,
+  decisionFolder,
+} from "../src/decision-destination";
+import { sendDecisionQueue } from "../src/decision-sender";
+import { CONTROL_PLANE_FEATURES } from "../src/protocol";
+import { readStatus } from "../src/telemetry";
+import { compilePolicies } from "../src/yaml";
+
+const env = {
+  NODRAIL_CREDENTIAL: "ndr_000000000000_secret",
+  NODRAIL_URL: "http://127.0.0.1:9",
+};
+
+const RULES = `- rule: Edit sources
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+  effect: allow
+`;
+
+function setup() {
+  const dir = mkdtempSync(join(tmpdir(), "nodrail-capabilities-"));
+  const file = join(dir, "connect.json");
+  writeFileSync(
+    file,
+    JSON.stringify({
+      url: "http://127.0.0.1:9",
+      workspace: "acme",
+      environment: "development",
+      decide: "local",
+      credential: { fromEnv: "NODRAIL_CREDENTIAL" },
+    }),
+  );
+  const result = compilePolicies([{ name: "rules.yaml", text: RULES }]);
+  if (!result.ok) throw new Error("the test's rules don't compile");
+  const folder = decisionFolder(
+    dir,
+    file,
+    decisionDestination(file, env).binding,
+  );
+  // The sender is run here, not woken.
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "sending"), "1");
+  const sink = decisionSink({
+    file,
+    env,
+    host: "claude-code",
+    document: result.document,
+    self: ["/nonexistent"],
+    warn: () => undefined,
+    home: dir,
+  })!;
+  let next = 0;
+  const work = () => {
+    next += 1;
+    sink.step(
+      "acme/feat/ENG-7",
+      {
+        type: "step.started",
+        step: `s${next}`,
+        agent: "qa",
+        at: new Date().toISOString(),
+      },
+      undefined,
+      { issue: "ENG-7" },
+    );
+    sink.observe({
+      judged: {
+        result: { stdout: "", stderr: "", exitCode: 0 },
+        action: {
+          tool: "files",
+          operation: "file.write",
+          resource: { kind: "file", id: "src/a.ts" },
+          params: {},
+        },
+        decision: null,
+      },
+      event: { session_id: "s", tool_use_id: `t${next}` },
+      agent: "dev",
+      run: "acme/feat/ENG-7",
+      keys: { issue: "ENG-7" },
+    });
+  };
+  return { file, folder, work };
+}
+
+type Seen = { path: string; issue: unknown };
+
+type Run = { keys?: { issue?: string } };
+
+/**
+ * A control plane that reads `features` (null: one without the
+ * capabilities route), refusing as invalid any field it doesn't read, as
+ * an older server's strict input does. `asked` counts the handshakes.
+ */
+function controlPlane(features: string[] | null, status = 200) {
+  const seen: Seen[] = [];
+  let asked = 0;
+  const keys = features?.includes("run.keys") ?? false;
+  const send = (async (url: string, init: RequestInit) => {
+    const path = new URL(url).pathname;
+    if (path.endsWith("/capabilities")) {
+      asked += 1;
+      if (status !== 200) return new Response("{}", { status });
+      return features === null
+        ? new Response("not found", { status: 404 })
+        : Response.json({ features });
+    }
+    const body = JSON.parse(init.body as string);
+    if (path.endsWith("/decisions"))
+      return Response.json({
+        results: body.decisions.map(
+          (item: { idempotency_key: string; run?: Run }) => {
+            seen.push({ path, issue: item.run?.keys?.issue });
+            return !keys && item.run?.keys
+              ? { key: item.idempotency_key, error: { code: "INVALID_INPUT" } }
+              : { key: item.idempotency_key, action_id: `row-${seen.length}` };
+          },
+        ),
+      });
+    if (path.endsWith("/steps")) {
+      seen.push({ path, issue: (body.run as Run | undefined)?.keys?.issue });
+      if (!keys && body.run?.keys)
+        return Response.json(
+          { error: { code: "INVALID_INPUT", message: "Unrecognized key" } },
+          { status: 422 },
+        );
+    }
+    return Response.json({ recorded: true });
+  }) as unknown as typeof fetch;
+  return { seen, send, asked: () => asked };
+}
+
+describe("the sender and what the control plane reads", () => {
+  test("a control plane without the route gets no keys, and is asked once a TTL", async () => {
+    const { file, folder, work } = setup();
+    const plane = controlPlane(null);
+    work();
+    await sendDecisionQueue(folder, file, env, plane.send);
+    expect(plane.seen.map((s) => s.issue)).toEqual([undefined, undefined]);
+    expect(readStatus(folder)).toMatchObject({ sent: 2, rejected: 0 });
+    expect(plane.asked()).toBe(1);
+
+    plane.seen.length = 0;
+    work();
+    await sendDecisionQueue(folder, file, env, plane.send);
+    expect(plane.seen.map((s) => s.issue)).toEqual([undefined, undefined]);
+    expect(plane.asked()).toBe(1);
+  });
+
+  test("a control plane that reads keys gets them", async () => {
+    const { file, folder, work } = setup();
+    const plane = controlPlane([...CONTROL_PLANE_FEATURES]);
+    work();
+    await sendDecisionQueue(folder, file, env, plane.send);
+    expect(plane.seen.map((s) => s.issue)).toEqual(["ENG-7", "ENG-7"]);
+    expect(readStatus(folder)).toMatchObject({ sent: 2, rejected: 0 });
+  });
+
+  test("an upgraded control plane is used once the kept answer runs out", async () => {
+    const { file, folder, work } = setup();
+    work();
+    await sendDecisionQueue(folder, file, env, controlPlane(null).send);
+    const kept = join(folder, "capabilities.json");
+    writeFileSync(
+      kept,
+      JSON.stringify({ ...JSON.parse(readFileSync(kept, "utf8")), until: 0 }),
+    );
+    const upgraded = controlPlane(["run.keys"]);
+    work();
+    await sendDecisionQueue(folder, file, env, upgraded.send);
+    expect(upgraded.asked()).toBe(1);
+    expect(upgraded.seen.map((s) => s.issue)).toEqual(["ENG-7", "ENG-7"]);
+  });
+
+  test("a control plane that fails to answer keeps the queue for later", async () => {
+    const { file, folder, work } = setup();
+    const plane = controlPlane([...CONTROL_PLANE_FEATURES], 503);
+    work();
+    await sendDecisionQueue(folder, file, env, plane.send);
+    expect(plane.seen).toEqual([]);
+    expect(readStatus(folder)).toMatchObject({ sent: 0, rejected: 0 });
+    expect(existsSync(join(folder, "capabilities.json"))).toBe(false);
+  });
+
+  test("a refusal stays refused: nothing is resent in another form", async () => {
+    const { file, folder, work } = setup();
+    const seen: string[] = [];
+    const send = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      seen.push(path);
+      if (path.endsWith("/capabilities"))
+        return Response.json({ features: [] });
+      if (path.endsWith("/steps"))
+        return Response.json(
+          { error: { code: "INVALID_INPUT" } },
+          { status: 422 },
+        );
+      const body = JSON.parse(init.body as string);
+      return Response.json({
+        results: body.decisions.map((item: { idempotency_key: string }) => ({
+          key: item.idempotency_key,
+          error: { code: "INVALID_INPUT" },
+        })),
+      });
+    }) as unknown as typeof fetch;
+    work();
+    await sendDecisionQueue(folder, file, env, send);
+    expect(readStatus(folder)).toMatchObject({ sent: 0, rejected: 2 });
+    expect(seen.filter((path) => !path.endsWith("/heartbeat"))).toEqual([
+      "/api/v1/runtime/capabilities",
+      "/api/v1/runtime/steps",
+      "/api/v1/runtime/decisions",
+    ]);
+  });
+});
+
+describe("capabilities", () => {
+  test("a 404 is a server without the route; any other refusal says nothing", () => {
+    expect(featuresOf(404, null)).toEqual([]);
+    expect(featuresOf(200, { features: ["run.keys"] })).toEqual(["run.keys"]);
+    expect(featuresOf(200, { features: [1] })).toBeNull();
+    expect(featuresOf(200, {})).toBeNull();
+    expect(featuresOf(401, { features: ["run.keys"] })).toBeNull();
+  });
+
+  test("kept for the TTL, and an answer that says nothing isn't kept", async () => {
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-capabilities-"));
+    let asked = 0;
+    const ask = async () => {
+      asked += 1;
+      return { status: 200, json: { features: ["receipt.checked"] } };
+    };
+    expect([...(await serverFeatures(folder, ask, 1_000))]).toEqual([
+      "receipt.checked",
+    ]);
+    await serverFeatures(folder, ask, 1_000 + CAPABILITIES_TTL_MS - 1);
+    expect(asked).toBe(1);
+    await serverFeatures(folder, ask, 1_000 + CAPABILITIES_TTL_MS);
+    expect(asked).toBe(2);
+
+    const other = mkdtempSync(join(tmpdir(), "nodrail-capabilities-"));
+    const refused = async () => ({ status: 403, json: null });
+    expect((await serverFeatures(other, refused)).size).toBe(0);
+    expect(existsSync(join(other, "capabilities.json"))).toBe(false);
+  });
+
+  test("an item in the form the server reads", () => {
+    const item = {
+      run: { key: "r", keys: { issue: "ENG-7" } },
+      receipt: { checked: { contract: "sha256:x", state: "valid" } },
+    };
+    const reading = { verdict: "pass", findings: [], usage: {} };
+    const all = new Set<string>(CONTROL_PLANE_FEATURES);
+    expect(forServer(item, all, reading)).toBe(item);
+    expect(forServer(item, new Set(), reading)).toEqual({
+      run: { key: "r" },
+      receipt: reading,
+    });
+    expect(forServer(item, new Set(["run.keys"]))).toEqual({
+      run: item.run,
+    });
+    const plain = { run: { key: "r" }, receipt: reading };
+    expect(forServer(plain, new Set())).toEqual(plain);
+  });
+});

@@ -1,6 +1,6 @@
-// Receipt text in setup: `apply` gives the Cloud hook each agent's receipt
-// contract and the project's choice to share text, and `plan` says, for a
-// connected project, which gate conditions read text Cloud never has.
+// Shared fields in setup: `apply` gives the Cloud hook each agent's receipt
+// contract, which says what is shared, and `plan` says, for a connected
+// project, which gate conditions read a value Cloud never has.
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -17,6 +17,7 @@ const SHAPES = {
       summary: { type: "string", share: "cloud" },
       notes: { type: "string", optional: true },
       area: { values: ["api", "ui"], optional: true },
+      team: { values: ["a", "b"], optional: true, share: "local" },
     },
   },
 };
@@ -29,7 +30,7 @@ const GATE = `- required_engine_version: 4
   requires:
     - agent: qa
       verdict: pass
-      where: { summary: done, notes: ok, area: api }
+      where: { summary: done, notes: ok, area: api, team: a }
 `;
 
 const RULES = `- required_engine_version: 4
@@ -48,7 +49,7 @@ const RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-function notes(connect: { receipt_text?: string } | null) {
+function notes(connect: object | null) {
   const items = parse(GATE) as unknown[];
   const result = compileContracts({
     manifest: { shapes: SHAPES, receipts: { qa: { shape: "qa-result" } } },
@@ -66,26 +67,20 @@ function notes(connect: { receipt_text?: string } | null) {
   return unsharedNotes(result.contracts, items, connect);
 }
 
-describe("plan's note on gate conditions over receipt text", () => {
-  test("a connected project that shares is told of unshared text, and of exact matches on shared text", () => {
-    const lines = notes({ receipt_text: "cloud" });
+describe("plan's note on gate conditions over receipt values", () => {
+  test("a connected project is told of values the contract keeps local, and of exact matches on shared text", () => {
+    const lines = notes({ decide: "cloud" });
     expect(lines[0]).toContain("never in Cloud");
-    expect(lines[1]).toBe(
-      '  gate "QA before the pull request": where notes on receipt:qa, but it isn\'t share: cloud',
-    );
-    expect(lines[2]).toContain("redacted and cut at 500 characters");
-    expect(lines.slice(3)).toEqual([
+    expect(lines.slice(1, 3)).toEqual([
+      '  gate "QA before the pull request": where notes on receipt:qa, but the contract keeps it local',
+      '  gate "QA before the pull request": where team on receipt:qa, but the contract keeps it local',
+    ]);
+    expect(lines[3]).toContain("redacted and cut at 500 characters");
+    expect(lines.slice(4)).toEqual([
       '  gate "QA before the pull request": where summary on receipt:qa compares shared text exactly',
     ]);
-  });
-
-  test("one that keeps text local is told of shared text too; enums are fine", () => {
-    const lines = notes({}).join("\n");
-    expect(lines).toContain(
-      "where summary on receipt:qa, but the project keeps receipt text local (connect.receipt_text)",
-    );
-    expect(lines).toContain("where notes on receipt:qa");
-    expect(lines).not.toContain("where area");
+    // A shared enum is read in Cloud as written.
+    expect(lines.join("\n")).not.toContain("where area");
   });
 
   test("a project that isn't connected has nothing to be told", () => {
@@ -94,25 +89,18 @@ describe("plan's note on gate conditions over receipt text", () => {
 });
 
 describe(".nodrail/contracts.json for the Cloud hook", () => {
-  const written = (connect: { decide: string; receipt_text?: string }) => {
+  test("carries each agent's receipt contract, which says what is shared", () => {
     const file = accountableFiles({
       root: mkdtempSync(join(tmpdir(), "nodrail-receipts-apply-")),
       effective: RULES,
-      setup: { connect },
+      setup: { connect: { decide: "cloud" } },
     }).find((each) => each.path === CONTRACTS_FILE);
-    return JSON.parse(file!.content.toString("utf8")) as Record<
-      string,
-      unknown
-    >;
-  };
-
-  test("carries each agent's receipt contract, and the project's choice to share", () => {
-    const local = written({ decide: "cloud" });
-    expect(Object.keys(local.receipts as object)).toEqual(["qa"]);
-    expect(local).not.toHaveProperty("receipt_text");
-    expect(written({ decide: "cloud", receipt_text: "cloud" })).toMatchObject({
-      version: 1,
-      receipt_text: "cloud",
+    const written = JSON.parse(file!.content.toString("utf8")) as {
+      receipts: Record<string, { shape: { properties: object } }>;
+    };
+    expect(Object.keys(written)).toEqual(["version", "receipts"]);
+    expect(written.receipts.qa!.shape.properties).toMatchObject({
+      summary: { share: "cloud" },
     });
   });
 });

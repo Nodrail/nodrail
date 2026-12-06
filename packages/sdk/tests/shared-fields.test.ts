@@ -1,6 +1,8 @@
-// Receipt text is local first: a contract marks free text `share: cloud`,
-// the project opts in, and only then does that text leave, redacted and
-// capped. Fixed receipts keep `reason` and `lesson` in the local ledger only.
+// Every declared field says whether it leaves the machine: `share: local`
+// or `cloud`, on the field, its object or its shape. Free text is local and
+// any other value shared when nothing says otherwise. Shared text leaves
+// redacted and capped; nothing classified or undeclared ever does. A
+// fixed receipt reads its verdict, findings and usage, and nothing else.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -28,11 +30,7 @@ import { hasContracts } from "../src/policies";
 import { compilePolicies } from "../src/yaml";
 import { queued } from "./support/queue.ts";
 import { sendDecisionQueue } from "../src/decision-sender";
-import {
-  FALLBACK_TTL_MS,
-  rememberFallback,
-  usesFallback,
-} from "../src/sender-fallbacks";
+import { CONTROL_PLANE_FEATURES } from "../src/protocol";
 import { readStatus } from "../src/telemetry";
 
 const SHAPE = {
@@ -97,27 +95,80 @@ const issuesOf = (shape: object) =>
   );
 
 describe("share in the grammar", () => {
-  test("share: cloud is kept on text; share: local and silence resolve alike, digest included", () => {
-    const digest = (summary: object) =>
-      compileContracts({
-        manifest: { shapes: { x: { properties: { summary } } } },
-      }).contracts!.shapes.x!;
-    const silent = digest({ type: "string" });
-    expect(digest({ type: "string", share: "local" })).toEqual(silent);
-    const shared = digest({ type: "string", share: "cloud" });
+  const compiled = (properties: object, share?: string) =>
+    compileContracts({
+      manifest: {
+        shapes: { x: { ...(share ? { share } : {}), properties } },
+      },
+    }).contracts!.shapes.x!;
+
+  test("a field's default is kept as silence, digest included: text local, the rest cloud", () => {
+    const silent = compiled({
+      summary: { type: "string" },
+      n: { type: "integer" },
+    });
+    expect(
+      compiled({
+        summary: { type: "string", share: "local" },
+        n: { type: "integer", share: "cloud" },
+      }),
+    ).toEqual(silent);
+    expect(silent.shape.properties.summary).not.toHaveProperty("share");
+    expect(silent.shape.properties.n).not.toHaveProperty("share");
+    const shared = compiled({ summary: { type: "string", share: "cloud" } });
     expect(shared.shape.properties.summary).toMatchObject({ share: "cloud" });
     expect(shared.contract).not.toBe(silent.contract);
-    expect(silent.shape.properties.summary).not.toHaveProperty("share");
+    const local = compiled({ area: { values: ["api"], share: "local" } });
+    expect(local.shape.properties.area).toMatchObject({ share: "local" });
   });
 
-  test("share: cloud goes on free text only, never on a classified value or a list's item", () => {
+  test("a shape's share is what each field that says none takes, inside objects too", () => {
+    const fields = {
+      summary: { type: "string" },
+      area: { values: ["api"] },
+      own: { type: "string", share: "local" },
+      checks: { properties: { why: { type: "string" } } },
+      secret: { type: "string", classification: "secret" },
+    };
+    expect(compiled(fields, "cloud").shape.properties).toMatchObject({
+      summary: { share: "cloud" },
+      checks: { properties: { why: { share: "cloud" } } },
+    });
+    expect(compiled(fields, "cloud").shape.properties.own).not.toHaveProperty(
+      "share",
+    );
+    // A classified value takes no default: it never leaves anyway.
     expect(
-      issuesOf({ properties: { a: { values: ["x"], share: "cloud" } } }),
-    ).toEqual(["share-type nodrail.yaml.shapes.x.properties.a.share"]);
+      compiled(fields, "cloud").shape.properties.secret,
+    ).not.toHaveProperty("share");
+    expect(compiled(fields, "local").shape.properties).toMatchObject({
+      area: { share: "local" },
+      checks: { share: "local" },
+    });
+    // Said explicitly on each field, it compiles to the same digest.
+    expect(
+      compiled({
+        summary: { type: "string", share: "cloud" },
+        area: { values: ["api"] },
+        own: { type: "string" },
+        checks: { properties: { why: { type: "string", share: "cloud" } } },
+        secret: { type: "string", classification: "secret" },
+      }).contract,
+    ).toBe(compiled(fields, "cloud").contract);
+  });
+
+  test("share: cloud never goes on a classified value or a list's item", () => {
     expect(
       issuesOf({
         properties: {
           a: { type: "string", classification: "pii", share: "cloud" },
+        },
+      }),
+    ).toEqual(["share-classified nodrail.yaml.shapes.x.properties.a.share"]);
+    expect(
+      issuesOf({
+        properties: {
+          a: { type: "integer", classification: "pii", share: "cloud" },
         },
       }),
     ).toEqual(["share-classified nodrail.yaml.shapes.x.properties.a.share"]);
@@ -172,30 +223,35 @@ describe("what may leave the machine", () => {
       customer_ref: "customer",
     };
     const projection = projectShape(shape);
-    expect(projectValue(projection, cloudValue(shape, value, false))).toEqual({
-      outcome: "ready",
-      case: 1234,
-    });
-    expect(projectValue(projection, cloudValue(shape, value, true))).toEqual({
+    expect(projectValue(projection, cloudValue(shape, value))).toEqual({
       outcome: "ready",
       issue: "B",
       case: 1234,
     });
   });
 
-  test("without the project's opt-in no free text leaves, and nothing classified ever does", () => {
-    const { shape } = reviewerContract();
-    expect(cloudValue(shape, VALUE, false)).toEqual({
-      verdict: "ship",
-      findings: { blocker: 0 },
-      area: "api",
-      checks: { ran: 3 },
+  test("a value the contract keeps local stays, whatever its type", () => {
+    const { shape } = reviewerContract({
+      properties: {
+        verdict: { values: ["ship"], role: "verdict" },
+        area: { values: ["api", "ui"], share: "local" },
+        cost: { type: "number", share: "local" },
+        team: { properties: { size: { type: "integer" } }, share: "local" },
+      },
     });
+    expect(
+      cloudValue(shape, {
+        verdict: "ship",
+        area: "api",
+        cost: 4,
+        team: { size: 3 },
+      }),
+    ).toEqual({ verdict: "ship" });
   });
 
-  test("with it, only text marked share: cloud leaves, redacted", () => {
+  test("only what the contract shares leaves, text redacted, and nothing classified", () => {
     const { shape } = reviewerContract();
-    const sent = cloudValue(shape, VALUE, true);
+    const sent = cloudValue(shape, VALUE);
     expect(sent).toEqual({
       verdict: "ship",
       findings: { blocker: 0 },
@@ -208,19 +264,19 @@ describe("what may leave the machine", () => {
       /Acme|only for me|hunter2|by hand/,
     );
     // Undeclared keys are the agent's words too.
-    expect(
-      cloudValue(shape, { ...VALUE, extra: "x" }, true),
-    ).not.toHaveProperty("extra");
+    expect(cloudValue(shape, { ...VALUE, extra: "x" })).not.toHaveProperty(
+      "extra",
+    );
   });
 
-  test("a field is capped at 500 characters and a receipt at 2 KB of text, and doing it twice changes nothing", () => {
+  test("a field is capped at 500 characters and a value at 2 KB of text, and doing it twice changes nothing", () => {
     const { shape } = reviewerContract();
     const long = {
       ...VALUE,
       summary: "é".repeat(900),
       lessons: Array.from({ length: 10 }, (_, i) => `${i}`.repeat(400)),
     };
-    const sent = cloudValue(shape, long, true);
+    const sent = cloudValue(shape, long);
     const summary = sent.summary as string;
     expect(characters(summary)).toBe(SHARED_TEXT.field);
     expect(summary.endsWith("…")).toBe(true);
@@ -228,19 +284,21 @@ describe("what may leave the machine", () => {
     expect(sent.checks).toEqual({ ran: 3 });
     const text = [summary, ...(sent.lessons as string[])];
     const bytes = new TextEncoder().encode(text.join("")).length;
-    expect(bytes).toBeLessThanOrEqual(SHARED_TEXT.receipt);
+    expect(bytes).toBeLessThanOrEqual(SHARED_TEXT.value);
     expect((sent.lessons as string[]).length).toBeLessThan(10);
-    expect(cloudValue(shape, sent, true)).toEqual(sent);
+    expect(cloudValue(shape, sent)).toEqual(sent);
   });
 });
 
 describe("a checked receipt, sent and read again", () => {
   test("a valid receipt keeps its verdict in Cloud though its required text stayed home", () => {
-    const contract = reviewerContract();
+    const contract = reviewerContract({
+      ...SHAPE,
+      properties: { ...SHAPE.properties, summary: { type: "string" } },
+    });
     const sent = checkedReceipt(
       { contract: contract.contract, state: "valid", value: VALUE, issues: [] },
       contract.shape,
-      false,
     );
     expect(sent.value).not.toHaveProperty("summary");
     expect(readCheckedReceipt(sent, contract)).toMatchObject({
@@ -255,7 +313,6 @@ describe("a checked receipt, sent and read again", () => {
     const valid = checkedReceipt(
       { contract: contract.contract, state: "valid", value: VALUE, issues: [] },
       contract.shape,
-      true,
     );
     expect(
       readCheckedReceipt(
@@ -290,7 +347,6 @@ describe("a checked receipt, sent and read again", () => {
         ],
       },
       contract.shape,
-      true,
     );
     expect(sent.issues).toEqual([
       { path: "summary", code: "too-long" },
@@ -306,24 +362,16 @@ describe("a checked receipt, sent and read again", () => {
   });
 });
 
-describe("fixed receipts' notes", () => {
+describe("a fixed receipt", () => {
   const MESSAGE =
-    "Done.\n\n```nodrail-receipt\nverdict: pass\nfindings: [correctness]\nreason: the retry loop never ended\nlesson: '  check the empty case first  '\n```";
+    "Done.\n\n```nodrail-receipt\nverdict: pass\nfindings: [correctness]\nreason: the retry loop never ended\nlesson: check the empty case first\n```";
 
-  test("reason and lesson are read and kept in the ledger's event, nowhere else", () => {
+  test("reads its verdict, findings and usage: reason and lesson are notes like any other key", () => {
     expect(parseReceipt(MESSAGE)).toEqual({
       verdict: "pass",
       findings: ["correctness"],
       usage: {},
-      reason: "the retry loop never ended",
-      lesson: "check the empty case first",
     });
-    // Notes that aren't text are no notes, and never cost the verdict.
-    expect(
-      parseReceipt(
-        "```nodrail-receipt\nverdict: pass\nreason: 5\nlesson: [a]\n```",
-      ),
-    ).toEqual({ verdict: "pass", findings: [], usage: {} });
     const result = compilePolicies([
       {
         name: "rules.yaml",
@@ -339,10 +387,8 @@ describe("fixed receipts' notes", () => {
       at: "2026-12-01T10:00:00.000Z",
       cwd: tmpdir(),
     });
-    expect(event).toMatchObject({
-      reason: "the retry loop never ended",
-      lesson: "check the empty case first",
-    });
+    expect(event).not.toHaveProperty("reason");
+    expect(event).not.toHaveProperty("lesson");
     const span = JSON.stringify(
       runEventSpan({ run: "r", event, host: "claude-code", machine: "m" }),
     );
@@ -368,7 +414,7 @@ const CONTRACT_RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-function sinkFor(shareText: boolean | undefined) {
+function sinkFor() {
   const dir = mkdtempSync(join(tmpdir(), "nodrail-receipt-text-"));
   const file = join(dir, "connect.json");
   writeFileSync(
@@ -405,7 +451,6 @@ function sinkFor(shareText: boolean | undefined) {
     self: ["/nonexistent"],
     warn: () => undefined,
     home: dir,
-    shareText,
   })!;
   const finish = (body: string, issue?: string) => {
     const event = finishedEvent({
@@ -432,8 +477,8 @@ const RECEIPT =
   "verdict: ship\nsummary: fixed it with token=abc123secret\nprivate: Acme's outage";
 
 describe("the connected hook's step report", () => {
-  test("opted out: the checked reading goes, with no text at all", async () => {
-    const { finish, queued } = sinkFor(undefined);
+  test("only what the contract shares goes, text redacted", async () => {
+    const { finish, queued } = sinkFor();
     const event = finish(RECEIPT);
     expect(event.receipt?.value).toMatchObject({ private: "Acme's outage" });
     const [entry] = await queued();
@@ -443,37 +488,21 @@ describe("the connected hook's step report", () => {
         receipt: {
           checked: {
             state: "valid",
-            value: { verdict: "ship" },
+            value: {
+              verdict: "ship",
+              summary: "fixed it with token=[redacted]",
+            },
             issues: [],
           },
         },
       },
     });
     const text = JSON.stringify(await queued());
-    expect(text).not.toMatch(/fixed it|Acme|abc123secret|nodrail-receipt/);
-  });
-
-  test("opted in: only shared text goes, redacted", async () => {
-    const { finish, queued } = sinkFor(true);
-    finish(RECEIPT);
-    const [entry] = await queued();
-    expect(entry).toMatchObject({
-      item: {
-        receipt: {
-          checked: {
-            value: {
-              verdict: "ship",
-              summary: "fixed it with token=[redacted]",
-            },
-          },
-        },
-      },
-    });
-    expect(JSON.stringify(entry)).not.toMatch(/Acme|abc123secret/);
+    expect(text).not.toMatch(/Acme|abc123secret|nodrail-receipt/);
   });
 
   test("an invalid receipt sends its issues, never its words", async () => {
-    const { finish, queued } = sinkFor(true);
+    const { finish, queued } = sinkFor();
     finish("verdict: ship\nprivate: Acme\nbudget_for_acme: 5");
     const [entry] = await queued();
     expect(entry).toMatchObject({
@@ -487,18 +516,14 @@ describe("what Cloud checks again, and what it lets go", () => {
   test("text of the wrong kind is never shared, and is invalid when checked", () => {
     const contract = reviewerContract();
     expect(
-      cloudValue(
-        contract.shape,
-        {
-          ...VALUE,
-          summary: ["looks", "like", "a", "list"],
-          lessons: ["ok", 5],
-        },
-        true,
-      ),
+      cloudValue(contract.shape, {
+        ...VALUE,
+        summary: ["looks", "like", "a", "list"],
+        lessons: ["ok", 5],
+      }),
     ).not.toMatchObject({ summary: expect.anything() });
     expect(
-      cloudValue(contract.shape, { ...VALUE, lessons: ["ok", 5] }, true),
+      cloudValue(contract.shape, { ...VALUE, lessons: ["ok", 5] }),
     ).not.toHaveProperty("lessons");
     const valid = (value: Record<string, unknown>) =>
       readCheckedReceipt(
@@ -540,13 +565,13 @@ describe("what Cloud checks again, and what it lets go", () => {
     );
   });
 
-  test("an empty shared string costs nothing of the receipt's budget", () => {
+  test("an empty shared string costs nothing of the value's budget", () => {
     const { shape } = reviewerContract();
-    const sent = cloudValue(
-      shape,
-      { ...VALUE, summary: "", lessons: ["", "still here"] },
-      true,
-    );
+    const sent = cloudValue(shape, {
+      ...VALUE,
+      summary: "",
+      lessons: ["", "still here"],
+    });
     expect(sent).toMatchObject({
       summary: "",
       lessons: ["", "still here"],
@@ -555,19 +580,24 @@ describe("what Cloud checks again, and what it lets go", () => {
   });
 });
 
-describe("an older control plane", () => {
-  /** A server that refuses checked receipts, as origin/main's stepInput does. */
-  function olderServer(accepts = false, acceptsKeys = true) {
+describe("a control plane from before checked receipts", () => {
+  /**
+   * A server with no capabilities route, refusing checked receipts and
+   * keys as origin/main's strict stepInput did; `current` reads both.
+   */
+  function server(current: boolean) {
     const seen: Record<string, unknown>[] = [];
     const send = (async (url: string, init: RequestInit) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith("/capabilities"))
+        return current
+          ? Response.json({ features: CONTROL_PLANE_FEATURES })
+          : new Response("not found", { status: 404 });
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
-      if (new URL(url).pathname.endsWith("/steps")) seen.push(body);
+      if (path.endsWith("/steps")) seen.push(body);
       const receipt = body.receipt as Record<string, unknown> | undefined;
       const run = body.run as Record<string, unknown> | undefined;
-      if (
-        (!accepts && receipt && "checked" in receipt) ||
-        (!acceptsKeys && run?.keys)
-      )
+      if (!current && ((receipt && "checked" in receipt) || run?.keys))
         return Response.json(
           { error: { code: "INVALID_INPUT" } },
           { status: 422 },
@@ -577,72 +607,31 @@ describe("an older control plane", () => {
     return { seen, send };
   }
 
-  test("gets the step again without text, and from then on first", async () => {
-    const at = sinkFor(true);
-    at.finish(RECEIPT);
-    const server = olderServer();
-    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
-    expect(server.seen.map((body) => body.receipt)).toEqual([
-      { checked: expect.objectContaining({ state: "valid" }) },
-      { verdict: "ship", findings: [], usage: {} },
-    ]);
-    expect(JSON.stringify(server.seen[1])).not.toMatch(/fixed it|Acme/);
-    expect(readStatus(at.folder)).toMatchObject({ rejected: 0 });
-    at.finish(RECEIPT);
-    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
-    expect(server.seen.slice(2).map((body) => body.receipt)).toEqual([
-      { verdict: "ship", findings: [], usage: {} },
-    ]);
-  });
-
-  test("a refusal that the fallback doesn't get past isn't remembered", async () => {
-    const at = sinkFor(true);
-    at.finish(RECEIPT);
-    const refuseAll = (async () =>
-      Response.json(
-        { error: { code: "INVALID_INPUT" } },
-        { status: 422 },
-      )) as unknown as typeof fetch;
-    await sendDecisionQueue(at.folder, at.file, at.env, refuseAll);
-    expect(usesFallback(at.folder, "checked-receipt")).toBe(false);
-  });
-
-  test("learns both fallbacks from a server before keys and checked receipts", async () => {
-    const at = sinkFor(true);
-    const server = olderServer(false, false);
+  test("gets the step's reading and no keys, in one request, with no text", async () => {
+    const at = sinkFor();
     at.finish(RECEIPT, "ENG-42");
-    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
-    expect(server.seen.at(-1)).toMatchObject({
-      run: { key: "run-1" },
-      receipt: { verdict: "ship", findings: [], usage: {} },
-    });
-    expect(server.seen.at(-1)?.run).not.toHaveProperty("keys");
+    const older = server(false);
+    await sendDecisionQueue(at.folder, at.file, at.env, older.send);
+    expect(older.seen).toEqual([
+      expect.objectContaining({
+        run: { key: "run-1" },
+        receipt: { verdict: "ship", findings: [], usage: {} },
+      }),
+    ]);
+    expect(JSON.stringify(older.seen)).not.toMatch(/fixed it|Acme/);
     expect(readStatus(at.folder)).toMatchObject({ rejected: 0 });
-
-    const count = server.seen.length;
-    at.finish(RECEIPT, "ENG-43");
-    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
-    expect(server.seen.slice(count)).toEqual([server.seen[count - 1]]);
   });
 
-  test("a current one gets the checked form only", async () => {
-    const at = sinkFor(true);
-    at.finish(RECEIPT);
-    const server = olderServer(true);
-    await sendDecisionQueue(at.folder, at.file, at.env, server.send);
-    expect(server.seen).toHaveLength(1);
-    expect(usesFallback(at.folder, "checked-receipt")).toBe(false);
-  });
-
-  test("a refusal is remembered for a day, then the new form is tried again", () => {
-    const folder = mkdtempSync(join(tmpdir(), "nodrail-fallback-"));
-    rememberFallback(folder, "checked-receipt", 0);
-    expect(usesFallback(folder, "checked-receipt", 1000)).toBe(true);
-    expect(usesFallback(folder, "checked-receipt", FALLBACK_TTL_MS + 1)).toBe(
-      false,
-    );
-    expect(usesFallback(join(folder, "missing"), "checked-receipt")).toBe(
-      false,
-    );
+  test("a current one gets the checked form and the keys", async () => {
+    const at = sinkFor();
+    at.finish(RECEIPT, "ENG-42");
+    const current = server(true);
+    await sendDecisionQueue(at.folder, at.file, at.env, current.send);
+    expect(current.seen).toEqual([
+      expect.objectContaining({
+        run: { key: "run-1", keys: { issue: "ENG-42" } },
+        receipt: { checked: expect.objectContaining({ state: "valid" }) },
+      }),
+    ]);
   });
 });
