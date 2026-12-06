@@ -58,11 +58,19 @@ export function Fk<T>(
 
 export const slugPattern = "'^[a-z0-9][a-z0-9-]{0,62}$'";
 export const keyPattern = "'^[a-z0-9][a-z0-9_-]{0,62}$'";
-/** An issue key (`ENG-123`), as `ISSUE_KEY` in @nodrail/sdk checks it. */
-export const issuePattern = "'^[A-Za-z][A-Za-z0-9_.-]{0,62}[A-Za-z0-9]$'";
-export const issueCheck = `"issue_key" ~ ${issuePattern}`;
-/** Where a table's rows are found by issue: those that have one. */
-export const byIssue = { where: `"issue_key" IS NOT NULL` };
+/**
+ * A run's keys declared `share: cloud`, by name (`{"issue": "ENG-123"}`):
+ * an object of strings, each name and value as `keyValues` in @nodrail/sdk
+ * checks them (`KEY_NAME`, `KEY_VALUE`). Identifiers, never content.
+ */
+export const Keys = () => Column({ type: "jsonb", default: () => "'{}'" });
+export const keysCheck = `jsonb_typeof("keys") = 'object' AND length("keys"::text) <= 4096 AND NOT jsonb_path_exists("keys", '$.keyvalue() ? (!(@.key like_regex "^[a-z][a-z0-9_]{0,31}$") || @.value.type() != "string" || !(@.value like_regex "^[A-Za-z0-9][A-Za-z0-9_.:#@+-]{0,127}$"))')`;
+/**
+ * Where a table's rows are found by a key's value (`keys @> {...}`): a GIN
+ * index the RunKeys migration builds, which TypeORM can't declare, so it
+ * leaves it alone.
+ */
+export const byKeys = { synchronize: false } as const;
 
 export const inWorkspace = (column: string, referenced = "id") => ({
   workspace_id: "workspaceId",

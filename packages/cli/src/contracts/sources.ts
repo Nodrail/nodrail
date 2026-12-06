@@ -1,6 +1,6 @@
 // Declared contracts in a project (dialect 1; receipts, briefs, operation
 // inputs and evidence enforced by the hook):
-// `shapes:`, `receipts:` and `evidence:` in nodrail.yaml, `spec.receipt` and `spec.brief`
+// `shapes:`, `receipts:`, `evidence:` and `keys:` in nodrail.yaml, `spec.receipt` and `spec.brief`
 // on Agent resources. The engine's setup schema is strict and doesn't know
 // these keys, so the resolver reads the files without them, and the
 // contracts compiler reads them whole. Nothing else may slip past: every
@@ -21,8 +21,13 @@ import {
   type CompiledContracts,
 } from "./engine.ts";
 
-/** What nodrail.yaml may declare, for now: the registry, receipts and evidence. */
-export const MANIFEST_KEYS = ["shapes", "receipts", "evidence"] as const;
+/** What nodrail.yaml may declare, for now: the registry, receipts, evidence and keys. */
+export const MANIFEST_KEYS = [
+  "shapes",
+  "receipts",
+  "evidence",
+  "keys",
+] as const;
 /** What a connection's operation may declare: its arguments and its result. */
 export const CONNECTION_SLOTS = ["input", "output"] as const;
 /** What an Agent resource may declare. */
@@ -294,15 +299,22 @@ export function contractsSource(
   const agents = hookAgents(resolution, declared, contracts);
   const connections = hookConnections(manifest);
   const evidence = isRecord(manifest.evidence) ? manifest.evidence : {};
+  const keys = isRecord(manifest.keys) ? manifest.keys : {};
   const some = (value: object) => Object.keys(value).length > 0;
-  if (!some(agents) && !some(connections) && !some(evidence)) return null;
+  if (!some(agents) && !some(connections) && !some(evidence) && !some(keys))
+    return null;
   declaredOnce(resolution);
   const level = some(evidence)
     ? ACCOUNTABLE_ENGINE_LEVEL
     : CONTRACTS_ENGINE_LEVEL;
   const entry = [
     { required_engine_version: level },
-    { contracts: hookContracts(manifest, agents, connections, evidence) },
+    {
+      contracts: hookContracts(manifest, agents, connections, {
+        evidence,
+        keys,
+      }),
+    },
   ];
   const what = some(evidence)
     ? `each connection
@@ -348,7 +360,10 @@ function hookContracts(
   manifest: Record<string, unknown>,
   agents: Record<string, HookAgent>,
   connections: HookConnections,
-  evidence: Record<string, unknown>,
+  {
+    evidence,
+    keys,
+  }: { evidence: Record<string, unknown>; keys: Record<string, unknown> },
 ) {
   const allShapes = (manifest.shapes ?? {}) as Record<string, unknown>;
   const allReceipts = (manifest.receipts ?? {}) as Record<string, unknown>;
@@ -378,6 +393,7 @@ function hookContracts(
     ...(some(evidence) ? { evidence } : {}),
     ...(some(agents) ? { agents } : {}),
     ...(some(connections) ? { connections } : {}),
+    ...(some(keys) ? { keys } : {}),
   };
 }
 

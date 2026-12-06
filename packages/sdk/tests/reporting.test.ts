@@ -588,7 +588,7 @@ describe("what a run reports", () => {
     expect(started.attributes["nodrail.usage.tokens"]).toBeUndefined();
   });
 
-  test("the run's issue key leaves as it is; nothing else passes for one", () => {
+  test("a run's shared keys leave as nodrail.key.<name>; nothing else passes for one", () => {
     const event = {
       type: "step.started" as const,
       step: "s",
@@ -601,8 +601,8 @@ describe("what a run reports", () => {
         host: "codex",
         machine: "m",
         event,
-        issue,
-      }).attributes["nodrail.issue"];
+        keys: issue === undefined || issue === null ? issue : { issue },
+      }).attributes["nodrail.key.issue"];
     expect(span("ENG-7")).toBe("ENG-7");
     expect(span(null)).toBeUndefined();
     expect(span(undefined)).toBeUndefined();
@@ -610,7 +610,7 @@ describe("what a run reports", () => {
       "fix the login bug",
       "../ENG-1",
       "ENG-1 ",
-      "x".repeat(65),
+      "x".repeat(129),
     ])
       expect(span(notOne)).toBeUndefined();
   });

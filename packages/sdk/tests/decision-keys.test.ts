@@ -1,8 +1,8 @@
-// A hook from now, a control plane from before issue keys: it refuses a
-// decision (per item) or a step (the request) whose run names an `issue`,
-// as INVALID_INPUT, the field unknown to it. The sender tries once more
-// without the issue, and then leaves issues out for a day, so no run goes
-// unrecorded there; a control plane that knows issues keeps them.
+// A hook from now, a control plane from before keys: it refuses a decision
+// (per item) or a step (the request) whose run names `keys`, as
+// INVALID_INPUT, the field unknown to it. The sender tries once more
+// without them, and then leaves keys out for a day, so no run goes
+// unrecorded there; a control plane that knows keys keeps them.
 import {
   existsSync,
   mkdirSync,
@@ -18,7 +18,7 @@ import {
   decisionDestination,
   decisionFolder,
 } from "../src/decision-destination";
-import { issueMemory, NO_ISSUE_FOR_MS } from "../src/decision-issues";
+import { keysAccepted, NO_KEYS_FOR_MS } from "../src/decision-keys";
 import { sendDecisionQueue } from "../src/decision-sender";
 import { readStatus } from "../src/telemetry";
 import { compilePolicies } from "../src/yaml";
@@ -36,7 +36,7 @@ const RULES = `- rule: Edit sources
 `;
 
 function setup() {
-  const dir = mkdtempSync(join(tmpdir(), "nodrail-issues-"));
+  const dir = mkdtempSync(join(tmpdir(), "nodrail-keys-"));
   const file = join(dir, "connect.json");
   writeFileSync(
     file,
@@ -79,7 +79,7 @@ function setup() {
         at: new Date().toISOString(),
       },
       undefined,
-      "ENG-7",
+      { issue: "ENG-7" },
     );
     sink.observe({
       judged: {
@@ -95,7 +95,7 @@ function setup() {
       event: { session_id: "s", tool_use_id: `t${next}` },
       agent: "dev",
       run: "acme/feat/ENG-7",
-      issue: { issue: "ENG-7", shared: false },
+      keys: { issue: "ENG-7" },
     });
   };
   return { file, folder, work };
@@ -103,7 +103,9 @@ function setup() {
 
 type Seen = { path: string; issue: unknown };
 
-/** A control plane; `old` refuses an issue as origin/main before it did. */
+type Run = { keys?: { issue?: string } };
+
+/** A control plane; `old` refuses keys, as one from before them. */
 function controlPlane(old: boolean) {
   const seen: Seen[] = [];
   const send = (async (url: string, init: RequestInit) => {
@@ -112,17 +114,17 @@ function controlPlane(old: boolean) {
     if (path.endsWith("/decisions"))
       return Response.json({
         results: body.decisions.map(
-          (item: { idempotency_key: string; run?: { issue?: string } }) => {
-            seen.push({ path, issue: item.run?.issue });
-            return old && item.run?.issue
+          (item: { idempotency_key: string; run?: Run }) => {
+            seen.push({ path, issue: item.run?.keys?.issue });
+            return old && item.run?.keys
               ? { key: item.idempotency_key, error: { code: "INVALID_INPUT" } }
               : { key: item.idempotency_key, action_id: `row-${seen.length}` };
           },
         ),
       });
     if (path.endsWith("/steps")) {
-      seen.push({ path, issue: body.run?.issue });
-      if (old && body.run?.issue)
+      seen.push({ path, issue: (body.run as Run | undefined)?.keys?.issue });
+      if (old && body.run?.keys)
         return Response.json(
           { error: { code: "INVALID_INPUT", message: "Unrecognized key" } },
           { status: 422 },
@@ -137,8 +139,8 @@ const steps = (seen: Seen[]) => seen.filter((s) => s.path.endsWith("/steps"));
 const decisions = (seen: Seen[]) =>
   seen.filter((s) => s.path.endsWith("/decisions"));
 
-describe("issues and a control plane from before them", () => {
-  test("refused once, resent without the issue, then left out up front", async () => {
+describe("keys and a control plane from before them", () => {
+  test("refused once, resent without the keys, then left out up front", async () => {
     const { file, folder, work } = setup();
     const plane = controlPlane(true);
     work();
@@ -148,7 +150,7 @@ describe("issues and a control plane from before them", () => {
     expect(steps(plane.seen).map((s) => s.issue)).toEqual(["ENG-7", undefined]);
     expect(decisions(plane.seen).map((s) => s.issue)).toEqual([undefined]);
     expect(readStatus(folder)).toMatchObject({ sent: 2, rejected: 0 });
-    expect(existsSync(join(folder, "no-issue.json"))).toBe(true);
+    expect(existsSync(join(folder, "no-keys.json"))).toBe(true);
 
     // The next batch leaves it out from the start: nothing refused.
     plane.seen.length = 0;
@@ -158,7 +160,7 @@ describe("issues and a control plane from before them", () => {
     expect(readStatus(folder)).toMatchObject({ sent: 4, rejected: 0 });
   });
 
-  test("a decision refused for its issue is resent without it too", async () => {
+  test("a decision refused for its keys is resent without them too", async () => {
     const { file, folder, work } = setup();
     const plane = controlPlane(true);
     work();
@@ -173,19 +175,19 @@ describe("issues and a control plane from before them", () => {
       undefined,
     ]);
     expect(readStatus(folder)).toMatchObject({ sent: 1, rejected: 0 });
-    expect(existsSync(join(folder, "no-issue.json"))).toBe(true);
+    expect(existsSync(join(folder, "no-keys.json"))).toBe(true);
   });
 
-  test("a control plane that knows issues keeps them, and nothing is remembered", async () => {
+  test("a control plane that knows keys keeps them, and nothing is remembered", async () => {
     const { file, folder, work } = setup();
     const plane = controlPlane(false);
     work();
     await sendDecisionQueue(folder, file, env, plane.send);
     expect(plane.seen.map((s) => s.issue)).toEqual(["ENG-7", "ENG-7"]);
-    expect(existsSync(join(folder, "no-issue.json"))).toBe(false);
+    expect(existsSync(join(folder, "no-keys.json"))).toBe(false);
   });
 
-  test("a refusal the issue isn't the cause of stays refused, and isn't remembered", async () => {
+  test("a refusal the keys aren't the cause of stays refused, and isn't remembered", async () => {
     const { file, folder, work } = setup();
     const seen: string[] = [];
     const send = (async (url: string, init: RequestInit) => {
@@ -207,22 +209,22 @@ describe("issues and a control plane from before them", () => {
     work();
     await sendDecisionQueue(folder, file, env, send);
     expect(readStatus(folder)).toMatchObject({ sent: 0, rejected: 2 });
-    expect(existsSync(join(folder, "no-issue.json"))).toBe(false);
+    expect(existsSync(join(folder, "no-keys.json"))).toBe(false);
   });
 
   test("remembered for a day", () => {
-    const folder = mkdtempSync(join(tmpdir(), "nodrail-issue-memory-"));
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-keys-memory-"));
     let now = 1_000;
-    const memory = issueMemory(folder, () => now);
-    expect(memory.dropped()).toBe(false);
-    memory.drop();
+    const memory = keysAccepted(folder, () => now);
+    expect(memory.accepted()).toBe(true);
+    memory.refused();
     expect(
-      JSON.parse(readFileSync(join(folder, "no-issue.json"), "utf8")),
+      JSON.parse(readFileSync(join(folder, "no-keys.json"), "utf8")),
     ).toEqual({
-      until: 1_000 + NO_ISSUE_FOR_MS,
+      until: 1_000 + NO_KEYS_FOR_MS,
     });
-    expect(issueMemory(folder, () => now).dropped()).toBe(true);
-    now += NO_ISSUE_FOR_MS;
-    expect(issueMemory(folder, () => now).dropped()).toBe(false);
+    expect(keysAccepted(folder, () => now).accepted()).toBe(false);
+    now += NO_KEYS_FOR_MS;
+    expect(keysAccepted(folder, () => now).accepted()).toBe(true);
   });
 });

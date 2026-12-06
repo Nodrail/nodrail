@@ -1,5 +1,5 @@
 import { isPlainJson, type JsonValue } from "@nodrail/sdk/protocol";
-import { ISSUE_KEY, runContext, runEvent } from "@nodrail/sdk";
+import { keyValues, runContext, runEvent } from "@nodrail/sdk";
 import { checkedReceiptInput } from "./shapes-engine";
 import { z } from "zod";
 import { resourceScope, ruleInput } from "./policies";
@@ -33,20 +33,21 @@ export const boundedJson = (maxBytes: number) =>
 const runStep = runContext.shape.step.unwrap();
 
 /**
- * An issue key (`ENG-123`): an identifier the person declared, or their
- * branch names, never content. Checked as strictly as the hook checks it.
+ * A run's keys declared `share: cloud`, by name (`{"issue": "ENG-123"}`):
+ * identifiers the team declared, never content. Checked as strictly as the
+ * hook checks them.
  */
-export const issueKey = z.string().regex(ISSUE_KEY);
+export const runKeys = keyValues;
 
 /**
- * The run an intent belongs to, as the installation declares it, and the
- * issue it works on, when it has one.
+ * The run an intent belongs to, as the installation declares it, and its
+ * shared keys, when it has any.
  */
 export const runInput = z
   .object({
     key: runContext.shape.run,
     step: runStep.optional(),
-    issue: issueKey.optional(),
+    keys: runKeys.optional(),
   })
   .strict();
 
@@ -86,7 +87,7 @@ export const stepInput = z
   .object({
     agent: runtimeAgent,
     policy_digest: policyDigest.optional(),
-    run: runInput.pick({ key: true, issue: true }),
+    run: runInput.pick({ key: true, keys: true }),
     step: runStep,
     event: z.enum(["started", "finished"]),
     receipt: receiptInput.optional(),

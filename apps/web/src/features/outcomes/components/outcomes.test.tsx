@@ -1,7 +1,6 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import type {
-  OutcomeBreakdown,
   OutcomeInsightsDto,
   OutcomeTotalsDto,
   PrOutcomeDto,
@@ -16,7 +15,7 @@ const outcome = (overrides: Partial<PrOutcomeDto> = {}): PrOutcomeDto => ({
   repository: "acme/shop",
   prNumber: 42,
   headBranch: "feat/login",
-  issueKey: null,
+  keys: {},
   mergedAt: "2026-11-20T10:00:00.000Z",
   mergedUnmodified: true,
   reverted: false,
@@ -101,15 +100,15 @@ const insights = (
   rows: OutcomeInsightsDto["rows"],
   totals: OutcomeTotalsDto = rows[0] ?? NO_TOTALS,
   truncated = false,
-): Record<OutcomeBreakdown, OutcomeInsightsDto> => {
+): { agent: OutcomeInsightsDto } & Record<string, OutcomeInsightsDto> => {
   const each = { totals, truncated };
   return {
     agent: { by: "agent", rows, ...each },
     person: { by: "person", rows: [], ...each },
     project: { by: "project", rows, ...each },
     model: { by: "model", rows, ...each },
-    issue: {
-      by: "issue",
+    "key.issue": {
+      by: "key.issue",
       rows: rows.map((row) => ({ ...row, key: "ENG-7", label: "ENG-7" })),
       ...each,
     },

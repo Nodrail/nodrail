@@ -112,7 +112,7 @@ describe("recent decisions", () => {
 const run = (overrides: Partial<RunSummaryDto> = {}): RunSummaryDto => ({
   id: "run-1",
   key: "fix-login",
-  issueKey: null,
+  keys: {},
   installationName: "bot-dev",
   agentKey: "bot",
   createdAt: new Date().toISOString(),

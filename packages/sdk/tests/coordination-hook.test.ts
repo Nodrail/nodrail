@@ -512,18 +512,29 @@ describe("a hook without a control plane", () => {
   });
 });
 
-/** One session per issue, as the adopter's SOLO warning has it. */
-const PER_ISSUE = (fields = "") => `- run_limit: One session per issue
+/** The docs' issue key, shared with the control plane. */
+const ISSUE_KEY = (share = "cloud") => `- contracts:
+    keys:
+      issue:
+        from: [env:NODRAIL_ISSUE, "branch:([A-Z][A-Z0-9]+-\\\\d+)"]
+        share: ${share}
+`;
+
+/** One session per issue key value. */
+const PER_ISSUE = (
+  fields = "",
+  share = "cloud",
+) => `${ISSUE_KEY(share)}- run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: issue
+  across: key.issue
 ${fields}`;
 
 /** Two sessions of the same run (the same branch) on issue ENG-1. */
 const ENG_1 = { env: { NODRAIL_ISSUE: "ENG-1" } };
 const second = { ...ENG_1, session: "session-2" };
 
-describe("a run limit per issue without a control plane", () => {
+describe("a run limit per key value without a control plane", () => {
   test("a second session on the issue is denied, naming the live run and how to free it", async () => {
     const { edit, sent } = setup({ extra: PER_ISSUE() });
     expect((await edit("src/app.ts", "t1", ENG_1)).stdout).toBe("");
@@ -564,7 +575,7 @@ describe("a run limit per issue without a control plane", () => {
     ).toContain("issue ENG-1 already has 1 of 1 live session");
   });
 
-  test("other issues, and runs with no issue key, aren't limited", async () => {
+  test("other values, and runs with no value for the key, aren't limited", async () => {
     const { edit } = setup({ extra: PER_ISSUE() });
     await edit("src/app.ts", "t1", ENG_1);
     // A run pins its issue: another issue is another run's.
@@ -588,15 +599,15 @@ describe("a run limit per issue without a control plane", () => {
       ).toBe("");
   });
 
-  test("with require_issue a run with no issue key is denied", async () => {
-    const { edit } = setup({ extra: PER_ISSUE("  require_issue: true\n") });
+  test("with require_key a run with no value for the key is denied", async () => {
+    const { edit } = setup({ extra: PER_ISSUE("  require_key: true\n") });
     expect(reason((await edit("src/app.ts")).stdout)).toBe(
-      "Nodrail: run limit solo counts runs per issue, and this run has no issue key. Set NODRAIL_ISSUE (ENG-123), work on a branch that names the issue, or name it in the brief's issue header. Then retry.",
+      "Nodrail: run limit solo counts runs per issue, and this run has no value for key issue. Give it one from a source the key declares (see keys: in nodrail.yaml). Then retry.",
     );
     expect((await edit("src/app.ts", "t2", ENG_1)).stdout).toBe("");
   });
 
-  test("the issue's key is read from the branch", async () => {
+  test("the key's value is read from the branch", async () => {
     const { edit, root } = setup({ extra: PER_ISSUE() });
     spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/ENG-7-fix"], {
       cwd: root,
@@ -698,8 +709,8 @@ describe("a run limit per issue without a control plane", () => {
   });
 });
 
-describe("a run limit per issue on a connected hook", () => {
-  test("sends the issue; a full limit names the live run, and one that warns lets the call through", async () => {
+describe("a run limit per key value on a connected hook", () => {
+  test("sends the shared key; a full limit names the live run, and one that warns lets the call through", async () => {
     const holder = {
       run: "acme/app/feat-a",
       idle_seconds: 150,
@@ -715,8 +726,8 @@ describe("a run limit per issue on a connected hook", () => {
                 id: "solo",
                 max: 1,
                 active: 1,
-                across: "issue",
-                issue: "ENG-1",
+                across: "key.issue",
+                key: "ENG-1",
                 holder,
               },
             })
@@ -725,8 +736,8 @@ describe("a run limit per issue on a connected hook", () => {
                 id: "solo",
                 max: 1,
                 active: 1,
-                across: "issue",
-                issue: "ENG-1",
+                across: "key.issue",
+                key: "ENG-1",
                 holder,
               },
             }),
@@ -743,11 +754,11 @@ describe("a run limit per issue on a connected hook", () => {
     expect(
       sent
         .filter(({ path }) => path.endsWith("/access"))
-        .map(({ query }) => query.get("issue")),
+        .map(({ query }) => query.get("key.issue")),
     ).toEqual(["ENG-1", "ENG-1"]);
   });
 
-  test("a key read from the branch with the default pattern is sent too, so the control plane counts it", async () => {
+  test("a value read from the branch is sent when the key is shared", async () => {
     const { edit, root, sent } = setup({ mode: "on", extra: PER_ISSUE() });
     spawnSync("git", ["symbolic-ref", "HEAD", "refs/heads/ENG-9-fix"], {
       cwd: root,
@@ -756,7 +767,20 @@ describe("a run limit per issue on a connected hook", () => {
     expect(
       sent
         .filter(({ path }) => path.endsWith("/access"))
-        .map(({ query }) => query.get("issue")),
+        .map(({ query }) => query.get("key.issue")),
     ).toEqual(["ENG-9"]);
+  });
+
+  test("a key kept local never reaches the control plane", async () => {
+    const { edit, sent } = setup({
+      mode: "on",
+      extra: PER_ISSUE("", "local"),
+    });
+    await edit("src/app.ts", "t1", ENG_1);
+    const asked = sent.filter(({ path }) => path.endsWith("/access"));
+    expect(asked).toHaveLength(1);
+    expect([...asked[0]!.query.keys()].some((k) => k.startsWith("key."))).toBe(
+      false,
+    );
   });
 });

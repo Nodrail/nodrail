@@ -1,12 +1,11 @@
 import {
-  OUTCOME_BREAKDOWNS,
-  type OutcomeBreakdown,
   type OutcomeInsightsDto,
   type OutcomeRange,
   type OutcomeTotalsDto,
   type PrOutcomeListDto,
 } from "@/contracts/v1/outcomes";
 import { MEASURED_USAGE_LABEL } from "@/contracts/v1/usage";
+import { breakdownHeading } from "@/features/reports/breakdowns";
 import {
   Figures,
   InsightSection,
@@ -21,14 +20,6 @@ import {
   percentLabel,
   prLabel,
 } from "../presentation";
-
-const headings: Record<OutcomeBreakdown, string> = {
-  agent: "By agent",
-  person: "By person",
-  project: "By repo",
-  model: "By model",
-  issue: "By issue",
-};
 
 const rangeWords: Record<OutcomeRange, string> = {
   "7d": "the last 7 days",
@@ -116,15 +107,16 @@ function BreakdownTable({
   insight,
   none,
 }: {
-  by: OutcomeBreakdown;
+  by: string;
   insight: OutcomeInsightsDto;
   none: string | null;
 }) {
+  const heading = breakdownHeading(by);
   return (
     <InsightTable
-      label={`PR outcomes ${headings[by].toLowerCase()}`}
+      label={`PR outcomes ${heading.toLowerCase()}`}
       headings={[
-        headings[by].slice(3),
+        heading.slice(3),
         "Runs",
         "Merge rate",
         "Merged",
@@ -161,14 +153,16 @@ function BreakdownTable({
  * Cost per merged PR that survives: how many runs merged a PR, what agent
  * work merged in the window,
  * how much of it landed as written, was reverted or changed again soon
- * after, and what each surviving PR cost, by agent, person, repo and model.
+ * after, and what each surviving PR cost, by agent, person, repo, model
+ * and each key the environment shares.
  */
 export function OutcomeInsight({
   insights,
   outcomes,
   range,
 }: {
-  insights: Record<OutcomeBreakdown, OutcomeInsightsDto>;
+  /** By breakdown (`agent`, …, `key.<name>`), in the order shown. */
+  insights: { agent: OutcomeInsightsDto } & Record<string, OutcomeInsightsDto>;
   outcomes: PrOutcomeListDto;
   range: OutcomeRange;
 }) {
@@ -186,10 +180,10 @@ export function OutcomeInsight({
       <OutcomeFigures all={totals} />
       <SubHeading>Recent merges</SubHeading>
       <RecentMerges outcomes={outcomes} />
-      {OUTCOME_BREAKDOWNS.map((by) => (
+      {Object.entries(insights).map(([by, insight]) => (
         <div key={by}>
-          <SubHeading>{headings[by]}</SubHeading>
-          <BreakdownTable by={by} insight={insights[by]} none={none} />
+          <SubHeading>{breakdownHeading(by)}</SubHeading>
+          <BreakdownTable by={by} insight={insight} none={none} />
         </div>
       ))}
     </InsightSection>

@@ -1,9 +1,11 @@
 import { NextResponse } from "next/server";
+import { onlyShared } from "@/server/modules/keys";
 import { z } from "zod";
+import { KEY_NAME } from "@nodrail/sdk";
 import {
   idempotencyKey,
-  issueKey,
   policyDigest,
+  runKeys,
   runtimeAgent,
 } from "@/contracts/v1/runtime";
 import {
@@ -76,10 +78,26 @@ export const GET = runtimeRoute("policy:read", async (context, { request }) => {
 });
 
 /**
+ * The run's shared keys, sent as `key.<name>=<value>`: each name once, as
+ * a declared key's name, and each value as the hook checks it. Anything
+ * else is refused, never cut.
+ */
+function readKeys(query: URLSearchParams) {
+  const keys: Record<string, string> = {};
+  for (const [param, value] of query) {
+    if (!param.startsWith("key.")) continue;
+    const name = param.slice("key.".length);
+    if (!KEY_NAME.test(name) || name in keys)
+      throw new AppError("INVALID_INPUT", `${param} isn't a key's name.`);
+    keys[name] = value;
+  }
+  return parseInput(runKeys, keys);
+}
+
+/**
  * The run and session a call belongs to, the hook event it is a heartbeat
- * for, and the issue the run works on: so measured usage joins the run and
- * its issue, its stop is told, and the session is kept among the active
- * runs. An issue key that isn't one is refused, never cut.
+ * for, and the run's shared keys: so measured usage joins the run and its
+ * keys, its stop is told, and the session is kept among the active runs.
  */
 function readPlace(query: URLSearchParams) {
   return {
@@ -92,7 +110,7 @@ function readPlace(query: URLSearchParams) {
       z.enum(heartbeatEvents).optional(),
       query.get("event") ?? undefined,
     ),
-    issue: parseInput(issueKey.optional(), query.get("issue") ?? undefined),
+    keys: readKeys(query),
     /** `dispatch=1`: the call starts a subagent, which grouped limits count. */
     dispatch:
       parseInput(
@@ -105,7 +123,7 @@ function readPlace(query: URLSearchParams) {
 /** What the answer says of the call's run: its stop, and its run limit. */
 async function runAnswer(
   context: RuntimeContext,
-  { run, session, event, issue, dispatch }: ReturnType<typeof readPlace>,
+  { run, session, event, keys: sent, dispatch }: ReturnType<typeof readPlace>,
   pinned: {
     call: string | undefined;
     digest: string | null;
@@ -114,12 +132,13 @@ async function runAnswer(
   },
 ) {
   const { call, ...admission } = pinned;
-  if (run && session) await noteSession(context, { run, session, issue });
+  const keys = await onlyShared(context, sent);
+  if (run && session) await noteSession(context, { run, session, keys });
   const stopped = run === undefined ? undefined : await runStop(context, run);
   // A stopped run, like a paused agent, is denied anyway: it takes no slot.
   const coordinated = await coordinateRun(
     context,
-    run && session ? { run, session, event, call, issue, dispatch } : null,
+    run && session ? { run, session, event, call, keys, dispatch } : null,
     { ...admission, refused: admission.refused || !!stopped },
   );
   return {

@@ -13,7 +13,7 @@ import {
 import {
   heartbeatInput,
   idempotencyKey,
-  issueKey,
+  runKeys,
   permitInput,
   policyDigest,
   reportInput,
@@ -150,10 +150,10 @@ export const runtimeOperations = [
           .enum(heartbeatEvents)
           .optional()
           .describe("The hook event this check is a heartbeat for"),
-        issue: issueKey
+        keys: runKeys
           .optional()
           .describe(
-            "The issue the run works on (ENG-123); run limits across: issue count the live sessions of each",
+            "The run's keys declared share: cloud, each as key.<name>=<value> (key.issue=ENG-123); run limits across: key.<name> count the live sessions with each value",
           ),
       }),
       result: z.object({

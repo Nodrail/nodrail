@@ -3,7 +3,7 @@ import { z } from "zod";
 import { nonEmptyText } from "./actions.ts";
 import {
   runLimitReason,
-  runLimitScopes,
+  runLimitScope,
   SESSION_HEARTBEAT_EVENTS,
 } from "./coordination-rules.ts";
 import { callKey } from "./decision-report.ts";
@@ -14,7 +14,8 @@ import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
 import { parseEvent } from "./local-hook.ts";
 import { runKey, type Environment } from "./run-key.ts";
-import { currentIssue, type IssueSettings } from "./hook-issue.ts";
+import { currentKeys } from "./hook-keys.ts";
+import { sharedKeys, type KeyDeclarations } from "./keys.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
@@ -24,8 +25,8 @@ const fullLimit = z.object({
   id: z.string(),
   max: z.number().int().positive(),
   active: z.number().int().nonnegative(),
-  across: z.enum(runLimitScopes),
-  issue: z.string().optional(),
+  across: runLimitScope,
+  key: z.string().optional(),
   holder: z
     .object({
       run: z.string().nullable(),
@@ -33,7 +34,7 @@ const fullLimit = z.object({
       expires_in_seconds: z.number().nonnegative(),
     })
     .optional(),
-  missing_issue: z.boolean().optional(),
+  missing_key: z.boolean().optional(),
   unsupported_group_by: z.string().optional(),
 });
 
@@ -68,8 +69,8 @@ export type AccessHost = {
   host?: string;
   env?: Environment;
   runLimited?: boolean;
-  /** nodrail.yaml's `runs:`: how a branch's issue key is read, or none. */
-  issues?: IssueSettings;
+  /** The policy's declared keys: how a run's values are read. */
+  keys?: Readonly<KeyDeclarations>;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -89,13 +90,13 @@ const unplaced =
 
 /**
  * Where a call is: its run, its session's hash, the heartbeat event and the
- * run's issue key.
+ * run's keys declared `share: cloud`, each as `key.<name>`.
  */
 type Place = {
   run?: string;
   session?: string;
   event?: string;
-  issue?: string;
+  [key: `key.${string}`]: string;
   /** "1" on a call that starts a subagent, the one call grouped limits count. */
   dispatch?: "1";
 };
@@ -108,7 +109,7 @@ export function accessChecks(
     host = "claude-code",
     env = process.env,
     runLimited = false,
-    issues = {},
+    keys = {},
   }: AccessHost = {},
 ) {
   return async (
@@ -130,7 +131,7 @@ export function accessChecks(
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
     let place: Place;
     try {
-      place = runOf(event, env, issues);
+      place = runOf(event, env, keys);
     } catch (error) {
       // The run couldn't be named (git timed out, say): asked without it,
       // the control plane couldn't say it is stopped, so the call is blocked.
@@ -160,16 +161,17 @@ function runOf(
     tool_name?: unknown;
   },
   env: Environment,
-  issues: IssueSettings,
+  keys: Readonly<KeyDeclarations>,
 ): Place {
   const session = nonEmptyText(event.session_id);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const run = runKey(cwd, session, env, { pin: false });
   if (!run) return {};
-  // The control plane has the run's raw key, which names the branch: it is
-  // told the issue whatever it was read from, unless issue keys are off.
-  const issue = currentIssue(cwd, run, env, issues)?.issue;
-  const named = issue ? { run, issue } : { run };
+  // Only keys declared `share: cloud` leave the machine.
+  const shared = sharedKeys(currentKeys(cwd, run, env, keys), keys);
+  const named: Place = { run };
+  for (const [name, value] of Object.entries(shared))
+    named[`key.${name}`] = value;
   if (!session) return named;
   const name = event.hook_event_name;
   return {

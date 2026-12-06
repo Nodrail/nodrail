@@ -24,6 +24,7 @@ import {
 } from "@/server/db/token-context";
 import { answer, bearerToken, readBody } from "@/server/http/api";
 import { environmentQuery } from "@/contracts/v1/public-api";
+import { gatherKeyFilters } from "@/contracts/v1/keys";
 import { noInput } from "@/contracts/v1/management";
 import { page, toWire } from "./wire";
 
@@ -37,11 +38,15 @@ export type ApiCall<Params, Query> = {
   environment: string;
 };
 
-/** Each name once: a repeated parameter is a mistake, not a choice. */
+/**
+ * Each name once: a repeated parameter is a mistake, not a choice.
+ * `key.<name>=<value>` filters are read as `keys`, which only a read that
+ * filters by key takes.
+ */
 function readQuery(searchParams: URLSearchParams, schema: QuerySchema) {
-  const keys = [...searchParams.keys()];
-  if (new Set(keys).size !== keys.length) throw new AppError("INVALID_INPUT");
-  return parseInput(schema, Object.fromEntries(searchParams));
+  const names = [...searchParams.keys()];
+  if (new Set(names).size !== names.length) throw new AppError("INVALID_INPUT");
+  return parseInput(schema, gatherKeyFilters(Object.fromEntries(searchParams)));
 }
 
 /** The workspace's default environment, for a call that names none. */

@@ -58,9 +58,7 @@ function codexCommand(
   root: string,
   entry: string | null,
   setup: Pick<ProjectSetup, "connections" | "telemetry"> &
-    Partial<
-      Pick<ProjectSetup, "plugins" | "connect" | "issuePattern" | "issuesOff">
-    > = {
+    Partial<Pick<ProjectSetup, "plugins" | "connect">> = {
     connections: [],
     telemetry: null,
   },

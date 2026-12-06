@@ -798,9 +798,15 @@ describe("receipts", () => {
 });
 
 describe("local scorecards", () => {
-  test("groups pinned issues and counts only matching agent events", () => {
+  test("groups by a pinned key and counts only matching agent events", () => {
     const events: RunEvent[] = [
-      { type: "run.issue", at, issue: "ENG-42", source: "env" },
+      {
+        type: "run.key",
+        at,
+        name: "issue",
+        value: "ENG-42",
+        source: "env:NODRAIL_ISSUE",
+      },
       finished("dev", "done", { usd: 0.25, tokens: 900 }, "implement"),
       { ...action("dev", "implement"), outcome: "deny" },
       finished("qa", "pass", { usd: 0.1, tokens: 300 }, "verify"),
@@ -810,11 +816,11 @@ describe("local scorecards", () => {
         { run: "r1", events },
         { run: "r2", events: [finished("dev", "pass", {}, "other")] },
       ],
-      { by: "issue", agent: "dev" },
+      { by: "key.issue", agent: "dev" },
     );
 
     expect(result).toMatchObject({
-      by: "issue",
+      by: "key.issue",
       runs: 2,
       rows: [
         {
@@ -836,6 +842,24 @@ describe("local scorecards", () => {
         },
       ],
     });
+  });
+
+  test("filters runs by their pinned key values", () => {
+    const pinned = (value: string): RunEvent => ({
+      type: "run.key",
+      at,
+      name: "issue",
+      value,
+      source: "env:NODRAIL_ISSUE",
+    });
+    const runs = [
+      { run: "a", events: [pinned("ENG-1"), finished("dev", "pass", {}, "s")] },
+      { run: "b", events: [pinned("ENG-2"), finished("dev", "pass", {}, "s")] },
+      { run: "c", events: [finished("dev", "pass", {}, "s")] },
+    ];
+    expect(localScorecard(runs, { keys: { issue: "ENG-1" } }).runs).toBe(1);
+    expect(localScorecard(runs, { keys: { issue: "ENG-9" } }).runs).toBe(0);
+    expect(localScorecard(runs).runs).toBe(3);
   });
 
   test("groups reportable local scalar fields with distinct agent and execution counts", () => {

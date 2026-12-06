@@ -5,7 +5,7 @@ import { heartbeat, type Beat } from "./heartbeat";
 
 /**
  * The access check's part in coordination: its run's admission under the
- * policy's run limits (per issue, its session's), then the session's
+ * policy's run limits (per key, its session's), then the session's
  * heartbeat. Only a run let in is
  * recorded as active: a refused run (a full run limit, or a paused agent,
  * which is denied anyway and so takes no slot) does no work, so it is

@@ -68,26 +68,36 @@ function VerdictsCell({ run }: { run: RunSummaryDto }) {
   );
 }
 
-/** The issue the run works on, linking to every run on it. */
-function IssueCell({ run, base }: { run: RunSummaryDto; base: string }) {
-  if (!run.issueKey) return <td data-blank>—</td>;
+/** The run's shared keys, each linking to every run with that value. */
+function KeysCell({ run, base }: { run: RunSummaryDto; base: string }) {
+  const keys = Object.entries(run.keys);
+  if (!keys.length) return <td data-blank>—</td>;
   return (
     <td>
-      <Link
-        data-slot="run-issue"
-        className="underline-offset-4 hover:underline"
-        href={issueRunsHref(base, run.issueKey)}
-        aria-label={`Runs on issue ${run.issueKey}`}
-      >
-        <code>{run.issueKey}</code>
-      </Link>
+      {keys.map(([name, value]) => (
+        <Link
+          key={name}
+          data-slot="run-key"
+          className="mr-2 underline-offset-4 hover:underline"
+          href={keyRunsHref(base, name, value)}
+          aria-label={`Runs with ${name} ${value}`}
+        >
+          <code>
+            {name} {value}
+          </code>
+        </Link>
+      ))}
     </td>
   );
 }
 
-/** Activity's runs on one issue. */
-export const issueRunsHref = (base: string, issue: string) =>
-  activityHref(`${base}/activity`, { ...clearedQuery, issue }, "runs");
+/** Activity's runs with one value of a declared key. */
+export const keyRunsHref = (base: string, name: string, value: string) =>
+  activityHref(
+    `${base}/activity`,
+    { ...clearedQuery, keys: { [name]: value } },
+    "runs",
+  );
 
 /** Actions a gate or budget denied so far. */
 function HeldCell({ run }: { run: RunSummaryDto }) {
@@ -146,7 +156,7 @@ export function RunsTable({
       <thead>
         <tr>
           <th scope="col">Run</th>
-          <th scope="col">Issue</th>
+          <th scope="col">Keys</th>
           <th scope="col">Agents and steps</th>
           <th scope="col">Verdicts</th>
           <th scope="col">Stopped actions</th>
@@ -165,7 +175,7 @@ export function RunsTable({
               </DataTitleLink>
               <small>{run.agentKey ?? run.installationName}</small>
             </td>
-            <IssueCell run={run} base={base} />
+            <KeysCell run={run} base={base} />
             <StepsCell run={run} />
             <VerdictsCell run={run} />
             <HeldCell run={run} />

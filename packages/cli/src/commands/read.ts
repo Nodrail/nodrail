@@ -4,6 +4,7 @@ import { activityTable, runsTable, table } from "../format.ts";
 import { CliError, UsageError } from "../io.ts";
 import { noArgs, requireArg } from "./auth.ts";
 import { z } from "zod";
+import { KEY_NAME, KEY_VALUE } from "@nodrail/sdk";
 
 const filtersOf = (values: Values, names: (keyof Values)[]): Query =>
   Object.fromEntries(
@@ -11,6 +12,25 @@ const filtersOf = (values: Values, names: (keyof Values)[]): Query =>
       .filter((name) => values[name] !== undefined)
       .map((name) => [name, String(values[name])]),
   );
+
+/**
+ * `--key name=value`, each as the `key.<name>=value` filter the API takes.
+ * A name or value a key can't have is refused here, not sent.
+ */
+export function keyFilters(values: Values): Query {
+  const filters: Query = {};
+  for (const pair of (values.key as string[] | undefined) ?? []) {
+    const at = pair.indexOf("=");
+    const name = at < 0 ? "" : pair.slice(0, at);
+    const value = at < 0 ? "" : pair.slice(at + 1);
+    if (!KEY_NAME.test(name) || !KEY_VALUE.test(value))
+      throw new UsageError(
+        `--key takes name=value, a declared key's name and one of its values, such as --key issue=ENG-123; not ${JSON.stringify(pair)}.`,
+      );
+    filters[`key.${name}`] = value;
+  }
+  return filters;
+}
 
 const more = (cursor: string | null) =>
   cursor ? `\nMore: --cursor ${cursor}` : "";
@@ -38,17 +58,17 @@ export async function runs(command: Command) {
   noArgs(command);
   const page = await (
     await command.api()
-  ).runs(
-    filtersOf(command.values, [
+  ).runs({
+    ...filtersOf(command.values, [
       "q",
       "agent",
       "outcome",
       "range",
-      "issue",
       "limit",
       "cursor",
     ]),
-  );
+    ...keyFilters(command.values),
+  });
   command.print(page, () => runsTable(page.items) + more(page.next_cursor));
 }
 

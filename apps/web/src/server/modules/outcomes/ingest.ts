@@ -1,6 +1,6 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { issueFromBranch } from "@nodrail/sdk";
+import { onlyShared } from "@/server/modules/keys";
 import { fingerprint } from "@nodrail/sdk/protocol";
 import { TOKEN_CLOCK_SKEW_SECONDS } from "@/contracts/v1/evidence";
 import {
@@ -38,9 +38,9 @@ import { OutcomeError } from "./errors";
  *   undo a newer count.
  * - The run is the key `runKey()` gives the PR's branch in a clone of the
  *   repository, `github.com/<owner>/<name>/<head branch>`, and its hash.
- * - The issue is the one the head branch names by the default pattern
- *   (`DEFAULT_ISSUE_PATTERN`), as a run on that branch reads it unless its
- *   project names another pattern; null when it names none.
+ * - Its keys are what the head branch gives the `branch:` sources of the
+ *   keys the environment's live policy declares `share: cloud`, as a run
+ *   on that branch reads them: none by default, and `{}` with none.
  */
 
 /** GitHub Actions' tokens are only ever for repositories on github.com. */
@@ -67,7 +67,7 @@ const ITEM_COLUMNS = `pr_number integer, head_branch text, base_branch text,
   merge_sha text, merged_at timestamptz, merged_unmodified boolean,
   reverted boolean, reverted_at timestamptz, lines_added integer,
   lines_removed integer, churn_window_days integer, churned_lines integer,
-  run_key text, run_ref text, observed_at timestamptz, issue_key text`;
+  run_key text, run_ref text, observed_at timestamptz, keys jsonb`;
 
 /** What a newer observation replaces, in ITEM_COLUMNS' order after the first two. */
 const REPLACED = [
@@ -87,7 +87,7 @@ const REPLACED = [
   "run_key",
   "run_ref",
   "observed_at",
-  "issue_key",
+  "keys",
 ];
 
 /** Checks the token and the body, then keeps each PR's newest observation. */
@@ -108,15 +108,6 @@ export async function ingestOutcomes(
   )
     throw new OutcomeError("repository-mismatch");
   const bodyDigest = fingerprint(body);
-  const items = body.outcomes.map((o) => {
-    const runKey = outcomeRunKey(claims.repository, o.head_branch);
-    return {
-      ...o,
-      run_key: runKey,
-      run_ref: runRefOf(runKey),
-      issue_key: issueFromBranch(o.head_branch),
-    };
-  });
 
   return asSystem(body.workspace, async (scope) => {
     const { verifiers, environmentId } = await trustedVerifiers(
@@ -136,6 +127,19 @@ export async function ingestOutcomes(
       eventId: randomUUID(),
       expiresAt: claims.exp,
     });
+    // The keys the job read from each head branch: only names the live
+    // policy shares are kept. The control plane runs no team's expression.
+    const items = await Promise.all(
+      body.outcomes.map(async (o) => {
+        const runKey = outcomeRunKey(claims.repository, o.head_branch);
+        return {
+          ...o,
+          run_key: runKey,
+          run_ref: runRefOf(runKey),
+          keys: await onlyShared({ ...scope, environmentId }, o.keys),
+        };
+      }),
+    );
     const stored: unknown[] = await scope.manager.query(
       `INSERT INTO nodrail.pr_outcomes
          (workspace_id, environment_id, verifier_id, repository_id, repository,

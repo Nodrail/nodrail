@@ -164,7 +164,8 @@ test("a report-only agent counts once across its runs, per project", async () =>
   const scorecard = await withWorkspace(
     workspace.owner,
     workspace.id,
-    (context) => getScorecard(context, "development", { by: "issue", days: 7 }),
+    (context) =>
+      getScorecard(context, "development", { by: "key.issue", days: 7 }),
   );
   // Three executions in three runs, by two agents: the reviewer once.
   expect(scorecard.rows).toMatchObject([{ runs: 3, executions: 3, agents: 2 }]);

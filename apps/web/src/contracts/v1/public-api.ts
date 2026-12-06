@@ -11,7 +11,7 @@ import { POLICY_FILE_MAX_BYTES } from "./policies";
 import { SPEND_BREAKDOWNS, SPEND_RANGES } from "./usage";
 import { OUTCOME_BREAKDOWNS, OUTCOME_RANGES } from "./outcomes";
 import { RECEIPT_SINCE, sinceSeconds } from "./runs";
-import { issueKey } from "./runtime";
+import { keyBreakdown, keyFilters } from "./keys";
 
 /**
  * The personal API's queries and bodies. Unlike a page's URL, where anything
@@ -76,8 +76,8 @@ export const activityApiQuery = apiQuery({
 
 export const runsApiQuery = apiQuery({
   ...search,
-  /** Runs working on this issue (`ENG-123`). */
-  issue: issueKey.optional(),
+  /** Runs with these values of declared keys (`key.issue=ENG-123`). */
+  keys: keyFilters.optional(),
   cursor,
   limit,
 });
@@ -101,7 +101,7 @@ export const receiptsApiQuery = apiQuery({
 /** Measured spend in a window, broken down one way (M1). */
 export const spendQuery = apiQuery({
   range: z.enum(SPEND_RANGES).default("7d"),
-  by: z.enum(SPEND_BREAKDOWNS).default("model"),
+  by: z.union([z.enum(SPEND_BREAKDOWNS), keyBreakdown]).default("model"),
 });
 
 /** Merged PRs in a window (M3). */
@@ -112,7 +112,7 @@ export const outcomesQuery = apiQuery({
 /** PR outcomes and their cost in a window, broken down one way (M3). */
 export const outcomeInsightsQuery = apiQuery({
   range: z.enum(OUTCOME_RANGES).default("30d"),
-  by: z.enum(OUTCOME_BREAKDOWNS).default("agent"),
+  by: z.union([z.enum(OUTCOME_BREAKDOWNS), keyBreakdown]).default("agent"),
 });
 
 export const insightsQuery = apiQuery({
@@ -124,7 +124,8 @@ export const insightsQuery = apiQuery({
 
 export const scorecardQuery = apiQuery({
   ...insightsQuery.shape,
-  by: z.enum(["agent", "issue"]).default("agent"),
+  by: z.union([z.literal("agent"), keyBreakdown]).default("agent"),
+  keys: keyFilters.optional(),
   field: z
     .string()
     .regex(/^[A-Za-z][A-Za-z0-9_-]{0,62}(\.[A-Za-z][A-Za-z0-9_-]{0,62}){0,3}$/)

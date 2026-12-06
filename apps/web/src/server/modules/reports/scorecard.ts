@@ -11,7 +11,18 @@ import {
   UNMEASURED_KEY,
 } from "@/server/modules/outcomes/reads";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
-import { BREAKDOWN, usageBy, visible } from "@/server/modules/usage/reads";
+import {
+  breakdownOf,
+  usageBy,
+  usageKeyFilters,
+  visible,
+} from "@/server/modules/usage/reads";
+import {
+  breakdownKey,
+  hasKeys,
+  type KeyBreakdown,
+  type KeyFilters,
+} from "@/contracts/v1/keys";
 import { findEnvironment } from "@/server/modules/workspaces";
 import { loadRows } from "./index";
 import {
@@ -29,10 +40,13 @@ import {
 } from "./compute";
 type Options = {
   days: ReportWindow;
-  by: "agent" | "issue";
+  by: "agent" | KeyBreakdown;
   field?: string;
   agent?: string;
+  /** Only runs with these values of declared keys. */
+  keys?: KeyFilters;
 };
+type RunKeys = Record<string, string>;
 type Group = {
   steps: ReportStep[];
   actions: ReportAction[];
@@ -72,6 +86,7 @@ type GroupingOptions = {
   by: Options["by"];
   field?: string;
   filter?: string;
+  keys?: KeyFilters;
 };
 type GroupState = {
   groups: Map<string, Group>;
@@ -80,7 +95,7 @@ type GroupState = {
 };
 type RowInput = {
   name: string;
-  issue?: string | null;
+  keys: RunKeys;
   run: string;
   attributes: Record<string, unknown>;
   agentId: string;
@@ -105,6 +120,7 @@ function rowFor(state: GroupState, options: GroupingOptions, input: RowInput) {
   const normalized = input.name.toLowerCase();
   if (options.filter !== undefined && normalized !== options.filter)
     return null;
+  if (!hasKeys(input.keys, options.keys)) return null;
   const selected = options.field
     ? valueAt(input.attributes, options.field)
     : null;
@@ -117,7 +133,7 @@ function rowFor(state: GroupState, options: GroupingOptions, input: RowInput) {
     ? JSON.stringify(selected)
     : options.by === "agent"
       ? normalized
-      : (input.issue ?? "");
+      : (input.keys[breakdownKey(options.by)!] ?? "");
   const row = groupFor(state, key);
   row.runs.add(input.run);
   if (input.execution) {
@@ -129,7 +145,7 @@ function rowFor(state: GroupState, options: GroupingOptions, input: RowInput) {
 function addConnectedSteps(
   state: GroupState,
   connected: Awaited<ReturnType<typeof loadRows>>,
-  issueByRun: Map<string, string | null>,
+  keysByRun: Map<string, RunKeys>,
   options: GroupingOptions,
 ) {
   const steps = connected.steps.filter(
@@ -159,7 +175,7 @@ function addConnectedSteps(
   for (const step of steps)
     rowFor(state, options, {
       name: step.agent,
-      issue: issueByRun.get(step.runId),
+      keys: keysByRun.get(step.runId) ?? {},
       run: step.runId,
       attributes: step.attributes,
       agentId: step.agentId,
@@ -170,7 +186,7 @@ function addConnectedSteps(
 function addActions(
   state: GroupState,
   connected: Awaited<ReturnType<typeof loadRows>>,
-  issueByRun: Map<string, string | null>,
+  keysByRun: Map<string, RunKeys>,
   options: GroupingOptions,
 ) {
   const steps = new Map(
@@ -182,7 +198,7 @@ function addActions(
       : undefined;
     rowFor(state, options, {
       name: action.agent,
-      issue: issueByRun.get(action.runId),
+      keys: keysByRun.get(action.runId) ?? {},
       run: action.runId,
       attributes: step?.attributes ?? {},
       agentId: step?.agentId ?? action.agent,
@@ -201,7 +217,7 @@ function addReportedSteps(
     const runId = `reported:${local.run_id}`;
     rowFor(state, options, {
       name: local.agent,
-      issue: local.issue,
+      keys: local.keys,
       run: runId,
       attributes: {},
       // One agent across its runs, as field mode counts it: by project.
@@ -228,19 +244,25 @@ function groupRuns(
     executionsSeen: 0,
     executionsWithField: 0,
   };
-  const issues = new Map(connected.runs.map((run) => [run.id, run.issue_key]));
-  addConnectedSteps(state, connected, issues, options);
-  addActions(state, connected, issues, options);
+  const keys = new Map(connected.runs.map((run) => [run.id, run.keys]));
+  addConnectedSteps(state, connected, keys, options);
+  addActions(state, connected, keys, options);
   addReportedSteps(state, reported, options);
   return { ...state, group: (key: string) => groupFor(state, key) };
 }
 async function scorecardOutcomes(
   context: WorkspaceContext,
   environmentSlug: string,
-  { days, by, field, agent: filter }: Options,
+  { days, by, field, agent: filter, keys }: Options,
 ) {
+  const name = breakdownKey(by);
+  const filters = Object.keys(keys ?? {});
+  // Outcomes describe a value's whole work: never one agent's share of it,
+  // and narrowed by key only to the value the rows are grouped by.
   const outcomes =
-    field !== undefined || (by === "issue" && filter !== undefined)
+    field !== undefined ||
+    (name !== null && filter !== undefined) ||
+    filters.some((each) => each !== name)
       ? null
       : by === "agent"
         ? await outcomeInsightsByAgentName(
@@ -258,8 +280,10 @@ async function scorecardOutcomes(
     (outcomes?.rows ?? []).flatMap((row) => {
       if (row.key === UNMEASURED_KEY) return [];
       const key =
-        by === "issue" || row.key === "" ? row.key : row.label.toLowerCase();
+        name !== null || row.key === "" ? row.key : row.label.toLowerCase();
       if (by === "agent" && filter !== undefined && key !== filter) return [];
+      if (name !== null && keys?.[name] !== undefined && key !== keys[name])
+        return [];
       return [[key, row] as const];
     }),
   );
@@ -308,7 +332,7 @@ function scorecardRow(input: {
 export async function getScorecard(
   context: WorkspaceContext,
   environmentSlug: string,
-  { days, by, field, agent }: Options,
+  { days, by, field, agent, keys }: Options,
 ) {
   const environment = await findEnvironment(context, environmentSlug);
   const args = [context.workspaceId, environment.id, days];
@@ -331,25 +355,27 @@ export async function getScorecard(
   const { groups, group, executionsSeen, executionsWithField } = groupRuns(
     connected,
     reported,
-    { by, field, filter },
+    { by, field, filter, keys },
   );
   const scope = visible(context, 4);
+  const values = Object.values(keys ?? {});
   const usage = field
     ? new Map<string, RunUsageDto>()
     : await usageBy(
         context,
-        by === "issue"
-          ? BREAKDOWN.issue.key
-          : "coalesce(lower(p.agent_name), '')",
+        by === "agent"
+          ? "coalesce(lower(p.agent_name), '')"
+          : breakdownOf(by).key,
         `p.workspace_id = $1 AND p.environment_id = $2
      AND p.window_end >= ${windowStart} AND ${scope.where}
-     AND ($6::text IS NULL OR lower(p.agent_name) = $6)`,
-        [...args, ...scope.params, filter ?? null],
+     AND ($6::text IS NULL OR lower(p.agent_name) = $6)
+     ${usageKeyFilters(keys, 7)}`,
+        [...args, ...scope.params, filter ?? null, ...values],
       );
   const { byOutcome, truncated } = await scorecardOutcomes(
     context,
     environmentSlug,
-    { days, by, field, agent: filter },
+    { days, by, field, agent: filter, keys },
   );
   for (const key of usage.keys()) group(key);
   for (const key of byOutcome.keys()) group(key);

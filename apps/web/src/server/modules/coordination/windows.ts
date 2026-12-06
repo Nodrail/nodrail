@@ -1,25 +1,25 @@
 import "server-only";
-import type { RunLimit } from "@nodrail/sdk";
+import { limitKey, type RunLimit } from "@nodrail/sdk";
 import { AppError, type RuntimeContext } from "@/server/db/context";
 import { scopeKeyOf } from "./refs";
 
 // A run limit's window: the budget window its slots are reserved in, and
 // that admissions queue on (`active-runs:<project id | environment>`, or
-// per issue `active-runs:issue:<key>`).
+// per key value `active-runs:key:<name>=<value>`).
 
-const windowKey = (limit: RunLimit, context: RuntimeContext, issue?: string) =>
-  limit.across === "issue"
-    ? `active-runs:issue:${issue}`
+const windowKey = (limit: RunLimit, context: RuntimeContext, pair?: string) =>
+  limitKey(limit) !== null
+    ? `active-runs:key:${pair}`
     : `active-runs:${limit.across === "project" ? scopeKeyOf(context) : "environment"}`;
 
 /** Creates the limit's window if new and locks it until the call commits. */
 export async function lockWindow(
   context: RuntimeContext,
   limit: RunLimit,
-  issue?: string,
+  pair?: string,
 ) {
   const { manager, workspaceId, environmentId } = context;
-  const key = windowKey(limit, context, issue);
+  const key = windowKey(limit, context, pair);
   await manager.query(
     `INSERT INTO nodrail.budget_windows
        (workspace_id, environment_id, budget_key, window_key, per, across, unit)

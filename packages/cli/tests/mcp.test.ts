@@ -429,11 +429,14 @@ describe("reading", () => {
       ["get_insights", { days: 7 }],
     ] as const)
       expect((await call(name, args)).isError).toBe(false);
-    // Runs on one issue; a key that isn't one is refused before asking.
-    await call("list_runs", { issue: "ENG-42" });
-    expect(api.seen.at(-1)?.query).toEqual({ issue: "ENG-42" });
+    // Runs with one key's value; a value a key can't have is refused before asking.
+    await call("list_runs", { key: { issue: "ENG-42" } });
+    expect(api.seen.at(-1)?.query).toEqual({ "key.issue": "ENG-42" });
     const asked = api.seen.length;
-    expect((await call("list_runs", { issue: "fix it" })).isError).toBe(true);
+    expect(
+      (await call("list_runs", { key: { issue: "fix it" } })).isError,
+    ).toBe(true);
+    expect((await call("get_spend", { by: "issue" })).isError).toBe(true);
     expect(api.seen).toHaveLength(asked);
   });
 
@@ -477,9 +480,9 @@ describe("reading", () => {
       ],
       [
         "get_spend",
-        { range: "7d", by: "issue" },
+        { range: "7d", by: "key.issue" },
         "/insights/spend",
-        { range: "7d", by: "issue" },
+        { range: "7d", by: "key.issue" },
       ],
       ["list_active_runs", {}, "/runs/active", {}],
       ["list_pr_outcomes", { range: "90d" }, "/outcomes", { range: "90d" }],

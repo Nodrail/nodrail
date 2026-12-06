@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { effects } from "./policies";
+import { keyBreakdown } from "./keys";
 
 const count = z.number().int().nonnegative();
 const text = z.string();
@@ -10,7 +11,7 @@ const share = z.object({ count, of: count });
 export const insightsScorecard = z.object({
   source: z.literal("cloud"),
   days: z.literal([7, 30, 90]),
-  by: z.enum(["agent", "issue", "field"]),
+  by: z.union([z.enum(["agent", "field"]), keyBreakdown]),
   field: text.nullable().optional(),
   field_coverage: z
     .object({ executions: count, attributed: count })

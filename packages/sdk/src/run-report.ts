@@ -1,7 +1,8 @@
 // What the run hook records beside a decision: steps starting, and telling
 // reporting about each event once the ledger has it.
 import { readRun, record } from "./ledger.ts";
-import { reportedIssue, type IssueReport } from "./hook-issue.ts";
+import { reportedKeys } from "./hook-keys.ts";
+import type { KeyValues } from "./keys.ts";
 import type { LocalHookOptions, StepReport } from "./local-hook.ts";
 import type { Step } from "./run-steps.ts";
 import type { RunEvent } from "./runs.ts";
@@ -9,19 +10,19 @@ import type { RunEvent } from "./runs.ts";
 type Placed = { directory: string; run: string };
 
 /**
- * Reporting is told after the ledger has the event, with the run's issue;
- * it never blocks. The issue itself rides on every event, so its own
- * events, and a key ignored in favour of the pinned one, stay here.
+ * Reporting is told after the ledger has the event, with the run's keys
+ * declared `share: cloud`; it never blocks. The keys ride on every event,
+ * so their own events, and a value ignored for the pinned one, stay here.
  */
 export function reported(
   options: Pick<LocalHookOptions, "report">,
   run: string,
   entry: RunEvent,
-  { step, issue }: { step?: StepReport; issue: IssueReport | null },
+  { step, keys }: { step?: StepReport; keys: KeyValues | null },
 ) {
-  if (entry.type === "run.issue") return;
+  if (entry.type === "run.key") return;
   try {
-    options.report?.(run, entry, step, issue);
+    options.report?.(run, entry, step, keys);
   } catch {
     // Telemetry never changes a decision.
   }
@@ -42,6 +43,6 @@ export function startStep(
   } as const;
   record(at.directory, at.run, entry);
   reported(options, at.run, entry, {
-    issue: reportedIssue(readRun(at.directory, at.run), options),
+    keys: reportedKeys(readRun(at.directory, at.run), options.document),
   });
 }

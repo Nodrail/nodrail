@@ -12,6 +12,17 @@ type RawParams = Record<string, string | string[] | undefined>;
 const first = (value: string | string[] | undefined) =>
   typeof value === "string" ? value : undefined;
 
+/**
+ * The Console's key filter, `?key=<name>=<value>` (`key=issue=ENG-7`): one
+ * declared key's value, as the runs view narrows to it.
+ */
+const keysOf = (param: string | undefined) => {
+  const at = param?.indexOf("=") ?? -1;
+  return param && at > 0
+    ? { [param.slice(0, at)]: param.slice(at + 1) }
+    : undefined;
+};
+
 const isView = (value: unknown): value is ActivityView =>
   activityViews.includes(value as ActivityView);
 const isKind = (value: unknown): value is ActivityKind =>
@@ -29,7 +40,7 @@ export function readActivityParams(raw: RawParams) {
     outcome: first(raw.outcome),
     agent: first(raw.agent),
     run: first(raw.run),
-    issue: first(raw.issue),
+    keys: keysOf(first(raw.key)),
     range: first(raw.range),
     q: first(raw.q),
     check_token: first(raw.check_token),
@@ -44,7 +55,7 @@ export function readActivityParams(raw: RawParams) {
 
 /**
  * The filters each view reads. Runs have no kind, a run is its own page,
- * and only runs are narrowed to an issue.
+ * and only runs are narrowed to a key's value.
  */
 export function filtersFor(
   query: ActivityQuery,
@@ -53,7 +64,7 @@ export function filtersFor(
   if (view === "local" || view === "live") return activityQuery.parse({});
   return view === "runs"
     ? { ...query, kind: "all", run: "", check_token: undefined }
-    : { ...query, issue: "" };
+    : { ...query, keys: {} };
 }
 
 /** A link to Activity. Filters left at their default stay out of the URL. */
@@ -62,7 +73,7 @@ export function activityHref(
   query: ActivityQuery,
   view: ActivityView = "events",
 ) {
-  const { kind, outcome, agent, run, issue, range, q, check_token, cursor } =
+  const { kind, outcome, agent, run, keys, range, q, check_token, cursor } =
     filtersFor(query, view);
   const params = new URLSearchParams();
   if (view !== "events") params.set("view", view);
@@ -70,7 +81,8 @@ export function activityHref(
   if (outcome !== "all") params.set("outcome", outcome);
   if (agent) params.set("agent", agent);
   if (run) params.set("run", run);
-  if (issue) params.set("issue", issue);
+  const [key] = Object.entries(keys);
+  if (key) params.set("key", `${key[0]}=${key[1]}`);
   if (range !== "all") params.set("range", range);
   if (q) params.set("q", q);
   if (check_token) params.set("check_token", check_token);
@@ -86,14 +98,16 @@ export function isFiltered(
   query: ActivityQuery,
   view: ActivityView = "events",
 ) {
-  const { kind, outcome, agent, run, issue, range, q, check_token } =
-    filtersFor(query, view);
+  const { kind, outcome, agent, run, keys, range, q, check_token } = filtersFor(
+    query,
+    view,
+  );
   return Boolean(
     kind !== "all" ||
     outcome !== "all" ||
     agent ||
     run ||
-    issue ||
+    Object.keys(keys).length > 0 ||
     range !== "all" ||
     q ||
     check_token,

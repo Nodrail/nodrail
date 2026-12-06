@@ -4,10 +4,10 @@ import {
   Fk,
   Id,
   Int,
-  OptionalText,
   OptionalTime,
-  byIssue,
-  issueCheck,
+  byKeys,
+  Keys,
+  keysCheck,
   Text,
   Time,
   Uuid,
@@ -53,8 +53,8 @@ import { EvidenceVerifier } from "./evidence-entities";
   "pr_outcomes_run",
   `length("run_key") BETWEEN 1 AND 200 AND "run_ref" ~ '^[0-9a-f]{32}$'`,
 )
-@Check("pr_outcomes_issue_key", issueCheck)
-@Index("pr_outcomes_by_issue", ["workspaceId", "issueKey"], byIssue)
+@Check("pr_outcomes_keys", keysCheck)
+@Index("pr_outcomes_by_keys", byKeys)
 export class PrOutcome {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -84,8 +84,8 @@ export class PrOutcome {
   @Text() runKey!: string;
   /** `sha256(run_key)[0:32]`: a local run's `runRef`, a connected run's `key_ref`. */
   @Text() runRef!: string;
-  /** The issue its head branch names, by the default pattern; null with none. */
-  @OptionalText() issueKey!: string | null;
+  /** What its head branch gives the environment's declared, shared keys' `branch:` sources. */
+  @Keys() keys!: Record<string, string>;
   /** When the job computed it; only a newer observation replaces it. */
   @Time() observedAt!: Date;
   @Clock() receivedAt!: Date;

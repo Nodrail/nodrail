@@ -420,7 +420,12 @@ function sinkFor(shareText: boolean | undefined) {
       at: new Date().toISOString(),
       cwd: dir,
     });
-    sink.step("run-1", event, { message: body, via: "stop" }, issue);
+    sink.step(
+      "run-1",
+      event,
+      { message: body, via: "stop" },
+      issue ? { issue } : null,
+    );
     return event;
   };
   const entries = () => Promise.resolve(queued(folder) as Queued[]);
@@ -658,7 +663,7 @@ describe("what Cloud checks again, and what it lets go", () => {
 
 describe("an older control plane", () => {
   /** A server that refuses checked receipts, as origin/main's stepInput does. */
-  function olderServer(accepts = false, acceptsIssue = true) {
+  function olderServer(accepts = false, acceptsKeys = true) {
     const seen: Record<string, unknown>[] = [];
     const send = (async (url: string, init: RequestInit) => {
       const body = JSON.parse(init.body as string) as Record<string, unknown>;
@@ -667,7 +672,7 @@ describe("an older control plane", () => {
       const run = body.run as Record<string, unknown> | undefined;
       if (
         (!accepts && receipt && "checked" in receipt) ||
-        (!acceptsIssue && run?.issue)
+        (!acceptsKeys && run?.keys)
       )
         return Response.json(
           { error: { code: "INVALID_INPUT" } },
@@ -708,7 +713,7 @@ describe("an older control plane", () => {
     expect(usesFallback(at.folder, "checked-receipt")).toBe(false);
   });
 
-  test("learns both fallbacks from a server before issue keys and checked receipts", async () => {
+  test("learns both fallbacks from a server before keys and checked receipts", async () => {
     const at = sinkFor(true);
     const server = olderServer(false, false);
     at.finish(RECEIPT, "ENG-42");
@@ -717,7 +722,7 @@ describe("an older control plane", () => {
       run: { key: "run-1" },
       receipt: { verdict: "ship", findings: [], usage: {} },
     });
-    expect(server.seen.at(-1)?.run).not.toHaveProperty("issue");
+    expect(server.seen.at(-1)?.run).not.toHaveProperty("keys");
     expect(readStatus(at.folder)).toMatchObject({ rejected: 0 });
 
     const count = server.seen.length;

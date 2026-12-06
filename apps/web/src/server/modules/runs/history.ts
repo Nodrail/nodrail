@@ -8,6 +8,7 @@ import {
   type AccountableDocument,
   type GuardCall,
   type Descriptor,
+  type KeyDeclarations,
   type LoopGuard,
   type NumericBudget,
   type PolicyBudget,
@@ -59,6 +60,8 @@ export type RunPolicy = {
   briefs?: Record<string, BriefContract>;
   /** By `<tool>.<operation>`, when the file declares operation inputs. */
   inputs?: Record<string, InputContract>;
+  /** By name, when the file declares keys: what PR outcomes' branches are read with. */
+  keys?: KeyDeclarations;
   /** Each rule's typed `where`, by logical rule id: a rule row has no place for it. */
   where?: Record<string, CompiledCondition[]>;
   /**
@@ -131,7 +134,7 @@ function runDocument(
   base: { rules: PolicyDocument["rules"] },
   live: RunPolicy,
 ): PolicyDocument {
-  const { receipts, gates, budgets, briefs, inputs, where } = live;
+  const { receipts, gates, budgets, briefs, inputs, keys, where } = live;
   const { limits, evidence } = live;
   const coordinated = coordinatedOf(live);
   const accountable =
@@ -147,6 +150,7 @@ function runDocument(
     receipts: pinned,
     ...(briefs ? { briefs } : {}),
     ...(inputs ? { inputs } : {}),
+    ...(keys ? { keys } : {}),
     gates: gates.map((gate) => ({
       ...gate,
       requires: gate.requires.map((need) => ({

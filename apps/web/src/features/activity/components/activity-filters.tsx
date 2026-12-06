@@ -120,23 +120,33 @@ function RunChip({ name, onClear }: { name: string; onClear: () => void }) {
   );
 }
 
-/** The issue the runs are narrowed to, as a button that widens them again. */
-function IssueChip({ issue, onClear }: { issue: string; onClear: () => void }) {
+/** The key value the runs are narrowed to, as a button that widens them again. */
+function KeyChip({
+  name,
+  value,
+  onClear,
+}: {
+  name: string;
+  value: string;
+  onClear: () => void;
+}) {
   return (
     <Button
       type="button"
       variant="secondary"
-      aria-label={`Issue ${issue}: show runs on every issue`}
+      aria-label={`${name} ${value}: show runs with any ${name}`}
       className="max-w-full"
       onClick={onClear}
     >
-      <span className="truncate">Issue {issue}</span>
+      <span className="truncate">
+        {name} {value}
+      </span>
       <X aria-hidden="true" />
     </Button>
   );
 }
 
-/** What the list is narrowed to beyond the dropdowns: a run, or an issue. */
+/** What the list is narrowed to beyond the dropdowns: a run, or a key's value. */
 function NarrowedTo({
   view,
   shown,
@@ -152,9 +162,14 @@ function NarrowedTo({
     return (
       <RunChip name={runKey ?? shown.run} onClear={() => change({ run: "" })} />
     );
-  if (view === "runs" && shown.issue)
+  const [key] = Object.entries(shown.keys);
+  if (view === "runs" && key)
     return (
-      <IssueChip issue={shown.issue} onClear={() => change({ issue: "" })} />
+      <KeyChip
+        name={key[0]}
+        value={key[1]}
+        onClear={() => change({ keys: {} })}
+      />
     );
   return null;
 }
@@ -170,7 +185,7 @@ export function filterCount(query: ActivityQuery, view: ActivityView) {
     query.range !== "all",
     view === "events" && query.kind !== "all",
     view === "events" && query.run !== "",
-    view === "runs" && query.issue !== "",
+    view === "runs" && Object.keys(query.keys).length > 0,
     view === "events" && !!query.check_token,
   ].filter(Boolean).length;
 }

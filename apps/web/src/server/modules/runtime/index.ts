@@ -129,7 +129,7 @@ export async function submitAction(
   const place = declared
     ? await enterRun(
         context,
-        // Its key and issue; its step as the caller is admitted.
+        // Its key and keys; its step as the caller is admitted.
         { ...declared, step: callerStep(caller, declared.step) },
         readsRuns(policy),
       )

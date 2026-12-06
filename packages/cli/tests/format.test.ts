@@ -24,21 +24,23 @@ describe("text from the server", () => {
     expect(shown.split("\n")).toHaveLength(2);
   });
 
-  test("a run table has the issue each run works on", () => {
+  test("a run table has the keys each run shares", () => {
     const shown = runsTable([
       {
         id: "r1",
         key: "acme/feat/ENG-7-login",
-        issue_key: "ENG-7",
+        keys: { issue: "ENG-7" },
         agent_key: "dev",
         status: "idle",
         steps: 0,
         actions: 1,
+        waiting: 0,
+        held: 0,
         last_activity_at: "2026-11-12T10:00:00.000Z",
       } as Run,
     ]);
-    expect(shown.split("\n")[0]).toMatch(/KEY\s+ISSUE\s+AGENT/);
-    expect(shown.split("\n")[1]).toMatch(/ENG-7-login\s+ENG-7\s+dev/);
+    expect(shown.split("\n")[0]).toMatch(/KEY\s+KEYS\s+AGENT/);
+    expect(shown.split("\n")[1]).toMatch(/ENG-7-login\s+issue=ENG-7\s+dev/);
   });
 
   test("an activity table does too", () => {

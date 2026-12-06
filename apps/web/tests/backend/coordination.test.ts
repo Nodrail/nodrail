@@ -593,8 +593,11 @@ describe("max_active_runs", () => {
   });
 });
 
-/** One session per issue, with these fields on the limit. */
+/** One session per value of a declared `issue` key, with these fields on the limit. */
 const PER_ISSUE = (fields = "") => `- required_engine_version: 6
+- contracts:
+    keys:
+      issue: { from: [env:NODRAIL_ISSUE], share: cloud }
 - rule: Anything
   tool: files
   operation: file.write
@@ -603,7 +606,7 @@ const PER_ISSUE = (fields = "") => `- required_engine_version: 6
 - run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: issue
+  across: key.issue
 ${fields}`;
 
 async function perIssue(fields = "") {
@@ -623,7 +626,7 @@ const onIssue = (
   place: { run: string; session: string },
   issue?: string,
   event = "PreToolUse",
-) => access(token, { ...place, event }, issue ? { issue } : {});
+) => access(token, { ...place, event }, issue ? { "key.issue": issue } : {});
 
 describe("grouped run-limit capability diagnostics", () => {
   const grouped = (mode = "") => `- required_engine_version: 6
@@ -724,7 +727,7 @@ ${mode}`;
   });
 });
 
-describe("max_active_runs across: issue", () => {
+describe("max_active_runs across: key.issue", () => {
   test("a second session on the issue is refused, even on the same branch, naming the live run", async () => {
     const { w, token, second } = await perIssue();
     await dispatch(token, "dev", { key: "feat/ENG-1-login" });
@@ -739,8 +742,8 @@ describe("max_active_runs across: issue", () => {
       id: "solo",
       max: 1,
       active: 1,
-      across: "issue",
-      issue: "ENG-1",
+      across: "key.issue",
+      key: "ENG-1",
       holder: {
         run: "feat/ENG-1-login",
         idle_seconds: expect.any(Number),
@@ -763,7 +766,7 @@ describe("max_active_runs across: issue", () => {
     expect(
       await admin.query(
         `SELECT count(*)::int AS n FROM nodrail.active_sessions
-         WHERE workspace_id = $1 AND issue_key = 'ENG-1'`,
+         WHERE workspace_id = $1 AND keys->>'issue' = 'ENG-1'`,
         [w.id],
       ),
     ).toEqual([{ n: 1 }]);
@@ -771,7 +774,7 @@ describe("max_active_runs across: issue", () => {
     await onIssue(token, a, "ENG-1", "SessionEnd");
     expect((await onIssue(second, b, "ENG-1")).json.run_limit).toBeNull();
     expect((await onIssue(token, a, "ENG-1")).json.run_limit).toMatchObject({
-      issue: "ENG-1",
+      key: "ENG-1",
       active: 1,
     });
   });
@@ -794,7 +797,7 @@ describe("max_active_runs across: issue", () => {
     expect(admitted).toHaveLength(1);
     for (const { status, json } of answers)
       if (status === 200 && json.run_limit)
-        expect(json.run_limit).toMatchObject({ issue: "ENG-8", active: 1 });
+        expect(json.run_limit).toMatchObject({ key: "ENG-8", active: 1 });
   });
 
   test("a session whose lease ran out lets the next one in, and is then refused itself", async () => {
@@ -813,7 +816,7 @@ describe("max_active_runs across: issue", () => {
     });
   });
 
-  test("a stopped run lets go of its issue", async () => {
+  test("a stopped run lets go of its value", async () => {
     const { w, token } = await perIssue();
     await dispatch(token, "dev", { key: "feat/a" });
     const a = { run: "feat/a", session: session() };
@@ -829,7 +832,7 @@ describe("max_active_runs across: issue", () => {
     expect((await onIssue(token, b, "ENG-3")).json.run_limit).toBeNull();
   });
 
-  test("other issues and runs with no issue key aren't limited", async () => {
+  test("other values and runs with no value aren't limited", async () => {
     const { w, token } = await perIssue();
     await onIssue(token, { run: "feat/a", session: session() }, "ENG-4");
     expect(
@@ -850,15 +853,15 @@ describe("max_active_runs across: issue", () => {
     ).toEqual([]);
   });
 
-  test("require_issue refuses a run with no issue key", async () => {
-    const { token } = await perIssue("  require_issue: true\n");
+  test("require_key refuses a run with no value for the key", async () => {
+    const { token } = await perIssue("  require_key: true\n");
     const place = { run: "feat/a", session: session() };
     expect((await onIssue(token, place)).json.run_limit).toEqual({
       id: "solo",
       max: 1,
       active: 0,
-      across: "issue",
-      missing_issue: true,
+      across: "key.issue",
+      missing_key: true,
     });
     expect((await onIssue(token, place, "ENG-6")).json.run_limit).toBeNull();
   });
@@ -873,15 +876,15 @@ describe("max_active_runs across: issue", () => {
       run_limit: null,
       run_limit_warning: {
         id: "solo",
-        across: "issue",
-        issue: "ENG-7",
+        across: "key.issue",
+        key: "ENG-7",
         active: 1,
       },
     });
     expect(
       await admin.query(
         `SELECT count(*)::int AS n FROM nodrail.active_sessions
-         WHERE workspace_id = $1 AND issue_key = 'ENG-7' AND ended_at IS NULL`,
+         WHERE workspace_id = $1 AND keys->>'issue' = 'ENG-7' AND ended_at IS NULL`,
         [w.id],
       ),
     ).toEqual([{ n: 2 }]);

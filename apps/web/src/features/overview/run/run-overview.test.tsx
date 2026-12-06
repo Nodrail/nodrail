@@ -25,7 +25,7 @@ const budget = (
 const run = (overrides: Partial<RunOverviewDto> = {}): RunOverviewDto => ({
   id: "6a1f9c1e-62d4-4d8e-9f0f-1b2c3d4e5f60",
   key: "acme/app/feat-page",
-  issueKey: null,
+  keys: {},
   installationName: "bot-dev",
   agentKey: "bot",
   createdAt: "2026-11-28T09:00:00.000Z",
@@ -76,7 +76,7 @@ const run = (overrides: Partial<RunOverviewDto> = {}): RunOverviewDto => ({
     repository: "acme/app",
     prNumber: 42,
     headBranch: "feat-page",
-    issueKey: null,
+    keys: {},
     mergedAt: "2026-11-27T09:00:00.000Z",
     mergedUnmodified: true,
     reverted: false,

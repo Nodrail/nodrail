@@ -401,7 +401,7 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 | `logout`                               | Forgets the saved token                                                                           |
 | `whoami`                               | The person, workspace, role and scopes behind the token                                           |
 | `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                               |
-| `runs`                                 | Runs, each with its issue; `--q`, `--agent`, `--outcome`, `--range`, `--issue ENG-123`            |
+| `runs`                                 | Runs, each with its shared keys; `--q`, `--agent`, `--outcome`, `--range`, `--key issue=ENG-123`  |
 | `runs receipts`                        | Receipts this machine's run ledger kept; no token needed (see [Receipts](#receipts))              |
 | `run <id>`                             | One run and its timeline                                                                          |
 | `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                               |
@@ -465,6 +465,39 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 - A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
 - In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing. The one exception: when a loop guard stopped the run and the control plane refused the stop (a control plane without the route yet, a token without the scope), the console never saw it and the ledger alone holds it, so `nodrail resume` lifts it there.
 
+## Recipe: group work by issue key
+
+Nothing in Nodrail knows what an issue is. To add up runs, spend and PR outcomes by your tracker's key (`ENG-123`), declare it once in `nodrail.yaml`:
+
+```yaml fragment
+keys:
+  issue:
+    # Tried in order: the first that gives a value wins.
+    from:
+      - env:NODRAIL_ISSUE # set by a person or a launcher
+      - brief:issue # a dispatch brief's reported, unclassified field
+      - "branch:([A-Z][A-Z0-9]+-\\d+)" # fix/ENG-123-login gives ENG-123
+    share: cloud # leave out to keep it on this machine
+```
+
+`nodrail policy lock` checks it: a `branch:` expression needs exactly one capture group and, like `pattern`, the [narrow grammar](../../sdk/docs/runs.md#keys) that keeps matching fast, and a `brief:` source a field some agent's brief reports. `nodrail apply` carries it to the hook, which pins each run's value in its ledger (`nodrail-policy runs show`). With `share: cloud`:
+
+```sh
+nodrail runs --key issue=ENG-123
+```
+
+lists the runs on one issue, and `GET /api/v1/insights/spend?by=key.issue`, `/insights/outcomes?by=key.issue`, `/insights/scorecard?by=key.issue`, or the MCP tools `get_spend` and `get_agent_scorecard` with `by: "key.issue"`, add them up. A limit can keep one session per issue:
+
+```yaml
+- required_engine_version: 6
+- run_limit: One session per issue
+  id: solo
+  max_active_runs: 1
+  across: key.issue
+```
+
+**Migrating from `runs:`.** Earlier releases had one built-in issue key, set with `runs.issue_pattern` and `runs.issues`, and limits `across: issue` with `require_issue`. They are gone, with no alias: a nodrail.yaml with `runs:` doesn't lock. The declaration above is what `NODRAIL_ISSUE`, a brief's `issue` and the default branch pattern did; for `runs.issue_pattern: 'gh-(\d+)'` write `"branch:(gh-\\d+)"` (the one capture group is the value); for `runs.issues: false`, declare no key. Write `across: key.issue` for `across: issue`, and `require_key` for `require_issue`. A key leaves the machine only with `share: cloud`; reads take `key.issue` for `issue` (`--key issue=ENG-123`, `by=key.issue`).
+
 ## Grouped dispatch leases
 
 A run limit with [`group_by`](../../sdk/docs/rules.md#run-limits-and-path-locks) counts synchronous agent dispatches in this Git clone. The hook gives a dispatch's slot back at its outcome, or at its session's `Stop` or `SessionEnd`, and a lease expires an hour after its session's last sign of life. A live dispatch silent for that long loses its slot too: a permission prompt left waiting, a long MCP call, a shell command whose timeout was raised past an hour, or a laptop asleep. To free a slot sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
@@ -504,4 +537,4 @@ Nothing here is sent to Nodrail. A connected hook sends a step's verdict, findin
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `outcome submit` | From a GitHub Actions job on the default branch: what happened to each merged PR, as counts, sent with the job's OIDC token |
 
-Git computes, in the job, whether each PR merged unmodified, whether it was reverted, the lines it added and removed, and how many of its added lines changed again within `--churn-days` (7) of the merge. The control plane puts them next to the measured cost of the run that worked on the PR's branch: cost per merged PR and per surviving PR, by agent, person, repo, model and issue (the issue key the branch names, such as `ENG-123`; see [issue keys](../../sdk/docs/runs.md#issue-keys)). A person runs this in CI, never an agent. See [PR outcomes](outcomes.md) and the example workflow [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml).
+Git computes, in the job, whether each PR merged unmodified, whether it was reverted, the lines it added and removed, and how many of its added lines changed again within `--churn-days` (7) of the merge. The control plane puts them next to the measured cost of the run that worked on the PR's branch: cost per merged PR and per surviving PR, by agent, person, repo, model, or a declared key (`key.issue`: the value the run shared, or the one the PR's branch gives with the key's own `branch:` sources; see [keys](../../sdk/docs/runs.md#keys)). A person runs this in CI, never an agent. See [PR outcomes](outcomes.md) and the example workflow [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml).

@@ -20,6 +20,8 @@ import { spendBreakdown } from "@/server/modules/usage/reads";
 import { OutcomeInsight } from "@/features/outcomes/components/outcome-insight";
 import { OUTCOME_BREAKDOWNS, outcomeRangeFor } from "@/contracts/v1/outcomes";
 import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
+import { byKey } from "@/contracts/v1/keys";
+import { sharedKeyNames } from "@/server/modules/keys";
 import { appPath } from "@/lib/product-path";
 import { ScorecardInsight } from "./scorecard-insight";
 
@@ -143,7 +145,8 @@ async function Spend(props: SectionProps) {
   const range = spendRangeFor(props.days);
   const spend = await readForPage(props.workspace, async (context) => {
     const rows = [];
-    for (const by of SPEND_BREAKDOWNS)
+    const keys = await sharedKeyNames(context, props.environment);
+    for (const by of [...SPEND_BREAKDOWNS, ...keys.map(byKey)])
       rows.push([
         by,
         await spendBreakdown(context, props.environment, range, by),
@@ -162,7 +165,8 @@ async function Outcomes(props: SectionProps) {
     props.workspace,
     async (context) => {
       const rows = [];
-      for (const by of OUTCOME_BREAKDOWNS)
+      const keys = await sharedKeyNames(context, props.environment);
+      for (const by of [...OUTCOME_BREAKDOWNS, ...keys.map(byKey)])
         rows.push([
           by,
           await outcomeInsights(context, props.environment, range, by),

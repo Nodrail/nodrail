@@ -10,12 +10,12 @@ Both are entries in the same rules files as rules, and need engine level 3 (see 
 
 ## Words
 
-| Word | Meaning |
-| --- | --- |
-| Run | One piece of work, named by a key your integration chooses: an issue, a branch, a session. |
-| Step | One agent working inside a run, from start to finish. Steps are named by agent: `dev`, `qa`, `reviewer`. |
-| Receipt | What an agent reports when its step ends: a verdict, findings, and usage it reports. |
-| Action | A decided tool call, recorded in the run with the step and agent that made it. |
+| Word    | Meaning                                                                                                  |
+| ------- | -------------------------------------------------------------------------------------------------------- |
+| Run     | One piece of work, named by a key your integration chooses: a branch, a session, or `NODRAIL_RUN`.       |
+| Step    | One agent working inside a run, from start to finish. Steps are named by agent: `dev`, `qa`, `reviewer`. |
+| Receipt | What an agent reports when its step ends: a verdict, findings, and usage it reports.                     |
+| Action  | A decided tool call, recorded in the run with the step and agent that made it.                           |
 
 Agent names in a run are the names of the steps (for Claude Code, the subagent type), not the Nodrail agent a rule's `agent:` field selects. Actions outside any step are agent `main`.
 
@@ -40,7 +40,11 @@ Agent names in a run are the names of the steps (for Claude Code, the subagent t
   resource: { kind: agent, match: exact, value: github }
   requires:
     - { agent: qa, verdict: pass, since: { list: builders } }
-    - { agent: reviewer, verdict: [ship, ship_with_debt], since: { list: builders } }
+    - {
+        agent: reviewer,
+        verdict: [ship, ship_with_debt],
+        since: { list: builders },
+      }
 ```
 
 A gate matches exactly as a rule with the same fields would: `tool`, `operation` and `resource`, or `command`, plus `condition`, `agent`, `installation`, `expires` and `enabled`. Like a rule, it is named in decisions by its `id`, or by an id made from its name when it has none (see [Ids](rules.md#ids)). Instead of `effect` it has:
@@ -148,10 +152,10 @@ lesson: run the slow suite before handing back
 
 Receipt text is local first. A hook from this release never sends a receipt block as written: the connected hook (`connect: { decide: cloud }`) and the `@nodrail/sdk/hooks` Cloud hook read it here and send that reading. The Cloud hook reads a declared receipt with the contract `nodrail apply` wrote to `.nodrail/contracts.json`:
 
-| Receipt | Sent | Kept here only |
-| --- | --- | --- |
-| Fixed (`nodrail-receipt` with no contract) | `verdict`, `findings`, `tokens`, `usd` | `reason`, `lesson`, every other key, the text around the block |
-| Declared contract | The reading's state and contract digest; issues by declared path and code; for a valid receipt its value without classified values and without free text | Every string and list of strings, unless the contract marks it `share: cloud` **and** the project sets `connect.receipt_text: cloud` |
+| Receipt                                    | Sent                                                                                                                                                     | Kept here only                                                                                                                       |
+| ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Fixed (`nodrail-receipt` with no contract) | `verdict`, `findings`, `tokens`, `usd`                                                                                                                   | `reason`, `lesson`, every other key, the text around the block                                                                       |
+| Declared contract                          | The reading's state and contract digest; issues by declared path and code; for a valid receipt its value without classified values and without free text | Every string and list of strings, unless the contract marks it `share: cloud` **and** the project sets `connect.receipt_text: cloud` |
 
 Shared text is redacted with the redactor decision reports use (tokens, keys, credentials in URLs and headers become `[redacted]`), then capped at 500 characters a field and 2 KB a receipt; text past the cap is cut with `…`. The project's opt-in is the hook's to apply: the control plane enforces the contract's marks, not `connect.receipt_text`. Before it keeps anything it drops classified values and every string the contract doesn't mark `share: cloud`, and redacts and caps the rest, however the receipt arrived, so a hook that sends more still has it dropped. `nodrail apply` is recommended, not required: without the agent's contract in `.nodrail/contracts.json`, the Cloud hook asks the control plane for it (`GET /api/v1/runtime/receipt-contract`), keeps a copy in Nodrail's own folder (the git directory, else `~/.nodrail`; one per Cloud and credential, so projects and environments never share one), and reads the receipt with it. An enrolled installation reads `.nodrail/contracts.json` instead: Cloud answers it `NOT_FOUND`, since its policy is pinned by digest. Only the contracts file says the project shares text, so without it no text goes. The copy only says how to read: the control plane pins the digest and checks the value again, so a changed copy can't make a receipt count. When the control plane says the hook read a receipt with an out-of-date contract, the hook asks for the current one and sends the receipt again, which replaces it (when the agent has no contract any more, the copy goes and the receipt is sent as a fixed one); meanwhile the step shows "contract out of date" and its verdict counts for nothing. When it was the project's `.nodrail/contracts.json` that was out of date, the person is told to run `nodrail apply`, even once the resend counts. If the control plane can't be asked, a fixed reading goes (verdict, findings and usage, no text) and the person is told on screen. If the hook's receipt checker can't load, a fixed receipt in the plain forms above is still read for its verdict, findings and usage by the hook itself (anything it can't be sure it reads as the parser does goes with nothing read), and a declared one goes with nothing read. Only hooks older than this release send a block as written (at most 8 KB): the control plane reads it to judge it and keeps none of its free text, since it can't see the project's choice. Telemetry spans never carried receipt text and still don't. See [Free text: local first](contracts.md#free-text-local-first-share) for `share`.
 
@@ -187,14 +191,14 @@ In Nodrail’s **GitHub merge check pilot**, an adapter checked the repository, 
 
 Gates and budgets don't depend on the model or its provider: Nodrail sees tool calls, not the model. What differs is how much of the run each integration records for you.
 
-| Integration | Run | Steps and receipts | Per-step budgets | Gates on another agent's step |
-| --- | --- | --- | --- | --- |
-| Claude Code, local hook (`nodrail-policy hook`) | Automatic | Automatic, from subagents | Yes | Yes |
-| Claude Code, Nodrail plugin (control plane) | Automatic | Automatic, from subagents | Yes | Yes |
-| TypeScript SDK (`@nodrail/sdk`), with any framework: OpenAI Agents, Vercel AI SDK, LangChain, MCP, your own loop | `run` option or `NODRAIL_RUN` | Wrap each agent's work in `nodrail.step()` | Yes | Yes |
-| Codex, local hook or Nodrail plugin | Automatic | Automatic, from the agents `spawn_agent` starts, once their hooks are trusted in `/hooks` | Yes | Yes |
-| [Host API](https://nodrail.com/docs/runtime-api) (any language) | `run` on each intent | `POST /api/v1/runtime/steps` | Yes | Yes |
-| This engine as a library | Pass `run` to `simulate()` | You keep the history, with `change` on actions | Yes | Yes |
+| Integration                                                                                                      | Run                           | Steps and receipts                                                                        | Per-step budgets | Gates on another agent's step |
+| ---------------------------------------------------------------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------- | ---------------- | ----------------------------- |
+| Claude Code, local hook (`nodrail-policy hook`)                                                                  | Automatic                     | Automatic, from subagents                                                                 | Yes              | Yes                           |
+| Claude Code, Nodrail plugin (control plane)                                                                      | Automatic                     | Automatic, from subagents                                                                 | Yes              | Yes                           |
+| TypeScript SDK (`@nodrail/sdk`), with any framework: OpenAI Agents, Vercel AI SDK, LangChain, MCP, your own loop | `run` option or `NODRAIL_RUN` | Wrap each agent's work in `nodrail.step()`                                                | Yes              | Yes                           |
+| Codex, local hook or Nodrail plugin                                                                              | Automatic                     | Automatic, from the agents `spawn_agent` starts, once their hooks are trusted in `/hooks` | Yes              | Yes                           |
+| [Host API](https://nodrail.com/docs/runtime-api) (any language)                                                  | `run` on each intent          | `POST /api/v1/runtime/steps`                                                              | Yes              | Yes                           |
+| This engine as a library                                                                                         | Pass `run` to `simulate()`    | You keep the history, with `change` on actions                                            | Yes              | Yes                           |
 
 On the control plane, a run belongs to the installation that reports it: another installation using the same key gets a run of its own, and can't record steps in yours. With Codex (0.169 or later), each agent `spawn_agent` starts is a step: Codex runs `SubagentStart` as it starts and `SubagentStop` at the end of each of its turns, with the child's thread id and the type it was spawned as, and names it on each of its calls. Its receipt is read from the turn's final message; a later turn (the agent given more work) is a new step, `<id>#<n>`, so the latest turn decides, as a resumed subagent does on Claude Code. It starts at the child's own `UserPromptSubmit` for the turn, or at the parent's `send_input`, `followup_task` or `resume_agent` naming the child's thread id, if the child did nothing since its last turn finished (once it has, a turn no hook saw is running, and the input joins it). `send_message` only queues a message and starts no turn: it is governed like the others but opens no step. A turn started by a message between agents runs no hook, so its finish counts only if no other agent did anything and nothing changed since the child last finished, and otherwise it has no start and meets no gate. This is the local hook's; with the Nodrail plugin and Cloud the first turn's receipt is kept for now, so put `since:` on gates that check another agent's work. Codex's own internal agents (reviews, memory) are no steps. Changes count as work in every integration: the local hook and `nodrail-policy test` record them, and the control plane works them out from each action it decides.
 
@@ -217,10 +221,24 @@ On the control plane, a run belongs to the installation that reports it: another
       }
     ],
     "SubagentStart": [
-      { "hooks": [{ "type": "command", "command": "nodrail-policy hook /path/to/rules.yaml" }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "nodrail-policy hook /path/to/rules.yaml"
+          }
+        ]
+      }
     ],
     "SubagentStop": [
-      { "hooks": [{ "type": "command", "command": "nodrail-policy hook /path/to/rules.yaml" }] }
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "nodrail-policy hook /path/to/rules.yaml"
+          }
+        ]
+      }
     ]
   }
 }
@@ -238,7 +256,7 @@ Claude Code sends the subagent's id and type with every event it makes. These ar
 }
 ```
 
-```json
+````json
 {
   "hook_event_name": "SubagentStop",
   "session_id": "s-1",
@@ -247,15 +265,15 @@ Claude Code sends the subagent's id and type with every event it makes. These ar
   "agent_type": "qa",
   "last_assistant_message": "All checks ran.\n\n```nodrail-receipt\nverdict: pass\n```"
 }
-```
+````
 
 What the hook does with each event:
 
-| Event | Recorded | Decided |
-| --- | --- | --- |
-| `PreToolUse` | An action: tool, operation, outcome, and the step that took it (`agent_id`, `agent_type`), or `main` | Rules, gates and budgets, with the run's history |
-| `SubagentStart` | The step starts | Nothing |
-| `SubagentStop` | The step finishes, with the receipt read from its last message | Nothing; a step that sent no receipt finishes with no verdict |
+| Event                              | Recorded                                                                                                                                                                                                                               | Decided                                                                                  |
+| ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `PreToolUse`                       | An action: tool, operation, outcome, and the step that took it (`agent_id`, `agent_type`), or `main`                                                                                                                                   | Rules, gates and budgets, with the run's history                                         |
+| `SubagentStart`                    | The step starts                                                                                                                                                                                                                        | Nothing                                                                                  |
+| `SubagentStop`                     | The step finishes, with the receipt read from its last message                                                                                                                                                                         | Nothing; a step that sent no receipt finishes with no verdict                            |
 | `PreToolUse` on `SubagentHandback` | A subagent in `auto` permission mode hands back its report: the step finishes with the receipt it carries once the call goes ahead (it does when no rule covers it), and the stop that follows, which carries no message, adds nothing | With a receipt contract, an invalid or missing receipt is denied so the subagent resends |
 
 Starting a subagent is `tool: claude-code`, `operation: agent`, with the subagent's type as an `agent` resource. Claude Code's earlier name for the tool, `Task`, is described the same way. Types are named the way runs name agents: lowercase, with anything but letters, digits, `_` and `-` turned into `-`, so `vercel:deployment-expert` is `vercel-deployment-expert`. A start with no type is `general-purpose`.
@@ -321,50 +339,58 @@ receipts:
 
 Different steps in the same run can report different cases. A second agent can report the same case under its own receipt contract. Use `report: true` to include a property in the receipt projection. For free strings, also mark the property `share: cloud` and set `connect.receipt_text: cloud` at the project level. Keep classified and local-only values out of the reporting projection.
 
-### Issue keys
+### Keys
 
-The legacy run-level issue key remains available for existing filters, outcome reports, and explicitly configured per-issue limits. For a property specific to an agent execution, declare it in the agent's brief or receipt schema. A property named `issue` follows the same type and disclosure settings as any other property.
-
-The hook reads a legacy key from these sources in order:
-
-1. `NODRAIL_ISSUE`, when it is set.
-2. The first unclassified `issue` from a validated dispatch brief, when the project declares `runs.issue_pattern` or an existing policy declares `across: issue`.
-3. The branch name when the project declares `runs.issue_pattern` or the policy declares `across: issue`. An existing limit without a project pattern uses `[A-Z][A-Z0-9]+-\d+`. The first match or its first capture group supplies the key.
-
-An issue key is a letter, then letters, digits, `_`, `.` or `-`, ending in a letter or digit, at most 64 characters, compared exactly. Anything else is ignored, never cut or fixed, with a warning on the hook's error output (for `NODRAIL_ISSUE`, once per run): `fix the login bug` is not an issue key.
-
-The first key is pinned in the run's ledger (a `run.issue` event), so the run doesn't change issue halfway. A key read from the branch stands until one is declared: the first declared key replaces it once, even when it is the same key, so it stands as declared. A declared key stands for the rest of the run; a different one declared later is recorded as ignored (`nodrail-policy runs show` says so), and the hook warns. To work on another issue, start another run (`NODRAIL_RUN`). The branch is read at most once per hook call, and once a run's branch names no issue with the project's pattern it isn't read again for that run, until the pattern changes or the run starts again (its ledger file removed). No branch at all (a detached HEAD, a rebase) is read again on the next call. Runs keep a ledger when the rules have gates, budgets or contracts, or when the folder is connected; rules with neither have no runs, and no issue.
-
-To keep one session at a time on an issue, a [run limit `across: issue`](rules.md#run-limits-and-path-locks) refuses (or, with `mode: warn`, warns) a second session on the same issue, with or without a control plane, naming the run that holds it and how to free it.
-
-`runs:` in `nodrail.yaml` sets the project's own pattern, or turns issue keys off; `nodrail apply` writes it to `.nodrail/runs.json` and passes it to the hook with `--runs`:
+A key is a value a team declares to group and limit its runs by: the issue a run works on, a customer, a release train. Nothing is built in. A team names each key, lists where its value comes from, and says whether it may leave the machine. Declare keys in `nodrail.yaml` (or in a rule file's `contracts` entry):
 
 ```yaml fragment
-runs:
-  issue_pattern: 'gh-\d+'   # fix/gh-42-login works on gh-42
+keys:
+  issue:
+    from: [env:NODRAIL_ISSUE, brief:issue, "branch:([A-Z][A-Z0-9]+-\\d+)"]
+    pattern: "[A-Z][A-Z0-9]+-\\d+" # optional: what a value must match, whole
+    share: cloud # optional: local (the default) keeps it on this machine
 ```
+
+- **`from`** lists up to 8 sources, tried in order; the first that yields a valid value matching `pattern` wins. `env:<VARIABLE>` reads an environment variable of the hook. `brief:<field>` reads a field (a dot path) of a dispatch's validated brief: some agent's brief must declare it as a reported (`report: true`), unclassified scalar, and none may declare it otherwise, or the policy doesn't compile, so a classified value is never a key's. `branch:<expression>` reads the current branch with a regular expression that has exactly one capture group, the value: one without a group, or with more, doesn't compile. Only a branch's first 200 characters are read.
+- **Expressions** in `branch:` and `pattern` use a narrow grammar, so a failing match on the longest branch takes well under a millisecond: a group may only be made optional (`(...)?`), never repeated, and holds no `|` when it is; quantifiers apply to one character, escape or class; no backreferences or lookarounds; at most 1 repeat with no bound (`*`, `+`, `{n,}`) that can match what follows it, and at most 4 that can't (`[A-Z0-9]+-`, or `\d+` at the end); and the optional parts, ranges and alternatives together stay few. `([A-Z][A-Z0-9]+-\d+)`, `(gh-\d+)` and `(?:feat|fix)/(\w+)` are fine; `(a+)+`, `(?:a|b)*` or `(\w*\w*x)` is refused with what to change. They run only where the team's own code runs: in the hook, and in CI for PR outcomes. The control plane never runs one.
+- **`pattern`** is a regular expression a value must match whole, whatever its source.
+- **`share`** is `local` (the default) or `cloud`. Only a `share: cloud` key's value ever leaves the machine.
+
+A key's name is a lowercase letter, then lowercase letters, digits and `_`, at most 32 characters; a project declares at most 16 keys. A value is a letter or digit, then letters, digits and `_ . : # @ + -`, at most 128 characters, compared exactly: anything else, a space, a `/`, any other character, is ignored, never cut or fixed, with a warning on the hook's error output (for an environment variable, once per run). A value never names a file.
+
+Each key's value is pinned in the run's ledger, a `run.key` event with its `name`, `value` and `source` (the declared source, as written), so the run doesn't change value halfway. Before each call the hook reads the sources it can: the environment and the branch. After a dispatch that goes ahead, it reads the keys with a `brief:` source again, with the brief, in the key's own order. A source listed earlier replaces a value a later one gave, once, even with the same value; from the same or a later source, the same value records nothing, and a different one is recorded as ignored (`nodrail-policy runs show` says so) and the hook warns, except from the branch: a session that switches branch keeps its run, quietly. To work on another value, start another run (`NODRAIL_RUN`). The branch is read at most once per hook call, and once a run's branch gives a key no value it isn't read again for that key in that run, until the key's branch sources or pattern change or the run starts again (its ledger file removed). No branch at all (a detached HEAD, a rebase) is read again on the next call. Runs keep a ledger when the rules have gates, budgets or contracts, or when the folder is connected; keys need the policy's contracts, so a policy that declares one always keeps a ledger.
+
+To keep one session at a time on a value, a [run limit `across: key.<name>`](rules.md#run-limits-and-path-locks) refuses (or, with `mode: warn`, warns) a second session on it, with or without a control plane, naming the run that holds it and how to free it.
+
+**What leaves the machine.** Only keys declared `share: cloud`, and only their values:
+
+- **Connected hooks** (`decide: cloud`) send them as `run.keys` with the run of each decision and step, and as `key.<name>=` in each access check. They also send every run's key, `<repo>/<branch>` (`acme/app/fix/ENG-123-login`), with the same calls: a key read from the branch with `branch:` leaves inside the branch name whatever its `share`, so keep `share: local` for values a branch must not carry.
+- **Reports** (OTLP spans from `telemetry:` or `--report`) carry them as `nodrail.key.<name>` on decision and run event spans, a call's outcome included when the hook can read the repository's policy.
+- **PR outcomes**: `nodrail outcome submit` reads each merged PR's head branch in CI with the `branch:` sources of the `share: cloud` keys in the repository's nodrail.yaml, and sends their values with it (see [PR outcomes](../../cli/docs/outcomes.md)). A PR received any other way has no keys.
+
+The control plane keeps only the names its environment's live policy declares `share: cloud`, whatever a hook or a report sends, and a connected project's run limit `across: key.<name>` needs that key shared: `nodrail plan` and `apply` refuse one kept local, which the control plane would never see.
+
+A control plane from before keys refuses a decision or step that carries them; the hook sends it once more without them, and leaves keys out for a day.
+
+From the main entry, `keysField` checks declarations, `extractKey(declaration, inputs)` reads a value the way the hook does, `keysFromBranch(declarations, branch)` reads a branch the way `nodrail outcome submit` does, and `keyValueOf()` checks a value. `currentKeys(cwd, run, env, keys)` from `@nodrail/sdk/ledger` gives the values a call's run has now, and `pinnedKeys(events)` those its ledger pinned.
+
+#### Recipe: group work by issue key
+
+An `ENG-123` issue key, set by the person, by a dispatch's brief or by the branch, shared so the control plane can add cost and outcomes up by it:
 
 ```yaml fragment
-runs:
-  issues: false   # no issue keys at all: none pinned, none sent
+keys:
+  issue:
+    from: [env:NODRAIL_ISSUE, brief:issue, "branch:([A-Z][A-Z0-9]+-\\d+)"]
+    share: cloud
 ```
 
-With a group, the group is the key, and it must be an issue key itself: `'issue/(gh-\d+)'` reads `gh-42` from `issue/gh-42`, while `'gh-(\d+)'` would read `42`, which isn't one. A pattern that isn't a regular expression (at most 200 characters), or one next to `issues: false`, stops `nodrail policy lock`.
-
-**What leaves the machine.** The legacy key is sent as written after the project has enabled one of these sources. The legacy binding can disclose a value independently of the brief's reporting projection. Classified brief fields remain outside that binding.
-
-- **Connected hooks** (`decide: cloud`) send the run's issue whatever it was read from, as `issue` with the run of each decision and step and as `issue=` in each access check. They already send the run's raw key, which names the branch, so withholding a key read from it would protect nothing.
-- **Reports** (`nodrail.issue` on OTLP spans from `telemetry:` or `--report`) name a run only by its key's hash, so they carry only a declared key (`NODRAIL_ISSUE`, a validated brief) or one read from the branch with `runs.issue_pattern`. A key the default pattern read stays out of them, as the branch name does: it is in the local ledger and `nodrail-policy runs` only. To report branch keys, set `runs.issue_pattern`, even to the default.
-- With `runs.issues: false`, runs carry no issue key at all, and none is sent anywhere.
-
-Nodrail also reads PR outcomes' issue from their head branch with the default pattern, in the control plane, where the branch name already is (see [PR outcomes](../../cli/docs/outcomes.md)).
-
-`issueKey(cwd, env, { brief, pattern })` from `@nodrail/sdk/ledger` gives the issue a call would name, `currentIssue(cwd, run, env, settings)` the one its run is pinned to now, and `sharedIssue(issue, settings)` whether reports may carry it; `ISSUE_KEY`, `issueKeyOf()` and `issueFromBranch()` from the main entry check a key and read a branch the same way.
+Then `nodrail runs --key issue=ENG-123` lists its runs, `nodrail mcp`'s `list_runs` takes `key: { issue: "ENG-123" }`, and spend, scorecards and PR outcomes group `by: key.issue`. See the [CLI recipe](../../cli/docs/cli.md#recipe-group-work-by-issue-key).
 
 ### Reading the ledger
 
 ```sh
-nodrail-policy runs                 # every run: its issue, steps, events, last activity
+nodrail-policy runs                 # every run: its keys, steps, events, last activity
 nodrail-policy runs show feature/x  # one run, step by step; allowed actions counted
 nodrail-policy runs report          # per agent: steps, verdicts, denied actions
 ```
@@ -385,7 +411,6 @@ A cases file can carry the history a case runs in, so gates and budgets are test
   per: step
   tool_calls: 2
 ```
-
 
 ```yaml
 - name: reviewed after the last build
@@ -422,24 +447,56 @@ const run: RunContext = {
   run: "feature/login",
   step: null, // or { id, agent } when a step takes this action
   events: [
-    { type: "step.started", step: "s1", agent: "dev", at: "2026-11-11T10:00:00Z" },
-    { type: "action", step: "s1", agent: "dev", at: "2026-11-11T10:05:00Z",
-      tool: "files", operation: "file.edit", outcome: "allow", change: true },
-    { type: "step.finished", step: "s1", agent: "dev", at: "2026-11-11T10:20:00Z",
-      verdict: "done", findings: [], usage: {} },
-    { type: "step.started", step: "s2", agent: "qa", at: "2026-11-11T10:21:00Z" },
-    { type: "step.finished", step: "s2", agent: "qa", at: "2026-11-11T10:30:00Z",
-      verdict: "pass", findings: [], usage: { usd: 0.4 } },
+    {
+      type: "step.started",
+      step: "s1",
+      agent: "dev",
+      at: "2026-11-11T10:00:00Z",
+    },
+    {
+      type: "action",
+      step: "s1",
+      agent: "dev",
+      at: "2026-11-11T10:05:00Z",
+      tool: "files",
+      operation: "file.edit",
+      outcome: "allow",
+      change: true,
+    },
+    {
+      type: "step.finished",
+      step: "s1",
+      agent: "dev",
+      at: "2026-11-11T10:20:00Z",
+      verdict: "done",
+      findings: [],
+      usage: {},
+    },
+    {
+      type: "step.started",
+      step: "s2",
+      agent: "qa",
+      at: "2026-11-11T10:21:00Z",
+    },
+    {
+      type: "step.finished",
+      step: "s2",
+      agent: "qa",
+      at: "2026-11-11T10:30:00Z",
+      verdict: "pass",
+      findings: [],
+      usage: { usd: 0.4 },
+    },
   ],
 };
 
 // document: compiled from the gate example above; descriptor: starting `github`
 const result = simulate({ document, descriptor, now: new Date(), run });
-result.outcome;     // "allow" | "deny" | "none"
+result.outcome; // "allow" | "deny" | "none"
 result.explanation; // "Gate review-before-pr needs reviewer with ship or ship_with_debt after the last change or dev or infra work."
-result.gates;       // each gate: applies, missing requirements
-result.budgets;     // each budget that covers this action: used, limit, ok | warn | over
-result.warnings;    // budgets past warn_at
+result.gates; // each gate: applies, missing requirements
+result.budgets; // each budget that covers this action: used, limit, ok | warn | over
+result.warnings; // budgets past warn_at
 ```
 
 Events are read in the order given; `at` is recorded for people, not used to sort. Keep the history append-only. Record a step's start as well as its finish, and set `change: isChange(descriptor)` on each action that went ahead (not on denied ones): without it, a change by an agent outside `since` doesn't count as work.
@@ -454,7 +511,7 @@ A hook that sends runs to a server rather than a local ledger can use `@nodrail/
 
 The `@nodrail/sdk` Claude Code hook uses these to send each intent with its run and step, and each `SubagentStart` and `SubagentStop` as a step with its receipt block. A hook can't know whether an intent will go ahead, so the server records `change` with `isChange()` from the main entry once it has decided.
 
-A connected hook's access check also names the run and the session it serves: `run`, the run's key as above (never pinned from there), `session`, the first 32 hex characters of the session id's SHA-256 (`sessionRef()` from the main entry), and `issue`, the run's [issue key](#issue-keys) when it has one that may leave the machine. A local run's reported events carry the same hash as `nodrail.session`. That is how the control plane joins the host agent's own usage telemetry, which is per session, to the run it worked in. The access check and run events send only the hash, but other things send the raw session id. Decision spans carry it as `session.id` and `gen_ai.conversation.id`, so a backend can join them to the host's own telemetry. The host's own telemetry carries it too: Claude Code's `session.id`, Codex's `conversation.id`. Nodrail hashes the id it receives in usage telemetry on arrival and keeps only the hash.
+A connected hook's access check also names the run and the session it serves: `run`, the run's key as above (never pinned from there), `session`, the first 32 hex characters of the session id's SHA-256 (`sessionRef()` from the main entry), and `key.<name>`, each of the run's [keys](#keys) declared `share: cloud`. A local run's reported events carry the same hash as `nodrail.session`. That is how the control plane joins the host agent's own usage telemetry, which is per session, to the run it worked in. The access check and run events send only the hash, but other things send the raw session id. Decision spans carry it as `session.id` and `gen_ai.conversation.id`, so a backend can join them to the host's own telemetry. The host's own telemetry carries it too: Claude Code's `session.id`, Codex's `conversation.id`. Nodrail hashes the id it receives in usage telemetry on arrival and keeps only the hash.
 
 `@nodrail/sdk/receipts` reads receipts with no git and no files, and `legacySubagentRuleProblem()` from the main entry tells a rule form what the compiler says about a rule written for the old subagent resource.
 
