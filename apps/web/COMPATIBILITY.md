@@ -35,10 +35,10 @@ the server, and run its migrations, before applying a policy that uses level 6.
 ## Evidence pinned to a local producer
 
 A project that declares `checks:` in nodrail.yaml locks a policy with a
-`sources` entry, which pins each check's evidence to the check runner
-(`runtime:check`). A rule file can declare one too. The entry needs engine
-level 5, and the compiled evidence contract carries the pin as its
-runtime-observed producer's `id`.
+`sources: { evidence: … }` entry, which pins each check's evidence to the
+check runner (`runtime:check`). A rule file can declare one too. The entry
+needs engine level 5 in its own file, and the compiled evidence contract
+carries the pin as its runtime-observed producer's `id`.
 
 - A server built before this revision compiles published rule files with an
   engine that doesn't know `sources`, so it refuses to publish such a
