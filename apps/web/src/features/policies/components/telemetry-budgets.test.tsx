@@ -76,6 +76,17 @@ describe("TelemetryBudgets", () => {
     ).toHaveAttribute("data-tone", "warning");
   });
 
+  test("a spend budget held by unpriced usage says so", () => {
+    render(
+      <TelemetryBudgets
+        standings={[{ ...spend, used: 512, unpricedTokens: 1_000_000 }]}
+      />,
+    );
+    expect(
+      screen.getByText("1,000,000 tokens unpriced · work denied"),
+    ).toHaveAttribute("data-tone", "danger");
+  });
+
   test("says why there is nothing to show to someone who can't see the windows", () => {
     render(<TelemetryBudgets standings={[]} />);
     expect(screen.queryByRole("table")).toBeNull();

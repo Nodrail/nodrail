@@ -404,11 +404,11 @@ describe("events", () => {
     for (const protocol of ["json", "protobuf"] as const)
       expect((await sendLogs(token, body, protocol)).status).toBe(200);
     const kept = await rows(w.id);
-    // gpt-5.6-sol: 3000 × $4 + 6000 × $0.40 + 1200 × $20, per million.
+    // gpt-5.6-sol: 3000 × $5 + 6000 × $0.50 + 1200 × $30, per million.
     expect(
       kept.map((row) => [row.token_type, row.cost_usd, row.cost_source]),
     ).toEqual([
-      [null, "0.0384000000", "estimated"],
+      [null, "0.0540000000", "estimated"],
       ["cacheRead", null, "reported"],
       ["input", null, "reported"],
       ["output", null, "reported"],
@@ -419,15 +419,15 @@ describe("events", () => {
     expect(spend.rows).toEqual([
       expect.objectContaining({
         key: "gpt-5.6-sol",
-        costUsd: "0.0384",
-        estimatedCostUsd: "0.0384",
+        costUsd: "0.054",
+        estimatedCostUsd: "0.054",
       }),
     ]);
     expect(await spendOverHttp(w, "range=24h&by=model")).toMatchObject({
       rows: [
         {
-          cost_usd: "0.0384",
-          estimated_cost_usd: "0.0384",
+          cost_usd: "0.054",
+          estimated_cost_usd: "0.054",
           unpriced_tokens: 0,
         },
       ],

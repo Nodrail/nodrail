@@ -96,12 +96,13 @@ async function runBudgets(
       ? await measuredUsage(context.manager, budget, filter)
       : [];
     const used = total?.used ?? 0;
+    const unpriced = total?.unpriced ?? 0;
     out.push(
       standingDto(
         limit,
-        { used, through: total?.through ?? null, day },
+        { used, unpriced, through: total?.through ?? null, day },
         // As the console shows budgets: any lever whose share is passed.
-        stateOf(budget, used, () => true),
+        stateOf(budget, used, () => true, unpriced),
       ),
     );
   }

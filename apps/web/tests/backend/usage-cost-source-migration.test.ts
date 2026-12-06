@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { expect, test } from "vitest";
-import { UsageCostSource9999997000000 } from "@/server/db/migrations/9999997000000-UsageCostSource";
+import { UsageCostSource9999997300000 } from "@/server/db/migrations/9999997300000-UsageCostSource";
 import {
   backendTestDatabase,
   revertMigrationsThrough,
@@ -14,7 +14,7 @@ test(
   () =>
     withMigrationScratch(
       `${backendTestDatabase().database}_cost_source`,
-      [UsageCostSource9999997000000],
+      [UsageCostSource9999997300000],
       async ({ owner, seed, ownerUrl }) => {
         const column = async () =>
           (

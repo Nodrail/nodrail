@@ -91,7 +91,10 @@ type Point = {
   cost?: string;
   tokens?: { type: string; count: number };
   at?: Date;
-  /** A Codex response, whose cost Nodrail estimated at list prices. */
+  /**
+   * A Codex response, whose cost Nodrail estimated at list prices, or, with
+   * no cost, whose model has no known price.
+   */
   codex?: boolean;
 };
 
@@ -134,7 +137,7 @@ async function usage(w: TestWorkspace, point: Point) {
       at,
       createHash("sha256").update(randomUUID()).digest("hex"),
       point.codex ? "codex" : "claude-code",
-      point.codex && point.cost ? "estimated" : "reported",
+      point.codex ? (point.cost ? "estimated" : "unpriced") : "reported",
     ],
   );
 }
@@ -221,18 +224,39 @@ describe("where telemetry budgets stand for a host's run", () => {
       model: "gpt-5.6-sol",
       cost: "8.5",
     });
-    // Tokens alone, from a model without a list price, cost nothing known.
-    await usage(w, {
-      installation: agent.installationId,
-      session: sessionRef("codex-conversation"),
-      codex: true,
-      model: "gpt-5.1-codex",
-      tokens: { type: "output", count: 1_000_000 },
-    });
     expect(byId(await standing(token), "run-spend")).toMatchObject({
       used: 2050,
       state: "exhausted",
     });
+  });
+
+  test("a spend budget holds once its window has usage with no known price", async () => {
+    const { w, agent, token } = await rig();
+    await usage(w, { installation: agent.installationId, cost: "5" });
+    const codex = {
+      installation: agent.installationId,
+      session: sessionRef("codex-conversation"),
+      codex: true,
+      model: "gpt-5.1-codex",
+    };
+    expect(byId(await standing(token), "run-spend")).toMatchObject({
+      used: 500,
+      state: "ok",
+    });
+    // Tokens alone, from a model without a list price: what they cost is
+    // unknown, so the budget can't say it isn't used up.
+    await usage(w, { ...codex, tokens: { type: "output", count: 1_000_000 } });
+    await usage(w, { ...codex, tokens: { type: "input", count: 250 } });
+    const held = byId(await standing(token), "run-spend");
+    expect(held).toMatchObject({
+      used: 500,
+      state: "exhausted",
+      unpricedTokens: 1_000_250,
+    });
+    // A token budget counts them as it always did.
+    const tokens = byId(await standing(token), "env-tokens");
+    expect(tokens).toMatchObject({ used: 1_000_250, state: "exhausted" });
+    expect(tokens).not.toHaveProperty("unpricedTokens");
   });
 
   test("a session that sent events counts by its events only, never twice", async () => {

@@ -150,14 +150,21 @@ async function standingOf(
     ? await measuredUsage(asker.context.manager, budget, filter)
     : [];
   const used = total?.used ?? 0;
+  const unpriced = total?.unpriced ?? 0;
   const judged = stateOf(
     budget,
     used,
     (lever) => model !== null && leverMatches(lever.model, model),
+    unpriced,
   );
   return standingDto(
     { budget, declared },
-    { used, through: total?.through ?? null, day: filter.day ?? null },
+    {
+      used,
+      unpriced,
+      through: total?.through ?? null,
+      day: filter.day ?? null,
+    },
     judged,
   );
 }

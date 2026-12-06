@@ -35,7 +35,8 @@ import { usdDecimal, usdUnits } from "@/lib/usd";
  * - OpenAI: https://developers.openai.com/api/docs/pricing, "Flagship
  *   models", Short context: the Standard, Flex and Fast tabs' "All models"
  *   tables (input, cached input, 30m write, output) and the flagship
- *   tables' 12h write.
+ *   tables' 12h write; "Specialized models", Codex, for the Codex models
+ *   (Standard and Fast; the page lists no Flex for them).
  * - Anthropic: https://docs.claude.com/en/docs/about-claude/pricing (model
  *   pricing): base input, 1h cache writes, cache hits and output. Model ids
  *   from https://docs.claude.com/en/docs/about-claude/models/overview and
@@ -44,7 +45,7 @@ import { usdDecimal, usdUnits } from "@/lib/usd";
  * Changing a price changes estimates kept from then on, never those already
  * kept: bump PRICES_AS_OF with the sources re-read.
  */
-export const PRICES_AS_OF = "2026-12-01";
+export const PRICES_AS_OF = "2026-12-06";
 
 /** USD per million tokens, as decimals. */
 type Rates = {
@@ -103,24 +104,30 @@ const OPENAI: Readonly<Record<Tier, Readonly<Record<string, Price>>>> = {
     "gpt-6.1-terra": openai("1", "0.05", "5", "1.25"),
     "gpt-6-luna": openai("0.1", "0.01", "0.5", "0.125"),
     "gpt-6-sol": openai("2", "0.2", "10", "2.5"),
-    "gpt-5.6-sol": openai("4", "0.4", "20", "5"),
+    "gpt-5.6-sol": openai("5", "0.5", "30", "6.25"),
     "gpt-5.6-terra": openai("2", "0.2", "12", "2.5"),
     "gpt-5.6-luna": openai("0.2", "0.02", "1.2", "0.25"),
     "gpt-5.5": short(openai("5", "0.5", "30")),
     "gpt-5.4": short(openai("2.5", "0.25", "15")),
     "gpt-5.4-mini": openai("0.75", "0.075", "4.5"),
+    "gpt-5.3-codex": openai("1.75", "0.175", "14"),
     "gpt-5.2": openai("1.75", "0.175", "14"),
     "gpt-5.1": openai("1.25", "0.125", "10"),
     "gpt-5": openai("1.25", "0.125", "10"),
     "gpt-5-mini": openai("0.25", "0.025", "2"),
   },
+  // Flex lists a 12h write for gpt-6-astra, gpt-6.1-sol, gpt-6.1-terra and
+  // gpt-6-luna (its flagship table), so those are priced at it: gpt-6.1-terra's
+  // $1.25 and gpt-6-luna's $0.125 are twice Flex's 30m write ($0.625,
+  // $0.0625), and equal Standard's figures only because Standard lists no
+  // 12h write for those two, so Standard prices them at its 30m write.
   flex: {
     "gpt-6-astra": openai("5", "0.5", "25", "12.5"),
     "gpt-6.1-sol": openai("1", "0.05", "5", "2.5"),
     "gpt-6.1-terra": openai("0.5", "0.025", "2.5", "1.25"),
     "gpt-6-luna": openai("0.05", "0.005", "0.25", "0.125"),
     "gpt-6-sol": openai("1", "0.1", "5", "1.25"),
-    "gpt-5.6-sol": openai("2", "0.2", "10", "2.5"),
+    "gpt-5.6-sol": openai("2.5", "0.25", "15", "3.125"),
     "gpt-5.6-terra": openai("1", "0.1", "6", "1.25"),
     "gpt-5.6-luna": openai("0.1", "0.01", "0.6", "0.125"),
     "gpt-5.5": short(openai("2.5", "0.25", "15")),
@@ -139,12 +146,13 @@ const OPENAI: Readonly<Record<Tier, Readonly<Record<string, Price>>>> = {
     "gpt-6.1-terra": openai("2", "0.1", "10", "2.5"),
     "gpt-6-luna": openai("0.2", "0.02", "1", "0.25"),
     "gpt-6-sol": openai("4", "0.4", "20", "5"),
-    "gpt-5.6-sol": openai("8", "0.8", "40", "10"),
+    "gpt-5.6-sol": openai("10", "1", "60", "12.5"),
     "gpt-5.6-terra": openai("4", "0.4", "24", "5"),
     "gpt-5.6-luna": openai("0.4", "0.04", "2.4", "0.5"),
     "gpt-5.5": short(openai("12.5", "1.25", "75")),
     "gpt-5.4": short(openai("5", "0.5", "30")),
     "gpt-5.4-mini": openai("1.5", "0.15", "9"),
+    "gpt-5.3-codex": openai("3.5", "0.35", "28"),
     "gpt-5.2": openai("3.5", "0.35", "28"),
     "gpt-5.1": openai("2.5", "0.25", "20"),
     "gpt-5": openai("2.5", "0.25", "20"),

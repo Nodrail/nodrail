@@ -126,3 +126,56 @@ receipt text is shared, and the hook asks the server once more per agent.
    `--before` is required: receipt events from that time on are the new
    server's and are never touched. Steps are told apart by the mark the new
    server writes. Run again with the same time, it changes nothing.
+
+## Codex receipts and estimated usage cost (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
+
+### Deploying it
+
+1. Run the migrations first. `UsageCostSource` adds `usage_points.cost_source`
+   (`reported`, `estimated` or `unpriced`) with a default, so the server
+   already running keeps ingesting; the ingest from this release writes the
+   column, and against a database without it every OTLP export fails. The
+   migration marks the Codex token rows kept before it `unpriced` (they
+   never had a cost). Rows an older server keeps between the migration and
+   the cutover take the default, `reported`: their cost stays unknown, and
+   they aren't counted as unpriced.
+2. Switch traffic to the new server.
+
+A USD telemetry budget (`spend: { source: telemetry }`) now holds once its
+window has unpriced tokens: it stands as `exhausted`, with `unpricedTokens`
+on its standing, and the hook denies further work with a reason that says
+so. Right after the migration this includes the Codex usage it marked: a
+`per: day` budget whose window already has Codex usage holds until the
+window resets, and a `per: run` one until a new run starts. A hook from
+before this release ignores `unpricedTokens` and denies with its used-up
+wording; a token budget is unchanged.
+
+### New response fields
+
+Additive; a client that rejects unknown keys must be updated first:
+
+| Where                                                                                                                                                                                                                                                 | Fields                                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Run usage (`GET /api/v1/runs/{id}/usage`, `usage` on `GET /api/v1/runs`, `GET /api/v1/reported/runs` and `GET /api/v1/runs/{id}/overview`), its `by_model` rows, `GET /api/v1/insights/spend` rows, `spend_today` on `GET /api/v1/overview/dashboard` | `estimated_cost_usd`, `unpriced_tokens` (`estimatedCostUsd`, `unpricedTokens` in the console's DTOs) |
+| A telemetry budget's standing (`GET /api/v1/runtime/budgets/standing`, and `budgets` on a run's overview)                                                                                                                                             | `unpricedTokens`, on a spend budget only, when its window has any                                    |
+
+`cost_usd` still includes every estimate; `estimated_cost_usd` says how much
+of it was estimated, and `unpriced_tokens` how many tokens no cost covers.
+
+### Codex step hooks
+
+- With gates, budgets or receipt contracts, `nodrail apply` adds
+  `UserPromptSubmit` to `.codex/hooks.json`, beside `SubagentStart` and
+  `SubagentStop`. Codex runs it only once the person trusts it in `/hooks`;
+  until then a child's later turns start only when the parent hands it work
+  by thread id. A hook from before this release reads the event as a
+  heartbeat and records nothing, so update the CLI and the hook together.
+- A child's later turns are steps of their own: `<thread id>#<n>` (`r1#2`,
+  `r1#3`), recorded locally and reported in `POST /api/v1/runtime/steps`
+  like any step id. The first turn keeps the thread id. An id longer than
+  190 characters isn't numbered: its turns share one step, as before.
+  Anything that matches step ids exactly (a dashboard, a script reading
+  the ledger) sees the new ids.
+- With the Codex plugin and Cloud, the first turn's receipt is the one
+  kept (a known limitation): later turns' receipts aren't read there, so
+  give gates that check another agent's work `since:`.

@@ -174,6 +174,12 @@ export const telemetryBudgetStanding = z.object({
   }),
   measuredThrough: z.iso.datetime({ offset: true }).nullable(),
   lever: modelLever.optional(),
+  /**
+   * A spend budget's measured tokens whose cost is unknown (a model with no
+   * known price). The budget can't count them, so it holds: its state is
+   * `exhausted`, and this says why.
+   */
+  unpricedTokens: z.number().int().positive().optional(),
 });
 export type TelemetryBudgetStanding = z.infer<typeof telemetryBudgetStanding>;
 export const telemetryStanding = z.object({
@@ -212,11 +218,13 @@ function windowWords(standing: TelemetryBudgetStanding) {
  * little after the requests it measures, so the reason says so.
  */
 export function exhaustedReason(standing: TelemetryBudgetStanding) {
-  const { id, unit, used, limit, window } = standing;
+  const { id, unit, used, limit, window, unpricedTokens } = standing;
   const after =
     window.per === "run"
       ? "Further work in this run is denied."
       : `Further work is denied until the window resets${window.endsAt ? ` at ${window.endsAt}` : ""}.`;
+  if (unpricedTokens)
+    return `Nodrail: budget ${id} can't count ${amountText("tokens", unpricedTokens)} ${windowWords(standing)} from a model with no known price, so it can't tell what was spent (${amountText(unit, used)} of ${amountText(unit, limit)} priced). ${after}`;
   return `Nodrail: budget ${id} used ${amountText(unit, used)} of ${amountText(unit, limit)} ${windowWords(standing)} (measured by telemetry, about a minute behind). ${after}`;
 }
 

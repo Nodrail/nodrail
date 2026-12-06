@@ -24,7 +24,7 @@ import { briefly, fillInBatches } from "../batched-migration";
  */
 const table = "nodrail.usage_points";
 
-export class UsageCostSource9999997000000 implements MigrationInterface {
+export class UsageCostSource9999997300000 implements MigrationInterface {
   // Separate transactions, so the table lock is released before the backfill.
   transaction = false;
 

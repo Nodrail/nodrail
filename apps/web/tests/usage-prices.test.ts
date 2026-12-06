@@ -10,15 +10,15 @@ import {
 
 describe("list prices", () => {
   test("a Codex request costs its tokens at the model's rates, exactly", () => {
-    // gpt-5.6-sol: $4 input, $0.40 cached input, $20 output per million.
+    // gpt-5.6-sol: $5 input, $0.50 cached input, $30 output per million.
     expect(
       estimateCost("gpt-5.6-sol", {
         input: "1000",
         cacheRead: "9000",
         output: "500",
       }),
-    ).toBe("0.0176");
-    expect(estimateCost("gpt-5.6-sol", { input: "1" })).toBe("0.000004");
+    ).toBe("0.0245");
+    expect(estimateCost("gpt-5.6-sol", { input: "1" })).toBe("0.000005");
     // Every rate has at most three places, so a token's cost is exact at
     // numeric(20,10)'s scale: a single cached token is never free.
     expect(estimateCost("gpt-6-luna", { cacheRead: "1" })).toBe("0.00000001");
@@ -48,6 +48,25 @@ describe("list prices", () => {
     expect(estimateCost("gpt-6.2-astra", tokens, "flex")).toBeNull();
     // Anthropic is priced at its standard rates only.
     expect(estimateCost("claude-opus-4-6", tokens, "priority")).toBeNull();
+  });
+
+  test("a Codex model the page prices is estimated at Standard and Fast", () => {
+    const tokens = { input: "1000", cacheRead: "1000", output: "1000" };
+    // gpt-5.3-codex: Standard $1.75/$0.175/$14, Fast $3.50/$0.35/$28.
+    expect(estimateCost("gpt-5.3-codex", tokens)).toBe("0.015925");
+    expect(estimateCost("gpt-5.3-codex", tokens, "priority")).toBe("0.03185");
+    expect(estimateCost("gpt-5.3-codex", tokens, "flex")).toBeNull();
+    // Variants the page doesn't price stay unpriced.
+    expect(estimateCost("gpt-5.1-codex", tokens)).toBeNull();
+  });
+
+  test("Flex prices a cache write at its 12h write where it lists one", () => {
+    // gpt-6.1-terra: Flex's 12h write, $1.25, is twice its 30m write;
+    // Standard lists only a 30m write, also $1.25.
+    const written = { cacheCreation: "1000000" };
+    expect(estimateCost("gpt-6.1-terra", written, "flex")).toBe("1.25");
+    expect(estimateCost("gpt-6.1-terra", written)).toBe("1.25");
+    expect(estimateCost("gpt-6-luna", written, "flex")).toBe("0.125");
   });
 
   test("an OpenAI cache write costs the 12h write where one is listed", () => {
@@ -158,7 +177,7 @@ describe("estimates at ingest", () => {
       {
         tokenType: null,
         tokens: null,
-        costUsd: "0.0176",
+        costUsd: "0.0245",
         costSource: "estimated",
       },
     ]);
