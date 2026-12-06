@@ -20,6 +20,24 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { lstatSync, readlinkSync } from "node:fs";
 import { join } from "node:path";
+import {
+  DIFF_FLAGS,
+  gitEnvironment,
+  HARDENED_ARGS,
+  PROBLEMS,
+  repositoryConfig,
+  filterProblem,
+} from "./git-config.ts";
+
+export {
+  DIFF_FLAGS,
+  filterProblem,
+  GIT_LFS_FILTERS,
+  gitEnvironment,
+  HARDENED_ARGS,
+  PROBLEMS,
+  repositoryConfig,
+} from "./git-config.ts";
 
 /** All of git's work for one reading, so a hook stays inside its host's time limit. */
 const TOTAL_MS = 5000;
@@ -27,153 +45,19 @@ const TOTAL_MS = 5000;
 const MAX_OUTPUT = 32 * 1024 * 1024;
 /** Past this many untracked files, the revision is unknown. */
 const MAX_UNTRACKED = 2000;
-/** Git reads this path as an empty file, on Windows too. */
-const NOTHING = "/dev/null";
-
-/** The diff options every reading uses: raw bytes, nothing run. */
-export const DIFF_FLAGS = [
-  "--no-ext-diff",
-  "--no-textconv",
-  "--no-color",
-  "--ignore-submodules=none",
-] as const;
-
-/**
- * Git's environment, without the caller's `GIT_*` variables, which can
- * point git at another repository or inject config. The person's own
- * system and global config still apply.
- */
-export function gitEnvironment(
-  env: Record<string, string | undefined> = process.env,
-): NodeJS.ProcessEnv {
-  const kept = Object.entries(env).filter(
-    (entry): entry is [string, string] =>
-      entry[1] !== undefined && !entry[0].toUpperCase().startsWith("GIT_"),
-  );
-  const hardened: Record<string, string> = {
-    ...Object.fromEntries(kept),
-    GIT_NO_REPLACE_OBJECTS: "1",
-    GIT_TERMINAL_PROMPT: "0",
-    GIT_OPTIONAL_LOCKS: "0",
-  };
-  return hardened as NodeJS.ProcessEnv;
-}
-
-/**
- * The `-c` options before every git command: nothing any config names runs
- * (fsmonitor, hooks), and each filter driver in `emptied` (the
- * repository's own, which no tracked file uses) is turned off.
- */
-export function hardenedArgs(emptied: string[] = []): string[] {
-  return [
-    "-c",
-    "core.fsmonitor=false",
-    "-c",
-    `core.hooksPath=${NOTHING}`,
-    "-c",
-    "core.untrackedCache=false",
-    ...emptied.flatMap((name) =>
-      ["clean", "smudge", "process"]
-        .flatMap((key) => ["-c", `filter.${name}.${key}=`])
-        .concat(["-c", `filter.${name}.required=false`]),
-    ),
-  ];
-}
-
-/** Config an agent can write with `git config` in the repository. */
-const UNTRUSTED = new Set(["local", "worktree"]);
-
-/** Why a reading stops, and what the person can do about it. */
-export const PROBLEMS = {
-  repository:
-    "this folder isn't in a git work tree with a commit git trusts (check safe.directory)",
-  config: "git couldn't list its config here; Nodrail needs git 2.26 or later",
-  include:
-    "the repository's own git config includes other files; move the include to your global git config",
-  index: "git couldn't read the index",
-  diff: "git couldn't diff the work tree against HEAD, or the changes are over 32 MB; commit some of them",
-  untracked:
-    "there are more than 2000 untracked files, or one with a newline in its name; ignore, commit or rename them",
-  hashing: "git couldn't read the untracked or hidden files",
-  time: "git took more than its time to read the work tree",
-} as const;
-
-/**
- * The only filter driver a reading lets run: Git LFS's, exactly as `git lfs
- * install` writes it, or `git lfs install --skip-smudge` (git-lfs's
- * lfs/attribute.go). Any other, from any config, could clean a changed
- * file into the commit's blob, so the agent's edit would read as clean.
- */
-export const GIT_LFS_FILTERS: Record<string, string>[] = [
-  {
-    clean: "git-lfs clean -- %f",
-    smudge: "git-lfs smudge -- %f",
-    process: "git-lfs filter-process",
-    required: "true",
-  },
-  {
-    clean: "git-lfs clean -- %f",
-    smudge: "git-lfs smudge --skip -- %f",
-    process: "git-lfs filter-process --skip",
-    required: "true",
-  },
-];
-
-/** Why a filter driver a tracked file uses stops a reading. */
-export const filterProblem = (name: string) =>
-  `tracked files use the git filter driver "${name}", and Nodrail trusts only the standard Git LFS filter as \`git lfs install\` writes it; remove the driver or restore Git LFS's`;
-
-type Config = {
-  /** Filter drivers that aren't Git LFS's, which a reading turns off. */
-  filters: string[];
-  /** Git LFS's, which applies. */
-  drivers: string[];
-  problem: string | null;
-};
-
-/**
- * What the config means for a reading. `listed` is
- * `git config --list -z --show-scope`: scope, then key and value.
- */
-export function repositoryConfig(listed: Buffer | string): Config {
-  const items = listed.toString().split("\0");
-  // Each driver's keys as git resolves them: the last level wins.
-  const defined = new Map<string, Map<string, string>>();
-  let problem: string | null = null;
-  for (let at = 0; at + 1 < items.length; at += 2) {
-    const item = items[at + 1]!;
-    const newline = item.indexOf("\n");
-    const key = newline < 0 ? item : item.slice(0, newline);
-    const value = newline < 0 ? "" : item.slice(newline + 1);
-    if (UNTRUSTED.has(items[at]!) && /^include(?:if\..*)?\.path$/i.test(key))
-      problem ??= PROBLEMS.include;
-    // Subsection names keep their case: filter.<name>.<key>.
-    const filter = /^filter\.(.+)\.([^.]+)$/i.exec(key);
-    if (!filter) continue;
-    const keys = defined.get(filter[1]!) ?? new Map<string, string>();
-    defined.set(filter[1]!, keys.set(filter[2]!.toLowerCase(), value));
-  }
-  const filters: string[] = [];
-  const drivers: string[] = [];
-  for (const [name, keys] of defined)
-    (keys.size === 4 &&
-    GIT_LFS_FILTERS.some((lfs) =>
-      Object.entries(lfs).every(([key, value]) => keys.get(key) === value),
-    )
-      ? drivers
-      : filters
-    ).push(name);
-  return { filters, drivers, problem };
-}
-
 /** Index entries flagged assume-unchanged or skip-worktree, from `ls-files -v`. */
 export function hiddenEntries(listed: Buffer | string): boolean {
   return /(?:^|\0)(?:[a-z]|S) /.test(listed.toString());
 }
 
-/** One git command a reading needs, and what it gets back. */
-type Ask = { cwd: string; args: string[]; input?: string };
+/**
+ * One git command a reading needs, and what it gets back: constant
+ * arguments (paths go on stdin), and the filter drivers to turn off.
+ */
+type Ask = { cwd: string; args: string[]; input?: string; filters?: string[] };
 type Step<T> = Generator<Ask, T, Buffer | null>;
+/** An ask in the work tree's top folder, after the hardened options. */
+type Asking = (args: string[], input?: string) => Ask;
 
 /** The paths the index hides, as the copy of the work must take them. */
 export type Hidden = { changed: string[]; removed: string[] };
@@ -217,13 +101,17 @@ function* usedFilter(
   filters: string[],
 ): Step<string | null | undefined> {
   if (!filters.length) return null;
-  const args = hardenedArgs(filters);
-  const tracked = yield { cwd: root, args: [...args, "ls-files", "-z"] };
+  const tracked = yield {
+    cwd: root,
+    args: [...HARDENED_ARGS, "ls-files", "-z"],
+    filters,
+  };
   if (!tracked) return undefined;
   if (!tracked.length) return null;
   const attributes = yield {
     cwd: root,
-    args: [...args, "check-attr", "--stdin", "-z", "filter"],
+    args: [...HARDENED_ARGS, "check-attr", "--stdin", "-z", "filter"],
+    filters,
     input: tracked.toString("utf8"),
   };
   if (!attributes) return undefined;
@@ -242,25 +130,21 @@ function* usedFilter(
  */
 function* hiddenPart(
   root: string,
-  args: string[],
+  ask: Asking,
 ): Step<{ part: string; hidden: Hidden } | null> {
   const hidden: Hidden = { changed: [], removed: [] };
-  const flags = yield { cwd: root, args: [...args, "ls-files", "-v", "-z"] };
+  const flags = yield ask(["ls-files", "-v", "-z"]);
   if (!flags) return null;
   if (!hiddenEntries(flags)) return { part: "", hidden };
-  const staged = yield {
-    cwd: root,
-    args: [...args, "ls-files", "-s", "-v", "-z"],
-  };
+  const staged = yield ask(["ls-files", "-s", "-v", "-z"]);
   if (!staged) return null;
   const { marks, files } = flagged(root, staged, hidden);
   if (files.some(({ path }) => path.includes("\n"))) return null;
   if (files.length) {
-    const hashed = yield {
-      cwd: root,
-      args: [...args, "hash-object", "--stdin-paths"],
-      input: `${files.map(({ path }) => path).join("\n")}\n`,
-    };
+    const hashed = yield ask(
+      ["hash-object", "--stdin-paths"],
+      `${files.map(({ path }) => path).join("\n")}\n`,
+    );
     if (!hashed) return null;
     const oids = lines(hashed);
     files.forEach(({ path, oid }, index) => {
@@ -305,22 +189,23 @@ function flagged(root: string, staged: Buffer, hidden: Hidden) {
 }
 
 /** Untracked files by name and content, or null when they can't all be read. */
-function* untracked(root: string, args: string[]): Step<Buffer[] | string> {
-  const others = yield {
-    cwd: root,
-    args: [...args, "ls-files", "--others", "--exclude-standard", "-z"],
-  };
+function* untracked(ask: Asking): Step<Buffer[] | string> {
+  const others = yield ask([
+    "ls-files",
+    "--others",
+    "--exclude-standard",
+    "-z",
+  ]);
   if (!others) return PROBLEMS.index;
   const names = entries(others);
   // A name with a newline can't go through --stdin-paths: unknown, not guessed.
   if (names.length > MAX_UNTRACKED || names.some((name) => name.includes("\n")))
     return PROBLEMS.untracked;
   if (!names.length) return [others];
-  const contents = yield {
-    cwd: root,
-    args: [...args, "hash-object", "--stdin-paths", "--no-filters"],
-    input: `${names.join("\n")}\n`,
-  };
+  const contents = yield ask(
+    ["hash-object", "--stdin-paths", "--no-filters"],
+    `${names.join("\n")}\n`,
+  );
   return contents ? [others, contents] : PROBLEMS.hashing;
 }
 
@@ -331,7 +216,7 @@ function* reading(cwd: string): Step<ReadResult> {
   const found = yield {
     cwd,
     args: [
-      ...hardenedArgs(),
+      ...HARDENED_ARGS,
       "rev-parse",
       "--show-toplevel",
       "--verify",
@@ -351,18 +236,20 @@ function* reading(cwd: string): Step<ReadResult> {
   if (!config) return unknown(PROBLEMS.config);
   const { filters, drivers, problem } = repositoryConfig(config);
   if (problem) return unknown(problem);
-  const args = hardenedArgs(filters);
+  const ask: Asking = (args, input) => ({
+    cwd: root,
+    args: [...HARDENED_ARGS, ...args],
+    input,
+    filters,
+  });
   const used = yield* usedFilter(root, filters);
   if (used === undefined) return unknown(PROBLEMS.index);
   if (used) return unknown(filterProblem(used));
-  const hidden = yield* hiddenPart(root, args);
+  const hidden = yield* hiddenPart(root, ask);
   if (!hidden) return unknown(PROBLEMS.hashing);
-  const diff = yield {
-    cwd: root,
-    args: [...args, "diff", "HEAD", "--binary", ...DIFF_FLAGS],
-  };
+  const diff = yield ask(["diff", "HEAD", "--binary", ...DIFF_FLAGS]);
   if (!diff) return unknown(PROBLEMS.diff);
-  const others = yield* untracked(root, args);
+  const others = yield* untracked(ask);
   if (typeof others === "string") return unknown(others);
   const parts = [Buffer.from(`${head}\n`), diff, ...others];
   if (hidden.part) parts.push(Buffer.from(hidden.part, "utf8"));
@@ -386,16 +273,15 @@ export function readWorkRevision(
   options: ReadOptions = {},
 ): ReadResult {
   const deadline = Date.now() + (options.budgetMs ?? TOTAL_MS);
-  const env = gitEnvironment();
   const steps = reading(cwd);
   let next = steps.next();
   while (!next.done) {
-    const { cwd: at, args, input } = next.value;
+    const { cwd: at, args, input, filters } = next.value;
     const left = deadline - Date.now();
     if (left <= 0) return unknown(PROBLEMS.time);
     const result = spawnSync("git", args, {
       cwd: at,
-      env,
+      env: gitEnvironment(process.env, filters),
       encoding: "buffer",
       timeout: left,
       maxBuffer: MAX_OUTPUT,
@@ -413,7 +299,7 @@ export function readWorkRevision(
 }
 
 /** One git command off the event loop: its output, or null. */
-export function gitAsync(
+function gitAsync(
   ask: Ask,
   options: {
     env: NodeJS.ProcessEnv;
@@ -458,18 +344,67 @@ export function gitAsync(
   });
 }
 
+/**
+ * The git commands the check runner's copy runs, by name: each one's
+ * arguments are constant, and any path goes on stdin, so nothing a caller
+ * passes ever becomes an argument git could read as an option.
+ */
+const COPY_COMMANDS = {
+  tree: ["ls-tree", "-r", "-z", "--full-tree", "HEAD"],
+  changes: [
+    "diff",
+    "HEAD",
+    "--name-status",
+    "-z",
+    "--no-renames",
+    ...DIFF_FLAGS,
+  ],
+  untracked: ["ls-files", "--others", "--exclude-standard", "-z"],
+  filters: ["check-attr", "--stdin", "-z", "filter"],
+  rawHashes: ["hash-object", "--no-filters", "--stdin-paths"],
+  objects: ["cat-file", "--batch"],
+} as const;
+export type GitCommand = keyof typeof COPY_COMMANDS;
+
+/** A named command's full arguments, the hardened options first. */
+export const gitCommandArgs = (command: GitCommand) => [
+  ...HARDENED_ARGS,
+  ...COPY_COMMANDS[command],
+];
+
+/** Runs a named command off the event loop: its output, or null. */
+export function runGit(
+  cwd: string,
+  command: GitCommand,
+  options: {
+    input?: string;
+    filters?: readonly string[];
+    timeoutMs: number;
+    maxBytes?: number;
+  },
+): Promise<Buffer | null> {
+  return gitAsync(
+    { cwd, args: gitCommandArgs(command), input: options.input },
+    {
+      env: gitEnvironment(process.env, options.filters),
+      timeoutMs: options.timeoutMs,
+      maxBytes: options.maxBytes,
+    },
+  );
+}
+
 /** The reading, with git run off the event loop and its own time budget. */
 export async function readWorkRevisionAsync(
   cwd: string,
   options: ReadOptions = {},
 ): Promise<ReadResult> {
   const deadline = Date.now() + (options.budgetMs ?? TOTAL_MS);
-  const env = gitEnvironment();
   const steps = reading(cwd);
   let next = steps.next();
   while (!next.done) {
     const left = deadline - Date.now();
     if (left <= 0) return unknown(PROBLEMS.time);
+    const env = gitEnvironment(process.env, next.value.filters);
     const output = await gitAsync(next.value, { env, timeoutMs: left });
     if (output === null && Date.now() >= deadline)
       return unknown(PROBLEMS.time);

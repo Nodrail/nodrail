@@ -416,10 +416,14 @@ for (const [name, outcome] of Object.entries(expected)) {
   // when the work revision the hook reads for evidence came to refuse what
   // the repository's own config could steer it with (fsmonitor, textconv,
   // includes, its own filter drivers), read the files the index hides from
-  // the work tree, and say why it can't be read: 95,128 bytes then.
+  // the work tree, and say why it can't be read: 95,128 bytes then. Raised
+  // from 95,500 when filter drivers it turns off moved from `-c` arguments
+  // to git's GIT_CONFIG_* variables, so no config value reaches git's
+  // command line, with a probe that refuses a git too old to read them:
+  // 96,145 bytes then.
   const bundled = readFileSync(join(installed, "nodrail-hook.mjs"), "utf8");
   check(
-    Buffer.byteLength(bundled) <= 95_500,
+    Buffer.byteLength(bundled) <= 96_500,
     `the hook grew to ${Buffer.byteLength(bundled)} bytes`,
   );
   for (const marker of ["ZodError", "YAMLParseError"])

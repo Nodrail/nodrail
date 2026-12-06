@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import nodePath from "node:path";
 import { checksDirectory } from "@nodrail/sdk/ledger";
-import { gitEnvironment, hardenedArgs } from "@nodrail/sdk/revision";
+import { gitCommandArgs, gitEnvironment } from "@nodrail/sdk/revision";
 
 /**
  * The person's checks folder: theirs alone, not a link, and with no folder
@@ -36,11 +36,7 @@ export function checksRoot() {
       `${base} isn't a folder only this user can write; remove it and try again`,
     );
   const real = realpathSync(base);
-  for (
-    let above = nodePath.dirname(real);
-    ;
-    above = nodePath.dirname(above)
-  ) {
+  for (let above = nodePath.dirname(real); ; above = nodePath.dirname(above)) {
     const found = nodePath.join(above, "node_modules");
     if (existsSync(found))
       throw new Error(
@@ -187,16 +183,12 @@ export function writeBlobs(
 ): Promise<void> {
   return new Promise((resolve, reject) => {
     if (!blobs.length) return resolve();
-    const child = spawn(
-      "git",
-      [...hardenedArgs(filters), "cat-file", "--batch"],
-      {
-        cwd: root,
-        env: gitEnvironment(),
-        stdio: ["pipe", "pipe", "ignore"],
-        windowsHide: true,
-      },
-    );
+    const child = spawn("git", gitCommandArgs("objects"), {
+      cwd: root,
+      env: gitEnvironment(process.env, filters),
+      stdio: ["pipe", "pipe", "ignore"],
+      windowsHide: true,
+    });
     const timer = setTimeout(
       () => child.kill("SIGKILL"),
       Math.max(0, deadline - Date.now()),

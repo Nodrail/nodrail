@@ -28,11 +28,9 @@ import nodePath from "node:path";
 import { newCopyFolder, removeQuietly, writeBlobs } from "./check-files.ts";
 import {
   cleanRevision,
-  DIFF_FLAGS,
-  gitAsync,
-  gitEnvironment,
-  hardenedArgs,
   readWorkRevisionAsync,
+  runGit,
+  type GitCommand,
   type ReadResult,
 } from "@nodrail/sdk/revision";
 
@@ -113,21 +111,37 @@ function treeEntries(listing: Buffer) {
   return entries;
 }
 
-/** Runs git with the hardened options, or throws what failed. */
-function gitIn(
-  root: string,
-  filters: string[],
-  deadline: number,
-): (args: string[], input?: string) => Promise<Buffer> {
-  const env = gitEnvironment();
-  return async (args, input) => {
-    const output = await gitAsync(
-      { cwd: root, args: [...hardenedArgs(filters), ...args], input },
-      { env, timeoutMs: deadline - Date.now(), maxBytes: MAX_LISTING },
-    );
-    if (!output) throw new Error(`git ${args[0]} failed or ran out of time`);
+/** Runs a named git command, hardened, or throws what failed. */
+type Git = (command: GitCommand, input?: string) => Promise<Buffer>;
+
+function gitIn(root: string, filters: string[], deadline: number): Git {
+  return async (command, input) => {
+    const output = await runGit(root, command, {
+      input,
+      filters,
+      timeoutMs: deadline - Date.now(),
+      maxBytes: MAX_LISTING,
+    });
+    if (!output) throw new Error(`git ${command} failed or ran out of time`);
     return output;
   };
+}
+
+/** Each object's content, read from one `git cat-file --batch` by stdin. */
+async function objects(git: Git, oids: string[]) {
+  const found = new Map<string, Buffer>();
+  if (!oids.length) return found;
+  let rest = await git("objects", `${oids.join("\n")}\n`);
+  for (const oid of oids) {
+    const newline = rest.indexOf(0x0a);
+    const [named, type, size] = rest.subarray(0, newline).toString().split(" ");
+    if (named !== oid || type !== "blob")
+      throw new Error("git cat-file answered out of order");
+    const length = Number(size);
+    found.set(oid, rest.subarray(newline + 1, newline + 1 + length));
+    rest = rest.subarray(newline + 1 + length + 1);
+  }
+  return found;
 }
 
 /**
@@ -162,18 +176,13 @@ type Plan = {
  * the live tree: copied as it holds them, not as the stored pointer.
  */
 async function smudged(
-  git: (args: string[], input?: string) => Promise<Buffer>,
+  git: Git,
   root: string,
   paths: string[],
   drivers: string[],
 ) {
   if (!drivers.length || !paths.length) return [];
-  const answer = split(
-    await git(
-      ["check-attr", "--stdin", "-z", "filter"],
-      `${paths.join("\0")}\0`,
-    ),
-  );
+  const answer = split(await git("filters", `${paths.join("\0")}\0`));
   const found: string[] = [];
   for (let at = 0; at + 2 < answer.length; at += 3)
     if (
@@ -189,44 +198,27 @@ async function smudged(
  * (tracked changes, untracked files, changed files the index hides) and
  * the paths it removed.
  */
-async function workChanges(
-  git: (args: string[], input?: string) => Promise<Buffer>,
-  read: ReadResult,
-) {
+async function workChanges(git: Git, read: ReadResult) {
   const changed: string[] = [];
   const removed = new Set<string>(read.hidden.removed);
-  const status = split(
-    await git([
-      "diff",
-      "HEAD",
-      "--name-status",
-      "-z",
-      "--no-renames",
-      ...DIFF_FLAGS,
-    ]),
-  );
+  const status = split(await git("changes"));
   for (let at = 0; at + 1 < status.length; at += 2) {
     const [code, path] = [status[at]!, status[at + 1]!];
     if (code === "D") removed.add(path);
     else changed.push(path);
   }
-  changed.push(
-    ...split(await git(["ls-files", "--others", "--exclude-standard", "-z"])),
-    ...read.hidden.changed,
-  );
+  changed.push(...split(await git("untracked")), ...read.hidden.changed);
   return { changed, removed };
 }
 
 /** What the copy holds: HEAD's files, then the work's changes over them. */
 async function planCopy(
-  git: (args: string[], input?: string) => Promise<Buffer>,
+  git: Git,
   read: ReadResult & { root: string },
   subject: "work" | "commit",
 ): Promise<Plan> {
   const { root } = read;
-  const tree = treeEntries(
-    await git(["ls-tree", "-r", "-z", "--full-tree", "HEAD"]),
-  );
+  const tree = treeEntries(await git("tree"));
   const expected = new Map<string, Expected>();
   const blobs: Plan["blobs"] = [];
   for (const [path, { mode, oid }] of tree) {
@@ -244,11 +236,18 @@ async function planCopy(
   );
   changed.push(...(await smudged(git, root, stored, read.drivers)));
   const replaced = new Set(changed);
-  for (const [path, { oid }] of links)
-    if (!replaced.has(path) && !removed.has(path)) {
-      const target = await git(["cat-file", "blob", oid]);
-      expected.set(path, { kind: "link", target: target.toString("utf8") });
-    }
+  const kept = links.filter(
+    ([path]) => !replaced.has(path) && !removed.has(path),
+  );
+  const targets = await objects(
+    git,
+    kept.map(([, { oid }]) => oid),
+  );
+  for (const [path, { oid }] of kept)
+    expected.set(path, {
+      kind: "link",
+      target: targets.get(oid)!.toString("utf8"),
+    });
   for (const path of changed) expected.delete(path);
   for (const [path, entry] of expected)
     if (entry.kind === "file") blobs.push({ oid: entry.oid, path });
@@ -256,10 +255,7 @@ async function planCopy(
   const files = [...live].filter(([, entry]) => entry.kind === "file");
   if (files.length) {
     const oids = (
-      await git(
-        ["hash-object", "--no-filters", "--stdin-paths"],
-        `${files.map(([path]) => path).join("\n")}\n`,
-      )
+      await git("rawHashes", `${files.map(([path]) => path).join("\n")}\n`)
     )
       .toString("utf8")
       .trim()
@@ -276,7 +272,7 @@ async function planCopy(
 
 /** Why the copy's files aren't the expected ones, or null when they are. */
 async function verifyCopy(
-  git: (args: string[], input?: string) => Promise<Buffer>,
+  git: Git,
   work: string,
   expected: Map<string, Expected>,
 ): Promise<string | null> {
@@ -304,10 +300,7 @@ async function verifyCopy(
   }
   if (!files.length) return null;
   const oids = (
-    await git(
-      ["hash-object", "--no-filters", "--stdin-paths"],
-      `${files.map(([at]) => at).join("\n")}\n`,
-    )
+    await git("rawHashes", `${files.map(([at]) => at).join("\n")}\n`)
   )
     .toString("utf8")
     .trim()
