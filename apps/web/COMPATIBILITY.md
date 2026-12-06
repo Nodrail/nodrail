@@ -60,12 +60,11 @@ declares `share: cloud` (`keys:` in nodrail.yaml): as `run.keys` with the run
 of each decision and step, and as `key.<name>` in each access check. Nothing
 is built in, so a project that declares no shared key sends none.
 
-- An older server refuses a decision or step with a field it doesn't know
-  (`INVALID_INPUT`). The hook's sender then sends it once more without the
-  keys, and for the next 24 hours leaves keys out up front, so the run is
-  still recorded, without its keys. An older server ignores the access
-  check's `key.<name>`. Upgrade the server, and run its migrations
-  (`RunKeys`), for keys to count there.
+- A server that doesn't list `run.keys` in its capabilities (see "What the
+  hook sends to an older server" below) gets decisions and steps without
+  their keys, so the run is still recorded, without its keys. An older
+  server ignores the access check's `key.<name>`. Upgrade the server, and
+  run its migrations (`RunKeys`), for keys to count there.
 - A run's local ledger gains `run.key` events. An older SDK or hook can't
   read such a ledger and blocks that run's calls: downgrading the hook
   blocks each run it already pinned a key in until the run is started
@@ -203,30 +202,84 @@ Grouping by a receipt field, in report-only and connected projects alike,
 reads receipts the agents report about their own work. Treat it as the
 agents' account, checked for shape, not as an audit.
 
-## Receipt text (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
+## What the hook sends to an older server
+
+A server from this revision answers `GET /api/v1/runtime/capabilities`
+(under the scopes that record a step) with the request features it reads
+beyond what every server since `@nodrail/sdk` 0.12.0 reads:
+`{ "features": ["run.keys", "receipt.checked"] }`. A connected hook's
+decision sender asks once an hour, keeps the answer beside its queue in
+Nodrail's own folder (`capabilities.json`), and sends each decision and
+step in that form. A server without the route answers 404, and is taken to
+read neither. Any other answer (a 401, a 403, a 200 without a list of
+features) says nothing, so the queue waits for the next sender:
+
+| Feature           | Without it, the sender sends                                                                                    |
+| ----------------- | --------------------------------------------------------------------------------------------------------------- |
+| `run.keys`        | Decisions and steps without the run's `keys`.                                                                   |
+| `receipt.checked` | A declared receipt's step with its verdict, findings and usage, which such a server shows as a refused reading. |
+
+A request the server refuses for its input (`INVALID_INPUT`) makes the
+sender forget the kept answer and ask again, once a send: when the server
+now reads less, as after a rollback, what it refused goes again in that
+form; otherwise the refusal is counted and final. An upgraded server may
+get the older form for up to an hour, until the kept answer runs out. This
+replaces the earlier per-feature retries, which sent
+an item again without keys or text after an `INVALID_INPUT`, and remembered
+that for a day in `no-keys.json` and `fallbacks.json` (those files are no
+longer read; they can be deleted). The `@nodrail/sdk/hooks` Cloud hook
+sends every request in this revision's form: against a server from before
+checked receipts, a step with a declared receipt is refused and not
+recorded, so a gate waiting for it stays closed. It no longer sends a call
+again without `run.subject`, a permit's `subject` or a report's `measured`
+when a server refuses them: every server since the control plane was
+published reads all three.
+
+## What leaves the machine: `share` on every field
 
 From this release a hook sends a declared receipt as it read it
 (`receipt.checked` on `POST /api/v1/runtime/steps`) instead of the block as
-written, and a contract may mark text `share: cloud`. The server that
-accepts both is the one built from this release, with its migrations
-(`ScrubReceiptText` takes unshared text out of rows kept before, and indexes
-finished steps for `GET /api/v1/runs/steps`). Against an older server:
+written, and every field of a contract says whether it leaves the machine:
+`share: cloud` or `local` on the field, its object or its shape, and
+otherwise free text stays and any other value goes, as before `share`
+existed. There is no project-wide switch. The server that accepts both is
+the one built from this release, with its migrations (`ScrubReceiptText`
+takes what the contract doesn't share out of rows kept before, and indexes
+finished steps for `GET /api/v1/runs/steps`).
 
-| Who                                   | What happens                                                                                                                                                                                                                                           |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| A connected hook's decision reporting | The server refuses `receipt.checked` (`INVALID_INPUT`); the sender sends the step again with its verdict, findings and usage and no text, and sends that form first for 24 hours. A declared receipt then shows there as a reading the server refused. |
-| The `@nodrail/sdk/hooks` Cloud hook   | With receipt contracts in `.nodrail/contracts.json`, the server refuses the step: it isn't recorded, and a gate waiting for it stays closed. Upgrade the server first.                                                                                 |
-| Publishing a contract with `share`    | Refused: an older server's contract schema doesn't know the key.                                                                                                                                                                                       |
+- Publishing a contract with `share`, or with `share` on a shape, is refused
+  by an older server: its contract schema doesn't know the key.
+- An SDK older than this one refuses a compiled document whose contract
+  carries any `share` key: `share: local`, `share: cloud`, or one a
+  property takes from its shape or object. Update the CLI and the hook
+  together.
+- A role's property (`verdict`, `findings`, `usage`) may say `share: local`.
+  The hook then sends the step without it, a telemetry span carries none
+  of it, and this server derives no verdict, findings count or usage from
+  a value it doesn't have: a gate on that receipt is met by the local hook
+  and never here, and `nodrail plan` says so in a connected project.
+- Telemetry spans never carry free text, even text that says
+  `share: cloud`, and this server keeps none from a span.
+- A hook from before this release still sends a receipt block as written;
+  this server reads it to judge it and keeps only what the contract
+  shares, redacted and capped.
 
-An SDK older than this one refuses what this one writes: a compiled document
-whose contract says `share`, and a run ledger line with a fixed receipt's
-`reason` or `lesson`. Downgrading the hook in a project whose ledger already
-has such a line makes that run unreadable, so its gates and budgets fail
-closed until a new run starts (`NODRAIL_RUN`).
+### From earlier revisions of this line
 
-A hook from before this release still sends a receipt block as written;
-this server reads it to judge it and keeps none of its free text, shared or
-not, since it can't see the project's choice.
+These were never published to npm, and are removed with no aliases:
+
+- `connect.receipt_text` in `nodrail.yaml` is refused: mark each text field
+  that may leave `share: cloud`, or give its shape `share: cloud`, and run
+  `nodrail apply`. `.nodrail/contracts.json` no longer carries
+  `receipt_text`.
+- `share: cloud` is no longer limited to free text (`share-type` is gone),
+  and any field may say `share: local`.
+- A fixed receipt no longer reads `reason` and `lesson`: they are notes like
+  any other key. Declare them as text fields of a receipt contract to keep
+  them. A run ledger line with `reason` or `lesson` no longer reads: start
+  the run again (`NODRAIL_RUN`) or remove its ledger file.
+- `SHARED_TEXT.receipt` is `SHARED_TEXT.value`, and `cloudValue` and
+  `checkedReceipt` in `@nodrail/sdk/contracts` take no `text` argument.
 
 The Cloud hook needs no `nodrail apply` to read declared receipts: without
 the agent's contract in `.nodrail/contracts.json` it asks this server for
@@ -236,18 +289,18 @@ and reads the receipt with it. An enrolled installation gets `NOT_FOUND`
 there, since its policy is pinned by digest: its hook reads
 `.nodrail/contracts.json`, which `nodrail apply` writes. The copy only says how to read:
 this server pins the digest and checks the value again, so a changed copy
-can't make a receipt count. Running `nodrail apply` is still recommended:
-only the contracts file carries `receipt_text: cloud`, so without it no
-receipt text is shared, and the hook asks the server once more per agent.
+can't make a receipt count. Running `nodrail apply` is still recommended,
+so the hook needn't ask the server for each agent.
 
 ### Deploying it
 
-1. Run the migrations. `ScrubReceiptText` takes unshared text, and the prose
-   of refusal reasons, out of every receipt step an older server kept and
-   every receipt event received before the migration started, 500 rows at
-   a time with short lock waits, and logs how many rows it changed and how
-   many of those had neither their contract revision nor their projection
-   left (those keep only their verdict and values that aren't text).
+1. Run the migrations. `ScrubReceiptText` takes what the contract doesn't
+   share, and the prose of refusal reasons, out of every receipt step an
+   older server kept and every receipt event received before the migration
+   started, 500 rows at a time with short lock waits, and logs how many rows
+   it changed and how many of those had neither their contract revision nor
+   their projection left (those keep nothing of their value: nothing in it
+   is declared).
 2. Switch traffic to the new server, and note the time it took over all of
    it: the cutover.
 3. Off-peak, run the same scrub once more with that time, for what an older

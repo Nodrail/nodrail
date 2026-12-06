@@ -134,9 +134,12 @@ describe.each(ids)("%s", (id) => {
 });
 
 test("the contracts grammar lets through exactly the keys the setup owns", () => {
-  const owned = ["kind", "imports", "checks", ...Object.keys(setupFields)].filter(
-    (key) => key !== "connections",
-  );
+  const owned = [
+    "kind",
+    "imports",
+    "checks",
+    ...Object.keys(setupFields),
+  ].filter((key) => key !== "connections");
   expect([...SETUP_KEYS].sort()).toEqual(owned.sort());
 });
 
@@ -1429,16 +1432,19 @@ test("a project with no contracts compiles to an empty closure", () => {
   expect(result.contracts?.surfaces).toEqual([]);
 });
 
-describe("docs/contracts.md", () => {
+describe.each([
+  ["contracts.md", 3],
+  ["runs.md", 0],
+])("docs/%s", (name, least) => {
   test("has examples, and each compiles", () => {
     const page = readFileSync(
-      join(import.meta.dirname, "../docs/contracts.md"),
+      join(import.meta.dirname, "../docs", name),
       "utf8",
     );
     const blocks = [
       ...page.matchAll(/^```yaml contracts\n([\s\S]*?)^```$/gm),
     ].map(([, body]) => body ?? "");
-    expect(blocks.length).toBeGreaterThan(3);
+    expect(blocks.length).toBeGreaterThan(least);
     for (const body of blocks) {
       const doc = readYaml(body);
       const result = compileContracts({

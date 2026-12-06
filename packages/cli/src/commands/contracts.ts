@@ -259,7 +259,7 @@ function checkReceipt(
     return {
       ...fromIssues(reading.value, []),
       message: true,
-      verdict: reading.verdict,
+      verdict: reading.verdict ?? undefined,
       findings: reading.findings,
     };
   return {

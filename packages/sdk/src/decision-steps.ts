@@ -1,17 +1,33 @@
 // A run's steps as decision reporting sends them to `POST /runtime/steps`:
 // what the hook read, never what the agent wrote. A finished step carries
-// its receipt's reading, with free text only as `checkedReceipt` allows.
+// its receipt's reading, with only what `checkedReceipt` allows.
 import type { QueuedStep } from "./decision-report.ts";
 import type { StepReport } from "./local-hook.ts";
 import { hasContracts, type PolicyDocument } from "./policies.ts";
 import { withKeys, type KeyValues } from "./keys.ts";
 import type { RunEvent } from "./runs.ts";
-import { checkedReceipt } from "./shapes/receipt.ts";
+import { checkedReceipt, sharedRoles } from "./shapes/receipt.ts";
+import type { ResolvedShape } from "./shapes/types.ts";
 
 type Finished = Extract<RunEvent, { type: "step.finished" }>;
 
-/** A finish as a fixed receipt is sent: verdict, findings and usage. */
-const readingOf = (event: Finished) => ({
+/**
+ * A finish as a fixed receipt is sent: verdict, findings and usage. For a
+ * declared receipt, read from only what its contract shares (`sharedRoles`),
+ * as the control plane reads it.
+ */
+function readingOf(event: Finished, shape?: ResolvedShape) {
+  if (!shape) return pick(event);
+  const value = event.receipt?.state === "valid" ? event.receipt.value : null;
+  const roles = value ? sharedRoles(shape, value) : null;
+  return {
+    verdict: roles?.verdict ?? null,
+    findings: [],
+    usage: roles?.usage ?? {},
+  };
+}
+
+const pick = (event: Finished) => ({
   verdict: event.verdict,
   findings: event.findings,
   usage: event.usage,
@@ -19,23 +35,16 @@ const readingOf = (event: Finished) => ({
 
 /**
  * What a finished step's receipt sends, read here and never as written: a
- * declared receipt as the hook checked it, with free text only when the
- * project shares it (`checkedReceipt`); a fixed one as its verdict,
- * findings and usage, so its `reason`, `lesson` and other notes stay in the
- * local ledger. Nothing when the step ended without a receipt.
+ * declared receipt as the hook checked it, with only what its contract
+ * shares (`checkedReceipt`); a fixed one as its verdict, findings and
+ * usage. Nothing when the step ended without a receipt.
  */
-function sentReceipt(
-  event: Finished,
-  document: PolicyDocument,
-  shareText: boolean,
-) {
+function sentReceipt(event: Finished, document: PolicyDocument) {
   const contract = hasContracts(document)
     ? document.receipts[event.agent]
     : undefined;
   if (event.receipt && contract)
-    return {
-      checked: checkedReceipt(event.receipt, contract.shape, shareText),
-    };
+    return { checked: checkedReceipt(event.receipt, contract.shape) };
   const said =
     event.verdict !== null ||
     event.findings.length > 0 ||
@@ -44,8 +53,9 @@ function sentReceipt(
 }
 
 /**
- * A step starting or finishing, as `/runtime/steps` takes it, with the form
- * an older control plane takes when it differs; null for any other event.
+ * A step starting or finishing, as `/runtime/steps` takes it, with a
+ * checked receipt's reading for a control plane without `receipt.checked`;
+ * null for any other event.
  */
 export function stepItem(
   run: string,
@@ -53,13 +63,11 @@ export function stepItem(
   input: {
     policyDigest: string | null;
     document: PolicyDocument;
-    /** The project shares receipt text marked `share: cloud`. */
-    shareText: boolean;
     /** The run's keys that may leave the machine. */
     keys?: Readonly<KeyValues> | null;
   },
   details?: StepReport,
-): Pick<QueuedStep, "item" | "fallback"> | null {
+): Pick<QueuedStep, "item" | "reading"> | null {
   if (event.type !== "step.started" && event.type !== "step.finished")
     return null;
   const item = {
@@ -70,14 +78,19 @@ export function stepItem(
   };
   if (event.type === "step.started")
     return { item: { ...item, event: "started" } };
-  const receipt = sentReceipt(event, input.document, input.shareText);
-  const finished = { ...item, event: "finished", via: details?.via };
+  const receipt = sentReceipt(event, input.document);
+  const shape = hasContracts(input.document)
+    ? input.document.receipts[event.agent]?.shape
+    : undefined;
   return {
-    item: { ...finished, ...(receipt ? { receipt } : {}) },
-    // A control plane older than checked receipts takes the reading as it
-    // takes a fixed one's: verdict, findings and usage, never text.
+    item: {
+      ...item,
+      event: "finished",
+      via: details?.via,
+      ...(receipt ? { receipt } : {}),
+    },
     ...(receipt && "checked" in receipt
-      ? { fallback: { ...finished, receipt: readingOf(event) } }
+      ? { reading: readingOf(event, shape) }
       : {}),
   };
 }

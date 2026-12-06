@@ -19,7 +19,7 @@ async function main() {
   try {
     const counts = await scrubReceiptText(runner, before);
     console.info(
-      `Scrubbed receipt text: ${counts.steps} steps and ${counts.events} events changed; ${counts.withoutRevision} of them had no contract revision or projection and kept only their verdict and non-text values.`,
+      `Scrubbed receipt text: ${counts.steps} steps and ${counts.events} events changed; ${counts.withoutRevision} of them had no contract revision or projection and kept nothing of their value.`,
     );
   } finally {
     await runner.release();

@@ -530,7 +530,7 @@ nodrail runs query --agent qa --list 20 --json
 | `--agent <name>`              | One agent's steps, by any spelling of its name                                                                           |
 | `--key <name>=<value>`        | Only runs with this value of a declared key                                                                              |
 | `--since <span>`              | `30m`, `24h`, `7d`, up to `90d`; `30d` by default                                                                        |
-| `--list <n>`                  | Also the newest `n` matching steps (1 to 100), with their records, `reason` and `lesson`                                 |
+| `--list <n>`                  | Also the newest `n` matching steps (1 to 100), with their records and declared receipts' values                          |
 | `--source local\|cloud`       | This machine's ledger (default) or the control plane                                                                     |
 | `--json`                      | The answer as `query_steps` gives it                                                                                     |
 
@@ -550,7 +550,7 @@ queries:
     where: { verdict: [fail, blocked] }
 ```
 
-Nothing a local query reads is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and value without free text; text goes only where the contract marks it `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped at 500 characters a field and 2 KB a receipt. A hook from this release never sends `reason` or `lesson` to Nodrail, or the receipt block as written. The control plane keeps only text the contract marks `share: cloud`, whatever a hook sends, and `--source cloud` reads only what it keeps. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share).
+Nothing a local query reads is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and what its contract shares: each field's `share`, where free text is local unless it says `share: cloud`, and shared text is redacted and capped at 500 characters a field and 2 KB a value. A hook from this release never sends the receipt block as written. The control plane keeps only what the contract shares, whatever a hook sends, and `--source cloud` reads only what it keeps. See [what leaves the machine](../../sdk/docs/contracts.md#what-leaves-the-machine-share).
 
 **Migrating.** `nodrail runs receipts` is `nodrail runs query --list <n>` (`--verdict fail` is `--where verdict=fail`; steps without a verdict group as no value under `--group-by verdict`). An agent scorecard is the saved query above.
 

@@ -83,18 +83,13 @@ export type Finishing = {
   cwd: string;
 };
 
-/**
- * What a receipt without a contract gives the step, read by the fixed
- * parser. The agent's notes stay in this ledger: no sink sends them on.
- */
+/** What a receipt without a contract gives the step, read by the fixed parser. */
 function fixedFinish(message: string | null) {
   const receipt = parseReceipt(nonEmptyText(message) ?? "");
   return {
     verdict: receipt?.verdict ?? null,
     findings: receipt?.findings ?? [],
     usage: receipt?.usage ?? {},
-    ...(receipt?.reason ? { reason: receipt.reason } : {}),
-    ...(receipt?.lesson ? { lesson: receipt.lesson } : {}),
   };
 }
 

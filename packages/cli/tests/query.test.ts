@@ -24,8 +24,21 @@ function ledger() {
     verdict: "fail",
     findings: ["tests"],
     usage: { tokens: 1200 },
-    reason: "two tests time out\u001b[2J on CI",
-    lesson: "run the slow suite first",
+    // reason and lesson are fields its receipt contract declares.
+    receipt: {
+      name: "qa",
+      contract: `sha256:${"b".repeat(64)}`,
+      state: "valid",
+      via: "stop",
+      value: {
+        verdict: "fail",
+        reason: "two tests time out\u001b[2J on CI",
+        lesson: "run the slow suite first",
+      },
+      findings: 1,
+      issues: [],
+      reason: null,
+    },
   });
   record(runs, "app/feat-a", {
     type: "step.finished",
@@ -59,7 +72,7 @@ function ledger() {
 }
 
 describe("nodrail runs query", () => {
-  test("counts the ledger's steps by any field, and lists them with their notes, offline", async () => {
+  test("counts the ledger's steps by any field, and lists them with their values, offline", async () => {
     const { cwd, env } = ledger();
     const io = fakeIo({ cwd, env });
     expect(
@@ -72,8 +85,8 @@ describe("nodrail runs query", () => {
     expect(text.indexOf("reviewer  no verdict")).toBeLessThan(
       text.indexOf("qa  fail"),
     );
-    expect(text).toContain("reason: two tests time out");
-    expect(text).toContain("lesson: run the slow suite first");
+    expect(text).toContain('reason: "two tests time out');
+    expect(text).toContain('lesson: "run the slow suite first"');
     // What an agent wrote can't move the terminal.
     expect(text).not.toContain("\u001b");
     expect(io.stderr()).toBe("");

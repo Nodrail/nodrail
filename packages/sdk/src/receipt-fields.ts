@@ -10,8 +10,6 @@ export const fixedReceipt = z
     findings: z.array(z.unknown()).max(50).optional(),
     tokens: z.number().nonnegative().finite().optional(),
     usd: z.number().nonnegative().finite().optional(),
-    reason: z.unknown().optional(),
-    lesson: z.unknown().optional(),
   })
   // Other keys are the agent's notes. `agent` is ignored: who ran comes from the dispatch.
   .passthrough();

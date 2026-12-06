@@ -60,8 +60,11 @@ export type QueuedOutcome = {
 export type QueuedStep = {
   type: "step";
   item: Record<string, unknown>;
-  /** The same step for a control plane that refuses `item`'s form: no text. */
-  fallback?: Record<string, unknown>;
+  /**
+   * A checked receipt as a fixed one reads (verdict, findings and usage):
+   * what goes to a control plane without `receipt.checked`.
+   */
+  reading?: Record<string, unknown>;
 };
 export type QueuedInventory = {
   type: "inventory";
@@ -296,11 +299,6 @@ type SinkInput = HookReporting & {
   verified?: VerifiedReport;
   tool?: OutcomeTool;
   includeArguments?: boolean;
-  /**
-   * The project shares receipt text marked `share: cloud`
-   * (`connect.receipt_text: cloud`). Without it no free text is sent.
-   */
-  shareText?: boolean;
 };
 
 export function decisionSink(input: SinkInput): DecisionSink | null {
@@ -328,11 +326,7 @@ export function decisionSink(input: SinkInput): DecisionSink | null {
     input.policyDigest === undefined
       ? policyRevision(input.paths ?? [])
       : input.policyDigest;
-  const stepInput = {
-    policyDigest,
-    document: input.document,
-    shareText: input.shareText === true,
-  };
+  const stepInput = { policyDigest, document: input.document };
   const queue = (entry: Queued) => {
     try {
       const queued = enqueue(folder, entry);

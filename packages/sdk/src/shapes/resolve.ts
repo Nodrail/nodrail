@@ -4,7 +4,7 @@
 import type { PropertyDecl, ShapeDecl } from "./grammar.ts";
 import { LIMITS, isDate } from "./limits.ts";
 import { checkRoles } from "./roles.ts";
-import { isText } from "./share.ts";
+import { defaultShare, shareOf, type Share } from "./share.ts";
 import type {
   ContractIssue,
   PropertyType,
@@ -128,52 +128,71 @@ function misplaced(
   return false;
 }
 
-/** A property as declared, resolved; null after reporting why it can't be. */
+/** A list's item says nothing the list itself says: false after reporting it. */
+function plainItem(decl: PropertyDecl, at: Path, report: Report) {
+  const extra = (
+    ["optional", "role", "report", "classification", "share"] as const
+  ).find((key) => decl[key] !== undefined);
+  if (extra)
+    report(
+      "grammar",
+      [...at, extra],
+      `Set ${extra} on the list, not its items`,
+    );
+  return !extra;
+}
+
+/**
+ * A property as declared, resolved; null after reporting why it can't be.
+ * `within.share`: the `share` its shape or the object holding it declares,
+ * which a property that says none takes. Kept on the property only where
+ * it differs from `defaultShare`, so a shape's digest names what leaves.
+ * `within.item`: it is a list's item, which carries no `share` of its own.
+ */
 export function resolveProperty(
   decl: PropertyDecl,
   at: Path,
   report: Report,
-  item = false,
+  within: { item?: boolean; share?: Share } = {},
 ): ResolvedProperty | null {
-  if (item) {
-    const extra = (
-      ["optional", "role", "report", "classification", "share"] as const
-    ).find((key) => decl[key] !== undefined);
-    if (extra) {
-      report(
-        "grammar",
-        [...at, extra],
-        `Set ${extra} on the list, not its items`,
-      );
-      return null;
-    }
-  }
+  if (within.item && !plainItem(decl, at, report)) return null;
   const type = typeOf(decl, at, report);
   if (!type || misplaced(decl, type, at, report)) return null;
   const range = bounds(decl, type, at, report);
-  if (!range) return null;
-  const common = {
-    optional: decl.optional ?? false,
-    for: decl.for ?? null,
-    report: decl.report ?? null,
-    classification: decl.classification ?? null,
-    role: decl.role ?? null,
-    ...(decl.share === "cloud" ? { share: "cloud" as const } : {}),
-  };
-  return shaped(decl, { type, range, common }, at, report);
+  const share = shareOf(decl, at, report, within.share);
+  if (!range || share === false) return null;
+  const common = commonOf(decl);
+  const property = shaped(decl, { type, range, common, share }, at, report);
+  if (!property || within.item || !share || share === defaultShare(property))
+    return property;
+  return { ...property, share };
 }
 
 type Common = Pick<
   ResolvedProperty,
-  "optional" | "for" | "report" | "classification" | "role" | "share"
+  "optional" | "for" | "report" | "classification" | "role"
 >;
-type Parts = { type: PropertyType; range: Bounds; common: Common };
+
+const commonOf = (decl: PropertyDecl): Common => ({
+  optional: decl.optional ?? false,
+  for: decl.for ?? null,
+  report: decl.report ?? null,
+  classification: decl.classification ?? null,
+  role: decl.role ?? null,
+});
+type Parts = {
+  type: PropertyType;
+  range: Bounds;
+  common: Common;
+  /** What the property's own properties take when they say nothing. */
+  share: Share | undefined;
+};
 
 const num = (value: number | string | null) => value as number | null;
 
 function container(
   decl: PropertyDecl,
-  { type, range, common }: Parts,
+  { type, range, common, share }: Parts,
   at: Path,
   report: Report,
 ): ResolvedProperty | null {
@@ -182,10 +201,14 @@ function container(
       decl.properties!,
       [...at, "properties"],
       report,
+      share,
     );
     return properties && { ...common, type, properties };
   }
-  const of = resolveProperty(decl.of!, [...at, "of"], report, true);
+  const of = resolveProperty(decl.of!, [...at, "of"], report, {
+    item: true,
+    share,
+  });
   if (!of) return null;
   if (of.type === "list") {
     report(
@@ -248,11 +271,12 @@ export function resolveProperties(
   decls: Record<string, PropertyDecl>,
   at: Path,
   report: Report,
+  share?: Share,
 ) {
   const resolved: Record<string, ResolvedProperty> = {};
   let ok = true;
   for (const [name, decl] of Object.entries(decls)) {
-    const property = resolveProperty(decl, [...at, name], report);
+    const property = resolveProperty(decl, [...at, name], report, { share });
     if (property) resolved[name] = property;
     else ok = false;
   }
@@ -335,20 +359,10 @@ function checkReporting(shape: ResolvedShape, at: Path, report: Report) {
   });
 }
 
-/**
- * `share: cloud` is for free text only, a string or a list of strings, and
- * never reaches a classified value: saying otherwise is an error.
- */
+/** `share: cloud` never reaches inside a classified value: saying so is an error. */
 function checkSharing(shape: ResolvedShape, at: Path, report: Report) {
   visitHidden(shape.properties, at, (property, here, hidden) => {
-    if (property.share !== "cloud") return;
-    if (!isText(property))
-      report(
-        "share-type",
-        [...here, "share"],
-        "share: cloud goes on free text: a string or a list of strings",
-      );
-    else if (hidden)
+    if (hidden && property.share === "cloud")
       report(
         "share-classified",
         [...here, "share"],
@@ -367,6 +381,7 @@ export function resolveShapes(
     const at = ["shapes", name];
     let declared = decl.properties;
     let shapeFor = decl.for ?? null;
+    let share = decl.share;
     if (decl.extends !== undefined) {
       const parent = decls[decl.extends];
       if (!parent) {
@@ -388,6 +403,7 @@ export function resolveShapes(
       // A child replaces a whole property by name, never a piece of one.
       declared = { ...parent.properties, ...decl.properties };
       shapeFor = decl.for ?? parent.for ?? null;
+      share = decl.share ?? parent.share;
     }
     let failed = false;
     const local: Report = (...issue) => {
@@ -398,6 +414,7 @@ export function resolveShapes(
       declared,
       [...at, "properties"],
       local,
+      share,
     );
     if (!properties) continue;
     const shape = { for: shapeFor, properties };

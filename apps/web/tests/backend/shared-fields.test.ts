@@ -1,10 +1,11 @@
-// Receipt text is local first. Cloud keeps a step's verdict, findings,
-// usage and state, and of its free text only what the contract marks
-// `share: cloud`, redacted and capped, however the receipt arrives: as the
-// block written (a hook without the contract) or as the hook's checked
-// reading (Cloud checks it again and drops whatever text it shouldn't
-// have). Gates read what is kept. GET /runs/steps reads it, and the
-// ScrubReceiptText migration takes text out of rows kept before.
+// Cloud keeps a step's verdict, findings, usage and state, and of its
+// receipt's value only what the contract shares (`share`), text redacted
+// and capped, however the receipt arrives: as the block written (a hook
+// without the contract) or as the hook's checked reading (Cloud checks it
+// again and drops whatever it shouldn't have). Gates read what is kept.
+// GET /runs/steps reads it, the ScrubReceiptText migration takes the rest
+// out of rows kept before, and GET /runtime/capabilities says what a hook
+// may send.
 import { NextRequest } from "next/server";
 import { describe, expect, test } from "vitest";
 import { compilePolicies } from "@nodrail/sdk/yaml";
@@ -14,6 +15,7 @@ import { cutoverOf, scrubReceiptText } from "@/server/db/receipt-scrub";
 import { backendTestDatabase, testDatabaseUrl } from "../support/local-stack";
 import { GET as stepsRoute } from "@/app/api/v1/runs/steps/route";
 import { GET as receiptContractRoute } from "@/app/api/v1/runtime/receipt-contract/route";
+import { GET as capabilitiesRoute } from "@/app/api/v1/runtime/capabilities/route";
 import { dispatch, ENV, publish, step } from "./runs-world";
 import {
   admin,
@@ -99,7 +101,7 @@ const block = (body: string) =>
 const LONG = `Fixed it. Bearer abcdefghijklmnopqrstuvwx ${"x".repeat(900)}`;
 
 describe("a block as written", () => {
-  test("from an older hook: Cloud judges it, and keeps none of its free text", async () => {
+  test("from an older hook: Cloud judges it, and keeps only what the contract shares", async () => {
     const { w, token } = await rig();
     const answer = await finished(token, "feat/text", {
       text: block(
@@ -112,8 +114,7 @@ describe("a block as written", () => {
     );
     const text = await kept(w);
     expect(text).not.toContain("Acme");
-    // It can't see the project's opt-in, so not even shared text is kept.
-    expect(text).not.toContain("the shared summary");
+    expect(text).toContain("the shared summary");
     expect(text).toContain("api");
   });
 });
@@ -126,16 +127,15 @@ const WHERE_RULES = (where: string) =>
   );
 
 describe("a gate's where on receipt text in Cloud", () => {
-  test("is met on shared text a checked receipt sent, never on an older hook's block", async () => {
+  test("is met on shared text, from a checked receipt or an older hook's block", async () => {
     const { w, token, contract } = await rig();
     await publish(w, WHERE_RULES("summary: done"));
     await finished(token, "feat/raw", {
       text: block("verdict: ship\nsummary: done"),
     });
-    expect(await dispatch(token, "github", { key: "feat/raw" })).toMatchObject({
-      code: "DENIED",
-      reason: "gate",
-    });
+    expect((await dispatch(token, "github", { key: "feat/raw" })).code).toBe(
+      "READY",
+    );
     await finished(token, "feat/checked", {
       checked: {
         contract,
@@ -149,7 +149,7 @@ describe("a gate's where on receipt text in Cloud", () => {
     ).toBe("READY");
   });
 
-  test("is never met on unshared text: Cloud doesn't have it", async () => {
+  test("is never met on a local value: Cloud doesn't have it", async () => {
     const { w, token } = await rig();
     await publish(w, WHERE_RULES("private: done"));
     await finished(token, "feat/private", {
@@ -409,6 +409,23 @@ describe("GET /runtime/receipt-contract", () => {
   });
 });
 
+describe("GET /runtime/capabilities", () => {
+  test("tells a hook every request feature this server reads", async () => {
+    const { token } = await rig();
+    const response = await capabilitiesRoute(
+      new NextRequest(
+        "https://control.example.test/api/v1/runtime/capabilities",
+        { headers: { authorization: `Bearer ${token}` } },
+      ),
+      { params: Promise.resolve({}) },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({
+      features: ["run.keys", "receipt.checked"],
+    });
+  });
+});
+
 describe("a checked receipt for an agent with no contract now", () => {
   test("is answered out of date, counts for nothing, and the fixed reading that follows replaces it", async () => {
     const { w, token, contract } = await rig();
@@ -456,8 +473,117 @@ describe("a checked receipt for an agent with no contract now", () => {
   });
 });
 
+describe("a verdict and usage the contract keeps local", () => {
+  const LOCAL_RULES = RULES.replace(
+    "verdict: { values: [ship, fix-first], role: verdict }",
+    "verdict: { values: [ship, fix-first], role: verdict, share: local }\n          usage: { role: usage, share: local, optional: true, properties: { tokens: { type: integer, min: 0 } } }",
+  );
+
+  test("count for nothing in Cloud, as written or checked, and the gate stays shut", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, LOCAL_RULES);
+    const compiled = compilePolicies([
+      { name: "rules.yaml", text: LOCAL_RULES },
+    ]);
+    if (!compiled.ok || !("receipts" in compiled.document))
+      throw new Error("the test's rules don't compile");
+    const contract = compiled.document.receipts.reviewer!.contract;
+    const value = {
+      verdict: "ship",
+      summary: "done",
+      usage: { tokens: 900 },
+    };
+    // A hook sends neither; one that does is read as if it hadn't.
+    for (const receipt of [
+      {
+        text: block("verdict: ship\nsummary: done\nusage: { tokens: 900 }"),
+      },
+      { checked: { contract, state: "valid", value, issues: [] } },
+    ])
+      expect(await finished(token, "feat/local", receipt)).toMatchObject({
+        receipt: { state: "valid" },
+      });
+    const rows = (await admin.query(
+      `SELECT verdict, receipt FROM nodrail.run_steps
+       WHERE workspace_id = $1 AND finished_at IS NOT NULL`,
+      [w.id],
+    )) as {
+      verdict: string | null;
+      receipt: { usage: object; contract: { value: object } };
+    }[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.verdict).toBeNull();
+      expect(row.receipt.usage).toEqual({});
+      expect(row.receipt.contract.value).toEqual({ summary: "done" });
+    }
+    expect(
+      (await dispatch(token, "github", { key: "feat/local" })).code,
+    ).not.toBe("READY");
+  });
+});
+
+describe("a part of a role the contract keeps local", () => {
+  const NESTED_RULES = RULES.replace(
+    "verdict: { values: [ship, fix-first], role: verdict }",
+    "verdict: { values: [ship, fix-first], role: verdict }\n          findings: { role: findings, properties: { blocker: { type: integer, min: 0 }, minor: { type: integer, min: 0, share: local } } }\n          usage: { role: usage, optional: true, properties: { tokens: { type: integer, min: 0, share: local }, usd: { type: number, min: 0 } } }",
+  );
+
+  test("is left out of what Cloud keeps and counts, as written or checked", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, NESTED_RULES);
+    const compiled = compilePolicies([
+      { name: "rules.yaml", text: NESTED_RULES },
+    ]);
+    if (!compiled.ok || !("receipts" in compiled.document))
+      throw new Error("the test's rules don't compile");
+    const contract = compiled.document.receipts.reviewer!.contract;
+    const value = {
+      verdict: "ship",
+      summary: "done",
+      findings: { blocker: 1, minor: 5 },
+      usage: { tokens: 42, usd: 0.5 },
+    };
+    for (const receipt of [
+      {
+        text: block(
+          "verdict: ship\nsummary: done\nfindings: { blocker: 1, minor: 5 }\nusage: { tokens: 42, usd: 0.5 }",
+        ),
+      },
+      { checked: { contract, state: "valid", value, issues: [] } },
+    ])
+      expect(await finished(token, "feat/nested", receipt)).toMatchObject({
+        receipt: { state: "valid" },
+      });
+    const rows = (await admin.query(
+      `SELECT verdict, receipt FROM nodrail.run_steps
+       WHERE workspace_id = $1 AND finished_at IS NOT NULL`,
+      [w.id],
+    )) as {
+      verdict: string | null;
+      receipt: {
+        usage: object;
+        contract: { value: object; findings: number | null };
+      };
+    }[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.verdict).toBe("ship");
+      expect(row.receipt.usage).toEqual({ usd: 0.5 });
+      expect(row.receipt.contract.findings).toBe(1);
+      expect(row.receipt.contract.value).toEqual({
+        verdict: "ship",
+        summary: "done",
+        findings: { blocker: 1 },
+        usage: { usd: 0.5 },
+      });
+    }
+    expect(await kept(w)).not.toContain("42");
+  });
+});
+
 describe("a fixed receipt", () => {
-  test("keeps its verdict and never its reason or lesson", async () => {
+  test("keeps its verdict and none of its other keys", async () => {
     const { w, token } = await rig();
     await finished(
       token,
@@ -672,13 +798,30 @@ describe("the ScrubReceiptText migration", () => {
     expect(index?.indexdef).toContain("(workspace_id, finished_at)");
   });
 
-  test("without the contract it was read with, every string but the verdict goes", () => {
+  test("without the contract it was read with, nothing is declared, so nothing stays", () => {
     expect(
       ScrubReceiptText9999997200000.scrubbed(
         { verdict: "ship", note: "x", n: 3, nested: { a: "y", b: true } },
         null,
       ),
-    ).toEqual({ verdict: "ship", n: 3, nested: { b: true } });
+    ).toEqual({});
+  });
+
+  test("with it, what each field shares stays, whatever its type", () => {
+    expect(
+      ScrubReceiptText9999997200000.scrubbed(
+        { verdict: "ship", note: "x", why: "y", n: 3, cost: 4 },
+        {
+          properties: {
+            verdict: { type: "enum" },
+            note: { type: "string" },
+            why: { type: "string", share: "cloud" },
+            n: { type: "integer" },
+            cost: { type: "number", share: "local" },
+          },
+        },
+      ),
+    ).toEqual({ verdict: "ship", why: "y", n: 3 });
   });
 
   test("a step the new server writes while it runs is never scrubbed again", async () => {
@@ -749,7 +892,7 @@ describe("the scrub after the cutover", () => {
     expect(again).toEqual({ steps: 0, events: 0, withoutRevision: 0 });
   });
 
-  test("without its revision an event is read with its projection; with neither, only the verdict stays", async () => {
+  test("without its revision an event is read with its projection; with neither, nothing stays", async () => {
     const w = await oneEvent();
     const cutover = new Date("2020-01-01T10:00:00Z");
     await oldEvent(w, "2020-01-01T09:00:00Z", `sha256:${"1".repeat(64)}`);
@@ -767,7 +910,7 @@ describe("the scrub after the cutover", () => {
     );
     const counts = await asOwner((runner) => scrubReceiptText(runner, cutover));
     expect(counts.withoutRevision).toBeGreaterThanOrEqual(1);
-    expect(await payloadOf(w)).toEqual({ verdict: "ship" });
+    expect(await payloadOf(w)).toEqual({});
   });
 
   test("the script needs the cutover time", () => {

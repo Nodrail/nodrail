@@ -1,8 +1,8 @@
 // The Cloud hook reads every receipt itself, never sending it as written:
 // with the receipt contract `nodrail apply` writes to
 // `.nodrail/contracts.json`, else the one Cloud gives it (kept as a copy),
-// it sends the receipt checked, with text only where the contract shares it
-// and the project opts in; with none, a fixed receipt's verdict, findings
+// it sends the receipt checked, with only what the contract shares; with
+// none, a fixed receipt's verdict, findings
 // and usage. When Cloud says its contract is out of date, it asks for the
 // current one and sends the receipt again.
 import {
@@ -40,7 +40,7 @@ const RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-function project(receiptText?: "cloud") {
+function project() {
   const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
   if (!compiled.ok || !("receipts" in compiled.document))
     throw new Error("expected contracts");
@@ -51,7 +51,6 @@ function project(receiptText?: "cloud") {
     JSON.stringify({
       version: 1,
       receipts: compiled.document.receipts,
-      ...(receiptText ? { receipt_text: receiptText } : {}),
     }),
   );
   return root;
@@ -121,8 +120,8 @@ async function stop(cwd: string) {
 }
 
 describe("receipts on the Cloud hook with their contracts", () => {
-  test("a project that shares sends only shared text, redacted", async () => {
-    const body = await stop(project("cloud"));
+  test("only what the contract shares goes, text redacted", async () => {
+    const body = await stop(project());
     expect(body?.receipt).toEqual({
       checked: {
         contract: expect.stringMatching(/^sha256:/),
@@ -134,16 +133,8 @@ describe("receipts on the Cloud hook with their contracts", () => {
     expect(JSON.stringify(body)).not.toMatch(/Acme|abc123secret/);
   });
 
-  test("a project that keeps text local sends none", async () => {
-    const body = await stop(project());
-    expect(body?.receipt).toMatchObject({
-      checked: { state: "valid", value: { verdict: "pass" } },
-    });
-    expect(JSON.stringify(body)).not.toMatch(/all green|Acme/);
-  });
-
   test("without a checker, a declared receipt goes with nothing read, and a fixed one is still read", async () => {
-    const where = { cwd: project("cloud"), env };
+    const where = { cwd: project(), env };
     const load = () => Promise.reject(new Error("no chunk"));
     expect(await hookReceipt(MESSAGE, "qa", where, { load })).toEqual({
       receipt: { verdict: null, findings: [], usage: {} },
@@ -173,8 +164,13 @@ describe("receipts on the Cloud hook with their contracts", () => {
         checked: { contract: qaContract().contract, state: "valid" },
       },
     });
-    // No project opt-in without the contracts file: no text.
-    expect(JSON.stringify(server.sent())).not.toMatch(/all green|Acme/);
+    // Cloud's contract says what is shared, as the file would.
+    expect(server.sent()[0]?.body).toMatchObject({
+      receipt: {
+        checked: { value: { summary: "all green, token=[redacted]" } },
+      },
+    });
+    expect(JSON.stringify(server.sent())).not.toMatch(/Acme|abc123secret/);
     const asked = () =>
       server.requests.filter(({ path }) => path.startsWith("/receipt-contract"))
         .length;
@@ -248,7 +244,7 @@ describe("receipts on the Cloud hook with their contracts", () => {
         tool_name: "SubagentHandback",
         tool_input: { message: MESSAGE },
         tool_use_id: "toolu_9",
-        cwd: project("cloud"),
+        cwd: project(),
         session_id: "s1",
         agent_id: "a1",
         agent_type: "qa",
@@ -401,7 +397,7 @@ describe("receipts on the Cloud hook with their contracts", () => {
     };
     const valid = { recorded: true, receipt: { state: "valid", reason: null } };
     const server = cloud([stale, valid]);
-    const result = await runHook(stopEvent(project("cloud")), at, {
+    const result = await runHook(stopEvent(project()), at, {
       fetch: server.fetch,
     });
     expect(server.sent().filter(({ path }) => path === "/steps")).toHaveLength(

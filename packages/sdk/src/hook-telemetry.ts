@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { readFileSync } from "node:fs";
 import type { Judged } from "./local-hook.ts";
-import type { PolicyDocument } from "./policies.ts";
+import { hasContracts, type PolicyDocument } from "./policies.ts";
 import {
   decisionSpan,
   enqueue,
@@ -116,6 +116,12 @@ function machineFor(input: HookReporting) {
   }
 }
 
+/** The receipt contract's shape for a finished step's agent; null for a fixed one. */
+const receiptShape = (document: HookReporting["document"], event: RunEvent) =>
+  event.type === "step.finished" && hasContracts(document)
+    ? (document.receipts[event.agent]?.shape ?? null)
+    : null;
+
 /**
  * The hook's observer for `--telemetry <file>`: each decision becomes a span
  * in the queue, and a sender is woken. Telemetry never changes or delays a
@@ -185,7 +191,15 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
     },
     report: (run, event, session, keys) => {
       queue(
-        runEventSpan({ run, event, host: input.host, machine, session, keys }),
+        runEventSpan({
+          run,
+          event,
+          host: input.host,
+          machine,
+          session,
+          keys,
+          shape: receiptShape(input.document, event),
+        }),
       );
       reportReceipt(run, event);
     },

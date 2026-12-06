@@ -246,13 +246,23 @@ describe("the query", () => {
     ).toEqual([false, true, 2, 10, "B", "b", "é", null]);
   });
 
-  test("list gives the newest matching steps with their records and notes", () => {
+  test("list gives the newest matching steps with their records and values", () => {
+    const receipt = {
+      name: "review",
+      contract: `sha256:${"a".repeat(64)}`,
+      state: "valid" as const,
+      via: "stop" as const,
+      value: { verdict: "fail", lesson: "read the diff" },
+      findings: 0,
+      issues: [],
+      reason: null,
+    };
     const runs = [
       {
         run: "r",
         events: [
-          finished("qa", "pass", { at: ago(30), reason: "all green" }),
-          finished("reviewer", "fail", { at: ago(5), lesson: "read the diff" }),
+          finished("qa", "pass", { at: ago(30) }),
+          finished("reviewer", "fail", { at: ago(5), receipt }),
           finished("qa", null, { at: ago(10) }),
         ],
       },
@@ -263,7 +273,10 @@ describe("the query", () => {
     ).toEqual(["reviewer fail", "qa null"]);
     expect(answer.steps?.[0]).toMatchObject({
       run: "r",
-      record: { lesson: "read the diff", reason: null, value: null },
+      record: {
+        contract: "review",
+        value: { verdict: "fail", lesson: "read the diff" },
+      },
     });
     expect(ask(runs, {}).steps).toBeUndefined();
   });

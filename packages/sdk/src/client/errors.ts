@@ -1,5 +1,4 @@
-// How a call to Cloud fails, and which failures a retry or an older
-// server explains.
+// How a call to Cloud fails, and which failures a retry explains.
 
 /** Why a call is blocked, with where the server answered from. */
 export class Blocked extends Error {
@@ -25,16 +24,6 @@ export const transient = (error: unknown) =>
 export const alreadyIn = (error: unknown) =>
   error instanceof Blocked &&
   (error.status === 409 || error.code === "IDEMPOTENCY_CONFLICT");
-
-/**
- * A server from before Wave 3 refuses fields it doesn't know (`run.subject`,
- * the permit's `subject`, a report's `measured`). Sent again without them,
- * it decides as it always did: without a subject a gate on the revision
- * stays unmet there, and without a reading a measured budget has none.
- * Nothing is ever assumed in their place.
- */
-export const refusedNewFields = (error: unknown) =>
-  error instanceof Blocked && error.code === "INVALID_INPUT";
 
 /** Pauses between report attempts; their count bounds the retries. */
 export const REPORT_RETRY_MS = [200, 800] as const;

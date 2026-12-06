@@ -13,10 +13,10 @@ import {
 import { CLOUD_SOURCE_LABEL } from "@/contracts/v1/reporting";
 import {
   CONTRACT_DIALECT,
-  cloudValue,
   isDeclaredPath,
   readCheckedReceipt,
   readContractReceipt,
+  sharedReading,
   type CheckedReceipt,
   type ReceiptContract,
   type ReceiptReading,
@@ -40,9 +40,8 @@ import {
  * by the server with the agent's receipt contract from the live policy, by
  * the engine's own reader, so the gate that checks it and the hook that
  * sent it agree. What the run keeps is the record the engine's gates read,
- * minus classified values and minus free text the contract doesn't share
- * (`cloudValue`); what views keep is an authoritative event with only the
- * projection of that.
+ * with only what the contract shares (`cloudValue`); what views keep is an
+ * authoritative event with only the projection of that.
  */
 
 /** Where the runtime captured the final message. */
@@ -164,37 +163,21 @@ const projectionOf = (contract: ReceiptContract) =>
 const disclosed = disclosedIssuePath;
 
 /**
- * Whether the hook's project shares receipt text: only a checked receipt
- * can say so, since only a hook that read the contract, and the project's
- * `receipt_text`, sends one. A block as written (a hook from before
- * checked receipts) says nothing of the project's choice, so none of its
- * text is kept.
+ * A reading as Cloud keeps it: a valid value with only what the contract
+ * shares, text redacted and capped (`cloudValue`), whether the hook checked
+ * it or sent the block as written, and its verdict, findings and usage read
+ * from that value (`sharedReading`): a role kept local counts for nothing
+ * here. Nothing else is kept, and a gate's `where` reads what is.
  */
-export const sharesText = (sent: SentReceipt) =>
-  typeof sent === "object" && sent !== null && "checked" in sent;
-
-/**
- * A reading as Cloud keeps it: a valid value without classified values and
- * without free text the contract doesn't mark `share: cloud`; shared text
- * is redacted and capped (`cloudValue`), and kept only from a checked
- * receipt (`sharesText`). Cloud enforces the contract's marks; the
- * project's opt-in is the hook's to apply. Whatever the hook sent, nothing
- * else is kept, and a gate's `where` reads what is.
- */
-export function keptReading(
+export const keptReading = (
   reading: ReceiptReading,
   contract: ReceiptContract,
-  text: boolean,
-): ReceiptReading {
-  return reading.state === "valid"
-    ? { ...reading, value: cloudValue(contract.shape, reading.value, text) }
-    : reading;
-}
+): ReceiptReading => sharedReading(reading, contract.shape);
 
 /**
  * The record a finished step keeps: the engine's `ReceiptRecord`, its
  * value as `keptReading` leaves it (a gate's `where` on a classified or
- * unshared text value stays unmet in Cloud), its issues with only declared
+ * local value stays unmet in Cloud), its issues with only declared
  * paths.
  */
 export function receiptRecord(

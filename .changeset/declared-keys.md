@@ -20,7 +20,7 @@ keys:
 - Run limits count live sessions per value with `per: key.<name>`; `missing: deny` refuses a run with no value (see the one-limit note).
 - `branch:` expressions and `pattern` use a narrow grammar, checked when the policy is locked or published and again wherever one runs: a group may only be made optional (`(...)?`), never repeated, and holds no `|` when it is; quantifiers apply to one character, escape or class; no backreferences or lookarounds; at most 1 repeat with no bound (`*`, `+`, `{n,}`) that can match what follows it, and at most 4 that can't (`[A-Z0-9]+-`, or `\d+` at the end); and the optional parts, ranges and alternatives together stay few. The refusal says what to change.
 - The control plane keeps only key names its live policy declares `share: cloud`, whatever a hook, report or CI job sends, and checks each value's length and characters. `nodrail plan` and `apply` refuse a connected project's limit per a key that isn't shared.
-- Against a control plane from before keys, a decision or step it refuses for its `keys` is resent once without them, and keys are left out for a day.
+- A control plane that doesn't list `run.keys` in its capabilities (`GET /api/v1/runtime/capabilities`; one without the route lists nothing) gets decisions and steps without their keys.
 
 Migration from the built-in issue key, removed before release with no aliases:
 

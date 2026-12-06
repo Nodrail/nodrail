@@ -32,7 +32,6 @@ const cloud = destination.extend({
   policy_digest: digest,
   project_id: z.uuid().optional(),
   report_arguments: z.boolean().optional(),
-  receipt_text: z.enum(["local", "cloud"]).optional(),
 });
 export type HookConnection = z.infer<typeof local | typeof cloud>;
 
@@ -82,7 +81,6 @@ function cloudSettings(
     url,
     ...(projectId ? { project_id: projectId } : {}),
     report_arguments: expected.report_arguments,
-    receipt_text: expected.receipt_text,
   };
 }
 

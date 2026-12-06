@@ -198,9 +198,6 @@ export type StepRecord = {
   /** The declared receipt's name. */
   contract: string | null;
   value: Record<string, unknown> | null;
-  /** A fixed receipt's notes: kept in the local ledger only, never sent. */
-  reason?: string | null;
-  lesson?: string | null;
 };
 
 export const stepRecord = (event: Finished): StepRecord => ({
@@ -211,8 +208,6 @@ export const stepRecord = (event: Finished): StepRecord => ({
   state: event.receipt?.state ?? null,
   contract: event.receipt?.name ?? null,
   value: event.receipt?.value ?? null,
-  reason: event.reason ?? null,
-  lesson: event.lesson ?? null,
 });
 
 type Scalar = string | number | boolean;

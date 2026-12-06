@@ -16,12 +16,13 @@ type Common = {
   classification: Classification | null;
   role: Role | null;
   /**
-   * Free text (a string, or a list of strings) marked to be sent to the
-   * control plane when the project opts in. Absent means local: a property
-   * that says nothing, or says `share: local`, resolves without it, so every
-   * contract written before `share` keeps its digest.
+   * Whether the value may leave the machine, as the property, its object or
+   * its shape declares: present only where it differs from the default
+   * (free text stays local, any other value goes), so every contract
+   * written before `share` keeps its digest. A classified value never
+   * leaves, whatever this says.
    */
-  share?: "cloud";
+  share?: "local" | "cloud";
 };
 
 export type ResolvedProperty = Common &
