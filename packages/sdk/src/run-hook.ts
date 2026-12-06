@@ -31,12 +31,7 @@ import {
   releaseDispatchOutcome,
   rollbackDeniedDispatch,
 } from "./dispatch-leases.ts";
-import {
-  hasIssueRunLimit,
-  issueBeforeCall,
-  issueOfDispatch,
-  reportedIssue,
-} from "./hook-issue.ts";
+import { keysBeforeCall, keysOfDispatch, reportedKeys } from "./hook-keys.ts";
 import {
   finishedBefore,
   finishedEvent,
@@ -123,7 +118,7 @@ function recordStep(
       record(place.directory, run, entry);
       reported(options, run, entry, {
         step: { message: stopMessage(event, options), via: "stop" },
-        issue: reportedIssue(readRun(place.directory, run), options),
+        keys: reportedKeys(readRun(place.directory, run), options.document),
       });
     });
     return quiet;
@@ -185,8 +180,8 @@ const blocked = (error: unknown): Decided => ({
 /**
  * A tool call, decided with the run's history, then recorded in it, while no
  * other hook works on the run: two calls at once can't both pass a budget's
- * last slot, nor be decided without seeing each other. The run's issue is
- * pinned first, so the decision carries it.
+ * last slot, nor be decided without seeing each other. The run's keys are
+ * pinned first, so the decision carries them.
  */
 function decideAndRecord(
   stdin: string,
@@ -221,10 +216,7 @@ function decideAndRecord(
   }
   let pinned;
   try {
-    pinned = issueBeforeCall(place, history, {
-      ...options,
-      defaultIssuePattern: hasIssueRunLimit(options.document),
-    });
+    pinned = keysBeforeCall(place, history, options);
   } catch (error) {
     return blocked(error);
   }
@@ -239,15 +231,15 @@ function decideAndRecord(
   const ahead = wentAhead(decision.outcome, options.unmatched);
   let notes = pinned.notes;
   try {
-    // The brief of a dispatch that goes ahead names its issue.
+    // The brief of a dispatch that goes ahead can give keys their values.
     const briefed = ahead
-      ? issueOfDispatch(place, pinned.events, judged, options)
+      ? keysOfDispatch(place, pinned.events, judged.brief, options)
       : pinned;
     if (briefed !== pinned) notes += briefed.notes;
-    const issue = reportedIssue(briefed.events, options);
+    const keys = reportedKeys(briefed.events, options.document);
     recordCall(event, options, place, {
       call: { key, step, action, decision, ahead },
-      tell: (entry) => reported(options, run, entry, { issue }),
+      tell: (entry) => reported(options, run, entry, { keys }),
     });
   } catch (error) {
     // Unrecorded, the call would not count against a budget.
@@ -302,7 +294,10 @@ function handback(
       record(place.directory, place.run, entry);
       reported(options, place.run, entry, {
         step: { message, via: "handback" },
-        issue: reportedIssue(readRun(place.directory, place.run), options),
+        keys: reportedKeys(
+          readRun(place.directory, place.run),
+          options.document,
+        ),
       });
     }
     return decided.result;
@@ -353,10 +348,12 @@ function settleCall(event: Event, options: OutcomeOptions, place: Where) {
           path: "tokens",
           amount: failed ? null : tokensOf(event),
         });
-      const issue = reportedIssue(events, options);
+      // The repository's policy, when it could be read, says which keys
+      // are shared; without it, none go.
+      const keys = reportedKeys(events, options.document);
       for (const entry of entries) {
         record(place.directory, run, entry);
-        reported(options, run, entry, { issue });
+        reported(options, run, entry, { keys });
       }
     });
     return quiet;

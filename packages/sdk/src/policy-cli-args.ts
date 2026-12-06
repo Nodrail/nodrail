@@ -14,7 +14,6 @@ const options = {
   unmatched: { type: "string" },
   "protect-list": { type: "string" },
   connections: { type: "string" },
-  runs: { type: "string" },
   telemetry: { type: "string" },
   report: { type: "string" },
   connect: { type: "string" },

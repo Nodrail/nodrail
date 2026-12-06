@@ -11,6 +11,8 @@ import type {
   EvidenceNeed,
 } from "./policies.ts";
 import { agentName } from "./names.ts";
+import { briefFieldProblem } from "./brief-group-field.ts";
+import { keySourceOf, keysField, type KeyDeclarations } from "./keys.ts";
 import { pick, type Path } from "./positions.ts";
 import type { Located, RuleFields } from "./rules-file.ts";
 import type {
@@ -53,6 +55,8 @@ export type ContractNeeds = {
   evidence: Record<string, EvidenceContract>;
   /** Engine version 5: evidence requirements, by gate name. */
   evidenceNeeds: Map<string, EvidenceNeed[]>;
+  /** Declared keys, by name; each `brief:` source checked against the briefs. */
+  keys: KeyDeclarations;
 };
 
 const CONTRACT_FIELDS = ["where", "authority", "subject"] as const;
@@ -179,6 +183,7 @@ function sources(compiling: Compiling, items: Item[]) {
       receipts: entry.receipts,
       evidence: entry.evidence,
       connections: entry.connections,
+      keys: entry.keys,
     },
     resources: Object.entries(agents).map(([name, spec]) => ({
       apiVersion: "nodrail.com/v1alpha1",
@@ -305,6 +310,7 @@ function declared(contracts: ContractNeeds | null | undefined) {
     ...(Object.keys(contracts.inputs).length
       ? { inputs: contracts.inputs }
       : {}),
+    ...(Object.keys(contracts.keys).length ? { keys: contracts.keys } : {}),
   };
 }
 
@@ -403,13 +409,54 @@ export function compileGateContracts(
     if ("where" in entry && entry.where !== undefined && compiled)
       where.set(entry, compiled);
   });
+  const briefs = briefContracts(result.contracts);
+  const keys = keysOfEntry(compiling, briefs);
+  if (!keys) return null;
   return {
     receipts,
-    briefs: briefContracts(result.contracts),
+    briefs,
+    keys,
     inputs: inputContracts(result.contracts),
     needs: needsOf(items, receipts, conditions),
     where,
     evidence,
     evidenceNeeds: evidenceNeedsOf(items, evidence, conditions),
   };
+}
+
+/**
+ * The declared keys, already checked by the contracts compiler, with each
+ * `brief:` source read against the declared briefs as a grouped limit's
+ * field is: some brief declares it as a reported, unclassified scalar, and
+ * none declares it otherwise, so no classified value is ever a key's.
+ * Null, with each problem said, when one isn't.
+ */
+function keysOfEntry(
+  compiling: Compiling,
+  briefs: Record<string, BriefContract>,
+): KeyDeclarations | null {
+  const contracts = compiling.state.contracts!;
+  const parsed = keysField.safeParse(contracts.contracts.keys ?? {});
+  if (!parsed.success) return null;
+  let ok = true;
+  for (const [name, declaration] of Object.entries(parsed.data))
+    declaration.from.forEach((text, index) => {
+      const source = keySourceOf(text);
+      if ("problem" in source || source.kind !== "brief") return;
+      const problem = briefFieldProblem(source.field, briefs, {
+        missing: "deny",
+        what: `key ${name}: brief:`,
+      });
+      if (!problem) return;
+      ok = false;
+      compiling.collector.error(
+        pick(contracts, [
+          ["contracts", "keys", name, "from", index],
+          ["contracts", "keys", name],
+          ["contracts"],
+        ]),
+        problem,
+      );
+    });
+  return ok ? parsed.data : null;
 }

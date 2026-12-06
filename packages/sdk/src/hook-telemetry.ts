@@ -20,7 +20,7 @@ import {
   runRef,
 } from "./reporting-spans.ts";
 import type { RunEvent } from "./runs.ts";
-import type { IssueReport } from "./hook-issue.ts";
+import type { KeyValues } from "./keys.ts";
 
 /** What the hook hands its observer once a call is judged. */
 export type Observed = {
@@ -33,11 +33,8 @@ export type Observed = {
   /** The run's ledger key and the step, when the rules keep a ledger. */
   run?: string | null;
   step?: string | null;
-  /**
-   * The run's issue key, when its ledger pinned one, and whether reports
-   * may carry it (a connected control plane is told it either way).
-   */
-  issue?: IssueReport | null;
+  /** The run's pinned keys declared `share: cloud`, the only ones that leave. */
+  keys?: KeyValues | null;
 };
 
 /** What the hook tells telemetry: each decision, and each run event. */
@@ -47,7 +44,7 @@ export type Reporter = {
     run: string,
     event: RunEvent,
     session?: string | null,
-    issue?: string | null,
+    keys?: KeyValues | null,
   ) => void;
 };
 
@@ -165,7 +162,7 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
   };
   return {
     observe: (observed) => {
-      const { judged, event, agent, run, step, issue } = observed;
+      const { judged, event, agent, run, step, keys } = observed;
       queue(
         decisionSpan({
           event,
@@ -180,15 +177,15 @@ export function telemetryObserver(input: HookReporting): Reporter | null {
           machine,
           run: run ? runRef(run) : null,
           step: step ?? null,
-          issue: run && issue?.shared ? issue.issue : null,
+          keys: run ? keys : null,
           started,
           ended: now(),
         }),
       );
     },
-    report: (run, event, session, issue) => {
+    report: (run, event, session, keys) => {
       queue(
-        runEventSpan({ run, event, host: input.host, machine, session, issue }),
+        runEventSpan({ run, event, host: input.host, machine, session, keys }),
       );
       reportReceipt(run, event);
     },

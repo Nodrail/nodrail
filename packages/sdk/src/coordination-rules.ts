@@ -2,10 +2,11 @@
 // runs may be active at once, and which repository paths only one active
 // run may change. Both are enforced with a control-plane connection, which
 // sees every run; the hook matches path globs locally and sends only rule
-// ids and path digests. A run limit per issue is also kept without one, by
-// lease files on this machine (issue-leases.ts). No Node modules: browsers
-// bundle this.
+// ids and path digests. A run limit per declared key is also kept without
+// one, by lease files on this machine (key-leases.ts). No Node modules:
+// browsers bundle this.
 import { z } from "zod";
+import { KEY_REFERENCE, keyReferenced } from "./keys.ts";
 import { expandBraces, globSegment } from "./secrets.ts";
 
 /** The engine level a file asks for to use run limits or path locks. */
@@ -16,10 +17,24 @@ const name = z.string().trim().min(1).max(120);
 
 /**
  * Where a run limit counts active runs: the enrolled project, the
- * environment, or one issue (its live sessions, whatever their branch).
+ * environment, or, written `key.<name>`, one value of a declared key (its
+ * live sessions, whatever their branch).
  */
-export const runLimitScopes = ["project", "environment", "issue"] as const;
-export type RunLimitScope = (typeof runLimitScopes)[number];
+export const runLimitScopes = ["project", "environment"] as const;
+/** One of `runLimitScopes`, or `key.<name>` (checked by `runLimitScope`). */
+export type RunLimitScope = string;
+
+/** A limit's `across`: a built-in scope, or `key.<name>`. */
+export const runLimitScope = z.union([
+  z.enum(runLimitScopes),
+  z
+    .string()
+    .regex(KEY_REFERENCE, "across is project, environment or key.<name>"),
+]);
+
+/** The key a limit counts sessions by, or null for a project or environment. */
+export const limitKey = (limit: { across: string }) =>
+  keyReferenced(limit.across);
 
 /** What a full run limit does: deny the call (the default), or let it through with a warning. */
 export const runLimitModes = ["deny", "warn"] as const;
@@ -39,7 +54,7 @@ export const MAX_ACTIVE_RUNS = 1000;
 
 /**
  * How long a session holds its place after its last sign of life: the
- * control plane's active lease, and the local lease of a run limit per issue.
+ * control plane's active lease, and the local lease of a run limit per key.
  */
 export const ACTIVE_LEASE_SECONDS = 600;
 
@@ -48,19 +63,19 @@ export const runLimit = z
     id: key,
     name,
     max: z.number().int().min(1).max(MAX_ACTIVE_RUNS),
-    across: z.enum(runLimitScopes),
+    across: runLimitScope,
     /** Set only to warn: a limit without it denies. */
     mode: z.literal("warn").optional(),
-    /** Per issue only: a run with no issue key is refused too. */
-    require_issue: z.literal(true).optional(),
+    /** Per key only: a run with no value for the key is refused too. */
+    require_key: z.literal(true).optional(),
     /** Partition a project or environment limit by a validated brief field. */
     group_by: runLimitGroupBy.optional(),
   })
   .strict()
-  .refine((limit) => !limit.require_issue || limit.across === "issue", {
-    message: "require_issue is for a run limit across: issue",
+  .refine((limit) => !limit.require_key || limitKey(limit) !== null, {
+    message: "require_key is for a run limit across: key.<name>",
   })
-  .refine((limit) => !limit.group_by || limit.across !== "issue", {
+  .refine((limit) => !limit.group_by || limitKey(limit) === null, {
     message:
       "group_by selects a brief field within a project or environment limit",
   });
@@ -155,7 +170,7 @@ export const COORDINATION_NEEDS_CONNECTION =
   "run limits and path locks are enforced only on a control-plane-managed connection";
 
 /**
- * The live session a run limit per issue names: its run (null when it can't
+ * The live session a run limit per key names: its run (null when it can't
  * be shown, a run named by a session id), how long since its last sign of
  * life and how long until its lease runs out, in seconds.
  */
@@ -172,11 +187,11 @@ export type FullRunLimit = {
   active: number;
   across: RunLimitScope;
   mode?: "warn";
-  /** Per issue: the issue whose live sessions fill the limit. */
-  issue?: string;
+  /** Per key: the key's value whose live sessions fill the limit. */
+  key?: string;
   holder?: RunLimitHolder;
-  /** Per issue, with `require_issue`: the run has no issue key. */
-  missing_issue?: boolean;
+  /** Per key, with `require_key`: the run has no value for the key. */
+  missing_key?: boolean;
   /** Grouped admission is declared but unsupported by this runtime. */
   unsupported_group_by?: string;
   /** A local grouped limit counts synchronous dispatch calls rather than runs. */
@@ -207,10 +222,10 @@ const ago = (seconds: number) =>
 const within = (seconds: number) =>
   `${Math.max(1, Math.ceil(seconds / 60))} min`;
 
-/** What a run limit per issue says: whose session holds the issue, and how to free it. */
-function issueReason(limit: FullRunLimit) {
-  if (limit.missing_issue)
-    return `run limit ${limit.id} counts runs per issue, and this run has no issue key. Set NODRAIL_ISSUE (ENG-123), work on a branch that names the issue, or name it in the brief's issue header.`;
+/** What a run limit per key says: whose session holds the value, and how to free it. */
+function keyReason(limit: FullRunLimit, name: string) {
+  if (limit.missing_key)
+    return `run limit ${limit.id} counts runs per ${name}, and this run has no value for key ${name}. Give it one from a source the key declares (see keys: in nodrail.yaml).`;
   const { holder } = limit;
   const sessions = `${limit.active} of ${limit.max} live ${limit.max === 1 ? "session" : "sessions"}`;
   const who = holder
@@ -225,7 +240,7 @@ function issueReason(limit: FullRunLimit) {
   const free = holder
     ? `${stop} or end its session; else its lease runs out ${within(holder.expires_in_seconds)} from now if it stays quiet.`
     : `${stop} or end its session; else its lease runs out once it stays quiet.`;
-  return `run limit ${limit.id}: issue ${limit.issue ?? "(unknown)"} already has ${sessions}${who}. ${free}`;
+  return `run limit ${limit.id}: ${name} ${limit.key ?? "(unknown)"} already has ${sessions}${who}. ${free}`;
 }
 
 /** What a full local grouped limit says: whose dispatch holds it, and how it is freed. */
@@ -257,16 +272,17 @@ export const runLimitReason = (limit: FullRunLimit) => {
       ? `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`
       : `Nodrail: ${said} ${free ? `${free} ` : ""}Wait for one to finish, then retry.`;
   }
+  const name = limitKey(limit);
   const said = limit.unsupported_group_by
     ? `run limit ${limit.id} groups by brief field ${limit.unsupported_group_by}, which this runtime cannot enforce yet`
-    : limit.across === "issue"
-      ? issueReason(limit)
+    : name
+      ? keyReason(limit, name)
       : `run limit ${limit.id}: ${limit.active} of ${limit.max} runs are active in ${limit.across}.`;
   if (limit.mode === "warn")
     return `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`;
   if (limit.unsupported_group_by)
     return `Nodrail: ${said}. This call is blocked until the runtime supports brief-field admission.`;
-  return limit.across === "issue"
+  return name
     ? `Nodrail: ${said} Then retry.`
     : `Nodrail: ${said} Wait for one to finish or end an idle session, then retry.`;
 };

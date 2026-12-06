@@ -197,8 +197,8 @@ describe("what the hook queues", () => {
       agent: "dev",
       run: "feat/a",
       step: "dev-1",
-      // Connected, the issue goes even when reports may not carry it.
-      issue: { issue: "ENG-7", shared: false },
+      // The run's keys declared share: cloud go with it.
+      keys: { issue: "ENG-7" },
     };
     const item = decisionItem(observed, {
       host: "claude-code",
@@ -222,7 +222,7 @@ describe("what the hook queues", () => {
       run: {
         key: "feat/a",
         step: { id: "dev-1", agent: "dev" },
-        issue: "ENG-7",
+        keys: { issue: "ENG-7" },
       },
     });
     // A refusal before the call was described has nothing to record.
@@ -431,7 +431,7 @@ describe("what the hook queues", () => {
         reason: "the API key sk-live-secret",
       },
       { message: `Internal notes\n\n${receipt}`, via: "stop" },
-      "ENG-7",
+      { issue: "ENG-7" },
     );
     sink.observe({
       judged: allowedWrite("src/a.ts", {}, null),
@@ -446,7 +446,7 @@ describe("what the hook queues", () => {
       "/api/v1/runtime/heartbeat",
     ]);
     expect(plane.seen[0]!.body).toEqual({
-      run: { key: "run-1", issue: "ENG-7" },
+      run: { key: "run-1", keys: { issue: "ENG-7" } },
       step: { id: "s1", agent: "qa" },
       agent: "qa",
       event: "finished",

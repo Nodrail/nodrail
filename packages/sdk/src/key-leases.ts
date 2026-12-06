@@ -1,5 +1,5 @@
-// A run limit per issue without a control plane: the live sessions of an
-// issue on this machine, kept as a lease file per issue in the Nodrail
+// A run limit per key without a control plane: the live sessions of one
+// key value on this machine, kept as a lease file per value in the Nodrail
 // directory (the shared git folder, so every worktree of the repository
 // sees the same leases; never committed). Each sign of life of a session
 // renews its lease; one quiet for ACTIVE_LEASE_SECONDS has let go, and a
@@ -20,7 +20,7 @@ import { z } from "zod";
 import { ACTIVE_LEASE_SECONDS } from "./coordination-rules.ts";
 import { withFileLock } from "./ledger.ts";
 
-/** One live session of an issue: its session's hash, its run, when it was last seen and until when it holds. */
+/** One live session of a key value: its session's hash, its run, when it was last seen and until when it holds. */
 const holderShape = z
   .object({
     session: z.string().min(1).max(64),
@@ -29,38 +29,38 @@ const holderShape = z
     expires: z.iso.datetime(),
   })
   .strict();
-export type IssueLeaseHolder = z.infer<typeof holderShape>;
+export type KeyLeaseHolder = z.infer<typeof holderShape>;
 
 const leaseShape = z
   .object({
-    issue: z.string(),
+    key: z.string(),
     holders: z.array(holderShape).max(2000),
   })
   .strict();
 
-/** What a limit per issue counts: its id, how many sessions it lets in, and whether it only warns. */
-export type IssueLimit = { id: string; max: number; mode?: "warn" };
+/** What a limit per key counts: its id, how many sessions it lets in, and whether it only warns. */
+export type KeyLimit = { id: string; max: number; mode?: "warn" };
 
-/** A limit the issue's live sessions fill: how many, and the one named, the oldest. */
-export type FullIssueLimit = {
-  limit: IssueLimit;
+/** A limit the key's live sessions fill: how many, and the one named, the oldest. */
+export type FullKeyLimit = {
+  limit: KeyLimit;
   active: number;
-  holder: IssueLeaseHolder;
+  holder: KeyLeaseHolder;
 };
 
 const folderOf = (directory: string) => join(directory, "leases");
 
-const PREFIX = "issue-";
+const PREFIX = "key-";
 
-/** The issue's lease file: named by a digest, so any key is a safe name. */
-export const issueLeaseFile = (directory: string, issue: string) =>
+/** A key value's lease file: named by a digest, so no value is ever in a path. */
+export const keyLeaseFile = (directory: string, key: string) =>
   join(
     folderOf(directory),
-    `${PREFIX}${createHash("sha256").update(issue).digest("hex").slice(0, 16)}.json`,
+    `${PREFIX}${createHash("sha256").update(key).digest("hex").slice(0, 16)}.json`,
   );
 
 /** The holders a lease file keeps, or none when it is missing or unreadable. */
-function readHolders(file: string): IssueLeaseHolder[] {
+function readHolders(file: string): KeyLeaseHolder[] {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -77,29 +77,25 @@ function readHolders(file: string): IssueLeaseHolder[] {
   }
 }
 
-/** The issue a lease file is for, as it says. */
-function issueIn(file: string) {
+/** The key a lease file is for, as it says. */
+function keyIn(file: string) {
   try {
     const parsed = leaseShape.safeParse(JSON.parse(readFileSync(file, "utf8")));
-    return parsed.success ? parsed.data.issue : null;
+    return parsed.success ? parsed.data.key : null;
   } catch {
     return null;
   }
 }
 
 /** Writes the holders whole, or removes the file once none is left. */
-function writeHolders(
-  file: string,
-  issue: string,
-  holders: IssueLeaseHolder[],
-) {
+function writeHolders(file: string, key: string, holders: KeyLeaseHolder[]) {
   if (!holders.length) {
     rmSync(file, { force: true });
     return;
   }
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, JSON.stringify({ issue, holders }), {
+    writeFileSync(temporary, JSON.stringify({ key, holders }), {
       flag: "wx",
       mode: 0o600,
     });
@@ -116,41 +112,41 @@ const LEASE_MS = ACTIVE_LEASE_SECONDS * 1000;
  * leases from now (one, with a lease's worth of slack for clocks that
  * disagree). A lease that ends further ahead was written by a clock far
  * ahead of this one, or this one went back; either way it holds nothing,
- * so no clock can keep an issue held for good.
+ * so no clock can keep a key value held for good.
  */
-function current(holder: IssueLeaseHolder, now: Date) {
+function current(holder: KeyLeaseHolder, now: Date) {
   const left = Date.parse(holder.expires) - now.getTime();
   return left > 0 && left <= 2 * LEASE_MS;
 }
 
 /** Changes a lease file under its lock. */
 function changing<T>(file: string, work: () => T) {
-  return withFileLock(`${file}.lock`, "The issue's lease is busy", work);
+  return withFileLock(`${file}.lock`, "The key's lease is busy", work);
 }
 
 /**
- * Takes or renews this session's lease on the issue, under every limit per
- * issue the policy has. A session among the first `max` live ones holds
+ * Takes or renews this session's lease on the key, under every limit per
+ * key the policy has. A session among the first `max` live ones holds
  * its place; a new one takes one when no limit that denies is full (one
  * that only warns doesn't keep it out: it goes ahead, and counts). Those
  * that let go (expired, or `stopped`) are dropped. The limits that are
  * full for this session, each with the oldest other live session named.
  */
-export function leaseIssue(
+export function leaseKey(
   directory: string,
   input: {
-    issue: string;
+    key: string;
     session: string;
     run: string;
-    limits: readonly IssueLimit[];
+    limits: readonly KeyLimit[];
     now: Date;
     /** Whether a holder's run was stopped: it has let go. */
     stopped?: (run: string) => boolean;
   },
-): FullIssueLimit[] {
-  const { issue, session, run, limits, now } = input;
+): FullKeyLimit[] {
+  const { key, session, run, limits, now } = input;
   mkdirSync(folderOf(directory), { recursive: true, mode: 0o700 });
-  const file = issueLeaseFile(directory, issue);
+  const file = keyLeaseFile(directory, key);
   return changing(file, () => {
     // Its own lease that ran out keeps no place either: it queues again.
     const live = readHolders(file).filter(
@@ -166,7 +162,7 @@ export function leaseIssue(
         : [],
     );
     const refused = full.some(({ limit }) => limit.mode !== "warn");
-    const mine: IssueLeaseHolder = {
+    const mine: KeyLeaseHolder = {
       session,
       run,
       seen: now.toISOString(),
@@ -182,25 +178,25 @@ export function leaseIssue(
         : refused
           ? live
           : [...live, mine];
-    writeHolders(file, issue, holders);
+    writeHolders(file, key, holders);
     return full;
   });
 }
 
 /**
- * Gives back every lease this session holds, as it ends, or, with
- * `except`, every one but the issue it works on now (its run moved to
- * another issue, or has none): the issue is free at once for the next
+ * Gives back every lease this session holds, as it ends, or, with `keep`,
+ * every one but the values it works on now (its run moved to another
+ * value, or has none): the value is free at once for the next
  * session, not when the lease runs out. A file is locked only when it
  * names the session.
  */
-export function releaseIssueLeases(
+export function releaseKeyLeases(
   directory: string,
   session: string,
-  except: string | null = null,
+  keep: readonly string[] = [],
 ) {
   const folder = folderOf(directory);
-  const kept = except === null ? null : issueLeaseFile(directory, except);
+  const kept = new Set(keep.map((held) => keyLeaseFile(directory, held)));
   let names: string[];
   try {
     names = readdirSync(folder);
@@ -210,8 +206,8 @@ export function releaseIssueLeases(
   for (const name of names) {
     if (!name.startsWith(PREFIX) || !name.endsWith(".json")) continue;
     const file = join(folder, name);
-    if (file === kept) continue;
-    const holds = (holders: IssueLeaseHolder[]) =>
+    if (kept.has(file)) continue;
+    const holds = (holders: KeyLeaseHolder[]) =>
       holders.some((holder) => holder.session === session);
     if (!holds(readHolders(file))) continue;
     changing(file, () => {
@@ -219,7 +215,7 @@ export function releaseIssueLeases(
       if (!holds(holders)) return;
       writeHolders(
         file,
-        issueIn(file) ?? "",
+        keyIn(file) ?? "",
         holders.filter((holder) => holder.session !== session),
       );
     });

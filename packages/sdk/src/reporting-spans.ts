@@ -6,7 +6,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { SpanRecord } from "./otlp.ts";
 import { sessionRef } from "./session-ref.ts";
-import { issueKeyOf } from "./issue-key.ts";
+import { keyAttributes, type KeyValues } from "./keys.ts";
 import { isAgentEvent, MAIN_AGENT, type RunEvent } from "./runs.ts";
 import {
   CONTRACT_DIALECT,
@@ -123,10 +123,10 @@ export function runEventSpan(input: {
   /** The host's session id; only its hash leaves, as `nodrail.session`. */
   session?: string | null;
   /**
-   * The run's issue key: an identifier a person declared (or their branch
-   * names), so it leaves as it is, for cost and outcomes to add up by issue.
+   * The run's keys declared `share: cloud`: identifiers, so they leave as
+   * they are (`nodrail.key.<name>`), for cost and outcomes to add up by.
    */
-  issue?: string | null;
+  keys?: Readonly<KeyValues> | null;
 }): SpanRecord {
   const { event } = input;
   const attributes: Attributes = {
@@ -143,8 +143,7 @@ export function runEventSpan(input: {
     ...eventAttributes(event),
   };
   if (input.session) attributes["nodrail.session"] = sessionRef(input.session);
-  const issue = issueKeyOf(input.issue);
-  if (issue) attributes["nodrail.issue"] = issue;
+  Object.assign(attributes, keyAttributes(input.keys));
   Object.assign(attributes, budgetAttributes(event));
   const at = nanos(event.at);
   return {

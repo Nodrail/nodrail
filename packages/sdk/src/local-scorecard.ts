@@ -1,5 +1,6 @@
 import { agentName } from "./names.ts";
-import { pinnedIssue } from "./run-issue.ts";
+import { keyReferenced } from "./keys.ts";
+import { pinnedKeys } from "./run-keys.ts";
 import { isAgentEvent, type RunEvent } from "./runs.ts";
 import { valueAt } from "./shapes/validate.ts";
 
@@ -8,7 +9,10 @@ type Finished = Extract<RunEvent, { type: "step.finished" }>;
 type Options = {
   since?: Date;
   agent?: string;
-  by?: "agent" | "issue";
+  /** `agent`, or `key.<name>`: by the value each run pinned for the key. */
+  by?: string;
+  /** Only runs whose pinned keys have these values. */
+  keys?: Readonly<Record<string, string>>;
   field?: string;
   attributes?: (event: Finished) => Record<string, unknown>;
 };
@@ -92,7 +96,7 @@ type Grouping = {
 function addEvent(
   grouping: Grouping,
   run: string,
-  issue: string | null,
+  value: string | null,
   event: RunEvent,
 ) {
   const { groups, matchingRuns, options, after, agent, coverage } = grouping;
@@ -110,8 +114,8 @@ function addEvent(
   }
   const key = options.field
     ? JSON.stringify(fieldValue)
-    : options.by === "issue"
-      ? issue
+    : keyReferenced(options.by)
+      ? value
       : event.agent;
   const tally = groups.get(key) ?? tallyFor(key);
   groups.set(key, tally);
@@ -145,6 +149,7 @@ function scorecardRow(tally: Tally, field?: string) {
 /** Counts finished steps, intercepted actions and receipt usage in the local ledger. */
 export function localScorecard(runs: Run[], options: Options = {}) {
   const by = options.by ?? "agent";
+  const grouped = keyReferenced(by);
   const after = options.since?.getTime() ?? -Infinity;
   const agent = options.agent === undefined ? null : agentName(options.agent);
   const groups = new Map<string | null, Tally>();
@@ -155,8 +160,15 @@ export function localScorecard(runs: Run[], options: Options = {}) {
   };
   const grouping = { groups, matchingRuns, options, after, agent, coverage };
   for (const { run, events } of runs) {
-    const issue = by === "issue" ? (pinnedIssue(events)?.issue ?? null) : null;
-    for (const event of events) addEvent(grouping, run, issue, event);
+    const pinned = pinnedKeys(events);
+    if (
+      Object.entries(options.keys ?? {}).some(
+        ([name, value]) => pinned[name] !== value,
+      )
+    )
+      continue;
+    const value = grouped ? (pinned[grouped] ?? null) : null;
+    for (const event of events) addEvent(grouping, run, value, event);
   }
   return {
     by: options.field ? ("field" as const) : by,

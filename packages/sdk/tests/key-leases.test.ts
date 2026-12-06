@@ -9,13 +9,9 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
-import {
-  issueLeaseFile,
-  leaseIssue,
-  releaseIssueLeases,
-} from "../src/issue-leases.ts";
+import { keyLeaseFile, leaseKey, releaseKeyLeases } from "../src/key-leases.ts";
 
-// The local leases a run limit per issue keeps without a control plane.
+// The local leases a run limit per key keeps without a control plane.
 
 function folder() {
   const root = mkdtempSync(join(tmpdir(), "nodrail-leases-"));
@@ -30,10 +26,10 @@ const two = { id: "pair", max: 2 };
 const take = (
   root: string,
   session: string,
-  fields: Partial<Parameters<typeof leaseIssue>[1]> = {},
+  fields: Partial<Parameters<typeof leaseKey>[1]> = {},
 ) =>
-  leaseIssue(root, {
-    issue: "ENG-1",
+  leaseKey(root, {
+    key: "issue=ENG-1",
     session,
     run: `acme/app/${session}`,
     limits: [one],
@@ -41,8 +37,8 @@ const take = (
     ...fields,
   });
 
-describe("issue leases", () => {
-  test("the first session holds the issue; the next is refused, named the oldest", () => {
+describe("key leases", () => {
+  test("the first session holds the value; the next is refused, named the oldest", () => {
     const root = folder();
     expect(take(root, "a")).toEqual([]);
     expect(take(root, "b", { now: at(2) })).toEqual([
@@ -59,9 +55,9 @@ describe("issue leases", () => {
     ]);
     // A refused session takes no place, and the holder renews its own.
     expect(take(root, "a", { now: at(5) })).toEqual([]);
-    const file = issueLeaseFile(root, "ENG-1");
+    const file = keyLeaseFile(root, "issue=ENG-1");
     expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
-      issue: "ENG-1",
+      key: "issue=ENG-1",
       holders: [
         {
           session: "a",
@@ -72,7 +68,7 @@ describe("issue leases", () => {
       ],
     });
     // The file is named by a digest, and nothing half-written is left.
-    expect(file).toMatch(/leases[\\/]issue-[0-9a-f]{16}\.json$/);
+    expect(file).toMatch(/leases[\\/]key-[0-9a-f]{16}\.json$/);
     expect(readdirSync(dirname(file))).toEqual([file.split(/[\\/]/).pop()]);
   });
 
@@ -83,7 +79,7 @@ describe("issue leases", () => {
     expect(take(root, "a", { now: at(11) })[0]?.holder.session).toBe("b");
   });
 
-  test("a clock that moved either way can't keep the issue held", () => {
+  test("a clock that moved either way can't keep the value held", () => {
     // Written by a clock a day ahead: it would end in a day.
     const ahead = folder();
     take(ahead, "a", { now: new Date(at(0).getTime() + 86_400_000) });
@@ -150,40 +146,40 @@ describe("issue leases", () => {
     );
   });
 
-  test("ending a session gives back its leases on every issue", () => {
+  test("ending a session gives back its leases on every value", () => {
     const root = folder();
     take(root, "a");
-    take(root, "a", { issue: "ENG-2" });
-    take(root, "b", { issue: "ENG-3" });
-    releaseIssueLeases(root, "a");
+    take(root, "a", { key: "issue=ENG-2" });
+    take(root, "b", { key: "issue=ENG-3" });
+    releaseKeyLeases(root, "a");
     expect(take(root, "c")).toEqual([]);
-    expect(take(root, "c", { issue: "ENG-2" })).toEqual([]);
-    expect(take(root, "c", { issue: "ENG-3" })).toHaveLength(1);
+    expect(take(root, "c", { key: "issue=ENG-2" })).toEqual([]);
+    expect(take(root, "c", { key: "issue=ENG-3" })).toHaveLength(1);
     // A lease nobody holds any more is removed.
-    releaseIssueLeases(root, "c");
+    releaseKeyLeases(root, "c");
     expect(readdirSync(join(root, "leases"))).toEqual([
-      issueLeaseFile(root, "ENG-3").split(/[\\/]/).pop(),
+      keyLeaseFile(root, "issue=ENG-3").split(/[\\/]/).pop(),
     ]);
     // Nothing to give back without leases.
-    expect(() => releaseIssueLeases(folder(), "a")).not.toThrow();
+    expect(() => releaseKeyLeases(folder(), "a")).not.toThrow();
   });
 
-  test("a session gives back every lease but the issue it works on now", () => {
+  test("a session gives back every lease but the values it works on now", () => {
     const root = folder();
     take(root, "a");
-    take(root, "a", { issue: "ENG-2" });
-    releaseIssueLeases(root, "a", "ENG-2");
+    take(root, "a", { key: "issue=ENG-2" });
+    releaseKeyLeases(root, "a", ["issue=ENG-2"]);
     expect(take(root, "b")).toEqual([]);
-    expect(take(root, "b", { issue: "ENG-2" })).toHaveLength(1);
+    expect(take(root, "b", { key: "issue=ENG-2" })).toHaveLength(1);
   });
 
   test("an unreadable lease holds nothing and is replaced", () => {
     const root = folder();
-    const file = issueLeaseFile(root, "ENG-1");
+    const file = keyLeaseFile(root, "issue=ENG-1");
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, "{not json");
     expect(take(root, "a")).toEqual([]);
-    writeFileSync(file, JSON.stringify({ issue: "ENG-1", holders: [{}] }));
+    writeFileSync(file, JSON.stringify({ key: "issue=ENG-1", holders: [{}] }));
     expect(take(root, "b")).toEqual([]);
     expect(take(root, "a")).toHaveLength(1);
   });

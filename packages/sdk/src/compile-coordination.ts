@@ -5,15 +5,17 @@ import {
   COORDINATION_ENGINE_LEVEL,
   MAX_ACTIVE_RUNS,
   MAX_LOCK_GLOBS,
+  limitKey,
   pathLock,
   runLimit,
   runLimitGroupBy,
   runLimitModes,
-  runLimitScopes,
+  runLimitScope,
   type PathLock,
   type RunLimit,
 } from "./coordination-rules.ts";
-import { groupFieldIn } from "./brief-group-field.ts";
+import { briefFieldProblem } from "./brief-group-field.ts";
+import type { KeyDeclarations } from "./keys.ts";
 import { pick, type Place, type Where } from "./positions.ts";
 import type { BriefContract } from "./shapes/brief.ts";
 import type { Collector, CompiledRule, State } from "./rules-file.ts";
@@ -28,9 +30,9 @@ const shared = {
 const runLimitFields = {
   ...shared,
   max_active_runs: z.number().optional(),
-  across: z.enum(runLimitScopes).optional(),
+  across: runLimitScope.optional(),
   mode: z.enum(runLimitModes).optional(),
-  require_issue: z.boolean().optional(),
+  require_key: z.boolean().optional(),
   group_by: runLimitGroupBy.optional(),
 };
 
@@ -78,6 +80,8 @@ type Compiling = {
   taken: Set<string>;
   /** Declared briefs by agent, which a grouped limit's field must be in. */
   briefs: Readonly<Record<string, BriefContract>>;
+  /** Declared keys, which a limit across `key.<name>` must name. */
+  keys: Readonly<KeyDeclarations>;
 };
 
 type Compiled<T> = { output: T; compiled: CompiledRule };
@@ -140,10 +144,16 @@ function compileRunLimit(
       `max_active_runs is a whole number from 1 to ${MAX_ACTIVE_RUNS}.`,
     );
   const across = entry.across ?? "project";
-  if (entry.require_issue && across !== "issue")
+  const key = limitKey({ across });
+  if (entry.require_key && key === null)
     return fail(
-      [["require_issue"]],
-      "require_issue is for a limit across: issue, which counts runs per issue.",
+      [["require_key"]],
+      "require_key is for a limit across: key.<name>, which counts runs per value of a declared key.",
+    );
+  if (key !== null && !Object.hasOwn(compiling.keys, key))
+    return fail(
+      [["across"]],
+      `across: key.${key} names no declared key; declare it under keys: in nodrail.yaml.`,
     );
   const grouping = groupingProblem(entry, across, compiling.briefs);
   if (grouping) return fail(...grouping);
@@ -155,7 +165,7 @@ function compileRunLimit(
     max,
     across,
     ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
-    ...(entry.require_issue ? { require_issue: true as const } : {}),
+    ...(entry.require_key ? { require_key: true as const } : {}),
     ...(entry.group_by ? { group_by: entry.group_by } : {}),
   };
   const parsed = runLimit.safeParse(output);
@@ -171,7 +181,7 @@ function groupingProblem(
   briefs: Readonly<Record<string, BriefContract>>,
 ): [(string | number)[][], string] | null {
   if (!entry.group_by) return null;
-  if (across === "issue")
+  if (limitKey({ across }) !== null)
     return [
       [["group_by"]],
       "group_by selects a brief field within a project or environment limit.",
@@ -180,32 +190,11 @@ function groupingProblem(
   return problem ? [[["group_by", "brief"], ["group_by"]], problem] : null;
 }
 
-/**
- * Why a grouped limit's brief field can't be counted, or null: at least one
- * brief must declare it as a reported, unclassified scalar. A brief without
- * it is a dispatch `missing` decides. With `missing: skip`, a brief that
- * declares the same name otherwise (classified, or not reported) is
- * another agent's own field, and counts as not declaring it; with `deny`
- * it is an error, as its dispatches could never be counted.
- */
-function groupByProblem(
+/** Why a grouped limit's brief field can't be counted, or null. */
+const groupByProblem = (
   { brief: field, missing }: NonNullable<RunLimitEntry["group_by"]>,
   briefs: Readonly<Record<string, BriefContract>>,
-) {
-  const declared = Object.entries(briefs).flatMap(([agent, contract]) => {
-    const found = groupFieldIn(contract, field);
-    return found === "undeclared" ||
-      (found === "unreportable" && missing === "skip")
-      ? []
-      : [{ agent, found }];
-  });
-  const unusable = declared.find((each) => each.found === "unreportable");
-  if (unusable)
-    return `group_by.brief ${field} must be a reported (report: true), unclassified scalar, and ${unusable.agent}'s brief declares it otherwise.`;
-  if (!declared.length)
-    return `group_by.brief ${field} is declared by no agent's brief; declare it in a contracts brief as a reported, unclassified scalar.`;
-  return null;
-}
+) => briefFieldProblem(field, briefs, { missing, what: "group_by.brief" });
 
 function compilePathLock(
   name: string,
@@ -297,8 +286,11 @@ export const coordinationOf = (
     contracts,
   }: {
     state: Pick<State, "runLimits" | "pathLocks" | "levels">;
-    /** Compiled contracts: the briefs a grouped limit's field must be in. */
-    contracts?: { briefs: Readonly<Record<string, BriefContract>> } | null;
+    /** Compiled contracts: the briefs and keys limits read. */
+    contracts?: {
+      briefs: Readonly<Record<string, BriefContract>>;
+      keys?: Readonly<KeyDeclarations>;
+    } | null;
   },
   shared: { collector: Collector; slug: (text: string) => string },
   used: Record<string, { compiled: { id: string } }[]>,
@@ -309,6 +301,7 @@ export const coordinationOf = (
     levels: state.levels,
     ...shared,
     briefs: contracts?.briefs ?? {},
+    keys: contracts?.keys ?? {},
     taken: new Set(
       Object.values(used).flatMap((items) =>
         items.map((item) => item.compiled.id),

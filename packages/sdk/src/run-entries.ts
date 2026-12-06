@@ -52,6 +52,8 @@ export const contractsItem = z.strictObject({
     receipts: z.record(z.string(), z.unknown()).optional(),
     // Engine version 5: evidence a gate requirement can read (S05).
     evidence: z.record(z.string(), z.unknown()).optional(),
+    // Keys runs are grouped and limited by; the compiler checks each.
+    keys: z.record(z.string(), z.unknown()).optional(),
     // A receipt, a brief (S02) or both; the compiler checks each.
     agents: z
       .record(

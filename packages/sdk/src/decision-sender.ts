@@ -20,11 +20,11 @@ import {
 } from "./sender-fallbacks.ts";
 import { decisionDestination } from "./decision-destination.ts";
 import {
-  issueMemory,
-  refusedForIssue,
-  withoutIssue,
-  type IssueMemory,
-} from "./decision-issues.ts";
+  keysAccepted,
+  refusedForKeys,
+  withoutKeys,
+  type KeysAccepted,
+} from "./decision-keys.ts";
 import {
   batches,
   countsOf,
@@ -55,10 +55,10 @@ type Sender = {
   ids: Record<string, string>;
   includeArguments?: boolean;
   /**
-   * The control plane doesn't take a run's `issue` (one from before issue
-   * keys): items go without it. Learned from a refusal; see withoutIssue.
+   * Whether the control plane takes a run's `keys` (one from before keys
+   * doesn't): items go without them. Learned from a refusal; see withoutKeys.
    */
-  issues: IssueMemory;
+  keys: KeysAccepted;
   /** The queue's folder, where refused features are remembered. */
   folder: string;
 };
@@ -138,7 +138,7 @@ function recorded(
 async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
   const { counts } = sender;
   for (const sent of chunks(decisions)) {
-    const chunk = sender.issues.dropped() ? sent.map(withoutIssue) : sent;
+    const chunk = sender.keys.accepted() ? sent : sent.map(withoutKeys);
     const answer = await post(sender, "/decisions", { decisions: chunk });
     if (!answer.ok) {
       // Refused whole (a credential without the scope, say): never resent.
@@ -151,35 +151,35 @@ async function sendDecisions(sender: Sender, decisions: QueuedDecision[]) {
     chunk.forEach((item, index) => {
       const result = results?.[index];
       if (recorded(sender, item, result)) return;
-      if (refusedForIssue(item, result?.error?.code)) again.push(item);
+      if (refusedForKeys(item, result?.error?.code)) again.push(item);
       else if (result?.error) {
         counts.rejected += 1;
         counts.lastRejection = String(result.error.code);
       } else counts.unknown += 1;
     });
-    if (again.length) await resendWithoutIssue(sender, again);
+    if (again.length) await resendWithoutKeys(sender, again);
   }
 }
 
 /**
  * Decisions a control plane refused as invalid while they named their
- * run's issue: sent once more without it. When that goes through, it is a
- * control plane from before issue keys, and later items leave it out.
+ * run's keys: sent once more without them. When that goes through, it is
+ * a control plane from before keys, and later items leave them out.
  */
-async function resendWithoutIssue(
+async function resendWithoutKeys(
   sender: Sender,
   items: Record<string, unknown>[],
 ) {
   const { counts } = sender;
   const answer = await post(sender, "/decisions", {
-    decisions: items.map(withoutIssue),
+    decisions: items.map(withoutKeys),
   });
   const results = answer.ok
     ? (answer.json as { results?: Result[] } | null)?.results
     : undefined;
   items.forEach((item, index) => {
     const result = results?.[index];
-    if (recorded(sender, item, result)) sender.issues.drop();
+    if (recorded(sender, item, result)) sender.keys.refused();
     else {
       counts.rejected += 1;
       const code = result?.error?.code;
@@ -188,17 +188,13 @@ async function resendWithoutIssue(
   });
 }
 
-/** A step: without its issue when the control plane doesn't take one. */
+/** A step: without its keys when the control plane doesn't take them. */
 async function postStepForm(sender: Sender, item: Record<string, unknown>) {
-  const dropped = sender.issues.dropped();
-  let answer = await post(
-    sender,
-    "/steps",
-    dropped ? withoutIssue(item) : item,
-  );
-  if (!answer.ok && !dropped && refusedForIssue(item, answer.code)) {
-    answer = await post(sender, "/steps", withoutIssue(item));
-    if (answer.ok) sender.issues.drop();
+  const dropped = !sender.keys.accepted();
+  let answer = await post(sender, "/steps", dropped ? withoutKeys(item) : item);
+  if (!answer.ok && !dropped && refusedForKeys(item, answer.code)) {
+    answer = await post(sender, "/steps", withoutKeys(item));
+    if (answer.ok) sender.keys.refused();
   }
   return answer;
 }
@@ -397,7 +393,7 @@ export async function sendDecisionQueue(
       ids,
       includeArguments:
         settings?.decide === "cloud" && settings.report_arguments,
-      issues: issueMemory(folder),
+      keys: keysAccepted(folder),
       folder,
     };
     let waiting = batches(folder);

@@ -4,7 +4,6 @@ import { spoolFolder } from "./telemetry.ts";
 import { hookCredential } from "./hook-credential.ts";
 import { allowQuietly } from "./actions.ts";
 import { readHookConnection, type HookConnection } from "./hook-connection.ts";
-import { readRunSettings } from "./hook-files.ts";
 import { loadHookPolicy, type HookPolicy } from "./hook-policy.ts";
 import {
   answer,
@@ -39,8 +38,6 @@ export type HookRun = {
     unmatched?: string;
     "protect-list"?: string;
     connections?: string;
-    /** `{ issue_pattern }`: how a run's issue key is read from its branch. */
-    runs?: string;
     telemetry?: string;
     /** `{ url, credential }`: record each decision and outcome in Nodrail. */
     report?: string;
@@ -74,6 +71,19 @@ type RepositoryPolicy = {
 type LoadRepositoryPolicy = () => Promise<RepositoryPolicy | null>;
 
 const emptyPolicy: PolicyDocument = { version: 1, rules: [] };
+
+/**
+ * The repository's policy for settling an outcome, so its events carry the
+ * run's shared keys as its decisions did; none when it can't be read: an
+ * outcome is still settled, from the ledger alone.
+ */
+async function outcomePolicy(local: LoadRepositoryPolicy) {
+  try {
+    return (await local())?.document ?? emptyPolicy;
+  } catch {
+    return emptyPolicy;
+  }
+}
 
 async function watchFailure(
   run: Omit<HookRun, "document">,
@@ -129,6 +139,7 @@ export async function hookCommand(
       copilot: !!event.copilot,
       settings,
       env,
+      local,
     });
   }
   if (error) return answer(io, hookRefusal(event, error));
@@ -280,12 +291,13 @@ async function finishOutcome(
     copilot: boolean;
     settings: HookConnection | null;
     env: Environment;
+    local: LoadRepositoryPolicy;
   },
 ) {
   const { settings, copilot, event, env } = context;
   const run: HookRun = {
     ...input,
-    document: emptyPolicy,
+    document: await outcomePolicy(context.local),
     policyDigest:
       settings?.decide === "cloud" ? settings.policy_digest : undefined,
     values: copilot ? { ...input.values, host: "copilot" } : input.values,
@@ -319,23 +331,11 @@ async function finishOutcome(
       {
         now: run.now,
         report,
+        document: run.document,
         host: run.values.host === "codex" ? "codex" : "claude-code",
         keyHost: copilot ? "copilot" : undefined,
-        ...outcomeIssues(input.values.runs),
       },
       env,
     ),
   );
-}
-
-/**
- * How an outcome's events carry the run's issue: as the run settings say,
- * and, when they can't be read, not at all. The call already ran.
- */
-function outcomeIssues(file: string | undefined) {
-  try {
-    return file ? readRunSettings(file) : {};
-  } catch {
-    return { issuesOff: true };
-  }
 }

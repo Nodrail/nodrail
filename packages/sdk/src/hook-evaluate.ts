@@ -29,14 +29,13 @@ import {
   touchTarget,
   type TouchTarget,
 } from "./hook-touches.ts";
-import { hasIssueRunLimit } from "./hook-issue.ts";
 import { reportingHooks, reportingSink } from "./hook-reporting.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
 import { decideCall } from "./hook-decide-call.ts";
 import { parseEvent, type LocalHookOptions } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
-import { runLimitsOf } from "./policies.ts";
+import { keysOf, runLimitsOf } from "./policies.ts";
 import { protectedPaths } from "./rules-guard.ts";
 import { runHook } from "./run-hook.ts";
 import { connectedStops } from "./run-stop.ts";
@@ -163,11 +162,7 @@ function hookAccess(
     host,
     env: input.env,
     runLimited: runLimitsOf(run.document).length > 0,
-    issues: {
-      issuePattern: input.guards.issuePattern,
-      issuesOff: input.guards.issuesOff,
-      defaultIssuePattern: hasIssueRunLimit(run.document),
-    },
+    keys: keysOf(run.document),
   });
 }
 
