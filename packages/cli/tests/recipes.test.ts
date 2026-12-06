@@ -4,12 +4,21 @@
 // `nodrail policy lock`, and planned on every runtime it declares. Each
 // saved query it declares is run over a ledger of the steps its own shapes
 // allow, and must match some, so a query can't name a path no step has.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+// Each gate is driven through the hook `apply` installs: its command is
+// denied until the gate is met (a valid receipt, or the check's evidence),
+// then allowed, so a recipe can't gate a command no rule allows.
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { delimiter, join } from "node:path";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { expect, test } from "vitest";
 import { parse, stringify } from "yaml";
 import { stepQuery } from "@nodrail/sdk";
 import { queryRuns } from "@nodrail/sdk/ledger";
+import { serverFor } from "../src/mcp/main.ts";
+import { projectFolder } from "./support/project-folder.ts";
 import { codexTools, locked, planFor } from "./support/setup-project.ts";
 
 type Property = {
@@ -28,13 +37,14 @@ type Recipe = {
     receipts?: Record<string, { shape: string }>;
     keys?: Record<string, unknown>;
     queries?: Record<string, Record<string, unknown>>;
+    checks?: Record<string, { command: string[] }>;
   };
   resources?: {
     kind: string;
     metadata: { name: string };
-    spec?: { receipt?: string };
+    spec?: { receipt?: string; brief?: string };
   }[];
-  policy?: object[];
+  policy?: Record<string, any>[];
 };
 
 const page = readFileSync(
@@ -192,6 +202,142 @@ test.each(recipes.filter(([, recipe]) => recipe["nodrail.yaml"].queries))(
           matched.some((row) => row.values[measure] !== null),
           `${name}: ${measure} reads nothing`,
         ).toBe(true);
+    }
+  },
+);
+
+/** A git repository of the recipe's files, applied for its first runtime. */
+async function applied(heading: string, recipe: Recipe, runtime: string) {
+  // The checks folder (~/.nodrail/checks) is in a home of the test's own.
+  const home = mkdtempSync(join(tmpdir(), "nodrail-recipes-home-"));
+  const env = {
+    PATH: `${codexTools()}${delimiter}${process.env.PATH}`,
+    HOME: home,
+  };
+  const p = projectFolder(
+    {
+      ...filesOf(heading, recipe),
+      ".gitignore": ".claude/\n.codex/\n.nodrail/\n.mcp.json\n",
+      // What the evidence recipe's `npm test` runs: a passing suite.
+      "package.json": JSON.stringify({
+        scripts: { test: "node --version" },
+      }),
+    },
+    env,
+  );
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: p.cwd, stdio: "pipe" });
+  git("init", "-q", "-b", "feat/OPS-1");
+  const lock = await p.run("policy", "lock");
+  expect(lock.err).toBe("");
+  const apply = await p.run("apply", "--yes", "--runtime", runtime);
+  expect(apply.code, apply.err).toBe(0);
+  git("add", "--all");
+  git(
+    "-c",
+    "user.name=T",
+    "-c",
+    "user.email=t@example.com",
+    "commit",
+    "-qm",
+    "r",
+  );
+  return { ...p, env };
+}
+
+/** A receipt that meets a requirement, in the agent's declared shape. */
+function receiptFor(recipe: Recipe, need: Record<string, any>) {
+  const manifest = recipe["nodrail.yaml"];
+  const agent = recipe.resources!.find(
+    (each) => each.kind === "Agent" && each.metadata.name === need.agent,
+  )!;
+  const { properties } =
+    manifest.shapes![manifest.receipts![agent.spec!.receipt!]!.shape]!;
+  const value: Record<string, unknown> = { ...valuesOf(properties)[0] };
+  const said = Object.keys(properties).find(
+    (each) => properties[each]!.role === "verdict",
+  );
+  if (said && need.verdict !== undefined)
+    value[said] = [need.verdict].flat()[0];
+  Object.assign(value, need.where ?? {});
+  return `Done.\n\n\`\`\`nodrail-receipt\n${stringify(value)}\`\`\`\n`;
+}
+
+const gated = recipes.filter(([, recipe]) =>
+  recipe.policy?.some((entry) => "gate" in entry),
+);
+
+test("the gated recipes are the ones the page shows", () => {
+  expect(gated.map(([heading]) => heading)).toEqual([
+    "A gate backed by evidence",
+    "A gate on your own receipt fields",
+    "Receipts from Codex subagents",
+  ]);
+});
+
+test.each(gated)(
+  "%s: the hook denies the gated command until the gate is met, then allows it",
+  async (heading, recipe) => {
+    const runtime = recipe["nodrail.yaml"].runtimes[0]!;
+    // Codex can't be set up on Windows yet; plan says so (codex.ts).
+    if (runtime === "codex" && process.platform === "win32") return;
+    const p = await applied(heading, recipe, runtime);
+    const host = runtime === "codex" ? ["--host", "codex"] : [];
+    const session = `recipe-${Date.now()}`;
+    const event = (body: object) =>
+      p.runWith(
+        { stdin: JSON.stringify({ session_id: session, cwd: p.cwd, ...body }) },
+        "policy",
+        "hook",
+        join(p.cwd, ".nodrail/effective.yaml"),
+        ...host,
+      );
+    let calls = 0;
+    const decide = async (command: string) => {
+      const { out } = await event({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_use_id: `call_${++calls}`,
+        tool_input: { command },
+      });
+      return out
+        ? JSON.parse(out).hookSpecificOutput.permissionDecision
+        : "allow";
+    };
+    for (const gate of recipe.policy!.filter((entry) => "gate" in entry)) {
+      const command = gate.command.prefix as string;
+      expect(await decide(command), `${command} before`).toBe("deny");
+      for (const need of gate.requires as Record<string, any>[]) {
+        if (need.evidence) {
+          const server = await serverFor(["--allow-checks"], p.env, {
+            cwd: p.cwd,
+            home: p.home,
+          });
+          const client = new Client({ name: "recipes", version: "1" });
+          const [mine, theirs] = InMemoryTransport.createLinkedPair();
+          await server.connect(theirs);
+          await client.connect(mine);
+          const result = await client.callTool({
+            name: "nodrail_run_check",
+            arguments: { name: need.evidence },
+          });
+          await client.close();
+          const [first] = result.content as { text: string }[];
+          expect(JSON.parse(first!.text), first!.text).toMatchObject({
+            recorded: true,
+            validation: { state: "valid" },
+          });
+        } else {
+          const child = { agent_id: `a-${++calls}`, agent_type: need.agent };
+          await event({ hook_event_name: "SubagentStart", ...child });
+          await event({
+            hook_event_name: "SubagentStop",
+            ...child,
+            last_assistant_message: receiptFor(recipe, need),
+          });
+        }
+      }
+      expect(await decide(command), `${command} after`).toBe("allow");
     }
   },
 );

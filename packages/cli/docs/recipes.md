@@ -255,6 +255,9 @@ policy:
     operation: toolsearch
     resource: { kind: tool, match: any }
     effect: allow
+  - rule: Release
+    command: npm run release
+    effect: allow
   - gate: Tested before release
     command: { prefix: npm run release }
     requires:
@@ -276,8 +279,9 @@ before a deferred tool's first use:
 claude mcp add checks -- npx -y @nodrail/cli mcp --allow-checks
 ```
 
-The agent runs the check with its `nodrail_run_check` tool, by name only. The
-gate opens only on a green result for the current revision, and an edit
+The agent runs the check with its `nodrail_run_check` tool, by name only. A
+gate never allows on its own: the `Release` rule allows the command, and the
+gate holds it until there is a green result for the current revision; an edit
 closes it again. Only the check runner's own results count: `nodrail evidence
 run` refuses the name, and the setup guard denies an agent's writes to the
 run ledger. For a gate an agent on the machine can't influence at all,
@@ -316,6 +320,9 @@ resources:
     spec: { members: [builder] }
 policy:
   - required_engine_version: 7
+  - rule: Release
+    command: npm run release
+    effect: allow
   - gate: Built before release
     command: { prefix: npm run release }
     requires:
@@ -370,8 +377,10 @@ policy:
 
 A second courier on `north` is refused while the first runs; one on `south`
 goes ahead. Only Claude Code reports when a synchronous dispatch ends, so
-`plan` refuses a limit that counts dispatches for any other host unless it
-says `mode: warn`. The value is the dispatching agent's word: use this to
+only Claude Code counts dispatches: in a project that also runs Codex or
+Copilot, the limit only warns at each dispatch there, and `plan` says so. A
+project where no runtime counts dispatches needs `mode: warn` on the limit,
+or `plan` refuses it. The value is the dispatching agent's word: use this to
 keep well-behaved agents from colliding, not to contain one. See
 [Run limits](../../sdk/docs/rules.md#run-limits-and-path-locks).
 
@@ -410,6 +419,9 @@ policy:
     tool: codex
     operation: agent
     resource: { kind: agent, match: exact, value: inspector }
+    effect: allow
+  - rule: Ship
+    command: npm run ship
     effect: allow
   - gate: Inspected before shipping
     command: { prefix: npm run ship }
