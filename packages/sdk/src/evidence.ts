@@ -27,6 +27,8 @@ export const evidenceName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 
 /** The producer id of the check runner (`nodrail mcp --allow-checks`). */
 export const CHECK_PRODUCER = "runtime:check";
+/** The producer id of `nodrail evidence run`. */
+export const EVIDENCE_RUN_PRODUCER = "cli:evidence-run";
 
 /**
  * Where the check runner ran a check: `worktree`, a clean copy of the

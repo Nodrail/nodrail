@@ -32,6 +32,7 @@ import {
 } from "@nodrail/sdk/contracts";
 import {
   describeEvidence,
+  EVIDENCE_RUN_PRODUCER as PRODUCER,
   evidenceShortfall,
   pinnedProducer,
   ledgerDirectory,
@@ -54,9 +55,6 @@ import {
 } from "./subcommands.ts";
 
 export { SUBMIT_EXIT } from "./evidence-submit.ts";
-
-/** What `evidence run` records itself as. */
-const PRODUCER = "cli:evidence-run";
 
 export const EVIDENCE_USAGE = `Usage:
   nodrail evidence run <name> [--policy <file>] -- <command> [args…]

@@ -67,6 +67,7 @@ export {
 export {
   CHECK_ISOLATIONS,
   CHECK_PRODUCER,
+  EVIDENCE_RUN_PRODUCER,
   evidenceDirectory,
   evidenceEvent,
   evidenceFile,
