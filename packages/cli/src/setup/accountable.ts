@@ -25,6 +25,11 @@ import {
   type TelemetryBudget,
 } from "@nodrail/sdk";
 import { ledgerDirectory, nodrailDirectory } from "@nodrail/sdk/hook-runs";
+import {
+  CHECK_PRODUCER,
+  EVIDENCE_RUN_PRODUCER,
+  pinnedProducer,
+} from "@nodrail/sdk/ledger";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import type { Env } from "../config.ts";
 import { resolveUrl } from "../config.ts";
@@ -288,6 +293,24 @@ function uncountedDispatches(document: PolicyDocument | null, host?: Runtime) {
     );
 }
 
+/**
+ * Who records local evidence for a requirement: the check runner, when the
+ * policy pins the evidence to it (a check of the same name), which an agent
+ * runs with the MCP check tool; else the one local producer pinned, else a
+ * person with `nodrail evidence run`.
+ */
+function localProducer(
+  name: string,
+  producers: NonNullable<Parameters<typeof pinnedProducer>[0]>["producers"],
+) {
+  const pinned = pinnedProducer({ producers });
+  if (pinned === CHECK_PRODUCER)
+    return `local evidence that check ${name} records, which an agent runs with the MCP tool \`nodrail_run_check\` (\`nodrail mcp --allow-checks\`)`;
+  if (pinned !== null && pinned !== EVIDENCE_RUN_PRODUCER)
+    return `local evidence ${pinned} records`;
+  return `local evidence from \`nodrail evidence run ${name}\``;
+}
+
 /** What plan shows of numeric budgets and evidence requirements. */
 export type Accountable = { budgets: BudgetLine[]; evidence: EvidenceLine[] };
 
@@ -361,9 +384,7 @@ export function accountablePlan(input: {
       const local = readsLocal(need, producers);
       const cloud = asksCloud(producers);
       const read = [
-        ...(local
-          ? [`local evidence from \`nodrail evidence run ${need.evidence}\``]
-          : []),
+        ...(local ? [localProducer(need.evidence, producers)] : []),
         ...(cloud
           ? [
               input.connected === "cloud"
