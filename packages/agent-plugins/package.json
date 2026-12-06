@@ -1,8 +1,8 @@
 {
   "name": "@nodrail/agent-plugins",
-  "version": "0.13.1",
+  "version": "0.10.0",
   "private": true,
-  "description": "Connect Claude Code and Codex to Nodrail, the open control plane for AI coding agents: plugins whose hook decides each tool call with your team's declared rules, gates and budgets on your Nodrail server, self-hosted or Cloud, and records each run's steps and receipts.",
+  "description": "Connect Claude Code and Codex to Nodrail, the open control plane for AI coding agents: plugins whose hook decides each tool call with your team's rules, gates and budgets on your Nodrail server, self-hosted or Cloud, and records each run's steps and receipts.",
   "keywords": [
     "nodrail",
     "control-plane",

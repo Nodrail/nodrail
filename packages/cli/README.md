@@ -4,7 +4,7 @@ Nodrail is the open control plane for AI coding agents, and `nodrail` is its
 command. A team declares its agents, skills, connections, data and rules in
 one `nodrail.yaml`: its own receipt shapes, keys, limits, gates, checks and
 saved queries, with no built-in meanings. `nodrail plan` shows what that
-changes on Claude Code, Codex and Copilot, and `nodrail apply` sets it up the
+changes on Claude Code, Codex and Copilot (preview), and `nodrail apply` sets it up the
 same way on every machine, locked in `nodrail.lock.yaml`. The hook it installs
 enforces the rules on every action, and your Nodrail server, self-hosted or
 Nodrail Cloud, shows every run. `nodrail runs query` and `nodrail mcp` read
@@ -40,7 +40,7 @@ Run `nodrail connect <url> --workspace <slug> --environment <slug>` in the
 project folder. It sets the destination and project ID, signs in through the
 browser if needed, updates the lock for the connection change and shows the plan. If the project has unlocked edits, run `nodrail policy lock` to review them before connecting. Review the plan before
 running `nodrail apply`. Apply publishes policy changes, enrolls this machine
-and installs the engine hook on Claude Code, Codex or Copilot. The hook
+and installs the engine hook on Claude Code, Codex or Copilot (preview). The hook
 verifies the policy against the lock and decides on the host. Use the console's
 generated check command and its Activity link to find the first decision by its
 check token. For Claude Code, `plan --require-active` checks that the current
@@ -77,12 +77,12 @@ See [PR outcomes](docs/outcomes.md).
 Rules files at engine level 6 add four entries, each of which only denies,
 with a reason the agent can act on:
 
-| Entry                             | What it does                                                                                                                                                                    | Guide                                                                       |
-| --------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
-| `guard` (`repeats`, `failures`)   | Denies the same call repeated with the same input, or one that keeps failing; `then: stop_run` stops the run too                                                                | [Loop guards](../sdk/docs/rules.md#loop-guards)                             |
-| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment, or the sessions or subagent dispatches per value of a declared key or brief field (`per:`); `mode: warn` only warns | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
-| `path_lock` (`exclusive_paths`)   | Lets one active run at a time change matching files                                                                                                                             | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
-| `budget` with `source: telemetry` | Limits measured spend or tokens per run or day, for a run, the environment or a person                                                                                          | [Telemetry budgets](docs/budgets.md#telemetry-budgets)                      |
+| Entry                             | What it does                                                                                                                                                                                                                             | Guide                                                                       |
+| --------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `guard` (`repeats`, `failures`)   | Denies the same call repeated with the same input, or one that keeps failing; `then: stop_run` stops the run too                                                                                                                         | [Loop guards](../sdk/docs/rules.md#loop-guards)                             |
+| `run_limit` (`max_active_runs`)   | Caps the runs active at once in the project or environment, or the sessions per value of a declared key or the subagent dispatches per brief field (`per:`; dispatches on Claude Code only, warn-only on Codex); `mode: warn` only warns | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `path_lock` (`exclusive_paths`)   | Lets one active run at a time change matching files                                                                                                                                                                                      | [Run limits and path locks](../sdk/docs/rules.md#run-limits-and-path-locks) |
+| `budget` with `source: telemetry` | Limits measured spend or tokens per run or day, for a run, the environment or a person                                                                                                                                                   | [Telemetry budgets](docs/budgets.md#telemetry-budgets)                      |
 
 A run limit `per:` a key or brief field keeps its leases in the clone
 without a control plane ([run limit leases](docs/cli.md#run-limit-leases)).

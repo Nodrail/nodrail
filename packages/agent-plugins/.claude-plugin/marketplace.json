@@ -6,7 +6,7 @@
     {
       "name": "nodrail",
       "source": "./plugins/claude-code",
-      "description": "Connect Claude Code to Nodrail, the open control plane for AI coding agents: your team's declared rules, gates and budgets decide each covered tool call on your Nodrail server, self-hosted or Cloud, which shows every run with its steps and receipts."
+      "description": "Connect Claude Code to Nodrail, the open control plane for AI coding agents: your team's rules, gates and budgets decide each covered tool call on your Nodrail server, self-hosted or Cloud, which shows every run with its steps and receipts."
     }
   ]
 }

@@ -145,7 +145,7 @@ nodrail.yaml:
         - per_merged(usage.usd)
     rework-by-area:
       group_by: value.area
-      where: { outcome: [rework] }
+      where: { verdict: [rework] }
 resources:
   - apiVersion: nodrail.com/v1alpha1
     kind: Agent
@@ -162,7 +162,10 @@ resources:
 `nodrail runs query scorecard` reads this machine's run ledger;
 `--source cloud` asks the control plane, and the MCP tool `query_steps`
 takes `query: "scorecard"`. `per_merged` needs the control plane, which
-knows the merged pull requests. See
+knows the merged pull requests. A query reads the fields of each step's
+record: `agent`, `verdict` (the value of the receipt's verdict role, here
+`outcome`), `usage`, `state`, `contract`, and `value.<field>` for any field
+of a declared receipt, so `value.outcome` would match too. See
 [Querying steps](mcp.md#querying-steps).
 
 ## Share reasons and lessons, nothing else
@@ -247,6 +250,11 @@ policy:
     operation: nodrail_run_check
     resource: { kind: mcp_tool, match: any }
     effect: allow
+  - rule: Load tools by search
+    tool: claude-code
+    operation: toolsearch
+    resource: { kind: tool, match: any }
+    effect: allow
   - gate: Tested before release
     command: { prefix: npm run release }
     requires:
@@ -260,7 +268,9 @@ policy:
 ```
 
 The person who runs the agent gives it the check runner as an MCP server
-named `checks`, which the rule above lets it call:
+named `checks`. The first rule above lets it call the check; the second
+lets Claude Code load the MCP tool through its tool search, which it does
+before a deferred tool's first use:
 
 ```sh
 claude mcp add checks -- npx -y @nodrail/cli mcp --allow-checks

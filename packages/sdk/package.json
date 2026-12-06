@@ -1,7 +1,7 @@
 {
   "name": "@nodrail/sdk",
   "version": "0.13.1",
-  "description": "Build on or embed Nodrail, the open control plane for AI coding agents, from your own code. The engine that enforces what a team declares in nodrail.yaml (its own receipt shapes, keys, gates, limits and budgets), the hook Claude Code, Codex and Copilot run, run and step records you can query by any declared field, and guards for your own agents' tools (Vercel AI SDK, LangChain, OpenAI Agents, MCP). Includes nodrail-policy to test rules in CI.",
+  "description": "Build on or embed Nodrail, the open control plane for AI coding agents: the engine that enforces what a team declares in nodrail.yaml, the host hook, run records and guards for your own agents' tools.",
   "keywords": [
     "ai",
     "agents",
@@ -22,7 +22,8 @@
     "langchain",
     "vercel-ai-sdk",
     "openai-agents",
-    "sdk"
+    "sdk",
+    "tool-permissions"
   ],
   "homepage": "https://github.com/Nodrail/nodrail/tree/main/packages/sdk#readme",
   "repository": {

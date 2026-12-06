@@ -1,7 +1,7 @@
 {
   "name": "@nodrail/cli",
   "version": "0.11.0",
-  "description": "The nodrail command for Nodrail, the open control plane for AI coding agents. Declare your agents, skills, connections, data and rules in one nodrail.yaml, with your own receipt shapes, keys, limits, gates, checks and saved queries; nodrail plan and apply set them up on Claude Code, Codex and Copilot, the hook enforces them, and your Nodrail server, self-hosted or Cloud, shows every run.",
+  "description": "The nodrail command for Nodrail, the open control plane for AI coding agents: declare agents, skills, data and rules in nodrail.yaml, apply them to Claude Code, Codex and Copilot (preview), see every run.",
   "keywords": [
     "ai",
     "agents",

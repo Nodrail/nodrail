@@ -5,7 +5,7 @@ AI coding agents, from your own code. A team declares its agents, data and
 rules in `nodrail.yaml`: its own receipt and brief shapes, keys, gates,
 limits, budgets and saved queries, with no built-in meanings. The
 [`@nodrail/cli`](https://www.npmjs.com/package/@nodrail/cli) plans and
-applies that on Claude Code, Codex and Copilot; the SDK is the engine
+applies that on Claude Code, Codex and Copilot (preview); the SDK is the engine
 underneath, and brings the same control to the agents you write yourself:
 
 - **The engine that enforces declarations.** Compile shapes, keys, gates,
@@ -114,7 +114,7 @@ It decides; it doesn't enforce. A hook or your own code has to act on the answer
 
 ### Nodrail
 
-This engine is the open-source core of [Nodrail](https://nodrail.com). `nodrail apply` installs it as a hook on each agent host (Claude Code, Codex, Copilot), where it decides every call locally. The Nodrail control plane, self-hosted or Nodrail Cloud, adds the published policy, runs, receipts, shared budgets and evidence for a team, and with them what each run cost as the agents' own telemetry measured it, run stops, active runs and path locks, telemetry budgets and PR outcomes. You don't need a control plane to use the engine.
+This engine is the open-source core of [Nodrail](https://nodrail.com). `nodrail apply` installs it as a hook on each agent host (Claude Code, Codex, Copilot in preview), where it decides every call locally. The Nodrail control plane, self-hosted or Nodrail Cloud, adds the published policy, runs, receipts, shared budgets and evidence for a team, and with them what each run cost as the agents' own telemetry measured it, run stops, active runs and path locks, telemetry budgets and PR outcomes. You don't need a control plane to use the engine.
 
 For a connected project, `nodrail apply` enrolls the machine and saves its
 runtime credential for the project and environment at the selected server.
