@@ -154,6 +154,19 @@
       "plugins.*.servers.*.operations.*.resource.from",
       "plugins.*.servers.*.operations.*.resource.kind",
       "plugins.*.source",
+      "queries",
+      "queries.*",
+      "queries.*.agent",
+      "queries.*.group_by",
+      "queries.*.keys",
+      "queries.*.keys.*",
+      "queries.*.list",
+      "queries.*.measures",
+      "queries.*.measures[]",
+      "queries.*.since",
+      "queries.*.where",
+      "queries.*.where.*",
+      "queries.*.where.*[]",
       "receipts",
       "receipts.*",
       "receipts.*.format",
@@ -534,6 +547,7 @@
       "agent",
       "at",
       "change",
+      "gate",
       "input_sha256",
       "key",
       "measure_tokens",
@@ -741,7 +755,6 @@
     "GET /api/v1/insights/health",
     "GET /api/v1/insights/outcomes",
     "GET /api/v1/insights/report",
-    "GET /api/v1/insights/scorecard",
     "GET /api/v1/insights/spend",
     "GET /api/v1/inventory",
     "GET /api/v1/me",
@@ -762,7 +775,7 @@
     "GET /api/v1/runs/[id]/overview",
     "GET /api/v1/runs/[id]/usage",
     "GET /api/v1/runs/active",
-    "GET /api/v1/runs/receipts",
+    "GET /api/v1/runs/steps",
     "GET /api/v1/runtime/access",
     "GET /api/v1/runtime/actions",
     "GET /api/v1/runtime/actions/[id]",
@@ -843,10 +856,6 @@
     "get_activity_event": [
       "cloud"
     ],
-    "get_agent_scorecard": [
-      "cloud",
-      "local"
-    ],
     "get_dashboard": [
       "cloud"
     ],
@@ -877,10 +886,6 @@
     "list_pr_outcomes": [
       "cloud"
     ],
-    "list_receipts": [
-      "cloud",
-      "local"
-    ],
     "list_runs": [
       "cloud"
     ],
@@ -893,6 +898,10 @@
     ],
     "publish_rules": [
       "cloud"
+    ],
+    "query_steps": [
+      "cloud",
+      "local"
     ],
     "search_activity": [
       "cloud"

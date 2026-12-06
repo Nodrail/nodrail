@@ -213,6 +213,24 @@ const runsRow = z.object({
 });
 
 /**
+ * The run refs of the base branches PRs merged into, as their outcomes
+ * name them: runs there merge no PR of their own.
+ */
+export async function baseRunRefs(
+  context: WorkspaceContext,
+  environmentId: string,
+) {
+  return parseRows(
+    z.object({ repository: z.string(), base_branch: z.string() }),
+    await context.manager.query(
+      `SELECT DISTINCT o.repository, o.base_branch FROM nodrail.pr_outcomes o
+       WHERE o.workspace_id = $1 AND o.environment_id = $2`,
+      [context.workspaceId, environmentId],
+    ),
+  ).map((row) => runRefOf(outcomeRunKey(row.repository, row.base_branch)));
+}
+
+/**
  * Per `key` (an expression on `p`, the usage row): the runs its measured
  * usage worked on in the window, by their key's hash, and how many of them
  * had a PR merged from their branch in the window. A repository's base
@@ -225,14 +243,7 @@ async function runsWorked(
   range: OutcomeRange,
   key: string,
 ) {
-  const bases = parseRows(
-    z.object({ repository: z.string(), base_branch: z.string() }),
-    await context.manager.query(
-      `SELECT DISTINCT o.repository, o.base_branch FROM nodrail.pr_outcomes o
-       WHERE o.workspace_id = $1 AND o.environment_id = $2`,
-      [context.workspaceId, environmentId],
-    ),
-  ).map((row) => runRefOf(outcomeRunKey(row.repository, row.base_branch)));
+  const bases = await baseRunRefs(context, environmentId);
   const scope = visible(context, 5);
   const rows = parseRows(
     runsRow,
@@ -326,20 +337,13 @@ const perValue = (stats: OutcomeStats, spent: string | null | undefined) =>
  * and once in the totals; a PR no measured usage worked on counts under
  * "No measured usage".
  */
-async function outcomeInsightsByKey(
+export async function outcomeInsights(
   context: WorkspaceContext,
   environmentSlug: string,
   range: OutcomeRange,
-  {
-    by,
-    key,
-    keyIsLabel = false,
-  }: {
-    by: OutcomeBreakdown;
-    key: string;
-    keyIsLabel?: boolean;
-  },
+  by: OutcomeBreakdown,
 ): Promise<OutcomeInsightsDto> {
+  const { key } = breakdownOf(by);
   requireCapability(context, "workspace:read");
   const environment = await findEnvironment(context, environmentSlug);
   const read = await mergedIn(context, environment.id, range, MAX_COUNTED + 1);
@@ -364,9 +368,7 @@ async function outcomeInsightsByKey(
     );
   }
   const named = [...prs.keys()].filter((each) => each !== UNMEASURED_KEY);
-  const label = keyIsLabel
-    ? (value: string) => value
-    : await breakdownLabels(context, by, named);
+  const label = await breakdownLabels(context, by, named);
   const spent =
     breakdownKey(by) !== null
       ? await valueSpend(context, environment.id, { range, by })
@@ -390,32 +392,6 @@ async function outcomeInsightsByKey(
     truncated,
     rows: answer,
   };
-}
-
-/** Existing insights keep grouping agents by their Nodrail credential ID. */
-export function outcomeInsights(
-  context: WorkspaceContext,
-  environmentSlug: string,
-  range: OutcomeRange,
-  by: OutcomeBreakdown,
-): Promise<OutcomeInsightsDto> {
-  return outcomeInsightsByKey(context, environmentSlug, range, {
-    by,
-    key: breakdownOf(by).key,
-  });
-}
-
-/** Scorecards align PR attribution with the agent names on run receipts. */
-export function outcomeInsightsByAgentName(
-  context: WorkspaceContext,
-  environmentSlug: string,
-  range: OutcomeRange,
-): Promise<OutcomeInsightsDto> {
-  return outcomeInsightsByKey(context, environmentSlug, range, {
-    by: "agent",
-    key: "coalesce(lower(p.agent_name), '')",
-    keyIsLabel: true,
-  });
 }
 
 /**

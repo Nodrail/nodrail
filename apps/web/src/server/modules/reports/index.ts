@@ -18,19 +18,12 @@ const inWindow = `
   WHERE workspace_id = $1 AND environment_id = $2
     AND last_activity_at >= ${windowStart}`;
 
-const runRow = z.object({
-  id: z.uuid(),
-  key: z.string(),
-  keys: z.record(z.string(), z.string()),
-});
+const runRow = z.object({ id: z.uuid(), key: z.string() });
 
 const stepRow = z.object({
-  id: z.uuid(),
   run_id: z.uuid(),
   step_key: z.string(),
   agent: z.string(),
-  agent_id: z.string(),
-  attributes: z.record(z.string(), z.unknown()),
   started_at: z.date().nullable(),
   finished_at: z.date().nullable(),
   verdict: z.string().nullable(),
@@ -40,13 +33,12 @@ const stepRow = z.object({
 
 /** A receipt's usage figure, when it is a number. */
 const usage = (metric: "usd" | "tokens") => `
-  CASE WHEN jsonb_typeof(s.receipt->'usage'->'${metric}') = 'number'
-       THEN (s.receipt->'usage'->>'${metric}')::float8 END AS ${metric}`;
+  CASE WHEN jsonb_typeof(receipt->'usage'->'${metric}') = 'number'
+       THEN (receipt->'usage'->>'${metric}')::float8 END AS ${metric}`;
 
-const actionRow = z.object({
+export const actionRow = z.object({
   id: z.uuid(),
   run_id: z.uuid(),
-  step_key: z.string().nullable(),
   decided_by: z.enum(["server", "host"]),
   created_at: z.date(),
   agent: z.string().nullable(),
@@ -62,10 +54,9 @@ const actionRow = z.object({
     .nullable(),
 });
 
-const toAction = (row: z.infer<typeof actionRow>): ReportAction => ({
+export const toAction = (row: z.infer<typeof actionRow>): ReportAction => ({
   id: row.id,
   runId: row.run_id,
-  stepKey: row.step_key,
   decidedBy: row.decided_by,
   at: row.created_at,
   agent: row.agent ?? MAIN_AGENT,
@@ -83,7 +74,7 @@ const toAction = (row: z.infer<typeof actionRow>): ReportAction => ({
  * The parameters gates read when they match: their conditions' fields and a
  * compound command's parts. Nothing else of what an agent sent is loaded.
  */
-const paramKeys = (gates: PolicyGate[]) => [
+export const paramKeys = (gates: PolicyGate[]) => [
   ...new Set([
     "parts",
     ...gates.flatMap((gate) =>
@@ -92,33 +83,17 @@ const paramKeys = (gates: PolicyGate[]) => [
   ]),
 ];
 
-const latestReceiptProjection = `LEFT JOIN LATERAL (
-  SELECT CASE
-    WHEN ce.capture = 'captured' AND ce.validation = 'valid'
-      AND ce.projection_validation = 'valid'
-    THEN ce.payload ELSE '{}'::jsonb END AS attributes
-  FROM nodrail.contract_events ce
-  JOIN nodrail.runs r
-    ON r.workspace_id = ce.workspace_id AND r.id = ce.run_id
-  WHERE ce.workspace_id = s.workspace_id AND ce.environment_id = r.environment_id
-    AND ce.run_id = s.run_id AND ce.step = s.step_key
-    AND ce.surface = 'receipt' AND ce.authority = 'authoritative'
-  ORDER BY ce.received_at DESC, ce.id DESC
-  LIMIT 1
-) receipt ON true`;
-
-export async function loadRows(
+async function loadRows(
   context: WorkspaceContext,
   args: unknown[],
   gates: PolicyGate[],
-  includeAttributes = false,
 ) {
   const query = (sql: string, extra: unknown[] = []) =>
     context.manager.query(sql, [...args, ...extra]);
   const runs = parseRows(
     runRow,
     await query(
-      `SELECT id, key, keys FROM nodrail.runs
+      `SELECT id, key FROM nodrail.runs
        WHERE workspace_id = $1 AND id IN (${inWindow})
        ORDER BY last_activity_at DESC, id`,
     ),
@@ -126,26 +101,17 @@ export async function loadRows(
   const steps = parseRows(
     stepRow,
     await query(
-      `SELECT s.id, s.run_id, s.step_key, s.agent,
-              CASE WHEN i.enrollment_project_id IS NOT NULL
-                   THEN concat_ws(':', 'project', i.enrollment_project_id::text, lower(s.agent))
-                   ELSE concat_ws(':', 'installation', i.agent_id::text, lower(s.agent))
-              END AS agent_id,
-              ${includeAttributes ? "coalesce(receipt.attributes, '{}')" : "'{}'::jsonb"} AS attributes,
-              s.started_at, s.finished_at, s.verdict,
+      `SELECT run_id, step_key, agent, started_at, finished_at, verdict,
               ${usage("usd")}, ${usage("tokens")}
-       FROM nodrail.run_steps s
-       JOIN nodrail.installations i
-         ON i.workspace_id = s.workspace_id AND i.id = s.installation_id
-       ${includeAttributes ? latestReceiptProjection : ""}
-       WHERE s.workspace_id = $1 AND s.run_id IN (${inWindow})
-       ORDER BY coalesce(s.started_at, s.finished_at), s.id`,
+       FROM nodrail.run_steps
+       WHERE workspace_id = $1 AND run_id IN (${inWindow})
+       ORDER BY coalesce(started_at, finished_at), id`,
     ),
   );
   const actions = parseRows(
     actionRow,
     await query(
-      `SELECT ar.id, ar.run_id, ar.step_key, ar.decided_by, ar.created_at, s.agent, ar.agent_id,
+      `SELECT ar.id, ar.run_id, ar.decided_by, ar.created_at, s.agent, ar.agent_id,
               ar.installation_id, ar.tool_key, ar.operation_key,
               ar.resource_kind, ar.resource_id, ar.run_hold,
               COALESCE((SELECT jsonb_object_agg(p.key, p.value)
@@ -163,12 +129,9 @@ export async function loadRows(
   return {
     runs,
     steps: steps.map((row) => ({
-      id: row.id,
       runId: row.run_id,
       stepKey: row.step_key,
       agent: row.agent,
-      agentId: row.agent_id,
-      attributes: row.attributes,
       startedAt: row.started_at,
       finishedAt: row.finished_at,
       verdict: row.verdict,

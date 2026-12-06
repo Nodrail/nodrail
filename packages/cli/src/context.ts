@@ -33,8 +33,12 @@ export type Values = {
   limit?: string;
   cursor?: string;
   days?: string;
-  verdict?: string;
   since?: string;
+  "group-by"?: string;
+  measure?: string[];
+  where?: string[];
+  list?: string;
+  source?: string;
   "token-stdin"?: boolean;
   "confirm-ended"?: boolean;
   reason?: string;

@@ -395,21 +395,21 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 
 > **Never give a token that can publish to an agent Nodrail governs.** One holding `rules:write` could rewrite the rules that hold it back. Agents and assistants get `read` tokens.
 
-| Command                                | What it does                                                                                      |
-| -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `login`                                | Saves a personal token; `--token-stdin` to pipe it                                                |
-| `logout`                               | Forgets the saved token                                                                           |
-| `whoami`                               | The person, workspace, role and scopes behind the token                                           |
-| `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                               |
-| `runs`                                 | Runs, each with its shared keys; `--q`, `--agent`, `--outcome`, `--range`, `--key issue=ENG-123`  |
-| `runs receipts`                        | Receipts this machine's run ledger kept; no token needed (see [Receipts](#receipts))              |
-| `run <id>`                             | One run and its timeline                                                                          |
-| `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                               |
-| `rules pull [file]`                    | The rules file, to stdout without a file                                                          |
-| `rules push <file>`                    | Previews, shows the difference, asks and publishes                                                |
-| `workspace publish [folder]` (preview) | Makes the lock here the revision your team should run, after asking; digests only (`rules:write`) |
-| `workspace show [folder]` (preview)    | The team's intended revision, next to the lock here and each host                                 |
-| `mcp`                                  | Serves these reads, and the one console's, to an MCP client over stdio; see [MCP](mcp.md)         |
+| Command                                | What it does                                                                                       |
+| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `login`                                | Saves a personal token; `--token-stdin` to pipe it                                                 |
+| `logout`                               | Forgets the saved token                                                                            |
+| `whoami`                               | The person, workspace, role and scopes behind the token                                            |
+| `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                                |
+| `runs`                                 | Runs, each with its shared keys; `--q`, `--agent`, `--outcome`, `--range`, `--key issue=ENG-123`   |
+| `runs query [<name>]`                  | Counts finished steps by any field or key; no token needed (see [Querying steps](#querying-steps)) |
+| `run <id>`                             | One run and its timeline                                                                           |
+| `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                                |
+| `rules pull [file]`                    | The rules file, to stdout without a file                                                           |
+| `rules push <file>`                    | Previews, shows the difference, asks and publishes                                                 |
+| `workspace publish [folder]` (preview) | Makes the lock here the revision your team should run, after asking; digests only (`rules:write`)  |
+| `workspace show [folder]` (preview)    | The team's intended revision, next to the lock here and each host                                  |
+| `mcp`                                  | Serves these reads, and the one console's, to an MCP client over stdio; see [MCP](mcp.md)          |
 
 ```sh
 nodrail login
@@ -486,7 +486,7 @@ keys:
 nodrail runs --key issue=ENG-123
 ```
 
-lists the runs on one issue, and `GET /api/v1/insights/spend?by=key.issue`, `/insights/outcomes?by=key.issue`, `/insights/scorecard?by=key.issue`, or the MCP tools `get_spend` and `get_agent_scorecard` with `by: "key.issue"`, add them up. A limit can keep one session per issue:
+lists the runs on one issue, and `GET /api/v1/insights/spend?by=key.issue`, `/insights/outcomes?by=key.issue`, `/runs/steps?group_by=key.issue`, or the MCP tools `get_spend` (`by: "key.issue"`) and `query_steps` (`group_by: "key.issue"`), add them up. A limit can keep one session per issue:
 
 ```yaml
 - required_engine_version: 6
@@ -512,24 +512,47 @@ nodrail dispatch release 3f9a0c2e7b41 --confirm-ended   # the short session ref 
 | `dispatch list`                              | Lists each lease: its session ref, limit, start, last sign of life and expiry            |
 | `dispatch release <session> --confirm-ended` | Releases every lease of that session, named by its short ref or its full host session id |
 
-## Receipts
+## Querying steps
 
-`nodrail runs receipts` lists the receipts the local run ledger kept, newest first. It reads this machine only, so it needs no login or connection, and it shows what stays here: a receipt's verdict, findings and usage, a fixed receipt's `reason` and `lesson`, a declared receipt's state, issues and text.
+`nodrail runs query` counts finished steps: filtered by agent, any field of a step's record, a declared key and a window; grouped by a field path or `key.<name>`; measured by `count`, `first_pass`, `gate_fail_rate`, `sum(<path>)` and `per_merged(<path>)` (see [`query_steps`](mcp.md#querying-steps) for what each measure answers). It reads this machine's run ledger, so it needs no login, unless `--source cloud` asks the control plane (`GET /api/v1/runs/steps`, with the same parameters).
 
 ```sh
-nodrail runs receipts --agent qa --verdict fail --since 7d
-nodrail runs receipts --verdict none --limit 20 --json
+nodrail runs query --group-by agent --measure count --measure first_pass --since 7d
+nodrail runs query --group-by value.team --where verdict=fail --where verdict=blocked --key issue=ENG-123
+nodrail runs query --agent qa --list 20 --json
 ```
 
-| Option                 | Meaning                                                            |
-| ---------------------- | ------------------------------------------------------------------ |
-| `--agent <name>`       | One agent's receipts, by any spelling of its name                  |
-| `--verdict <word>`     | One verdict; `none` for steps that ended without one               |
-| `--since <span\|date>` | A span back from now (`30m`, `24h`, `7d`) or a date (`2026-11-01`) |
-| `--limit <n>`          | At most this many, from 1 to 1000; 50 by default                   |
-| `--json`               | Each receipt in full, as the MCP `list_receipts` tool answers it   |
+| Option                        | Meaning                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--group-by <path\|key.name>` | One row per value: `agent`, `verdict`, `state`, `value.<field>`, `usage.<field>`, `key.<name>`                           |
+| `--measure <m>`               | Repeat for more; `count` when none                                                                                       |
+| `--where <path>=<value>`      | Only steps whose field has this value, compared as text; repeat the path for more values, another path for another field |
+| `--agent <name>`              | One agent's steps, by any spelling of its name                                                                           |
+| `--key <name>=<value>`        | Only runs with this value of a declared key                                                                              |
+| `--since <span>`              | `30m`, `24h`, `7d`, up to `90d`; `30d` by default                                                                        |
+| `--list <n>`                  | Also the newest `n` matching steps (1 to 100), with their records, `reason` and `lesson`                                 |
+| `--source local\|cloud`       | This machine's ledger (default) or the control plane                                                                     |
+| `--json`                      | The answer as `query_steps` gives it                                                                                     |
 
-Nothing here is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and value without free text; text goes only where the contract marks it `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped at 500 characters a field and 2 KB a receipt. A hook from this release never sends `reason` or `lesson` to Nodrail, or the receipt block as written. The control plane keeps only text the contract marks `share: cloud`, whatever a hook sends. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share). The control plane lists what it kept at `GET /api/v1/runs/receipts`, with the same filters.
+`per_merged` needs Cloud: the run ledger knows no pull requests, so locally it is null and the answer says why. Locally a gate covers every call of its tool and operation; Cloud matches a call as the gate does (see [`query_steps`](mcp.md#querying-steps)).
+
+A team saves the queries it reads often in `nodrail.yaml`, by name, and runs them with `nodrail runs query <name>` or `query_steps` with `query: "<name>"`; flags add to a saved query. A scorecard is one:
+
+```yaml
+queries:
+  scorecard:
+    group_by: agent
+    since: 30d
+    measures:
+      [count, first_pass, gate_fail_rate, sum(usage.usd), per_merged(usage.usd)]
+  failing-by-team:
+    group_by: value.team
+    where: { verdict: [fail, blocked] }
+```
+
+Nothing a local query reads is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and value without free text; text goes only where the contract marks it `share: cloud` and `nodrail.yaml` sets `connect.receipt_text: cloud`, redacted and capped at 500 characters a field and 2 KB a receipt. A hook from this release never sends `reason` or `lesson` to Nodrail, or the receipt block as written. The control plane keeps only text the contract marks `share: cloud`, whatever a hook sends, and `--source cloud` reads only what it keeps. See [receipt text](../../sdk/docs/contracts.md#free-text-local-first-share).
+
+**Migrating.** `nodrail runs receipts` is `nodrail runs query --list <n>` (`--verdict fail` is `--where verdict=fail`; steps without a verdict group as no value under `--group-by verdict`). An agent scorecard is the saved query above.
 
 ## PR outcomes (preview)
 

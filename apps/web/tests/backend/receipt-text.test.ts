@@ -3,7 +3,7 @@
 // `share: cloud`, redacted and capped, however the receipt arrives: as the
 // block written (a hook without the contract) or as the hook's checked
 // reading (Cloud checks it again and drops whatever text it shouldn't
-// have). Gates read what is kept. GET /runs/receipts lists it, and the
+// have). Gates read what is kept. GET /runs/steps reads it, and the
 // ScrubReceiptText migration takes text out of rows kept before.
 import { NextRequest } from "next/server";
 import { describe, expect, test } from "vitest";
@@ -12,7 +12,7 @@ import { DataSource, type QueryRunner } from "typeorm";
 import { ScrubReceiptText9999997200000 } from "@/server/db/migrations/9999997200000-ScrubReceiptText";
 import { cutoverOf, scrubReceiptText } from "@/server/db/receipt-scrub";
 import { backendTestDatabase, testDatabaseUrl } from "../support/local-stack";
-import { GET as receiptsRoute } from "@/app/api/v1/runs/receipts/route";
+import { GET as stepsRoute } from "@/app/api/v1/runs/steps/route";
 import { GET as receiptContractRoute } from "@/app/api/v1/runtime/receipt-contract/route";
 import { dispatch, ENV, publish, step } from "./runs-world";
 import {
@@ -474,11 +474,12 @@ describe("a fixed receipt", () => {
   });
 });
 
-describe("GET /runs/receipts", () => {
-  async function list(reader: string, query: string) {
-    const response = await receiptsRoute(
+describe("GET /runs/steps", () => {
+  type Listed = { run: string; at: string; record: Record<string, unknown> };
+  async function read(reader: string, query: string) {
+    const response = await stepsRoute(
       new NextRequest(
-        `https://control.example.test/api/v1/runs/receipts?environment=${ENV}${query}`,
+        `https://control.example.test/api/v1/runs/steps?environment=${ENV}${query}`,
         { headers: { authorization: `Bearer ${reader}` } },
       ),
       { params: Promise.resolve({}) },
@@ -486,13 +487,13 @@ describe("GET /runs/receipts", () => {
     return {
       status: response.status,
       json: (await response.json()) as {
-        items: Record<string, unknown>[];
-        next_cursor: string | null;
+        rows: { group: unknown; values: Record<string, unknown> }[];
+        steps?: Listed[];
       },
     };
   }
 
-  test("lists what Cloud kept, newest first, by agent, verdict, time and count", async () => {
+  test("lists and counts what Cloud kept, newest first, by agent, field and window", async () => {
     const { w, token, contract } = await rig();
     await finished(token, "feat/a", {
       checked: {
@@ -505,55 +506,64 @@ describe("GET /runs/receipts", () => {
     await finished(token, "feat/a", { text: block("verdict: fail") }, "qa");
     await finished(token, "feat/b", undefined, "qa");
     const reader = await readerToken(w);
-    const all = await list(reader, "");
+    const all = await read(reader, "&list=10");
     expect(all.status).toBe(200);
-    expect(all.json.items.map((item) => item.agent)).toEqual([
+    expect(all.json.rows).toEqual([{ group: null, values: { count: 3 } }]);
+    const steps = all.json.steps ?? [];
+    expect(steps.map((item) => item.record.agent)).toEqual([
       "qa",
       "qa",
       "reviewer",
     ]);
-    expect(all.json.items[2]).toMatchObject({
+    expect(steps[2]).toMatchObject({
       run: "feat/a",
-      verdict: "ship",
-      state: "valid",
-      contract: "reviewer",
-      findings: null,
-      value: { verdict: "ship", summary: "looks right", area: "ui" },
+      record: {
+        verdict: "ship",
+        state: "valid",
+        contract: "reviewer",
+        findings: null,
+        value: { verdict: "ship", summary: "looks right", area: "ui" },
+      },
     });
-    expect(all.json.items[1]).toMatchObject({
+    expect(steps[1]?.record).toMatchObject({
       verdict: "fail",
       state: null,
       value: null,
       findings: [],
     });
-    const agents = async (query: string) =>
-      (await list(reader, query)).json.items.map(
-        (item) => `${String(item.agent)} ${String(item.verdict)}`,
+    const groups = async (query: string) =>
+      (await read(reader, query)).json.rows.map(
+        (row) => `${String(row.group)} ${String(row.values.count)}`,
       );
-    expect(await agents("&agent=reviewer")).toEqual(["reviewer ship"]);
-    expect(await agents("&verdict=none")).toEqual(["qa null"]);
-    expect(await agents("&verdict=fail&since=1h")).toEqual(["qa fail"]);
-    expect(await agents("&limit=1")).toHaveLength(1);
-    const first = await list(reader, "&limit=2");
-    expect(first.json.items).toHaveLength(2);
-    const cursor = first.json.next_cursor;
-    expect(cursor).toEqual(expect.any(String));
-    const rest = await list(reader, `&limit=2&cursor=${cursor!}`);
-    expect(rest.json.items.map((item) => item.agent)).toEqual(["reviewer"]);
+    expect(await groups("&agent=reviewer&group_by=value.area")).toEqual([
+      "ui 1",
+    ]);
+    expect(await groups("&group_by=verdict")).toEqual([
+      "fail 1",
+      "ship 1",
+      "null 1",
+    ]);
+    // A where field repeats for each value; any other name only once.
     expect(
-      (rest.json as { next_cursor: string | null }).next_cursor,
-    ).toBeNull();
+      await groups("&where.verdict=fail&where.verdict=ship&since=1h"),
+    ).toEqual(["null 2"]);
     await admin.query(
       `UPDATE nodrail.run_steps SET finished_at = finished_at - interval '2 days'
        WHERE workspace_id = $1 AND agent = 'reviewer'`,
       [w.id],
     );
-    expect(await agents("&since=1d")).toEqual(["qa null", "qa fail"]);
-    expect((await list(reader, "&since=2y")).status).toBe(422);
-    expect((await list(reader, "&since=400d")).status).toBe(422);
+    expect(await groups("&since=1d&group_by=agent")).toEqual(["qa 2"]);
+    expect((await read(reader, "&since=2y")).status).toBe(422);
+    expect((await read(reader, "&since=91d")).status).toBe(422);
+    expect((await read(reader, "&measures=avg(x)")).status).toBe(422);
+    expect((await read(reader, "&group_by=key.Issue")).status).toBe(422);
+    expect((await read(reader, "&mystery=1")).status).toBe(422);
+    expect((await read(reader, "&since=1h&since=1d")).status).toBe(422);
+    // One value is literal: no step's verdict is this text.
+    expect(await groups("&where.verdict=fail,ship")).toEqual([]);
   });
 
-  test("a value kept before unshared text was dropped is never shown", async () => {
+  test("a value kept before unshared text was dropped is never read", async () => {
     const { w, token, contract } = await rig();
     await finished(token, "feat/old", {
       checked: {
@@ -571,8 +581,13 @@ describe("GET /runs/receipts", () => {
        WHERE workspace_id = $1`,
       [w.id],
     );
-    const { json } = await list(await readerToken(w), "");
-    expect(json.items[0]).toMatchObject({ verdict: "ship", value: null });
+    const reader = await readerToken(w);
+    const { json } = await read(reader, "&list=5&group_by=value.private");
+    expect(json.steps?.[0]?.record).toMatchObject({
+      verdict: "ship",
+      value: null,
+    });
+    expect(json.rows).toEqual([{ group: null, values: { count: 1 } }]);
     expect(JSON.stringify(json)).not.toContain("Acme");
   });
 });

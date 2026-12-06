@@ -127,6 +127,19 @@ async function step(s: Session, id: string, type: string, verdict: string) {
 
 const decision = hookAnswer;
 
+/** The events of the ledger's one run, as written. */
+function ledgerEvents(ledger: string) {
+  const [name = ""] = readdirSync(ledger).filter((each) =>
+    each.endsWith(".jsonl"),
+  );
+  return readFileSync(join(ledger, name), "utf8")
+    .trim()
+    .split("\n")
+    .map(
+      (line) => (JSON.parse(line) as { event: Record<string, unknown> }).event,
+    );
+}
+
 const saved = process.env.NODRAIL_LEDGER;
 afterEach(() => {
   if (saved === undefined) delete process.env.NODRAIL_LEDGER;
@@ -179,7 +192,7 @@ describe("a run through the Claude Code hook", { timeout: 30_000 }, () => {
   });
 
   test("a builder step is held at its tool call budget", async () => {
-    const { repo, file } = scratchRepository();
+    const { repo, file, ledger } = scratchRepository();
     const s = session(repo, file);
     const dev = { id: "d1", type: "dev" };
     await s.start(dev.id, dev.type);
@@ -190,6 +203,12 @@ describe("a run through the Claude Code hook", { timeout: 30_000 }, () => {
     expect(third.permissionDecisionReason).toContain(
       "Budget builder-step is at 3 of 2 tool calls. So shell command.run on ls is denied.",
     );
+    // A budget's denial names no gate.
+    expect(
+      ledgerEvents(ledger)
+        .filter((event) => event.outcome === "deny")
+        .map((event) => event.gate),
+    ).toEqual([undefined]);
     // Another step of the same agent starts with a fresh budget.
     expect((await s.bash("ls", { id: "d2", type: "dev" })).stdout).toBe("");
   });
@@ -225,6 +244,13 @@ describe("a run through the Claude Code hook", { timeout: 30_000 }, () => {
     expect(shown).toContain("dev started");
     expect(shown).toContain("dev finished: done");
     expect(shown).toContain("main shell command.run: deny");
+    // The gate that denied the push is named with the call.
+    const actions = ledgerEvents(ledger).filter(
+      (event) => event.type === "action",
+    );
+    expect(actions).toMatchObject([
+      { outcome: "deny", gate: "review-before-push" },
+    ]);
     expect((await cli(["runs", "report"])).stdout).toContain(
       "dev: 1 steps (done 1), 0 actions held",
     );

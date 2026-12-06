@@ -10,7 +10,7 @@ import { readForPage } from "@/features/shell/load-view";
 import { getDecisionMetrics, getRuleMetrics } from "@/server/modules/insights";
 import { getHealth } from "@/server/modules/health";
 import { getReport } from "@/server/modules/reports";
-import { getScorecard } from "@/server/modules/reports/scorecard";
+import { querySteps } from "@/server/modules/steps";
 import { DecisionsGlance, RulesInsight } from "./decision-insights";
 import { HealthInsight } from "./health-insight";
 import { GatesInsight, TeamsInsight } from "./run-insights";
@@ -23,15 +23,16 @@ import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
 import { byKey } from "@/contracts/v1/keys";
 import { sharedKeyNames } from "@/server/modules/keys";
 import { appPath } from "@/lib/product-path";
-import { ScorecardInsight } from "./scorecard-insight";
+import { CONSOLE_MEASURES, StepsInsight } from "./steps-insight";
 
 export type SectionProps = {
   workspace: string;
   environment: string;
   days: ReportWindow;
-  field?: string;
-  /** A field path the scorecard was asked to group by that isn't one. */
-  invalidField?: string;
+  /** What the steps are grouped by: a field path or `key.<name>`. */
+  groupBy?: string;
+  /** A grouping the steps were asked for that isn't one. */
+  invalidGroup?: string;
 };
 
 const basePath = ({ workspace, environment }: SectionProps) =>
@@ -123,19 +124,19 @@ async function Teams(props: SectionProps) {
   );
 }
 
-async function Scorecard(props: SectionProps) {
-  const scorecard = await readForPage(props.workspace, (context) =>
-    getScorecard(context, props.environment, {
-      days: props.days,
-      by: "agent",
-      field: props.field,
+async function Steps(props: SectionProps) {
+  const answer = await readForPage(props.workspace, (context) =>
+    querySteps(context, props.environment, {
+      since: `${props.days}d`,
+      group_by: props.groupBy ?? "agent",
+      measures: CONSOLE_MEASURES,
     }),
   );
   return (
-    <ScorecardInsight
-      scorecard={scorecard}
+    <StepsInsight
+      answer={answer}
       days={props.days}
-      invalidField={props.invalidField}
+      invalidGroup={props.invalidGroup}
     />
   );
 }
@@ -214,7 +215,7 @@ export function InsightSections({
         <Teams {...props} />
       </Suspense>
       <Suspense fallback={<SectionSkeleton columns={7} />}>
-        <Scorecard {...props} />
+        <Steps {...props} />
       </Suspense>
       <Suspense fallback={<SectionSkeleton figures={2} columns={3} />}>
         <Spend {...props} />

@@ -16,7 +16,7 @@ type Options = {
 type Seen = {
   method: string;
   path: string;
-  query: Record<string, string>;
+  query: Record<string, string | string[]>;
   body: Record<string, unknown> | null;
   authorization: string | null;
 };
@@ -166,18 +166,15 @@ export function fakeApi(options: Options = {}) {
       status: 200,
       body: { runs: [], conflicts: [], merge_order: [] },
     }),
-    "GET /runs/receipts": () => ({
+    "GET /runs/steps": () => ({
       status: 200,
       body: {
-        items: [
-          {
-            run: "acme/app/feat-a",
-            agent: "qa",
-            verdict: "pass",
-            value: null,
-          },
-        ],
-        next_cursor: null,
+        source: "cloud",
+        since: "7d",
+        group_by: "agent",
+        measures: ["count"],
+        rows: [{ group: "qa", values: { count: 2 } }],
+        truncated: false,
       },
     }),
     "GET /outcomes": () => ({
@@ -205,7 +202,7 @@ export function fakeApi(options: Options = {}) {
     seen.push({
       method,
       path,
-      query: Object.fromEntries(url.searchParams),
+      query: queryOf(url.searchParams),
       body,
       authorization: headers.get("authorization"),
     });
@@ -304,4 +301,14 @@ function insights() {
     decisions: { actions: 40, allowed: 28, denied: 12, no_rule: 5 },
     rules: { top: [], unused: [], newer: 0, active_rules: 4 },
   };
+}
+
+/** The query as sent: a repeated name as the list of its values. */
+function queryOf(params: URLSearchParams) {
+  const query: Record<string, string | string[]> = {};
+  for (const name of new Set(params.keys())) {
+    const values = params.getAll(name);
+    query[name] = values.length > 1 ? values : (values[0] ?? "");
+  }
+  return query;
 }

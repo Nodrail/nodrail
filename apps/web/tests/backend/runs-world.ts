@@ -148,3 +148,50 @@ export async function runsWorkspace() {
   await work(token, "feat/quiet", "qa", "pass");
   return { w, bot, other, token };
 }
+
+export const expectCode = async (
+  pending: Promise<{ code: string }>,
+  code: string,
+) => expect((await pending).code).toBe(code);
+
+/** The five runs of the report fixture, driven through the API in order. */
+export async function seedFixture(w: TestWorkspace, token: string) {
+  await work(token, "feat/a", "dev", "done", { usd: 1.5, tokens: 1000 });
+  await work(token, "feat/a", "qa", "fail", { usd: 0.5, tokens: 200 });
+  await expectCode(dispatch(token, "github", { key: "feat/a" }), "DENIED");
+  await work(token, "feat/a", "dev", "done");
+  await work(token, "feat/a", "qa", "pass");
+  await work(token, "feat/a", "qa", "fail");
+  await work(token, "feat/a", "dev", "done");
+  await work(token, "feat/a", "qa", "pass");
+  await work(token, "feat/a", "reviewer", "ship");
+  await expectCode(dispatch(token, "github", { key: "feat/a" }), "READY");
+
+  const b = { key: "feat/b", step: { id: "dev-b", agent: "dev" } };
+  await work(token, b.key, "qa", "pass");
+  await step(token, { run: { key: b.key }, step: b.step, event: "started" });
+  await expectCode(dispatch(token, "helper", b), "READY");
+  await expectCode(dispatch(token, "helper", b), "READY");
+  await expectCode(dispatch(token, "helper", b), "DENIED");
+  await step(token, { run: { key: b.key }, step: b.step, event: "finished" });
+  // Deployed while qa's latest receipt is its pass: a later fail closes the
+  // gate again (the latest receipt counts).
+  await expectCode(dispatch(token, "deploy", { key: b.key }), "READY");
+  await work(token, b.key, "qa", "fail");
+  await expectCode(dispatch(token, "github", { key: b.key }), "DENIED");
+
+  await work(token, "feat/c", "qa", "fail");
+  await work(token, "feat/c", "dev", "done", { usd: 2, tokens: 3000 });
+  await work(token, "feat/c", "qa", "PASS");
+  await work(token, "feat/c", "reviewer", "ship_with_debt");
+  await expectCode(dispatch(token, "github", { key: "feat/c" }), "READY");
+
+  await expectCode(dispatch(token, "deploy", { key: "feat/d" }), "DENIED");
+  await step(token, {
+    run: { key: "feat/d" },
+    step: { id: "infra-d", agent: "infra" },
+    event: "started",
+  });
+
+  await expectCode(dispatch(token, "helper", { key: "feat/e" }), "READY");
+}

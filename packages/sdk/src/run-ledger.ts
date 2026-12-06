@@ -27,7 +27,7 @@ export {
 } from "./dispatch-leases.ts";
 export { currentKeys, reportedKeys } from "./hook-keys.ts";
 export { pinKey, pinnedKey, pinnedKeys, type RunKey } from "./run-keys.ts";
-export { localScorecard } from "./local-scorecard.ts";
+export { queryRuns, type QueryContext } from "./step-reducer.ts";
 export {
   covers,
   earlierDelivery,
@@ -83,14 +83,6 @@ export {
   type RemoteAsk,
   type RemoteConfig,
 } from "./evidence-remote.ts";
-export {
-  DEFAULT_RECEIPTS,
-  MAX_RECEIPTS,
-  listReceipts,
-  parseSince,
-  type ListedReceipt,
-  type ReceiptFilters,
-} from "./receipt-list.ts";
 export {
   describeEvidence,
   evidenceShortfall,

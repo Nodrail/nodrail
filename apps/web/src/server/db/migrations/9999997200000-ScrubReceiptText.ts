@@ -9,7 +9,8 @@ import { scrubbedValue, scrubReceiptText } from "../receipt-scrub";
  * exactly what stays); `scripts/scrub-receipt-text.ts` runs the same once
  * more after the cutover, for rows an older server wrote meanwhile.
  *
- * It also indexes finished steps by time, for GET /runs/receipts.
+ * It also indexes finished steps by time, for the step query
+ * (GET /runs/steps).
  */
 const INDEX = `nodrail."run_steps_by_finish"`;
 

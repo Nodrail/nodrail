@@ -1,19 +1,11 @@
 import { z } from "zod";
-import {
-  health,
-  insightsReport,
-  insightsScorecard,
-} from "@/contracts/v1/insights-responses";
+import { health, insightsReport } from "@/contracts/v1/insights-responses";
 import { ruleDetail, rules } from "@/contracts/v1/rule-responses";
 import * as input from "@/contracts/v1/management";
 import * as output from "@/contracts/v1/management-responses";
 import { createWorkspaceInput } from "@/contracts/v1/workspaces";
 import { inviteInput } from "@/contracts/v1/team";
-import {
-  environmentQuery,
-  insightsQuery,
-  scorecardQuery,
-} from "@/contracts/v1/public-api";
+import { environmentQuery, insightsQuery } from "@/contracts/v1/public-api";
 import { operation } from "./operation";
 
 const read = { management: "read" } as const;
@@ -237,12 +229,6 @@ const derived = [
     "/insights/report",
     "Read gate, budget, and team run metrics",
     { auth: read, query: insightsQuery, result: insightsReport },
-  ),
-  operation(
-    "get",
-    "/insights/scorecard",
-    "Read execution metrics by agent, a declared key (key.<name>), or a selected reportable receipt field",
-    { auth: read, query: scorecardQuery, result: insightsScorecard },
   ),
   operation("get", "/insights/health", "Read the health of agents and runs", {
     auth: read,

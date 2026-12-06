@@ -1,3 +1,4 @@
+import type { QueryAnswer } from "@nodrail/sdk";
 import { DEFAULT_CONTROL_PLANE_URL } from "@nodrail/sdk/yaml";
 /**
  * A small client for Nodrail's personal API (`/api/v1`, `ndp_` tokens). The
@@ -182,7 +183,7 @@ export type ProjectApply = {
   };
 };
 
-export type Query = Record<string, string | number | undefined>;
+export type Query = Record<string, string | string[] | number | undefined>;
 
 /** An answer from the API that isn't a success, with its code and request id. */
 export class ApiError extends Error {
@@ -285,7 +286,9 @@ export class NodrailApi {
   private target(path: string, query: Query) {
     const target = new URL(`${this.url}/api/v1${path}`);
     for (const [name, value] of Object.entries(query))
-      if (value !== undefined && value !== "")
+      if (Array.isArray(value))
+        for (const each of value) target.searchParams.append(name, each);
+      else if (value !== undefined && value !== "")
         target.searchParams.set(name, String(value));
     return target;
   }
@@ -310,11 +313,9 @@ export class NodrailApi {
     return this.call<Run & { timeline: unknown[] }>("GET", `/runs/${enc(id)}`);
   }
 
-  /** Finished steps' receipts as Cloud kept them: never unshared text. */
-  receipts(query: Query = {}) {
-    return this.call<Page<Record<string, unknown>>>("GET", "/runs/receipts", {
-      query,
-    });
+  /** The step query, over what Cloud keeps: never unshared text. */
+  steps(query: Query = {}) {
+    return this.call<QueryAnswer>("GET", "/runs/steps", { query });
   }
 
   /** A run's whole page but its timeline: usage, budgets, guards, stop, live, overlaps, PR. */
@@ -349,9 +350,6 @@ export class NodrailApi {
     return this.insight("", { days });
   }
 
-  scorecard(query: Query = {}) {
-    return this.insight("scorecard", query);
-  }
   runReport(days?: number) {
     return this.insight("report", { days });
   }
