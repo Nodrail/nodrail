@@ -728,6 +728,33 @@ describe.skipIf(windows)("Codex", () => {
     expect(call.startsWith(`${step} || printf `)).toBe(true);
   });
 
+  test("a Claude Code model stays out of Codex's agent files; another is kept", async () => {
+    const agents = CODEX["resources/agents.yaml"]
+      .replace(
+        "  description: Plans the release and hands work on.\n",
+        "  description: Plans the release and hands work on.\n  model: gpt-5.3-codex\n",
+      )
+      .replace(
+        "metadata: { name: publisher }",
+        "metadata: { name: publisher }\nspec: { model: haiku, effort: low }",
+      );
+    const p = await codexProject(false, {
+      ...CODEX,
+      "resources/agents.yaml": agents,
+    });
+    const plan = p.plan();
+    const file = (path: string) =>
+      plan.files.find((each) => each.path === path)!.content.toString("utf8");
+    expect(file(".codex/config.toml")).toContain('model = "gpt-5.3-codex"');
+    const publisher = file(".codex/agents/publisher.toml");
+    expect(publisher).not.toContain("model =");
+    expect(publisher).toContain('model_reasoning_effort = "low"');
+    expect(plan.notes).toContain(
+      "Agent publisher: model haiku is Claude Code's, so Codex isn't given it and starts the agent on its own default model.",
+    );
+    expect(plan.notes.join("\n")).not.toContain("gpt-5.3-codex is Claude");
+  });
+
   test("status counts none of the hooks apply wrote as another's, on any event", async () => {
     const p = await codexProject(false, GATED);
     expect((await p.run("apply", "--yes")).code).toBe(0);

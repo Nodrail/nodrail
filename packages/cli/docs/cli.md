@@ -153,13 +153,13 @@ It also checks that the policy matches the lock, that `claude` 2.1.295 or later 
 
 For `runtime: codex` it plans:
 
-| File                                                | What it holds                                                                                                                                            |
-| --------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `.codex/config.toml`                                | The entry agent's instructions as `developer_instructions`, its model and effort. The session you start is the entry agent; without one, it is your own. |
-| `.codex/agents/<name>.toml`                         | Each other member (every member, without an entry): name, description, instructions, model and `model_reasoning_effort`                                  |
-| `.agents/skills/<skill>/`                           | Each member's skill folders, copied                                                                                                                      |
-| `.codex/hooks.json`                                 | A `PreToolUse` hook running `nodrail policy hook` on the policy                                                                                          |
-| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for Claude Code                                                                                   |
+| File                                                | What it holds                                                                                                                                                                                                                                                                  |
+| --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `.codex/config.toml`                                | The entry agent's instructions as `developer_instructions`, its model and effort. The session you start is the entry agent; without one, it is your own.                                                                                                                       |
+| `.codex/agents/<name>.toml`                         | Each other member (every member, without an entry): name, description, instructions, model and `model_reasoning_effort`. A Claude Code model (an alias such as `haiku`, or a Claude model's name) is left out, which `plan` says: Codex starts that agent on its default model |
+| `.agents/skills/<skill>/`                           | Each member's skill folders, copied                                                                                                                                                                                                                                            |
+| `.codex/hooks.json`                                 | A `PreToolUse` hook running `nodrail policy hook` on the policy                                                                                                                                                                                                                |
+| `.nodrail/effective.yaml`, `.nodrail/protected.txt` | The locked policy and the protected files, the same as for Claude Code                                                                                                                                                                                                         |
 
 nodrail owns these files whole: one that is already there and wasn't written by nodrail is `!`. The hook runs with `--host codex`. It checks for `codex` 0.169.0 or later.
 
