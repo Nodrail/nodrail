@@ -254,9 +254,21 @@ ${fields}`;
     expect(
       problems(grouped("  across: environment\n"), { connected: "cloud" }),
     ).toEqual([]);
-    expect(problems(grouped(), { host: "codex" })).toEqual([
-      "Run limit one-per-customer counts dispatches, and codex doesn't report when a dispatch ends; the hook would deny every dispatch. Use mode: warn, or Claude Code.",
+    // Codex can't count dispatches: there the limit only warns, and the
+    // same policy keeps denying on Claude Code.
+    expect(problems(grouped(), { host: "codex" })).toEqual([]);
+    const notes = (host: Runtime, fields = "") =>
+      accountablePlan({
+        effective: grouped(fields),
+        guard: { active: true, detail: "" },
+        cloud: false,
+        host,
+      }).notes;
+    expect(notes("codex")).toEqual([
+      "Run limit one-per-customer counts dispatches, and Codex doesn't report when a dispatch ends: here it only warns at each dispatch and counts none. Claude Code enforces it.",
     ]);
+    expect(notes("claude-code")).toEqual([]);
+    expect(notes("codex", "  mode: warn\n")).toEqual([]);
     // On this machine only a project's dispatches are counted.
     expect(problems(grouped("  across: environment\n"))).toEqual([
       `Run limit one-per-customer: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every dispatch.`,

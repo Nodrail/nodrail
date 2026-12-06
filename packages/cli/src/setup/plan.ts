@@ -219,6 +219,7 @@ export function planSetup(input: SetupInput): SetupPlan {
       ...hostLosses(runtime, setup),
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
       ...codexUsageNote(runtime, setup),
+      ...level5.notes,
       ...stateNotes({ ...base, runtime }, reviewed.steps),
       ...goneDataNotes(hostState(base.state, runtime)?.data, setup),
       ...policy.contractNotes,

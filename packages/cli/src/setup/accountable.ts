@@ -29,7 +29,7 @@ import { compilePolicies } from "@nodrail/sdk/yaml";
 import type { Env } from "../config.ts";
 import { resolveUrl } from "../config.ts";
 import { unsharedKeyLimits } from "./key-limits.ts";
-import type { Runtime } from "./state.ts";
+import { HOST_NAMES, type Runtime } from "./state.ts";
 import { claudeActivation, lockedRevision } from "./status.ts";
 import { PROTECT_LIST, type DesiredFile } from "./team-files.ts";
 
@@ -245,30 +245,18 @@ export const evidenceText = (line: EvidenceLine) =>
  * them. A limit across the project that counts sessions or dispatches is
  * the exception: this machine keeps its leases. Connected, a limit per key
  * counts only a key shared with the control plane (`share: cloud`), the
- * only values it ever sees. Dispatches are counted only on Claude Code,
- * whose synchronous Agent calls end in an outcome the hook sees. A limit
- * that only warns says it isn't counted and denies nothing.
+ * only values it ever sees. A limit that only warns says it isn't counted
+ * and denies nothing.
  */
 function coordinationProblems(
   document: PolicyDocument | null,
   connected: boolean,
-  host?: Runtime,
 ) {
   if (!document) return [];
   const limits = runLimitsOf(document).filter(({ mode }) => mode !== "warn");
   const dispatching = (limit: RunLimit) => limitCount(limit) === "dispatches";
-  const elsewhere =
-    host && host !== "claude-code"
-      ? limits
-          .filter(dispatching)
-          .map(
-            ({ id }) =>
-              `Run limit ${id} counts dispatches, and ${host} doesn't report when a dispatch ends; the hook would deny every dispatch. Use mode: warn, or Claude Code.`,
-          )
-      : [];
-  if (connected) return [...elsewhere, ...unsharedKeyLimits(document, limits)];
+  if (connected) return unsharedKeyLimits(document, limits);
   return [
-    ...elsewhere,
     ...limits
       .filter((limit) => !countedLocally(limit))
       .map(
@@ -280,6 +268,24 @@ function coordinationProblems(
         `Path lock ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every change to its paths.`,
     ),
   ];
+}
+
+/**
+ * Dispatches are counted only on Claude Code, whose synchronous Agent calls
+ * end in an outcome the hook sees. On another host a limit that counts
+ * them only warns, whatever its mode, so the same policy keeps denying on
+ * Claude Code.
+ */
+function uncountedDispatches(document: PolicyDocument | null, host?: Runtime) {
+  if (!document || !host || host === "claude-code") return [];
+  return runLimitsOf(document)
+    .filter(
+      (limit) => limit.mode !== "warn" && limitCount(limit) === "dispatches",
+    )
+    .map(
+      ({ id }) =>
+        `Run limit ${id} counts dispatches, and ${HOST_NAMES[host]} doesn't report when a dispatch ends: here it only warns at each dispatch and counts none. Claude Code enforces it.`,
+    );
 }
 
 /** What plan shows of numeric budgets and evidence requirements. */
@@ -391,7 +397,7 @@ export function accountablePlan(input: {
     },
   );
   const problems = [
-    ...coordinationProblems(document, input.connected === "cloud", input.host),
+    ...coordinationProblems(document, input.connected === "cloud"),
     ...budgets.flatMap((b) =>
       b.failure
         ? [
@@ -409,7 +415,12 @@ export function accountablePlan(input: {
         : [],
     ),
   ];
-  return { budgets, evidence, problems };
+  return {
+    budgets,
+    evidence,
+    problems,
+    notes: uncountedDispatches(document, input.host),
+  };
 }
 
 /**

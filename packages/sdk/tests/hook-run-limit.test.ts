@@ -114,12 +114,26 @@ describe("run limits at a hook without a control plane", () => {
           prompt: `Work on this.\n\n\`\`\`nodrail-brief\ncustomer_ref: ${customer_ref}\n\`\`\``,
         },
       });
+    // Codex never reports a dispatch's end: there a deny limit only warns,
+    // so the same policy keeps denying on Claude Code.
+    const codex = runLimitGate(call(cwd, { tool_name: "spawn_agent" }), {
+      ...place,
+      host: "codex",
+    });
+    expect(codex.refusal).toBeUndefined();
+    expect(codex.warning).toContain(
+      "codex doesn't report when a dispatch ends; use Claude Code. This call goes ahead: on this host the limit only warns.",
+    );
+    // A Claude Code dispatch it can't count is still blocked.
     expect(
-      runLimitGate(call(cwd, { tool_name: "spawn_agent" }), {
-        ...place,
-        host: "codex",
-      }).refusal,
-    ).toContain("codex doesn't report when a dispatch ends");
+      runLimitGate(
+        call(cwd, {
+          tool_name: "Agent",
+          tool_input: { subagent_type: "worker", run_in_background: true },
+        }),
+        place,
+      ).refusal,
+    ).toContain("background Agent calls have no synchronous completion boundary");
     // A host that can't count dispatches still runs every other call.
     expect(runLimitGate(call(cwd), { ...place, host: "codex" })).toEqual({});
     expect(runLimitGate(call(cwd), place)).toEqual({});

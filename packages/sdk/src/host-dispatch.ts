@@ -29,6 +29,12 @@ export type DispatchStart = {
 };
 
 /**
+ * Why a dispatch can't be counted; `host` when the host never reports a
+ * dispatch's end, so no dispatch there is ever counted.
+ */
+export type Uncounted = { unsupported: string; host?: true };
+
+/**
  * The dispatch a PreToolUse starts, null when it starts none, or why it
  * can't be counted: only a synchronous Claude Code Agent call ends in an
  * outcome the hook sees. Codex's `spawn_agent` returns at once and its
@@ -37,13 +43,14 @@ export type DispatchStart = {
 export function dispatchStart(
   event: Event,
   host: string | undefined,
-): DispatchStart | { unsupported: string } | null {
+): DispatchStart | Uncounted | null {
   if (event.hook_event_name !== "PreToolUse" || !isDispatchCall(event))
     return null;
   const tool = nonEmptyText(event.tool_name)!;
   if ((host && host !== "claude-code") || !SYNCHRONOUS.has(tool))
     return {
       unsupported: `${host ?? "this host"} doesn't report when a dispatch ends; use Claude Code`,
+      host: true,
     };
   return synchronousAgent(event, tool);
 }
@@ -52,7 +59,7 @@ export function dispatchStart(
 function synchronousAgent(
   event: Event,
   tool: string,
-): DispatchStart | { unsupported: string } {
+): DispatchStart | Uncounted {
   const input = event.tool_input;
   if (typeof input !== "object" || input === null || Array.isArray(input))
     return { unsupported: "the Agent call input is unavailable" };
