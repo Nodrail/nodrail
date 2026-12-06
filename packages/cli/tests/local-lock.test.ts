@@ -20,86 +20,138 @@ import { holdProjectAsync } from "../src/project/store.ts";
 import { expect, test } from "vitest";
 
 const exec = promisify(execFile);
+const contenders = 4;
+const rounds = 20;
+// Each contender takes part in every round. A round starts with an expired
+// instance; every contender must see it before any of them goes on.
 const worker = `
   import fs from "node:fs";
   import { syncBuiltinESMExports } from "node:module";
-  import { setTimeout } from "node:timers/promises";
-  const [library, folder, stale, mine, other] = process.argv.slice(1);
-  const stat = fs.statSync;
+  import { join } from "node:path";
+  const [library, base, stale, id, contenders, rounds] = process.argv.slice(1);
+  const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  const waitFor = (ready, what) => {
+    const deadline = Date.now() + 10_000;
+    while (!ready()) {
+      if (Date.now() > deadline) throw new Error(what);
+      pause(2);
+    }
+  };
+  const { existsSync, readdirSync, renameSync, statSync } = fs;
+  let round = 0;
+  let stalled = -1;
+  const place = () => join(base, String(round));
   fs.statSync = (path, options) => {
-    const observed = stat(path, options);
-    if (path === stale && observed) {
-      fs.writeFileSync(mine, "");
-      const deadline = Date.now() + 5000;
-      while (!fs.existsSync(other)) {
-        if (Date.now() > deadline) throw new Error("other reclaimer did not inspect stale lock");
-        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    const observed = statSync(path, options);
+    if (observed && path === join(place(), "enrollment.lock", stale)) {
+      const seen = join(place(), "seen");
+      fs.writeFileSync(join(seen, id), "");
+      waitFor(() => readdirSync(seen).length === Number(contenders), "a contender did not inspect the expired instance");
+      // A contender descheduled after its first look, longer than a winner
+      // used to hold the lock, as a busy Windows runner does.
+      if (round % 2 === 0 && round % Number(contenders) === Number(id) && stalled !== round) {
+        stalled = round;
+        pause(350);
       }
     }
     return observed;
   };
+  // NTFS can't rename a directory over an existing one, even an empty one, and
+  // Node reports EPERM. POSIX would replace an empty one, so follow Windows.
+  fs.renameSync = (from, to) => {
+    if (existsSync(to))
+      throw Object.assign(new Error("EPERM: operation not permitted, rename"), { code: "EPERM" });
+    return renameSync(from, to);
+  };
   syncBuiltinESMExports();
   const { holdProjectAsync } = await import(library);
-  const marker = folder + ".critical";
-  try {
-    await holdProjectAsync(folder, async () => {
-      fs.writeFileSync(marker, "", { flag: "wx" });
-      try {
-        await setTimeout(300);
-        process.stdout.write("acquired");
-      } finally {
-        fs.unlinkSync(marker);
-      }
-    });
-  } catch (error) {
-    if (!String(error).includes("Another nodrail")) throw error;
-    process.stdout.write("busy");
+  for (; round < Number(rounds); round++) {
+    const outcomes = join(place(), "outcome");
+    try {
+      await holdProjectAsync(join(place(), "enrollment"), async () => {
+        const critical = join(place(), "critical");
+        fs.writeFileSync(critical, id, { flag: "wx" });
+        fs.writeFileSync(join(outcomes, id), "acquired");
+        // Hold until every contender has finished trying. One that gets in
+        // only after this release is the next writer, not a second winner.
+        waitFor(() => readdirSync(outcomes).length === Number(contenders), "a contender did not finish");
+        fs.unlinkSync(critical);
+      });
+    } catch (error) {
+      if (!String(error).includes("Another nodrail")) throw error;
+      fs.writeFileSync(join(outcomes, id), "busy");
+    }
   }
 `;
 
-test("two reclaimers that saw the same expired instance cannot take each other's lock", async () => {
+test("reclaimers that saw the same expired instance cannot take each other's lock", async () => {
   const home = mkdtempSync(join(tmpdir(), "nodrail-reclaim-"));
   try {
-    const folder = join(home, "enrollment");
-    const stale = join(`${folder}.lock`, `${process.pid}-deadbeef`);
-    mkdirSync(`${folder}.lock`);
-    writeFileSync(stale, "");
     // A reused PID still exists, but this lease was never refreshed.
-    utimesSync(stale, 1, 1);
+    const stale = `${process.pid}-deadbeef`;
+    for (let round = 0; round < rounds; round++) {
+      const place = join(home, String(round));
+      mkdirSync(join(place, "enrollment.lock"), { recursive: true });
+      mkdirSync(join(place, "seen"));
+      mkdirSync(join(place, "outcome"));
+      writeFileSync(join(place, "enrollment.lock", stale), "");
+      utimesSync(join(place, "enrollment.lock", stale), 1, 1);
+    }
     const library = new URL("../src/project/store.ts", import.meta.url).href;
-    const [left, right] = [join(home, "left"), join(home, "right")];
-    const reclaim = (mine: string, other: string) =>
-      exec(
-        process.execPath,
-        [
-          "--import",
-          import.meta.resolve("tsx"),
-          "--input-type=module",
-          "-e",
-          worker,
-          library,
-          folder,
-          stale,
-          mine,
-          other,
-        ],
-        {
-          env: { ...process.env, HOME: home, USERPROFILE: home },
-          timeout: 12_000,
-        },
-      );
-    const results = await Promise.all([
-      reclaim(left!, right!),
-      reclaim(right!, left!),
-    ]);
-    expect(results.map(({ stdout }) => stdout).sort()).toEqual([
-      "acquired",
-      "busy",
-    ]);
+    // A contender that fails stops the others, which would wait for it.
+    const stop = new AbortController();
+    const runs = await Promise.allSettled(
+      Array.from({ length: contenders }, (_, id) =>
+        exec(
+          process.execPath,
+          [
+            "--import",
+            import.meta.resolve("tsx"),
+            "--input-type=module",
+            "-e",
+            worker,
+            library,
+            home,
+            stale,
+            String(id),
+            String(contenders),
+            String(rounds),
+          ],
+          {
+            env: { ...process.env, HOME: home, USERPROFILE: home },
+            signal: stop.signal,
+            timeout: 50_000,
+          },
+        ).catch((error: unknown) => {
+          stop.abort();
+          throw error;
+        }),
+      ),
+    );
+    const failure = runs.find(
+      (run): run is PromiseRejectedResult =>
+        run.status === "rejected" &&
+        (run.reason as Error).name !== "AbortError",
+    );
+    if (failure) throw failure.reason;
+    const outcomes = Array.from({ length: rounds }, (_, round) => {
+      const folder = join(home, String(round), "outcome");
+      return readdirSync(folder)
+        .map((id) => readFileSync(join(folder, id), "utf8"))
+        .sort();
+    });
+    expect(outcomes).toEqual(
+      Array.from({ length: rounds }, () => [
+        "acquired",
+        "busy",
+        "busy",
+        "busy",
+      ]),
+    );
   } finally {
     rmSync(home, { recursive: true, force: true });
   }
-}, 15_000);
+}, 60_000);
 
 test.skipIf(process.platform === "win32")(
   "a suspended writer cannot rename its staged credential over the next generation",

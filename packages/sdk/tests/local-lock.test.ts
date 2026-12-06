@@ -8,15 +8,22 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
+import { join, sep } from "node:path";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   acquireLocalLock,
+  LocalLockBusy,
   processAlive,
   withProcessLock,
 } from "../src/local-lock.ts";
 
-let io: { fs: typeof fs; kill: typeof process.kill };
+let io: {
+  fs: typeof fs;
+  kill: typeof process.kill;
+  platform?: NodeJS.Platform;
+  pause?: (ms: number) => void;
+  warn?: (message: string) => void;
+};
 
 let folder: string;
 beforeEach(() => {
@@ -208,4 +215,236 @@ test("an inaccessible process still owns its lock", () => {
   });
   expect(processAlive(42, kill)).toBe(true);
   expect(kill).toHaveBeenCalledWith(42, 0);
+});
+
+describe("on Windows, a lock path another process is deleting", () => {
+  type Method =
+    | "readdirSync"
+    | "statSync"
+    | "unlinkSync"
+    | "rmdirSync"
+    | "renameSync"
+    | "utimesSync";
+  let pause: ReturnType<typeof vi.fn<(ms: number) => void>>;
+  let warn: ReturnType<typeof vi.fn<(message: string) => void>>;
+  /** Milliseconds waited so far, as the lock asked to pause. */
+  const waited = () => pause.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
+
+  beforeEach(() => {
+    pause = vi.fn<(ms: number) => void>();
+    warn = vi.fn<(message: string) => void>();
+    io = {
+      ...io,
+      platform: "win32",
+      pause,
+      warn,
+      // 42 owns nothing any more; every other process is alive.
+      kill: (pid, signal) => {
+        if (pid === 42) throw errno("ESRCH");
+        return process.kill(pid, signal);
+      },
+    } as typeof io;
+  });
+
+  /** Fails `method` on paths matching `at` with `code`, `times` times. */
+  function deleting(
+    method: Method,
+    at: (path: string) => boolean,
+    code: string,
+    times = Infinity,
+  ) {
+    const real = io.fs[method] as (...args: unknown[]) => unknown;
+    let left = times;
+    vi.spyOn(io.fs, method).mockImplementation(((...args: unknown[]) => {
+      const path = String(args[method === "renameSync" ? 1 : 0]);
+      if (at(path) && left > 0) {
+        left--;
+        throw errno(code);
+      }
+      return real(...args);
+    }) as never);
+  }
+
+  const lockAt = () => join(folder, "lock");
+  const guardAt = () => `${lockAt()}.commit`;
+  const deadGuard = () => {
+    mkdirSync(guardAt());
+    writeFileSync(join(guardAt(), "42-deadbeef"), "");
+  };
+  const inLock = (path: string) => path.startsWith(lockAt() + sep);
+  const inGuard = (path: string) => path.startsWith(guardAt() + sep);
+  // Where acquiring an expired lock touches the lock, the guard and the entries.
+  const sites: [string, Method, (path: string) => boolean, () => void][] = [
+    ["lists the lock", "readdirSync", (path) => path === lockAt(), () => {}],
+    ["reads a lock entry", "statSync", inLock, () => {}],
+    ["deletes the expired entry", "unlinkSync", inLock, () => {}],
+    [
+      "removes the lock folder",
+      "rmdirSync",
+      (path) => path === lockAt(),
+      () => {},
+    ],
+    ["claims the lock", "renameSync", (path) => path === lockAt(), () => {}],
+    ["lists the guard", "readdirSync", (path) => path === guardAt(), deadGuard],
+    ["reads a guard entry", "statSync", inGuard, deadGuard],
+    ["deletes a guard entry", "unlinkSync", inGuard, deadGuard],
+    [
+      "removes the guard folder",
+      "rmdirSync",
+      (path) => path === guardAt(),
+      deadGuard,
+    ],
+  ];
+  const cases = sites.flatMap(([where, method, at, setup]) =>
+    ["EPERM", "EACCES", "EBUSY"].map(
+      (code) => [where, code, method, at, setup] as const,
+    ),
+  );
+
+  test.each(cases)(
+    "when it %s (%s), the claim waits, then takes the lock alone",
+    (_where, code, method, at, setup) => {
+      expiredMarker(lockAt());
+      setup();
+      deleting(method, at, code, 2);
+      const lock = acquireLocalLock(lockAt(), { io });
+      try {
+        expect(readdirSync(lockAt())).toHaveLength(1);
+        expect(readdirSync(lockAt())[0]).not.toBe(`${process.pid}-deadbeef`);
+        expect(() => acquireLocalLock(lockAt(), { io })).toThrow(
+          "Another nodrail",
+        );
+        expect(lock.commit(() => "saved")).toBe("saved");
+      } finally {
+        lock.release();
+      }
+      // Listing, reading or deleting decides nothing until it can: it waits.
+      if (["readdirSync", "statSync", "unlinkSync"].includes(method))
+        expect(pause).toHaveBeenCalled();
+      // A folder that couldn't be removed is left empty, for the next claim.
+      for (const name of readdirSync(folder))
+        expect([name, readdirSync(join(folder, name))]).toEqual(["lock", []]);
+    },
+  );
+
+  test.each(cases.filter(([, , method]) => method !== "rmdirSync"))(
+    "when it %s (%s) for good, the claim reports busy and leaves no claim behind",
+    (_where, code, method, at, setup) => {
+      expiredMarker(lockAt());
+      setup();
+      deleting(method, at, code);
+      expect(() => acquireLocalLock(lockAt(), { io })).toThrow(LocalLockBusy);
+      // However many steps ran into it, the claim waited 1.5 s at most.
+      expect(waited()).toBeLessThanOrEqual(1_500);
+      // Nothing of this claim is left: no prepared folder, no entry of its own.
+      expect(
+        readdirSync(folder).filter((name) => name.includes(".claim-")),
+      ).toEqual([]);
+      if (fs.existsSync(lockAt()))
+        expect(
+          readdirSync(lockAt()).filter(
+            (name) => name !== `${process.pid}-deadbeef`,
+          ),
+        ).toEqual([]);
+    },
+  );
+
+  test("the lock, its guard and their release share one wait", () => {
+    expiredMarker(lockAt());
+    // The expired entry never goes, and the guard is slow to release.
+    let guardFailures = 8;
+    vi.spyOn(io.fs, "unlinkSync").mockImplementation((path) => {
+      if (inLock(String(path))) throw errno("EPERM");
+      if (inGuard(String(path)) && guardFailures-- > 0) throw errno("EPERM");
+      return fs.unlinkSync(path);
+    });
+    expect(() => acquireLocalLock(lockAt(), { io })).toThrow(LocalLockBusy);
+    expect(waited()).toBeLessThanOrEqual(1_500);
+  });
+
+  test("a live holder's entry stays held while it can't be read", () => {
+    const held = acquireLocalLock(lockAt(), { io });
+    try {
+      const [marker] = readdirSync(lockAt());
+      deleting("statSync", inLock, "EPERM");
+      expect(() => acquireLocalLock(lockAt(), { io })).toThrow(LocalLockBusy);
+      expect(readdirSync(lockAt())).toEqual([marker]);
+    } finally {
+      vi.restoreAllMocks();
+      held.release();
+    }
+  });
+
+  test.each(["EPERM", "EACCES", "EBUSY"])(
+    "release and renewal wait out %s on the holder's own entry",
+    (code) => {
+      const lock = acquireLocalLock(lockAt(), { io });
+      deleting("statSync", inLock, code, 2);
+      deleting("utimesSync", inLock, code, 2);
+      expect(lock.commit(() => "saved")).toBe("saved");
+      deleting("unlinkSync", inLock, code, 2);
+      lock.release();
+      expect(readdirSync(folder)).toEqual([]);
+    },
+  );
+
+  test("an entry deleted elsewhere for good ends the release, and expires renewal", () => {
+    const lock = acquireLocalLock(lockAt(), { io });
+    deleting("statSync", inLock, "EPERM");
+    expect(() => lock.renew()).toThrow("local write lock expired");
+    deleting("unlinkSync", inLock, "EPERM");
+    expect(() => lock.release()).not.toThrow();
+    // Its lease runs out and the next claim reclaims it: nothing to say.
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test("renewal outlasts a timestamp that can never be set, briefly on a heartbeat", () => {
+    vi.useFakeTimers();
+    const lock = acquireLocalLock(lockAt(), { io });
+    try {
+      deleting("utimesSync", inLock, "EPERM");
+      expect(() => lock.renew()).not.toThrow();
+      expect(waited()).toBeGreaterThan(0);
+      expect(waited()).toBeLessThanOrEqual(1_500);
+      expect(lock.commit(() => "saved")).toBe("saved");
+      pause.mockClear();
+      vi.advanceTimersByTime(5_000);
+      // The heartbeat ran on the event loop: it waited 50 ms at most.
+      expect(waited()).toBeGreaterThan(0);
+      expect(waited()).toBeLessThanOrEqual(50);
+    } finally {
+      vi.restoreAllMocks();
+      lock.release();
+    }
+  });
+
+  test("a process lock that can never be released says others are blocked", () => {
+    const directory = lockAt();
+    deleting("unlinkSync", inLock, "EPERM");
+    expect(withProcessLock(directory, () => "done", io)).toBe("done");
+    expect(waited()).toBeLessThanOrEqual(1_500);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![0]).toContain("until this one exits");
+    // Still held, as the warning says.
+    vi.restoreAllMocks();
+    expect(readdirSync(directory)).toHaveLength(1);
+    expect(() => withProcessLock(directory, () => "again", io)).toThrow(
+      "Another nodrail",
+    );
+  });
+
+  test("elsewhere, EPERM on the lock is a real error", () => {
+    expiredMarker(lockAt());
+    io.platform = "linux";
+    deleting("readdirSync", (path) => path === lockAt(), "EPERM");
+    expect(() => acquireLocalLock(lockAt(), { io })).toThrow("EPERM");
+    expect(pause).not.toHaveBeenCalled();
+  });
+
+  test("elsewhere, EBUSY on a claim is a real error", () => {
+    io.platform = "linux";
+    deleting("renameSync", (path) => path === lockAt(), "EBUSY");
+    expect(() => acquireLocalLock(lockAt(), { io })).toThrow("EBUSY");
+    expect(readdirSync(folder)).toEqual([]);
+  });
 });
