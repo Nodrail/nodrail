@@ -25,6 +25,16 @@ const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const time = z.iso.datetime({ offset: true });
 export const evidenceName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 
+/** The producer id of the check runner (`nodrail mcp --allow-checks`). */
+export const CHECK_PRODUCER = "runtime:check";
+
+/**
+ * Where the check runner ran a check: `worktree`, a clean copy of the
+ * observed revision with no ignored files; `worktree-setup`, the same after
+ * the check's declared setup command.
+ */
+export const CHECK_ISOLATIONS = ["worktree", "worktree-setup"] as const;
+
 export const evidenceEvent = z
   .object({
     type: z.literal("evidence.recorded"),
@@ -50,6 +60,8 @@ export const evidenceEvent = z
         exit_code: z.number().int(),
         started_at: time,
         finished_at: time,
+        /** The check runner's isolation; absent for `nodrail evidence run`. */
+        isolation: z.enum(CHECK_ISOLATIONS).optional(),
       })
       .strict(),
     validation: z
