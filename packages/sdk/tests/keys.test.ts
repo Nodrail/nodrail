@@ -566,6 +566,73 @@ describe("through the hook", { timeout: 60_000 }, () => {
     expect(s.keys()).toHaveLength(1);
   });
 
+  test("an environment value that changes once pinned is ignored, with a warning once", async () => {
+    process.env.NODRAIL_ISSUE = "OPS-4";
+    const s = scratch("feat/ENG-1-login");
+    expect((await s.ls()).stderr).toBe("");
+    process.env.NODRAIL_ISSUE = "OPS-5";
+    const changed = await s.ls();
+    expect(changed.stdout).toBe("");
+    expect(changed.stderr).toContain(
+      "this run's key issue is OPS-4 (from env:NODRAIL_ISSUE), so OPS-5 from env:NODRAIL_ISSUE is ignored",
+    );
+    expect((await s.ls()).stderr).toBe("");
+    process.env.NODRAIL_ISSUE = "OPS-4";
+    expect((await s.ls()).stderr).toBe("");
+    expect(s.keys()).toMatchObject([
+      { value: "OPS-4", source: "env:NODRAIL_ISSUE" },
+      { value: "OPS-5", source: "env:NODRAIL_ISSUE", ignored: true },
+    ]);
+    expect(s.keys()).toHaveLength(2);
+    expect(pinnedKey(readRun(s.ledger, s.run), "issue")?.value).toBe("OPS-4");
+    const document = compilePolicies([{ name: "r", text: RULES }]);
+    if (!document.ok) throw new Error("rules");
+    expect(
+      currentKeys(
+        s.repo,
+        s.run,
+        { NODRAIL_ISSUE: "OPS-5" },
+        keysOf(document.document),
+      ),
+    ).toEqual({ issue: "OPS-4" });
+  });
+
+  test("a later environment source that differs from a brief's pin is ignored", () => {
+    const keys = {
+      issue: { from: ["brief:issue", "env:NODRAIL_ISSUE"] },
+    } as unknown as Record<string, KeyDeclaration>;
+    const directory = mkdtempSync(join(tmpdir(), "nodrail-keys-ledger-"));
+    const pin = {
+      type: "run.key" as const,
+      at: "2026-12-01T10:00:00.000Z",
+      name: "issue",
+      value: "ENG-2",
+      source: "brief:issue",
+    };
+    const place = {
+      directory,
+      run: "r",
+      cwd: directory,
+      env: { NODRAIL_ISSUE: "ENG-9" },
+    };
+    const document = {
+      version: 3 as const,
+      rules: [],
+      gates: [],
+      budgets: [],
+      receipts: {},
+      keys,
+    };
+    const now = new Date("2026-12-01T10:01:00Z");
+    const done = keysBeforeCall(place, [pin], { document, now });
+    expect(done.events.at(-1)).toMatchObject({
+      value: "ENG-9",
+      source: "env:NODRAIL_ISSUE",
+      ignored: true,
+    });
+    expect(done.notes).toContain("so ENG-9 from env:NODRAIL_ISSUE is ignored");
+  });
+
   test("an environment value that isn't one is ignored, with a warning once per run", async () => {
     process.env.NODRAIL_ISSUE = "fix the login bug";
     const s = scratch("feat/ENG-1-login");

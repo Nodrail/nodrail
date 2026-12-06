@@ -187,6 +187,28 @@ function foundBeforeCall(
   return found;
 }
 
+/**
+ * A pinned key's value as the environment gives it now, from the pin's own
+ * source or a later one: a value that differs is recorded as ignored and
+ * said. The branch isn't read again for it: a session that switches branch
+ * keeps its run, quietly, and git stays off the hook's path.
+ */
+function changedSincePin(
+  place: KeyPlace,
+  events: readonly RunEvent[],
+  { name, declaration }: Declared,
+): ExtractedKey | null {
+  const pinned = pinnedKey(events, name);
+  if (!pinned) return null;
+  const from = declaration.from.slice(sourceRank(declaration, pinned.source));
+  if (!from.length) return null;
+  return extractKey(
+    { ...declaration, from },
+    { env: place.env, branch: () => null },
+    { only: ["env"] },
+  );
+}
+
 function pinAll(
   place: KeyPlace,
   events: RunEvent[],
@@ -233,7 +255,8 @@ export function keysBeforeCall(
     warnings += badEnvironment(place, name, declaration);
   const done = pinAll(place, events, keys, {
     find: (name, declaration) =>
-      foundBeforeCall(place, events, { name, declaration }),
+      foundBeforeCall(place, events, { name, declaration }) ??
+      changedSincePin(place, events, { name, declaration }),
     at: options.now.toISOString(),
   });
   return { ...done, notes: warnings + done.notes };
