@@ -207,6 +207,33 @@ describe("a reading can't be steered by what the repository configures", () => {
   );
 
   test.skipIf(process.platform === "win32")(
+    "`git lfs install --skip-smudge`'s filter is Git LFS's too; a mix of the two isn't",
+    () => {
+      const bin = fakeGitLfs();
+      folders.push(bin);
+      const skipping = GIT_LFS_CONFIG.replace(
+        "git-lfs smudge -- %f",
+        "git-lfs smudge --skip -- %f",
+      ).replace("git-lfs filter-process", "git-lfs filter-process --skip");
+      withHome(skipping, () => {
+        process.env.PATH = `${bin}${delimiter}${process.env.PATH}`;
+        const { folder, head } = repository();
+        writeFileSync(join(folder, ".gitattributes"), "*.dat filter=lfs\n");
+        writeFileSync(join(folder, "big.dat"), "large content\n");
+        git(folder, "add", ".gitattributes", "big.dat");
+        git(folder, "commit", "-qm", "filtered");
+        const clean = cleanRevision(head());
+        expect(workRevision(folder)).toBe(clean);
+        writeFileSync(join(folder, "big.dat"), "other content\n");
+        expect(workRevision(folder)).not.toBe(clean);
+        // The skipping smudge with the plain process is neither install.
+        git(folder, "config", "filter.lfs.process", "git-lfs filter-process");
+        expect(readWorkRevision(folder).problem).toBe(filterProblem("lfs"));
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
     "any other filter driver tracked files use is refused, from any config level",
     () => {
       const outside = scratch("nodrail-programs-");

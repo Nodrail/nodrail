@@ -100,15 +100,24 @@ export const PROBLEMS = {
 
 /**
  * The only filter driver a reading lets run: Git LFS's, exactly as `git lfs
- * install` writes it. Any other, from any config, could clean a changed
+ * install` writes it, or `git lfs install --skip-smudge` (git-lfs's
+ * lfs/attribute.go). Any other, from any config, could clean a changed
  * file into the commit's blob, so the agent's edit would read as clean.
  */
-export const GIT_LFS_FILTER: Record<string, string> = {
-  clean: "git-lfs clean -- %f",
-  smudge: "git-lfs smudge -- %f",
-  process: "git-lfs filter-process",
-  required: "true",
-};
+export const GIT_LFS_FILTERS: Record<string, string>[] = [
+  {
+    clean: "git-lfs clean -- %f",
+    smudge: "git-lfs smudge -- %f",
+    process: "git-lfs filter-process",
+    required: "true",
+  },
+  {
+    clean: "git-lfs clean -- %f",
+    smudge: "git-lfs smudge --skip -- %f",
+    process: "git-lfs filter-process --skip",
+    required: "true",
+  },
+];
 
 /** Why a filter driver a tracked file uses stops a reading. */
 export const filterProblem = (name: string) =>
@@ -148,7 +157,9 @@ export function repositoryConfig(listed: Buffer | string): Config {
   const drivers: string[] = [];
   for (const [name, keys] of defined)
     (keys.size === 4 &&
-    Object.entries(GIT_LFS_FILTER).every(([key, value]) => keys.get(key) === value)
+    GIT_LFS_FILTERS.some((lfs) =>
+      Object.entries(lfs).every(([key, value]) => keys.get(key) === value),
+    )
       ? drivers
       : filters
     ).push(name);
