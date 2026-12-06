@@ -14,6 +14,7 @@
 import type { EvidenceContract } from "./accountable-document.ts";
 import type { EvidenceEvent } from "./evidence.ts";
 import type { EvidenceNeed } from "./policies.ts";
+import { unreadableRevision } from "./run-receipts.ts";
 import { satisfiesAuthority } from "./shapes/authority.ts";
 import { matchWhere } from "./shapes/validate.ts";
 
@@ -149,10 +150,12 @@ export function evidenceShortfall(
     evidence: EvidenceReader | null;
     /** The evidence's contract: a `sources` pin on it narrows who counts. */
     contract?: Pick<EvidenceContract, "producers">;
+    /** Why the subject is unknown, with what to do. */
+    problem?: string | null;
   },
 ): string | null {
   const { subject, evidence } = reading;
-  if (!subject) return "the current revision can't be read";
+  if (!subject) return unreadableRevision(reading.problem);
   if (!evidence) return `${need.evidence} can't be read here`;
   // A runtime-observed (or weaker) requirement can be met on this machine.
   const local =

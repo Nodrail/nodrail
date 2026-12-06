@@ -2,6 +2,7 @@
 // externally verified evidence (asked only for covering gates, positive
 // answers cached), every budget explanation, the run listing, and what a
 // changed budget or evidence requirement does to permissions.
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,6 +64,17 @@ const VERIFIED = `- required_engine_version: 5
     - { evidence: ci-tests, authority: externally-verified, subject: revision }
   otherwise: deny
 `;
+
+/** A reading of the work's revision, as the hook would get it. */
+const readAs = (digest: string | null): revision.ReadResult => ({
+  digest,
+  problem: digest ? null : revision.PROBLEMS.repository,
+  root: null,
+  head: null,
+  filters: [],
+  drivers: [],
+  hidden: { changed: [], removed: [] },
+});
 
 function committed(rules: string) {
   const repo = scratchRepo(rules, "nodrail-reads-", "work");
@@ -144,8 +156,8 @@ describe("Cloud's answers in the hook", { timeout: GIT_TESTS }, () => {
     // Exercise the hook and cache on a stable revision. revision.test.ts
     // covers reading the revision from a real Git worktree.
     using git = vi
-      .spyOn(revision, "workRevision")
-      .mockReturnValue(revision.cleanRevision("a".repeat(40)));
+      .spyOn(revision, "readWorkRevision")
+      .mockReturnValue(readAs(revision.cleanRevision("a".repeat(40))));
     const repo = mkdtempSync(join(tmpdir(), "nodrail-reads-"));
     const document = documentOf(VERIFIED);
     const asked: string[] = [];
@@ -257,7 +269,9 @@ describe("Cloud's answers in the hook", { timeout: GIT_TESTS }, () => {
   test("a covering gate cannot request remote evidence without a Git revision", async ({
     onTestFinished,
   }) => {
-    using git = vi.spyOn(revision, "workRevision").mockReturnValue(null);
+    using git = vi
+      .spyOn(revision, "readWorkRevision")
+      .mockReturnValue(readAs(null));
     const send = vi.fn<typeof fetch>();
     const folder = mkdtempSync(join(tmpdir(), "nodrail-no-revision-"));
     onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
@@ -346,6 +360,15 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
     expect(
       evidenceShortfall(need, where, { subject: null, evidence: null }),
     ).toBe("the current revision can't be read");
+    expect(
+      evidenceShortfall(need, where, {
+        subject: null,
+        evidence: null,
+        problem: "git took more than its time to read the work tree",
+      }),
+    ).toBe(
+      "the current revision can't be read: git took more than its time to read the work tree",
+    );
     expect(
       evidenceShortfall(need, where, { subject: "s", evidence: null }),
     ).toBe("ci-tests can't be read here");
@@ -788,6 +811,25 @@ describe(
     });
   },
 );
+
+describe("an unreadable revision in the hook", { timeout: GIT_TESTS }, () => {
+  test("the denial says why the revision can't be read, and what to do", async () => {
+    const rules = VERIFIED.replaceAll(
+      "externally-verified, verifier: github-actions",
+      "runtime-observed",
+    ).replace(
+      "authority: externally-verified",
+      "authority: runtime-observed",
+    );
+    const { repo, file } = committed(rules);
+    spawnSync("git", ["config", "include.path", "elsewhere"], { cwd: repo });
+    const { stdout } = await cli(["hook", file], pushEvent(repo));
+    expect(stdout).toContain('"deny"');
+    expect(stdout).toContain(
+      `the current revision can't be read: ${revision.PROBLEMS.include}`,
+    );
+  });
+});
 
 describe("the run listing", { timeout: GIT_TESTS }, () => {
   test("shows reservations, settlements and measurements", async () => {

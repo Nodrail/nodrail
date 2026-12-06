@@ -10,8 +10,17 @@ import { matchWhere } from "./shapes/validate.ts";
 
 type Finished = Extract<RunEvent, { type: "step.finished" }>;
 
-/** The revision the work is at now, read only when a requirement needs it. */
-export type Subject = () => string | null;
+/**
+ * The revision the work is at now, read only when a requirement needs it,
+ * and, once read as unknown, why (with what to do).
+ */
+export type Subject = (() => string | null) & {
+  problem?: () => string | null;
+};
+
+/** Why a requirement on the current revision can't be judged. */
+export const unreadableRevision = (problem?: string | null) =>
+  `the current revision can't be read${problem ? `: ${problem}` : ""}`;
 
 /** Why a finished step doesn't meet the requirement, or null when it does. */
 export function shortfall(
@@ -67,7 +76,8 @@ function subjectShortfall(
 ) {
   if (requirement.subject !== "revision") return null;
   const now = subject?.() ?? null;
-  if (!event.subject || !now) return "the revision it reviewed is unknown";
+  if (!event.subject) return "the revision it reviewed is unknown";
+  if (!now) return unreadableRevision(subject?.problem?.());
   return event.subject === now ? null : "the work changed after its receipt";
 }
 

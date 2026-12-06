@@ -40,7 +40,7 @@ import {
   recordEvidence,
   type EvidenceEvent,
 } from "@nodrail/sdk/ledger";
-import { cleanRevision, workRevision } from "@nodrail/sdk/revision";
+import { cleanRevision, readWorkRevision } from "@nodrail/sdk/revision";
 import { visibleLines } from "../api.ts";
 import { CliError, UsageError, type Io } from "../io.ts";
 import { readBounded } from "../read-bounded.ts";
@@ -144,14 +144,15 @@ async function run(
   const folder = mkdtempSync(join(tmpdir(), "nodrail-evidence-"));
   const out = join(folder, "result.json");
   try {
-    const before = workRevision(io.cwd);
+    const first = readWorkRevision(io.cwd);
+    const before = first.digest;
     const started = new Date().toISOString();
     const ran = await runCommand(command, io.cwd, {
       ...io.env,
       NODRAIL_EVIDENCE_OUT: out,
     });
     const finished = new Date().toISOString();
-    const after = workRevision(io.cwd);
+    const after = readWorkRevision(io.cwd).digest;
     if (ran.error)
       io.err(`nodrail: ${command[0]} couldn't start: ${ran.error}`);
     // A revision that changed while it ran: the result is about neither.
@@ -180,7 +181,7 @@ async function run(
     const why =
       subject === null
         ? before === null
-          ? "; the revision can't be read, so the subject is unknown"
+          ? `; the revision can't be read (${first.problem ?? "git didn't answer"}), so the subject is unknown`
           : "; the work changed while it ran, so the subject is unknown"
         : `, subject ${short(subject.digest)}`;
     const said =
@@ -211,7 +212,8 @@ function parseShowArgs(rest: string[]) {
 function show({ name, values }: ReturnType<typeof parseShowArgs>, io: Io) {
   const ledger = ledgerDirectory(io.cwd, io.env);
   const events = readEvidence(ledger, name);
-  const subject = workRevision(io.cwd);
+  const read = readWorkRevision(io.cwd);
+  const subject = read.digest;
   const head = spawnSync("git", ["rev-parse", "--verify", "HEAD"], {
     cwd: io.cwd,
     encoding: "utf8",
@@ -243,6 +245,7 @@ function show({ name, values }: ReturnType<typeof parseShowArgs>, io: Io) {
                             {
                               subject,
                               clean,
+                              problem: read.problem,
                               evidence: reader,
                               contract: document.evidence[need.evidence],
                             },
@@ -258,7 +261,7 @@ function show({ name, values }: ReturnType<typeof parseShowArgs>, io: Io) {
     return 0;
   }
   const lines = [
-    `${name}: ${events.length} event${events.length === 1 ? "" : "s"} recorded here; the work is at ${short(subject)}.`,
+    `${name}: ${events.length} event${events.length === 1 ? "" : "s"} recorded here; ${subject ? `the work is at ${short(subject)}` : `the work's revision can't be read: ${read.problem ?? "git didn't answer"}`}.`,
     ...events
       .slice(-10)
       .reverse()
