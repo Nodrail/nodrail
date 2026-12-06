@@ -85,6 +85,8 @@ type Grouping = {
   options: Options;
   after: number;
   agent: string | null;
+  /** By field: the finished executions seen, and those with a value. */
+  coverage: { executions: Set<string>; attributed: Set<string> };
 };
 
 function addEvent(
@@ -93,14 +95,19 @@ function addEvent(
   issue: string | null,
   event: RunEvent,
 ) {
-  const { groups, matchingRuns, options, after, agent } = grouping;
+  const { groups, matchingRuns, options, after, agent, coverage } = grouping;
   if (!includeEvent(event, after, agent)) return;
   if (options.field && event.type !== "step.finished") return;
+  const execution = `${run}/${event.step}`;
   const fieldValue =
     options.field && event.type === "step.finished"
       ? valueAt(options.attributes?.(event) ?? {}, options.field.split("."))
       : null;
-  if (options.field && !scalar(fieldValue)) return;
+  if (options.field) {
+    coverage.executions.add(execution);
+    if (!scalar(fieldValue)) return;
+    coverage.attributed.add(execution);
+  }
   const key = options.field
     ? JSON.stringify(fieldValue)
     : options.by === "issue"
@@ -110,8 +117,11 @@ function addEvent(
   groups.set(key, tally);
   matchingRuns.add(run);
   tally.runs.add(run);
-  tally.agents.add(event.agent);
-  tally.executions.add(`${run}/${event.step}`);
+  // Agents and executions are what finished, as Cloud counts them.
+  if (event.type === "step.finished") {
+    tally.agents.add(agentName(event.agent));
+    tally.executions.add(execution);
+  }
   recordEvent(tally, event);
 }
 
@@ -139,13 +149,24 @@ export function localScorecard(runs: Run[], options: Options = {}) {
   const agent = options.agent === undefined ? null : agentName(options.agent);
   const groups = new Map<string | null, Tally>();
   const matchingRuns = new Set<string>();
-  const grouping = { groups, matchingRuns, options, after, agent };
+  const coverage = {
+    executions: new Set<string>(),
+    attributed: new Set<string>(),
+  };
+  const grouping = { groups, matchingRuns, options, after, agent, coverage };
   for (const { run, events } of runs) {
     const issue = by === "issue" ? (pinnedIssue(events)?.issue ?? null) : null;
     for (const event of events) addEvent(grouping, run, issue, event);
   }
   return {
-    by,
+    by: options.field ? ("field" as const) : by,
+    field: options.field ?? null,
+    field_coverage: options.field
+      ? {
+          executions: coverage.executions.size,
+          attributed: coverage.attributed.size,
+        }
+      : null,
     runs: matchingRuns.size,
     rows: [...groups.values()]
       .sort((a, b) => (a.key ?? "").localeCompare(b.key ?? ""))
