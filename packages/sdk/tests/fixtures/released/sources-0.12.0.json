@@ -1,0 +1,17 @@
+[
+ {
+  "name": "packages/sdk/docs/rules.md#7",
+  "kind": "rules",
+  "text": "- required_engine_version: 6\n\n- run_limit: Two runs at a time\n  id: two-runs\n  max_active_runs: 2\n  across: project # project | environment\n\n- path_lock: Migrations one run at a time\n  id: migrations\n  exclusive_paths: [\"apps/web/src/server/db/migrations/**\"]\n"
+ },
+ {
+  "name": "packages/sdk/docs/runs.md#0",
+  "kind": "rules",
+  "text": "- required_engine_version: 3\n\n- list: builders\n  items: [dev, infra]\n\n- rule: Dispatch subagents\n  tool: claude-code\n  operation: agent\n  resource: { kind: agent, match: any }\n  effect: allow\n\n- gate: Review before the pull request\n  id: review-before-pr\n  tool: claude-code\n  operation: agent\n  resource: { kind: agent, match: exact, value: github }\n  requires:\n    - { agent: qa, verdict: pass, since: { list: builders } }\n    - { agent: reviewer, verdict: [ship, ship_with_debt], since: { list: builders } }\n"
+ },
+ {
+  "name": "packages/cli/docs/playbooks.md#30",
+  "kind": "rules",
+  "text": "id: 3f1c2a8e-5b7d-4e0f-9a6c-1d2e3f405162 # the project's stable id: make one once and commit it\ntelemetry:\n  traces:\n    endpoint: http://127.0.0.1:4318/v1/traces\n    protocol: otlp-http/protobuf # or otlp-http/json\n    bearer: { fromEnv: NODRAIL_TOKEN } # sent as \"Authorization: Bearer <raw token>\"\n    headers: # or any header, sent as written\n      x-collector-key: { fromEnv: OTLP_KEY }\n"
+ }
+]

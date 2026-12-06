@@ -1,0 +1,1274 @@
+{
+ "receipts": [
+  "[null,{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"pass\",\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"ship_it\",\"findings\":[\"correctness\",\"scope_drift\"],\"usage\":{}},{\"verdict\":\"ship_it\",\"findings\":[\"correctness\",\"scope_drift\"],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"ship_it\",\"findings\":[\"correctness\",\"scope_drift\"],\"usage\":{}}]",
+  "[{\"verdict\":\"pass\",\"findings\":[\"a\",\"b\"],\"usage\":{\"tokens\":12,\"usd\":0.4}},{\"verdict\":\"pass\",\"findings\":[\"a\",\"b\"],\"usage\":{\"tokens\":12,\"usd\":0.4}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"pass\",\"findings\":[\"a\",\"b\"],\"usage\":{\"tokens\":12,\"usd\":0.4}}]",
+  "[{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"12\",\"findings\":[],\"usage\":{}},{\"verdict\":\"12\",\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"12\",\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":null,\"findings\":[],\"usage\":{}},null,{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[null,null,{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"pass\",\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"fix-first\",\"findings\":[],\"usage\":{}},{\"verdict\":\"fix-first\",\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"fix-first\",\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":null,\"findings\":[\"two\",\"three\"],\"usage\":{}},{\"verdict\":null,\"findings\":[\"two\",\"three\"],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[\"two\",\"three\"],\"usage\":{}}]",
+  "[null,null,{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":null,\"findings\":[],\"usage\":{\"usd\":1000}},null,{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{\"usd\":1000}}]",
+  "[{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":null,\"findings\":[],\"usage\":{}},null,{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},null,{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"pass\",\"findings\":[],\"usage\":{}}]",
+  "[{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},{\"verdict\":\"pass\",\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":\"pass\",\"findings\":[],\"usage\":{}}]",
+  "[null,{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[null,{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]",
+  "[null,{\"verdict\":null,\"findings\":[],\"usage\":{}},{\"type\":\"step.finished\",\"step\":\"s\",\"agent\":\"qa\",\"at\":\"2026-01-01T00:00:00.000Z\",\"verdict\":null,\"findings\":[],\"usage\":{}}]"
+ ],
+ "sources": {
+  "README.md#2": {
+   "document": "e500db48508e12c5",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/README.md#1": {
+   "document": "e500db48508e12c5",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/README.md#9": {
+   "document": "f56581862d6f85d2",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/commands-and-tools.md#0": {
+   "document": "d851f449f27d6aa3",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/commands-and-tools.md#1": {
+   "document": "68c91705abf5099a",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/commands-and-tools.md#2": {
+   "document": "a2af2db629f07469",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/contracts.md#0": {
+   "issues": [],
+   "digests": [
+    ".digest=42da0648d8d86fb8",
+    ".shapes.result-base.contract=43a9263ea60f2811",
+    ".shapes.result-base.projection.digest=314a8acf6a73510f",
+    ".shapes.reviewer-result.contract=57900180742cf819",
+    ".shapes.reviewer-result.projection.digest=14db3a987e355cfa",
+    ".bindings[0].digest=1229775ad78a7517"
+   ],
+   "shapes": "eab26e097f6645f6"
+  },
+  "packages/sdk/docs/contracts.md#1": {
+   "issues": [],
+   "digests": [
+    ".digest=efddbea1509d3302",
+    ".shapes.developer-result.contract=e0d5a01cba37fb11",
+    ".shapes.developer-result.projection.digest=3b20fe786a484a62",
+    ".shapes.qa-result.contract=4b0886c00c919bfa",
+    ".shapes.qa-result.projection.digest=6b60354277bbb7fd",
+    ".bindings[0].digest=8bb2efc2164e3781",
+    ".bindings[1].digest=fa73c48c9ee4eb16"
+   ],
+   "shapes": "719499488b6df395"
+  },
+  "packages/sdk/docs/contracts.md#2": {
+   "document": "e5763ff8c1b2ed91",
+   "digests": [
+    ".gates[0].requires[0].contract=512219a5caee4fbf",
+    ".receipts.reviewer.contract=512219a5caee4fbf"
+   ],
+   "decisions": [
+    "reviewed-before-the-pull-request | reviewer | its last step ended without a reviewer receipt | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-before-the-pull-request | reviewer | its last step ended without a reviewer receipt | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-before-the-pull-request | reviewer | its last step ended without a reviewer receipt | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-before-the-pull-request | reviewer | its last step ended without a reviewer receipt | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-before-the-pull-request | reviewer | the revision it reviewed is unknown | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (the revision it reviewed is unknown).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-before-the-pull-request | reviewer | the revision it reviewed is unknown | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (the revision it reviewed is unknown).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-before-the-pull-request | reviewer | the revision it reviewed is unknown | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (the revision it reviewed is unknown).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-before-the-pull-request | reviewer | the revision it reviewed is unknown | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (the revision it reviewed is unknown).",
+    "reviewed-before-the-pull-request | reviewer | its last verdict was zz-other | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last verdict was zz-other).",
+    "reviewed-before-the-pull-request | reviewer | its last verdict was zz-other | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last verdict was zz-other).",
+    "reviewed-before-the-pull-request | reviewer | its last verdict was zz-other | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last verdict was zz-other).",
+    "reviewed-before-the-pull-request | reviewer | its last verdict was zz-other | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last verdict was zz-other).",
+    "reviewed-before-the-pull-request | reviewer | its last verdict was zz-other | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last verdict was zz-other).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt was invalid ((value): not-final) | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt was invalid ((value): not-final)).",
+    "reviewed-before-the-pull-request | reviewer | its last step ended without a reviewer receipt | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-before-the-pull-request | reviewer | its last receipt was validated against another revision of the contract | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (its last receipt was validated against another revision of the contract).",
+    "reviewed-before-the-pull-request | reviewer | met | open",
+    "reviewed-before-the-pull-request | reviewer | the work changed after its receipt | Gate reviewed-before-the-pull-request needs reviewer with ship or ship-with-debt where findings.blocker is 0 on the current revision (the work changed after its receipt)."
+   ]
+  },
+  "packages/sdk/docs/contracts.md#3": {
+   "document": "184dd6f1ed43eef0",
+   "digests": [
+    ".briefs.developer.contract=0c21a3effaabb77e",
+    ".inputs.stripe.refund.contract=4ebfa596fd2fe268"
+   ],
+   "decisions": []
+  },
+  "packages/sdk/docs/contracts.md#4": {
+   "issues": [],
+   "digests": [
+    ".digest=3ab041bddcf1b83a",
+    ".shapes.ci-result.contract=284a6eaadab59256",
+    ".shapes.ci-result.projection.digest=67c518e4b41057b4",
+    ".bindings[0].digest=67634d9064d329b0"
+   ],
+   "shapes": "0cc702a920977b3b"
+  },
+  "packages/sdk/docs/contracts.md#5": {
+   "document": "f3f716013bc87e8c",
+   "digests": [
+    ".gates[0].evidence[0].contract=a02ab96e502812aa",
+    ".gates[1].evidence[0].contract=a02ab96e502812aa",
+    ".evidence.ci-tests.contract=a02ab96e502812aa"
+   ],
+   "decisions": []
+  },
+  "packages/sdk/docs/contracts.md#6": {
+   "issues": [],
+   "digests": [
+    ".digest=d1bafda4cf59bd7b",
+    ".shapes.project-labels.contract=31c7202aeef253ba",
+    ".shapes.project-labels.projection.digest=d30924d7ad02e5fb",
+    ".bindings[0].digest=070e34d045db6f3e"
+   ],
+   "shapes": "50536a22ab48125f"
+  },
+  "packages/sdk/docs/contracts.md#7": {
+   "document": "f022c6af1b08805e",
+   "digests": [
+    ".inputs.stripe.refund.contract=0be233d49866667b"
+   ],
+   "decisions": []
+  },
+  "packages/sdk/docs/contracts.md#8": {
+   "issues": [],
+   "digests": [
+    ".digest=73755acc51d42c6d",
+    ".shapes.reviewer-result.contract=3ceddd3cd116460e",
+    ".shapes.reviewer-result.projection.digest=348675ac7c09f008",
+    ".shapes.ci-result.contract=13999b072448446b",
+    ".shapes.ci-result.projection.digest=db806baf53afb7ba",
+    ".shapes.refund-args.contract=b5cb1dc2226bd484",
+    ".shapes.refund-args.projection.digest=e77a100711b3f478",
+    ".bindings[0].digest=d2c0070f9f43e4e1",
+    ".bindings[1].digest=22117dac5ef0c651",
+    ".bindings[2].digest=8cc5076bfaaa5fa3"
+   ],
+   "shapes": "1c1c729c3420304c",
+   "policy": [
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)",
+    "Gate \"Reviewed and tested before merge\" requires.0.contract: Invalid input: expected string, received undefined",
+    "Gate \"Reviewed and tested before merge\" requires.0.where: Invalid input: expected array, received undefined",
+    "Gate \"Reviewed and tested before merge\" requires.0.authority: Invalid input: expected \"agent-reported\"",
+    "Gate \"Reviewed and tested before merge\" requires.0.subject: Invalid input: expected \"revision\""
+   ]
+  },
+  "packages/sdk/docs/contracts.md#10": {
+   "issues": [],
+   "digests": [
+    ".digest=f9b0adf8e3afd8e8",
+    ".shapes.review-result.contract=525aeee1a3c93226",
+    ".shapes.review-result.projection.digest=f682d8e89fc9eeda",
+    ".shapes.triage-result.contract=759f51132d55a77b",
+    ".shapes.triage-result.projection.digest=5d23c1d1c935d48c",
+    ".bindings[0].digest=8351adcb5ecce5be",
+    ".bindings[1].digest=f1c9b9a0ca99fb88"
+   ],
+   "shapes": "3688cc00223ff8c7"
+  },
+  "packages/sdk/docs/getting-started.md#1": {
+   "document": "e500db48508e12c5",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/library.md#1": {
+   "document": "e500db48508e12c5",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/rules.md#0": {
+   "document": "43c73884f9d4ecb5",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/rules.md#1": {
+   "document": "671f4beaab47a00d",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/rules.md#2": {
+   "document": "1f741a145df0516a",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/rules.md#4": {
+   "document": "b438f45f60e4ed76",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/rules.md#7": {
+   "document": "6991a4409e5a4ed9",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/rules.md#8": {
+   "document": "5c0f67cd77653845",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/docs/runs.md#0": {
+   "document": "c18c41e7fc4bb864",
+   "digests": [],
+   "decisions": [
+    "review-before-pr | qa | met | Gate review-before-pr needs reviewer with ship or ship_with_debt after the last change or dev or infra work.",
+    "review-before-pr | qa | its last verdict was zz-other | Gate review-before-pr needs qa with pass after the last change or dev or infra work (its last verdict was zz-other); reviewer with ship or ship_with_debt after the last change or dev or infra work.",
+    "review-before-pr | qa | its last step ended without a verdict | Gate review-before-pr needs qa with pass after the last change or dev or infra work (its last step ended without a verdict); reviewer with ship or ship_with_debt after the last change or dev or infra work.",
+    "review-before-pr | reviewer | met | Gate review-before-pr needs qa with pass after the last change or dev or infra work.",
+    "review-before-pr | reviewer | met | Gate review-before-pr needs qa with pass after the last change or dev or infra work.",
+    "review-before-pr | reviewer | its last verdict was zz-other | Gate review-before-pr needs qa with pass after the last change or dev or infra work; reviewer with ship or ship_with_debt after the last change or dev or infra work (its last verdict was zz-other).",
+    "review-before-pr | reviewer | its last step ended without a verdict | Gate review-before-pr needs qa with pass after the last change or dev or infra work; reviewer with ship or ship_with_debt after the last change or dev or infra work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/sdk/docs/runs.md#1": {
+   "document": "571b5ec2476a9e9a",
+   "digests": [],
+   "decisions": [
+    "review-before-a-push | reviewer | met | open",
+    "review-before-a-push | reviewer | met | open",
+    "review-before-a-push | reviewer | its last verdict was zz-other | Gate review-before-a-push needs reviewer with ship or ship_with_debt after the last change or dev or infra work (its last verdict was zz-other).",
+    "review-before-a-push | reviewer | its last step ended without a verdict | Gate review-before-a-push needs reviewer with ship or ship_with_debt after the last change or dev or infra work (its last step ended without a verdict).",
+    "review-before-a-push-args | reviewer | met | open",
+    "review-before-a-push-args | reviewer | met | open",
+    "review-before-a-push-args | reviewer | its last verdict was zz-other | Gate review-before-a-push needs reviewer with ship or ship_with_debt after the last change or dev or infra work (its last verdict was zz-other).",
+    "review-before-a-push-args | reviewer | its last step ended without a verdict | Gate review-before-a-push needs reviewer with ship or ship_with_debt after the last change or dev or infra work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/sdk/docs/runs.md#2": {
+   "document": "f12fe002c8daf99b",
+   "digests": [],
+   "decisions": [
+    "builder-step 0 dev: ok Budget builder-step is at 1 of 60 tool calls.",
+    "builder-step 0 other: none",
+    "builder-step no run: Budget builder-step needs a run to count tool calls, and this action has none.",
+    "builder-step 59 dev: warn Budget builder-step is at 60 of 60 tool calls.",
+    "builder-step 59 other: none",
+    "builder-step no run: Budget builder-step needs a run to count tool calls, and this action has none.",
+    "builder-step 60 dev: over Budget builder-step is at 61 of 60 tool calls.",
+    "builder-step 60 other: none",
+    "builder-step no run: Budget builder-step needs a run to count tool calls, and this action has none.",
+    "builder-step 61 dev: over Budget builder-step is at 62 of 60 tool calls.",
+    "builder-step 61 other: none",
+    "builder-step no run: Budget builder-step needs a run to count tool calls, and this action has none.",
+    "run-spend 0 main: ok Budget run-spend is at 0 of 20 USD.",
+    "run-spend 0 other: ok Budget run-spend is at 0 of 20 USD.",
+    "run-spend no run: Budget run-spend needs a run to count USD, and this action has none.",
+    "run-spend 19 main: ok Budget run-spend is at 19 of 20 USD.",
+    "run-spend 19 other: ok Budget run-spend is at 19 of 20 USD.",
+    "run-spend no run: Budget run-spend needs a run to count USD, and this action has none.",
+    "run-spend 20 main: over Budget run-spend is at 20 of 20 USD.",
+    "run-spend 20 other: over Budget run-spend is at 20 of 20 USD.",
+    "run-spend no run: Budget run-spend needs a run to count USD, and this action has none.",
+    "run-spend 21 main: over Budget run-spend is at 21 of 20 USD.",
+    "run-spend 21 other: over Budget run-spend is at 21 of 20 USD.",
+    "run-spend no run: Budget run-spend needs a run to count USD, and this action has none."
+   ]
+  },
+  "packages/sdk/docs/runs.md#14": {
+   "document": "2669959094e84e50",
+   "digests": [],
+   "decisions": [
+    "short-dev-steps 0 dev: ok Budget short-dev-steps is at 1 of 2 tool calls.",
+    "short-dev-steps 0 other: none",
+    "short-dev-steps no run: Budget short-dev-steps needs a run to count tool calls, and this action has none.",
+    "short-dev-steps 1 dev: ok Budget short-dev-steps is at 2 of 2 tool calls.",
+    "short-dev-steps 1 other: none",
+    "short-dev-steps no run: Budget short-dev-steps needs a run to count tool calls, and this action has none.",
+    "short-dev-steps 2 dev: over Budget short-dev-steps is at 3 of 2 tool calls.",
+    "short-dev-steps 2 other: none",
+    "short-dev-steps no run: Budget short-dev-steps needs a run to count tool calls, and this action has none.",
+    "short-dev-steps 3 dev: over Budget short-dev-steps is at 4 of 2 tool calls.",
+    "short-dev-steps 3 other: none",
+    "short-dev-steps no run: Budget short-dev-steps needs a run to count tool calls, and this action has none."
+   ]
+  },
+  "packages/cli/docs/budgets.md#0": {
+   "document": "d263b238de625cef",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/budgets.md#2": {
+   "document": "5c0f67cd77653845",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/cli.md#19": {
+   "issues": [
+    "Run limit \"One session per issue\": per: key.issue names no declared key; declare it under keys: in nodrail.yaml."
+   ]
+  },
+  "packages/cli/docs/cli.md#22": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/connectors.md#0": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/contracts.md#0": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/contracts.md#1": {
+   "issues": [
+    "Source contains multiple documents; please use YAML.parseAllDocuments()"
+   ]
+  },
+  "packages/cli/docs/contracts.md#3": {
+   "document": "8552e472ba06b359",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/contracts.md#6": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/contracts.md#7": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/contracts.md#8": {
+   "issues": [
+    "Invalid input: expected object, received string (grammar)",
+    "Invalid input: expected object, received string (grammar)",
+    "Invalid input: expected object, received string (grammar)",
+    "Invalid input: expected object, received string (grammar)"
+   ]
+  },
+  "packages/cli/docs/contracts.md#9": {
+   "issues": [
+    "where reads a declared input or brief; declare it in a contracts entry."
+   ]
+  },
+  "packages/cli/docs/evidence.md#0": {
+   "document": "83e22e081ca5eee8",
+   "digests": [
+    ".gates[0].evidence[0].contract=2f8fc82de0fdaab3",
+    ".gates[1].evidence[0].contract=2f8fc82de0fdaab3",
+    ".evidence.ci-tests.contract=2f8fc82de0fdaab3"
+   ],
+   "decisions": []
+  },
+  "packages/cli/docs/evidence.md#2": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/evidence.md#3": {
+   "document": "deddc6ca85f59cfc",
+   "digests": [
+    ".gates[0].evidence[0].contract=a8af422ab32d7234",
+    ".gates[1].evidence[0].contract=a8af422ab32d7234",
+    ".evidence.typecheck.contract=a8af422ab32d7234"
+   ],
+   "decisions": []
+  },
+  "packages/cli/docs/evidence.md#4": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/evidence.md#5": {
+   "issues": [
+    "sources pins evidence ci-tests to cli:evidence-run, but no contracts entry declares evidence ci-tests."
+   ]
+  },
+  "packages/cli/docs/evidence.md#6": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/import.md#2": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#1": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#4": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#16": {
+   "issues": [
+    "gate \"Require QA, checks and review on the candidate\" has override but no earlier definition."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#19": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#20": {
+   "issues": [
+    "Source contains multiple documents; please use YAML.parseAllDocuments()"
+   ]
+  },
+  "packages/cli/docs/playbooks.md#21": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#22": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#23": {
+   "document": "4b8c44e640ff02e9",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/playbooks.md#24": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#25": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#26": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#27": {
+   "document": "31f2eee4a7faa04d",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/playbooks.md#28": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#29": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#30": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#31": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#33": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#34": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#35": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/telemetry.md#0": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/catalog/nodrail/dependency-updates/1.0.0/policies/commands.yaml": {
+   "document": "c7dc6936c80dab50",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/dependency-updates/1.0.0/policies/files.yaml": {
+   "document": "b1b8c0a7cf98d151",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/dependency-updates/1.0.0/policies/pull-request.yaml": {
+   "document": "14ff0cd88b61b120",
+   "digests": [],
+   "decisions": [
+    "deps-checks | gatekeeper | met | open",
+    "deps-checks | gatekeeper | its last verdict was zz-other | Gate deps-checks needs gatekeeper with pass after the last change or deps work (its last verdict was zz-other).",
+    "deps-checks | gatekeeper | its last step ended without a verdict | Gate deps-checks needs gatekeeper with pass after the last change or deps work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/cli/catalog/nodrail/merge-reviewed-pr/1.0.0/policies/limits.yaml": {
+   "document": "8008a1d774766f17",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/merge-reviewed-pr/1.0.0/policies/merge.yaml": {
+   "document": "fa5a0131ac4f018f",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/merge-reviewed-pr/1.0.0/policies/review.yaml": {
+   "document": "81e3dcc5dcba62a0",
+   "digests": [],
+   "decisions": [
+    "reviewed-merge | qa | met | Gate reviewed-merge needs gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | qa | its last verdict was zz-other | Gate reviewed-merge needs qa with pass after the last change or dev work (its last verdict was zz-other); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | qa | its last step ended without a verdict | Gate reviewed-merge needs qa with pass after the last change or dev work (its last step ended without a verdict); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | gatekeeper | met | Gate reviewed-merge needs qa with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | gatekeeper | its last verdict was zz-other | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last verdict was zz-other); reviewer with ship after the last change or dev work.",
+    "reviewed-merge | gatekeeper | its last step ended without a verdict | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last step ended without a verdict); reviewer with ship after the last change or dev work.",
+    "reviewed-merge | reviewer | met | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work.",
+    "reviewed-merge | reviewer | its last verdict was zz-other | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last verdict was zz-other).",
+    "reviewed-merge | reviewer | its last step ended without a verdict | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/cli/catalog/nodrail/merge-reviewed-pr/1.0.1/policies/limits.yaml": {
+   "document": "8008a1d774766f17",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/merge-reviewed-pr/1.0.1/policies/merge.yaml": {
+   "document": "fa5a0131ac4f018f",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/merge-reviewed-pr/1.0.1/policies/review.yaml": {
+   "document": "81e3dcc5dcba62a0",
+   "digests": [],
+   "decisions": [
+    "reviewed-merge | qa | met | Gate reviewed-merge needs gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | qa | its last verdict was zz-other | Gate reviewed-merge needs qa with pass after the last change or dev work (its last verdict was zz-other); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | qa | its last step ended without a verdict | Gate reviewed-merge needs qa with pass after the last change or dev work (its last step ended without a verdict); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | gatekeeper | met | Gate reviewed-merge needs qa with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-merge | gatekeeper | its last verdict was zz-other | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last verdict was zz-other); reviewer with ship after the last change or dev work.",
+    "reviewed-merge | gatekeeper | its last step ended without a verdict | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last step ended without a verdict); reviewer with ship after the last change or dev work.",
+    "reviewed-merge | reviewer | met | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work.",
+    "reviewed-merge | reviewer | its last verdict was zz-other | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last verdict was zz-other).",
+    "reviewed-merge | reviewer | its last step ended without a verdict | Gate reviewed-merge needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/cli/catalog/nodrail/open-reviewed-pr/1.0.0/policies/no-merge.yaml": {
+   "document": "394ae86992155be9",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/open-reviewed-pr/1.0.0/policies/open.yaml": {
+   "document": "2e7e5d3c9363c234",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/open-reviewed-pr/1.0.0/policies/review.yaml": {
+   "document": "9919b7266add3bcb",
+   "digests": [],
+   "decisions": [
+    "reviewed-draft | qa | met | Gate reviewed-draft needs gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | qa | its last verdict was zz-other | Gate reviewed-draft needs qa with pass after the last change or dev work (its last verdict was zz-other); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | qa | its last step ended without a verdict | Gate reviewed-draft needs qa with pass after the last change or dev work (its last step ended without a verdict); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | gatekeeper | met | Gate reviewed-draft needs qa with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | gatekeeper | its last verdict was zz-other | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last verdict was zz-other); reviewer with ship after the last change or dev work.",
+    "reviewed-draft | gatekeeper | its last step ended without a verdict | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last step ended without a verdict); reviewer with ship after the last change or dev work.",
+    "reviewed-draft | reviewer | met | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work.",
+    "reviewed-draft | reviewer | its last verdict was zz-other | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last verdict was zz-other).",
+    "reviewed-draft | reviewer | its last step ended without a verdict | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/cli/catalog/nodrail/open-reviewed-pr/1.0.1/policies/no-merge.yaml": {
+   "document": "394ae86992155be9",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/open-reviewed-pr/1.0.1/policies/open.yaml": {
+   "document": "2e7e5d3c9363c234",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/open-reviewed-pr/1.0.1/policies/review.yaml": {
+   "document": "9919b7266add3bcb",
+   "digests": [],
+   "decisions": [
+    "reviewed-draft | qa | met | Gate reviewed-draft needs gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | qa | its last verdict was zz-other | Gate reviewed-draft needs qa with pass after the last change or dev work (its last verdict was zz-other); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | qa | its last step ended without a verdict | Gate reviewed-draft needs qa with pass after the last change or dev work (its last step ended without a verdict); gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | gatekeeper | met | Gate reviewed-draft needs qa with pass after the last change or dev work; reviewer with ship after the last change or dev work.",
+    "reviewed-draft | gatekeeper | its last verdict was zz-other | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last verdict was zz-other); reviewer with ship after the last change or dev work.",
+    "reviewed-draft | gatekeeper | its last step ended without a verdict | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work (its last step ended without a verdict); reviewer with ship after the last change or dev work.",
+    "reviewed-draft | reviewer | met | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work.",
+    "reviewed-draft | reviewer | its last verdict was zz-other | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last verdict was zz-other).",
+    "reviewed-draft | reviewer | its last step ended without a verdict | Gate reviewed-draft needs qa with pass after the last change or dev work; gatekeeper with pass after the last change or dev work; reviewer with ship after the last change or dev work (its last step ended without a verdict)."
+   ]
+  },
+  "packages/cli/catalog/nodrail/read-only/1.0.0/policies/read-only.yaml": {
+   "document": "270522a2f3d84069",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/read-only/1.0.1/policies/read-only.yaml": {
+   "document": "b9d3defe44034fc9",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/read-only/1.0.2/policies/read-only.yaml": {
+   "document": "e98d9d13dca1068f",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/triage-issues/1.0.0/policies/limits.yaml": {
+   "document": "e29510d221e63011",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/catalog/nodrail/triage-issues/1.0.0/policies/triage.yaml": {
+   "document": "f859fe88a7ff04d3",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/examples/support-desk/policies/desk.yaml": {
+   "document": "e149ad13c5550ac7",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/examples/custom-harness/rules.yaml": {
+   "document": "e500db48508e12c5",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/examples/rules/base.yaml": {
+   "document": "70090beb176846bf",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/examples/rules/commands.yaml": {
+   "document": "917d45b8ca41bd51",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/sdk/examples/rules/team.yaml": {
+   "issues": [
+    "list \"production_repositories\" has override but no earlier definition.",
+    "rule \"Small refunds\" has override but no earlier definition."
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C01/rejected-gate-requirements.yaml": {
+   "issues": [
+    "verdict-value@policy.1.requires.0.verdict",
+    "path@policy.1.requires.0.where.findings.critical",
+    "authority@policy.1.requires.1.authority",
+    "authority@policy.1.requires.2.authority",
+    "subject@policy.1.requires.2.subject"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f",
+   "policy": [
+    "approve isn't a verdict this receipt can give (verdict-value)",
+    "No property findings.critical (path)",
+    "A receipt is agent-reported; require evidence for more (authority)",
+    "No producer of ci-tests is externally-verified (authority)",
+    "An evidence requirement says subject: revision, so only evidence about the current work counts (subject)"
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C01/rejected-where-missing-receipt.yaml": {
+   "issues": [
+    "unknown-reference@policy.1.requires.0.agent"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f",
+   "policy": [
+    "developer has no declared receipt to read where from (unknown-reference)"
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C01/valid-merge-gate.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=d43582b3207f780c",
+    ".shapes.reviewer-result.contract=1b688450e70247af",
+    ".shapes.reviewer-result.projection.digest=7ff3b2cb388dc868",
+    ".shapes.qa-result.contract=195dbadcdede00fc",
+    ".shapes.qa-result.projection.digest=69f50e2b1dd0620d",
+    ".shapes.ci-result.contract=e52e45d70bc8f77a",
+    ".shapes.ci-result.projection.digest=7d1482f3e4752d0f",
+    ".bindings[0].digest=a388ac2c2cac99dc",
+    ".bindings[1].digest=61019d986f5d826f",
+    ".bindings[2].digest=467ffcc06cd0378f"
+   ],
+   "shapes": "e12f321001902147",
+   "document": "d6308eec86933585",
+   "decisions": [
+    "reviewed-and-tested-before-merge | qa | its last step ended without a qa receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last step ended without a qa receipt); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last step ended without a qa receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last step ended without a qa receipt); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last step ended without a qa receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last step ended without a qa receipt); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last receipt doesn't meet the where conditions); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | met | Gate reviewed-and-tested-before-merge needs reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last receipt doesn't meet the where conditions); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last receipt doesn't meet the where conditions); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | met | Gate reviewed-and-tested-before-merge needs reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last verdict was zz-other); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last verdict was zz-other); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last verdict was zz-other); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last verdict was zz-other); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last verdict was zz-other); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last receipt was invalid ((value): not-final) | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last receipt was invalid ((value): not-final)); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last step ended without a qa receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last step ended without a qa receipt); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | its last receipt was validated against another revision of the contract | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work (its last receipt was validated against another revision of the contract); reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | met | Gate reviewed-and-tested-before-merge needs reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | qa | met | Gate reviewed-and-tested-before-merge needs reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision.",
+    "reviewed-and-tested-before-merge | reviewer | its last step ended without a reviewer receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-and-tested-before-merge | reviewer | its last step ended without a reviewer receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-and-tested-before-merge | reviewer | its last step ended without a reviewer receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-and-tested-before-merge | reviewer | its last step ended without a reviewer receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | the revision it reviewed is unknown | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (the revision it reviewed is unknown).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt doesn't meet the where conditions | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt doesn't meet the where conditions).",
+    "reviewed-and-tested-before-merge | reviewer | the revision it reviewed is unknown | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (the revision it reviewed is unknown).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last verdict was zz-other | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last verdict was zz-other).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt was invalid ((value): not-final) | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt was invalid ((value): not-final)).",
+    "reviewed-and-tested-before-merge | reviewer | its last step ended without a reviewer receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last step ended without a reviewer receipt).",
+    "reviewed-and-tested-before-merge | reviewer | its last receipt was validated against another revision of the contract | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (its last receipt was validated against another revision of the contract).",
+    "reviewed-and-tested-before-merge | reviewer | met | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work.",
+    "reviewed-and-tested-before-merge | reviewer | the work changed after its receipt | Gate reviewed-and-tested-before-merge needs qa with pass where flaky is 0 after the last change or developer work; reviewer with ship or ship-with-debt where findings.blocker is 0 and findings.major is at most 2 after the last change or developer work on the current revision (the work changed after its receipt)."
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C02/rejected-rule-conditions.yaml": {
+   "issues": [
+    "engine-level@policy.0",
+    "path-type@policy.0.where.input.amount",
+    "path-through-list@policy.0.where.input.lines.sku",
+    "path@policy.0.where.brief.environment"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f",
+   "policy": [
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)"
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C02/valid-typed-rules.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=2df2558b9fce53af",
+    ".shapes.refund-args.contract=341b7be729fe71e1",
+    ".shapes.refund-args.projection.digest=b92809d49284471c",
+    ".shapes.refund-result.contract=13e760376a32741f",
+    ".shapes.refund-result.projection.digest=c52ffd28ab0dd4c2",
+    ".shapes.deploy-brief.contract=c240ba555ee6ee99",
+    ".shapes.deploy-brief.projection.digest=d2ab6269e0d69d2f",
+    ".bindings[0].digest=c184067c983f0222",
+    ".bindings[1].digest=818467252a5aa42f",
+    ".bindings[2].digest=d1cc1f7f35021e23"
+   ],
+   "shapes": "fe69c7e7a15f7bd9",
+   "policy": [
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)"
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C03/rejected-budget-units.yaml": {
+   "issues": [
+    "unit@policy.1.unit",
+    "path-type@policy.2.sum.path",
+    "unit@policy.3.unit"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f",
+   "policy": [
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)",
+    "Budget \"Unit alone\": tool_calls and usd are agent-reported budgets; a numeric budget counts with count, sum or tokens (source: measured)."
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C03/valid-refund-budget.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=8ed59f0ac51c2295",
+    ".shapes.refund-args.contract=341b7be729fe71e1",
+    ".shapes.refund-args.projection.digest=b92809d49284471c",
+    ".shapes.refund-result.contract=13e760376a32741f",
+    ".shapes.refund-result.projection.digest=c52ffd28ab0dd4c2",
+    ".shapes.deploy-brief.contract=c240ba555ee6ee99",
+    ".shapes.deploy-brief.projection.digest=d2ab6269e0d69d2f",
+    ".bindings[0].digest=818467252a5aa42f",
+    ".bindings[1].digest=d1cc1f7f35021e23"
+   ],
+   "shapes": "fe69c7e7a15f7bd9",
+   "policy": [
+    "A path starts with one of: none here (path)",
+    "A path starts with one of: none here (path)"
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C05/rejected-view-columns.yaml": {
+   "issues": [
+    "not-reported@nodrail.yaml.views.reviews.columns.1",
+    "path-type@nodrail.yaml.views.reviews.columns.2",
+    "not-reported@nodrail.yaml.views.reviews.filters.0",
+    "unknown-reference@nodrail.yaml.views.missing.source"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/C05/valid-receipt-view.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=770a35fbd70ca50a",
+    ".shapes.reviewer-result.contract=1b688450e70247af",
+    ".shapes.reviewer-result.projection.digest=7ff3b2cb388dc868",
+    ".shapes.qa-result.contract=195dbadcdede00fc",
+    ".shapes.qa-result.projection.digest=69f50e2b1dd0620d",
+    ".shapes.ci-result.contract=e52e45d70bc8f77a",
+    ".shapes.ci-result.projection.digest=7d1482f3e4752d0f",
+    ".bindings[0].digest=a388ac2c2cac99dc",
+    ".bindings[1].digest=61019d986f5d826f",
+    ".bindings[2].digest=467ffcc06cd0378f"
+   ],
+   "shapes": "e12f321001902147"
+  },
+  "packages/sdk/tests/fixtures/contracts/C06/rejected-failing-case.yaml": {
+   "issues": [
+    "case-failed@cases.0",
+    "unknown-reference@cases.1.target"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/C06/valid-contract-tests.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=988531411574550f",
+    ".shapes.reviewer-result.contract=1b688450e70247af",
+    ".shapes.reviewer-result.projection.digest=7ff3b2cb388dc868",
+    ".shapes.qa-result.contract=195dbadcdede00fc",
+    ".shapes.qa-result.projection.digest=69f50e2b1dd0620d",
+    ".shapes.ci-result.contract=e52e45d70bc8f77a",
+    ".shapes.ci-result.projection.digest=7d1482f3e4752d0f",
+    ".bindings[0].digest=a388ac2c2cac99dc",
+    ".bindings[1].digest=61019d986f5d826f",
+    ".bindings[2].digest=467ffcc06cd0378f"
+   ],
+   "shapes": "e12f321001902147"
+  },
+  "packages/sdk/tests/fixtures/contracts/C07/rejected-stale-lock.yaml": {
+   "issues": [
+    "lock-mismatch@lock.digest",
+    "lock-mismatch@lock.shapes.qa-result"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/C07/valid-lock.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=663eb951642db556",
+    ".shapes.qa-result.contract=626c1a8c1b71399f",
+    ".shapes.qa-result.projection.digest=aa7b8b8a57971392",
+    ".bindings[0].digest=67d55462bce2dd65"
+   ],
+   "shapes": "efc34913defece7c"
+  },
+  "packages/sdk/tests/fixtures/contracts/C08/rejected-collision.yaml": {
+   "issues": [
+    "collision@modules.0.shapes.review-result",
+    "grammar@modules.1.ref"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/C08/valid-playbook-import.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=991466e7c3ef37f2",
+    ".shapes.review-result.contract=e743184798f30a5e",
+    ".shapes.review-result.projection.digest=9a2050ed385279bb",
+    ".bindings[0].digest=06b94ba54bfb9faf"
+   ],
+   "shapes": "c9f1a559bd089fd3"
+  },
+  "packages/sdk/tests/fixtures/contracts/C09/rejected-insights.yaml": {
+   "issues": [
+    "path-type@nodrail.yaml.insights.ci-verdicts.measure",
+    "unit@nodrail.yaml.insights.qa-checks.path",
+    "not-reported@nodrail.yaml.insights.by-issue.group.0"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/C09/valid-insights.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=98c558c7e94bc8cd",
+    ".shapes.reviewer-result.contract=1b688450e70247af",
+    ".shapes.reviewer-result.projection.digest=7ff3b2cb388dc868",
+    ".shapes.qa-result.contract=195dbadcdede00fc",
+    ".shapes.qa-result.projection.digest=69f50e2b1dd0620d",
+    ".shapes.ci-result.contract=e52e45d70bc8f77a",
+    ".shapes.ci-result.projection.digest=7d1482f3e4752d0f",
+    ".bindings[0].digest=a388ac2c2cac99dc",
+    ".bindings[1].digest=61019d986f5d826f",
+    ".bindings[2].digest=467ffcc06cd0378f"
+   ],
+   "shapes": "e12f321001902147"
+  },
+  "packages/sdk/tests/fixtures/contracts/C10/rejected-notification.yaml": {
+   "issues": [
+    "not-reported@nodrail.yaml.notifications.leaky.fields.1",
+    "not-reported@nodrail.yaml.notifications.leaky.where.lesson"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/C10/valid-notification.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=099a4fffb9129806",
+    ".shapes.reviewer-result.contract=1b688450e70247af",
+    ".shapes.reviewer-result.projection.digest=7ff3b2cb388dc868",
+    ".shapes.qa-result.contract=195dbadcdede00fc",
+    ".shapes.qa-result.projection.digest=69f50e2b1dd0620d",
+    ".shapes.ci-result.contract=e52e45d70bc8f77a",
+    ".shapes.ci-result.projection.digest=7d1482f3e4752d0f",
+    ".bindings[0].digest=a388ac2c2cac99dc",
+    ".bindings[1].digest=61019d986f5d826f",
+    ".bindings[2].digest=467ffcc06cd0378f"
+   ],
+   "shapes": "e12f321001902147"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-bounds.yaml": {
+   "issues": [
+    "grammar@nodrail.yaml.shapes.brief.properties.summary.max",
+    "grammar@nodrail.yaml.shapes.brief.properties.flag.max",
+    "grammar@nodrail.yaml.shapes.brief.properties.size.min"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-depth.yaml": {
+   "issues": [
+    "depth@nodrail.yaml.shapes.deep.properties.a.b.c.d"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-extends-chain.yaml": {
+   "issues": [
+    "extends-chain@nodrail.yaml.shapes.leaf.extends"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-grammar.yaml": {
+   "issues": [
+    "grammar@nodrail.yaml.shapes.brief.properties.ticket"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-header-nesting.yaml": {
+   "issues": [
+    "header-nesting@nodrail.yaml.receipts.reviewer.format"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-no-verdict.yaml": {
+   "issues": [
+    "role-required@nodrail.yaml.receipts.writer"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-property-count.yaml": {
+   "issues": [
+    "property-count@nodrail.yaml.shapes.wide.properties"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-report-classified.yaml": {
+   "issues": [
+    "report-classified@nodrail.yaml.shapes.deploy-result.properties.credentials.token.report"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-reserved-agent.yaml": {
+   "issues": [
+    "reserved-name@nodrail.yaml.receipts.qa.shape"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/rejected-two-verdicts.yaml": {
+   "issues": [
+    "role-count@nodrail.yaml.shapes.reviewer-result.properties.overall"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/valid-team-developer-header.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=17e60d6ace2f8e2f",
+    ".shapes.developer-result.contract=df11fd121980ef8c",
+    ".shapes.developer-result.projection.digest=a6c1a2b58b87a398",
+    ".shapes.qa-result.contract=027de9bc81153136",
+    ".shapes.qa-result.projection.digest=f9478fe88de79c0c",
+    ".bindings[0].digest=12c5e4bf0cda9116",
+    ".bindings[1].digest=128f7c6753e1af29"
+   ],
+   "shapes": "66b9ef3430418d4c"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/valid-team-reviewer.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=bd32d26ba3aa8bb3",
+    ".shapes.result-base.contract=43a9263ea60f2811",
+    ".shapes.result-base.projection.digest=314a8acf6a73510f",
+    ".shapes.reviewer-result.contract=3199c1c84cada2a5",
+    ".shapes.reviewer-result.projection.digest=1850885e1030c518",
+    ".bindings[0].digest=4cbd95a0491f4fe5"
+   ],
+   "shapes": "224f509b63496b1d"
+  },
+  "packages/sdk/tests/fixtures/contracts/S02/rejected-brief-verdict.yaml": {
+   "issues": [
+    "role-unsupported@resources.0.spec.brief"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S02/rejected-unknown-brief.yaml": {
+   "issues": [
+    "unknown-shape@resources.0.spec.brief"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S02/valid-review-brief.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=a5f8fe20d8d2bdfa",
+    ".shapes.review-brief.contract=7f1ec26cbbdec0c0",
+    ".shapes.review-brief.projection.digest=7548c4e0b6d0d747",
+    ".bindings[0].digest=c8bcf1ce6028a0df"
+   ],
+   "shapes": "46fe92466a93ef27"
+  },
+  "packages/sdk/tests/fixtures/contracts/S03/rejected-list-of-lists.yaml": {
+   "issues": [
+    "grammar@nodrail.yaml.shapes.batch-args.properties.rows.of"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S03/rejected-unknown-input.yaml": {
+   "issues": [
+    "unknown-shape@nodrail.yaml.connections.stripe.operations.refund.input"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S03/valid-refund-arguments.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=78670a7af2abdf4a",
+    ".shapes.refund-args.contract=bfeef0a360587dbd",
+    ".shapes.refund-args.projection.digest=1c74bcb0e4f40ad7",
+    ".shapes.refund-result.contract=676bb92732750e19",
+    ".shapes.refund-result.projection.digest=3f7d86e95a7d2a94",
+    ".bindings[0].digest=28d72035015bc53b",
+    ".bindings[1].digest=c83ba7e7fb8c97e1"
+   ],
+   "shapes": "aaff4172681b0713"
+  },
+  "packages/sdk/tests/fixtures/contracts/S04/rejected-result-findings.yaml": {
+   "issues": [
+    "role-unsupported@nodrail.yaml.connections.scanner.operations.scan.output"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S04/valid-refund-result.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=78670a7af2abdf4a",
+    ".shapes.refund-args.contract=bfeef0a360587dbd",
+    ".shapes.refund-args.projection.digest=1c74bcb0e4f40ad7",
+    ".shapes.refund-result.contract=676bb92732750e19",
+    ".shapes.refund-result.projection.digest=3f7d86e95a7d2a94",
+    ".bindings[0].digest=28d72035015bc53b",
+    ".bindings[1].digest=c83ba7e7fb8c97e1"
+   ],
+   "shapes": "aaff4172681b0713"
+  },
+  "packages/sdk/tests/fixtures/contracts/S05/rejected-evidence-verdict.yaml": {
+   "issues": [
+    "role-unsupported@nodrail.yaml.evidence.ci-tests"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S05/rejected-unverified-producer.yaml": {
+   "issues": [
+    "grammar@nodrail.yaml.evidence.ci-tests.producers.0"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S05/valid-ci-evidence.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=f3874c63a44a06ca",
+    ".shapes.ci-result.contract=d8fffaf2663b36db",
+    ".shapes.ci-result.projection.digest=85566145bf44ff95",
+    ".bindings[0].digest=481f3012bc3ddada"
+   ],
+   "shapes": "0406981e20309946"
+  },
+  "packages/sdk/tests/fixtures/contracts/S06/rejected-memory-without-kind.yaml": {
+   "issues": [
+    "role-required@nodrail.yaml.memory.notes"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S06/rejected-memory-writers.yaml": {
+   "issues": [
+    "unknown-reference@nodrail.yaml.memory.notes.operations.delete",
+    "kind-value@nodrail.yaml.memory.notes.writers.lessons",
+    "unknown-reference@nodrail.yaml.memory.notes.writers.rule.0"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S06/valid-memory-notes.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=1997cb43ef95b331",
+    ".shapes.memory-note.contract=07fd8d852dfa9f4a",
+    ".shapes.memory-note.projection.digest=469550bb68543827",
+    ".bindings[0].digest=925e0b85e6bcef0b",
+    ".bindings[1].digest=b0f4872268729675"
+   ],
+   "shapes": "c5abf3a25f728b8b"
+  },
+  "packages/sdk/tests/fixtures/contracts/S07/rejected-duplicate-sections.yaml": {
+   "issues": [
+    "grammar@nodrail.yaml.files.handoffs.sections.2"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S07/rejected-file-pattern.yaml": {
+   "issues": [
+    "grammar@nodrail.yaml.files.notes.pattern"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S07/valid-handoff-and-adr.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=1c13b056f4846483",
+    ".shapes.adr-front.contract=5126b029ac59e2ae",
+    ".shapes.adr-front.projection.digest=af2c65edeec10fca",
+    ".bindings[0].digest=a75662eed9bfee81",
+    ".bindings[1].digest=492e82f2b70c416b"
+   ],
+   "shapes": "96f6ad7a975ac9b7"
+  },
+  "packages/sdk/tests/fixtures/contracts/S09/rejected-label-values.yaml": {
+   "issues": [
+    "inventory-shape@nodrail.yaml.inventory.shape",
+    "value@nodrail.yaml.inventory.values.team"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S09/valid-project-labels.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=e98fc0178a65b5de",
+    ".shapes.project-labels.contract=92cd572cfd4a47b3",
+    ".shapes.project-labels.projection.digest=d482c5251fac83f0",
+    ".bindings[0].digest=3aeae78beba1dac7"
+   ],
+   "shapes": "977c0090b001f4f8"
+  },
+  "0.12.0:packages/sdk/docs/rules.md#7": {
+   "document": "f1ea46a5eeb0d155",
+   "digests": [],
+   "decisions": []
+  },
+  "0.12.0:packages/sdk/docs/runs.md#0": {
+   "document": "c18c41e7fc4bb864",
+   "digests": [],
+   "decisions": [
+    "review-before-pr | qa | met | Gate review-before-pr needs reviewer with ship or ship_with_debt after the last change or dev or infra work.",
+    "review-before-pr | qa | its last verdict was zz-other | Gate review-before-pr needs qa with pass after the last change or dev or infra work (its last verdict was zz-other); reviewer with ship or ship_with_debt after the last change or dev or infra work.",
+    "review-before-pr | qa | its last step ended without a verdict | Gate review-before-pr needs qa with pass after the last change or dev or infra work (its last step ended without a verdict); reviewer with ship or ship_with_debt after the last change or dev or infra work.",
+    "review-before-pr | reviewer | met | Gate review-before-pr needs qa with pass after the last change or dev or infra work.",
+    "review-before-pr | reviewer | met | Gate review-before-pr needs qa with pass after the last change or dev or infra work.",
+    "review-before-pr | reviewer | its last verdict was zz-other | Gate review-before-pr needs qa with pass after the last change or dev or infra work; reviewer with ship or ship_with_debt after the last change or dev or infra work (its last verdict was zz-other).",
+    "review-before-pr | reviewer | its last step ended without a verdict | Gate review-before-pr needs qa with pass after the last change or dev or infra work; reviewer with ship or ship_with_debt after the last change or dev or infra work (its last step ended without a verdict)."
+   ]
+  },
+  "0.12.0:packages/cli/docs/playbooks.md#30": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  }
+ }
+}

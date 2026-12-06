@@ -1,0 +1,6 @@
+[
+ {
+  "name": "packages/cli/docs/playbooks.md#30",
+  "text": "id: 3f1c2a8e-5b7d-4e0f-9a6c-1d2e3f405162 # the project's stable id: make one once and commit it\ntelemetry:\n  traces:\n    endpoint: http://127.0.0.1:4318/v1/traces\n    protocol: otlp-http/protobuf # or otlp-http/json\n    bearer: { fromEnv: NODRAIL_TOKEN } # sent as \"Authorization: Bearer <raw token>\"\n    headers: # or any header, sent as written\n      x-collector-key: { fromEnv: OTLP_KEY }\n"
+ }
+]
