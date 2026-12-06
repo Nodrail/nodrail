@@ -58,6 +58,28 @@ export function insideTree(
 }
 
 /**
+ * `target`'s path from `root`, `/`-separated ("" for the root itself), when
+ * it is inside; otherwise null. Both are first resolved to the name the file
+ * system gives them (`realpath.native`), so on Windows a short 8.3 name
+ * (`RUNNER~1`), either separator or a drive letter's case names the same
+ * folder as git's long, `/`-separated form. Not looser: a link still
+ * resolves to where it points.
+ */
+export function pathInTree(
+  root: string,
+  target: string,
+  system: {
+    realpath: (path: string) => string;
+    path: Pick<typeof nodePath, "relative" | "isAbsolute" | "sep">;
+  } = { realpath: realpathSync.native, path: nodePath },
+): string | null {
+  const top = system.realpath(root);
+  const real = system.realpath(target);
+  if (!insideTree(top, real, system.path)) return null;
+  return system.path.relative(top, real).split(system.path.sep).join("/");
+}
+
+/**
  * Whether a link at `at` (a path in the copy, `/`-separated) to `target`
  * stays inside the copy: never absolute, never climbing out.
  */
@@ -363,13 +385,14 @@ export async function cleanCopy(
   subject: "work" | "commit",
 ): Promise<CleanCopy> {
   const deadline = Date.now() + COPY_MS;
-  const here = realpathSync(cwd);
+  const here = realpathSync.native(cwd);
   const read = await readWorkRevisionAsync(here, { budgetMs: COPY_MS });
   if (!read.digest || !read.root || !read.head)
     throw new Error(read.problem ?? "the work's revision can't be read");
   const revision = read.digest;
-  const root = realpathSync(read.root);
-  if (!insideTree(root, here))
+  // Git names the top long and `/`-separated; the folder may be given short.
+  const root = realpathSync.native(read.root);
+  if (pathInTree(root, here) === null)
     throw new Error("the folder is outside its git work tree");
   if (subject === "commit" && revision !== cleanRevision(read.head))
     throw new Error(

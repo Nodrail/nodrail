@@ -10,6 +10,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   symlinkSync,
@@ -34,7 +35,11 @@ import {
   readEvidence,
   recordEvidence,
 } from "@nodrail/sdk/ledger";
-import { insideTree, linkStaysInside } from "../src/mcp/check-copy.ts";
+import {
+  insideTree,
+  linkStaysInside,
+  pathInTree,
+} from "../src/mcp/check-copy.ts";
 import { OUTPUT_TAIL_BYTES, treeKill } from "../src/mcp/check-process.ts";
 import { serverFor } from "../src/mcp/main.ts";
 import { definitionOf } from "../src/project/check-result.ts";
@@ -545,6 +550,76 @@ describe("paths on every platform", () => {
     expect(insideTree("C:\\repo", "C:\\other\\x", win32)).toBe(false);
   });
 
+  test("git's top and the folder name one tree on Windows, however each is spelled", () => {
+    // What realpath.native does on Windows: long names, the disk's case,
+    // `\\` separators; a link resolves to where it points.
+    const disk: Record<string, string> = {
+      "c:/users/runneradmin/temp/repo": "C:\\Users\\runneradmin\\Temp\\repo",
+      "c:/users/runner~1/temp/repo": "C:\\Users\\runneradmin\\Temp\\repo",
+      "c:/users/runner~1/temp/repo/nodrail.yaml":
+        "C:\\Users\\runneradmin\\Temp\\repo\\nodrail.yaml",
+      "c:/users/runneradmin/temp/repo/app/nodrail.yaml":
+        "C:\\Users\\runneradmin\\Temp\\repo\\app\\nodrail.yaml",
+      "c:/users/runner~1/temp/repo/linked.yaml":
+        "C:\\Users\\runneradmin\\Temp\\elsewhere.yaml",
+      "c:/users/runner~1/temp/repository/nodrail.yaml":
+        "C:\\Users\\runneradmin\\Temp\\repository\\nodrail.yaml",
+      "d:/repo/nodrail.yaml": "D:\\repo\\nodrail.yaml",
+    };
+    const windows = {
+      path: win32,
+      realpath: (path: string) => {
+        const real = disk[path.replaceAll("\\", "/").toLowerCase()];
+        if (!real) throw new Error(`ENOENT: ${path}`);
+        return real;
+      },
+    };
+    const top = "C:/Users/runneradmin/Temp/repo"; // as git prints it
+    expect(
+      pathInTree(top, "C:\\Users\\RUNNER~1\\Temp\\repo\\nodrail.yaml", windows),
+    ).toBe("nodrail.yaml");
+    expect(
+      pathInTree(top, "c:\\users\\runner~1\\temp\\repo/nodrail.yaml", windows),
+    ).toBe("nodrail.yaml");
+    expect(
+      pathInTree(
+        "C:\\Users\\RUNNER~1\\Temp\\repo",
+        "C:/Users/runneradmin/Temp/repo/app\\nodrail.yaml",
+        windows,
+      ),
+    ).toBe("app/nodrail.yaml");
+    expect(pathInTree(top, "C:\\Users\\RUNNER~1\\Temp\\repo", windows)).toBe(
+      "",
+    );
+    // Still not looser: a link out, a sibling sharing the prefix, another drive.
+    expect(
+      pathInTree(top, "C:\\Users\\RUNNER~1\\Temp\\repo\\linked.yaml", windows),
+    ).toBeNull();
+    expect(
+      pathInTree(
+        top,
+        "C:\\Users\\RUNNER~1\\Temp\\repository\\nodrail.yaml",
+        windows,
+      ),
+    ).toBeNull();
+    expect(pathInTree(top, "D:/repo/nodrail.yaml", windows)).toBeNull();
+    // Without resolving, the short name reads as outside: what failed before.
+    expect(
+      insideTree(top, "C:\\Users\\RUNNER~1\\Temp\\repo\\nodrail.yaml", win32),
+    ).toBe(false);
+  });
+
+  test("the folder and git's top name one tree on this platform", () => {
+    const top = realpathSync.native(tmpdir());
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-tree-"));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(join(folder, "nodrail.yaml"), "x");
+    expect(pathInTree(top, join(folder, "nodrail.yaml"))).toBe(
+      `${basename(folder)}/nodrail.yaml`,
+    );
+    expect(pathInTree(folder, top)).toBeNull();
+  });
+
   test("a check runs in the copy of the folder the server runs in", async () => {
     const project = projectFolder({
       "app/nodrail.yaml": manifest(
@@ -856,7 +931,9 @@ describe("nothing in the repository's config or index steers the copy", () => {
       expect((await project.run("policy", "lock")).code).toBe(0);
       commit(project.cwd);
       // Stored with LF, checked out with CRLF: different bytes, same file.
-      expect(git(project.cwd, "cat-file", "blob", "HEAD:nodrail.yaml")).not.toContain("\r");
+      expect(
+        git(project.cwd, "cat-file", "blob", "HEAD:nodrail.yaml"),
+      ).not.toContain("\r");
       expect(project.read("nodrail.yaml")).toContain("\r\n");
       await expect(checksServer(project)).resolves.toBeDefined();
     }
@@ -872,7 +949,9 @@ describe("nothing in the repository's config or index steers the copy", () => {
     onTestFinished(() => rmSync(join(testHome, "package.json")));
     await expect(checksServer(project)).resolves.toBeDefined();
     mkdirSync(join(testHome, "node_modules"));
-    onTestFinished(() => rmSync(join(testHome, "node_modules"), { recursive: true }));
+    onTestFinished(() =>
+      rmSync(join(testHome, "node_modules"), { recursive: true }),
+    );
     await expect(checksServer(project)).rejects.toThrow(
       /node_modules is above it, where a check's tools would find it/,
     );
@@ -911,10 +990,14 @@ describe("nothing in the repository's config or index steers the copy", () => {
       };
       mkdirSync(checksDirectory(), { recursive: true, mode: 0o700 });
       // A check left running in its own group by a server that is gone.
-      const left = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], {
-        detached: true,
-        stdio: "ignore",
-      });
+      const left = spawn(
+        process.execPath,
+        ["-e", "setInterval(() => {}, 1000)"],
+        {
+          detached: true,
+          stdio: "ignore",
+        },
+      );
       onTestFinished(() => {
         try {
           process.kill(-left.pid!, "SIGKILL");

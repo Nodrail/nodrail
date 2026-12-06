@@ -35,7 +35,8 @@ export function checksRoot() {
     throw new Error(
       `${base} isn't a folder only this user can write; remove it and try again`,
     );
-  const real = realpathSync(base);
+  // Long names, as git in a check sees its folder (and so its ceiling).
+  const real = realpathSync.native(base);
   for (let above = nodePath.dirname(real); ; above = nodePath.dirname(above)) {
     const found = nodePath.join(above, "node_modules");
     if (existsSync(found))

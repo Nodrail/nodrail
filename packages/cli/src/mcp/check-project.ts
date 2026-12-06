@@ -13,7 +13,7 @@ import {
   readFileSync,
   realpathSync,
 } from "node:fs";
-import { join, relative, sep } from "node:path";
+import { join } from "node:path";
 import {
   filterProblem,
   gitEnvironment,
@@ -31,7 +31,7 @@ import {
   readLock,
   sha256,
 } from "../project/lockfile.ts";
-import { insideTree } from "./check-copy.ts";
+import { pathInTree } from "./check-copy.ts";
 
 /**
  * Runs git hardened, with `filters` turned off: its output, or null. The
@@ -69,9 +69,11 @@ function readOnce(path: string, name: string): Buffer | null {
     throw error;
   }
   try {
-    const opened = fstatSync(fd);
+    // 64-bit file ids (NTFS puts a sequence number in the top bits) don't
+    // fit a double: compare them whole.
+    const opened = fstatSync(fd, { bigint: true });
     // Windows opens through a link: the name must still be this file.
-    const named = lstatSync(path);
+    const named = lstatSync(path, { bigint: true });
     if (named.isSymbolicLink()) throw linkRefused(name);
     if (
       !opened.isFile() ||
@@ -97,7 +99,8 @@ function workTreeTop(cwd: string): string | null {
   const top = git(cwd, ["rev-parse", "--show-toplevel"]);
   if (!top) return null;
   try {
-    return realpathSync(top.toString("utf8").replace(/\r?\n$/, ""));
+    // The name the file system gives it: git's is long and `/`-separated.
+    return realpathSync.native(top.toString("utf8").replace(/\r?\n$/, ""));
   } catch {
     return null;
   }
@@ -112,16 +115,12 @@ function projectFile(root: string, top: string, name: string): string | null {
   const path = join(root, name);
   const text = readOnce(path, name);
   if (text === null) return null;
-  const real = realpathSync(path);
-  if (!insideTree(top, real))
+  const inTree = pathInTree(top, path);
+  if (inTree === null)
     throw new Error(
       `--allow-checks refuses ${name}: it isn't a file inside the git work tree.`,
     );
-  const differs = changedFromHead(
-    top,
-    relative(top, real).split(sep).join("/"),
-    text,
-  );
+  const differs = changedFromHead(top, inTree, text);
   if (differs !== null && differs !== "changed")
     throw new Error(`--allow-checks refuses ${name}: ${differs}.`);
   if (differs)
