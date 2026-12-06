@@ -2,6 +2,7 @@
 import { agentName } from "./names.ts";
 import { fingerprint, type ActionDescriptor } from "./protocol.ts";
 import { nonEmptyText } from "./text.ts";
+import { CODEX_NAMESPACE } from "./codex-namespace.ts";
 
 type ToolInput = Record<string, unknown>;
 
@@ -47,23 +48,24 @@ export const CODEX_COLLABORATION = [
 
 type CodexDescribe = (input: ToolInput) => ActionDescriptor;
 
-/**
- * A Codex agent tool's name, with any namespace in front: an identifier
- * Codex puts there, or none.
- */
+/** A Codex agent tool's name, in one of Codex's namespaces or none. */
 const AGENT_TOOL = new RegExp(
-  `^(?:[A-Za-z][A-Za-z0-9_]*)?(spawn_agent|${CODEX_COLLABORATION.join("|")})$`,
+  `^${CODEX_NAMESPACE}(spawn_agent|${CODEX_COLLABORATION.join("|")})$`,
 );
 
 /**
- * How a Codex agent tool reads, or undefined for any other tool. Codex
- * names an agent tool from a namespace with the namespace in front
- * (`collaborationsend_message`, `multi_agent_v1send_input`, or a custom
- * multi-agent namespace); `spawn_agent` keeps its own name (0.172.0,
- * core/src/tools/registry.rs). A connection's tool (`mcp__…`) is never one.
+ * How a Codex agent tool reads, or undefined for any other tool, or on any
+ * other host. Codex names an agent tool from a namespace with the
+ * namespace in front (`collaborationsend_message`,
+ * `multi_agent_v1send_input`); `spawn_agent` keeps its own name in the
+ * default and V1 namespaces (core/src/tools/registry.rs). A connection's
+ * tool (`mcp__…`) is never one.
  */
-export function codexDescriber(name: string): CodexDescribe | undefined {
-  if (name.startsWith("mcp__")) return undefined;
+export function codexDescriber(
+  name: string,
+  host: string | undefined,
+): CodexDescribe | undefined {
+  if (host !== "codex" || name.startsWith("mcp__")) return undefined;
   const tool = AGENT_TOOL.exec(name)?.[1];
   if (tool === undefined) return undefined;
   return tool === "spawn_agent"

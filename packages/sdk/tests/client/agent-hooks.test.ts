@@ -336,8 +336,8 @@ describe("the hook declarations", () => {
     "resume_agent",
     "collaborationsend_message",
     "collaborationfollowup_task",
-    // A custom multi-agent namespace.
-    "teamsend_input",
+    "collaborationspawn_agent",
+    "multi_agent_v2send_message",
   ])("Codex governs %s", (tool) => expect(codex.test(tool)).toBe(true));
 
   test.each([
@@ -347,23 +347,48 @@ describe("the hook declarations", () => {
     "collaborationlist_agents",
     "spawn_agents",
     "spawn_agent_status",
+    // A dynamic tool, or a custom namespace: not Codex's own agent tools.
+    "crm_send_message",
+    "crmsend_message",
+    "teamsend_input",
   ])("Codex leaves %s alone", (tool) => expect(codex.test(tool)).toBe(false));
 
   test.each([
     ["spawn_agent", "agent"],
     ["multi_agent_v1send_input", "send_input"],
     ["collaborationfollowup_task", "followup_task"],
-    ["teamsend_input", "send_input"],
-    ["team_v3spawn_agent", "agent"],
+    ["collaborationsend_message", "send_message"],
+    ["collaborationspawn_agent", "agent"],
+    ["multi_agent_v1wait_agent", "wait_agent"],
   ])("Codex's %s is judged as codex %s", (tool, operation) =>
     expect(
-      describeToolCall(tool, { agent_type: "reviewer", message: "go" }),
+      describeToolCall(
+        tool,
+        { agent_type: "reviewer", message: "go" },
+        null,
+        "codex",
+      ),
     ).toMatchObject({ tool: "codex", operation }),
   );
 
+  test.each(["crm_send_message", "teamsend_input", "team_v3spawn_agent"])(
+    "%s, outside Codex's namespaces, is no Codex agent call",
+    (tool) =>
+      expect(
+        describeToolCall(tool, { message: "hi" }, null, "codex")?.tool,
+      ).not.toBe("codex"),
+  );
+
+  test("Codex's agent tool names mean nothing special on another host", () => {
+    for (const host of ["claude-code", undefined])
+      expect(
+        describeToolCall("spawn_agent", { agent_type: "qa" }, null, host)?.tool,
+      ).not.toBe("codex");
+  });
+
   test("a connection's tool is never read as a Codex agent call", () => {
     expect(
-      describeToolCall("mcp__crm__send_message", { text: "hi" }),
+      describeToolCall("mcp__crm__send_message", { text: "hi" }, null, "codex"),
     ).toMatchObject({ tool: "crm" });
   });
 

@@ -44,12 +44,22 @@ const RULES = `
   otherwise: deny
 `;
 
-/** Handing a child more work, allowed. */
+/** Handing a child more work, or a message, allowed. */
 const HAND_ON = `
 - rule: Hand agents more work on Codex
   tool: codex
   operation: send_input
   resource: { kind: tool, match: any }
+  effect: allow
+- rule: Message agents on Codex
+  tool: codex
+  operation: send_message
+  resource: { kind: tool, match: any }
+  effect: allow
+- rule: Run commands
+  tool: shell
+  operation: exec
+  resource: { kind: command, match: any }
   effect: allow
 `;
 
@@ -154,12 +164,22 @@ function session(repo: string, file: string) {
     // The child's own prompt: a turn starting.
     turn: (agent: Child) => send("user-prompt-submit", child(agent)),
     // The parent handing a child more work, naming it as it likes.
-    hand: (target: string) =>
+    hand: (target: string, tool = "send_input") =>
       send("spawn-agent-post-tool-use", {
         hook_event_name: "PreToolUse",
-        tool_name: "send_input",
+        tool_name: tool,
         tool_use_id: `call_send_${++calls}`,
         tool_input: { target, message: "check the fix too" },
+        tool_response: undefined,
+      }),
+    // A child's own call: the child at work.
+    act: (agent: Child) =>
+      send("spawn-agent-post-tool-use", {
+        ...child(agent),
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_use_id: `call_shell_${++calls}`,
+        tool_input: { command: "git diff" },
         tool_response: undefined,
       }),
     stop: (agent: Child, message: string | null) =>
@@ -188,6 +208,12 @@ function gated(rules = RULES) {
     qa: { id: "q1", type: "qa" },
   };
 }
+
+/** The reviewer r1's steps, as recorded. */
+const reviewerSteps = (ledger: string) =>
+  steps(ledger)
+    .filter((event) => String(event.step).startsWith("r1"))
+    .map((event) => [event.type, event.step]);
 
 const shipping = async (s: ReturnType<typeof session>) =>
   hookAnswer((await s.spawn("shipper")).stdout).permissionDecision;
@@ -412,14 +438,14 @@ describe(
       const s = session(repo, file);
       const approver = { id: "approval-thread", type: "approver" };
 
-      expect(hookAnswer((await s.spawn("publisher")).stdout).permissionDecision).toBe(
-        "deny",
-      );
+      expect(
+        hookAnswer((await s.spawn("publisher")).stdout).permissionDecision,
+      ).toBe("deny");
       await s.start(approver);
       await s.stop(approver, receipt("approved"));
-      expect(hookAnswer((await s.spawn("publisher")).stdout).permissionDecision).toBe(
-        "allow",
-      );
+      expect(
+        hookAnswer((await s.spawn("publisher")).stdout).permissionDecision,
+      ).toBe("allow");
       expect(steps(ledger)).toContainEqual(
         expect.objectContaining({
           type: "step.finished",
@@ -432,9 +458,9 @@ describe(
       const second = { id: "approval-thread-2", type: "approver" };
       await s.start(second);
       await s.stop(second, receipt("changes-requested"));
-      expect(hookAnswer((await s.spawn("publisher")).stdout).permissionDecision).toBe(
-        "deny",
-      );
+      expect(
+        hookAnswer((await s.spawn("publisher")).stdout).permissionDecision,
+      ).toBe("deny");
     });
 
     test("a child that ended with no message has a missing receipt", async () => {
@@ -537,15 +563,53 @@ describe("a re-tasked Codex child's turns", { timeout: 30_000 }, () => {
     await s.turn(reviewer);
     await s.stop(reviewer, receipt("pass"));
     expect(await shipping(s)).toBe("allow");
-    expect(
-      steps(ledger)
-        .filter((event) => String(event.step).startsWith("r1"))
-        .map((event) => [event.type, event.step]),
-    ).toEqual([
+    expect(reviewerSteps(ledger)).toEqual([
       ["step.started", "r1"],
       ["step.finished", "r1"],
       ["step.started", "r1#2"],
       ["step.finished", "r1#2"],
+    ]);
+  });
+
+  test("handing work to a child busy in an unseen turn starts nothing: shut", async () => {
+    const { s, ledger, reviewer, build } = await reviewed();
+    // An inter-agent message started a turn no hook saw; the child works in it.
+    await s.act(reviewer);
+    await build();
+    expect(hookAnswer((await s.hand("r1")).stdout).permissionDecision).toBe(
+      "allow",
+    );
+    // The stale turn's finish, its review from before the build.
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+    expect(reviewerSteps(ledger)).toEqual([
+      ["step.started", "r1"],
+      ["step.finished", "r1"],
+      ["step.finished", "r1#2"],
+    ]);
+  });
+
+  test("send_message only queues a message: it starts no turn", async () => {
+    const { s, ledger, reviewer, build } = await reviewed();
+    await build();
+    for (const tool of ["send_message", "collaborationsend_message"])
+      expect(
+        hookAnswer((await s.hand("r1", tool)).stdout).permissionDecision,
+      ).toBe("allow");
+    expect(steps(ledger).filter((event) => event.step === "r1#2")).toEqual([]);
+    await s.stop(reviewer, receipt("pass"));
+    expect(await shipping(s)).toBe("deny");
+  });
+
+  test("a later turn's start on an id too long to number records nothing", async () => {
+    const { s, ledger } = gated(CONTRACT_RULES);
+    const long = { id: `r${"x".repeat(199)}`, type: "reviewer" };
+    await s.start(long);
+    await s.stop(long, receipt("ship"));
+    await s.turn(long);
+    expect(steps(ledger).map((event) => [event.type, event.step])).toEqual([
+      ["step.started", long.id],
+      ["step.finished", long.id],
     ]);
   });
 

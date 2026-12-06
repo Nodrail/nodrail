@@ -371,6 +371,31 @@ const isHandback = (event: Event, options: LocalHookOptions) =>
   event.tool_name === HANDBACK_TOOL &&
   stepOf(event) !== null;
 
+/**
+ * A Codex parent handing a child more work starts its next turn. The call
+ * was already recorded as allowed, so it stays allowed: a turn that failed
+ * to record only warns, and its finish is then read as a turn whose start
+ * wasn't seen.
+ */
+function handOn(
+  event: Event,
+  options: LocalHookOptions,
+  place: Where & { run: string },
+  result: HookResult,
+): HookResult {
+  try {
+    startStep(
+      handedTurn(event, readRun(place.directory, place.run)),
+      options,
+      place,
+    );
+    return result;
+  } catch (error) {
+    const warning = `Nodrail: the turn this call hands over wasn't recorded: ${String(error)}\n`;
+    return { ...result, stderr: `${result.stderr}${warning}` };
+  }
+}
+
 function decideInRun(
   stdin: string,
   event: Event,
@@ -390,13 +415,8 @@ function decideInRun(
       ? handback(stdin, event, options, here)
       : withRunLock(directory, run, () => {
           const decided = decideAndRecord(stdin, event, options, here);
-          // A Codex parent handing a child more work starts its next turn.
           if (decided.wentAhead && options.host === "codex")
-            startStep(
-              handedTurn(event, readRun(directory, run)),
-              options,
-              here,
-            );
+            return handOn(event, options, here, decided.result);
           return decided.result;
         });
   } catch (error) {

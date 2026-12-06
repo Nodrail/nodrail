@@ -244,3 +244,28 @@
   operation: resume_agent
   resource: { kind: tool, match: any }
   effect: allow
+
+# Waiting on, listing, interrupting and closing the agents it started.
+- rule: Work with the Codex agents it started (wait_agent)
+  tool: codex
+  operation: wait_agent
+  resource: { kind: tool, match: any }
+  effect: allow
+
+- rule: Work with the Codex agents it started (list_agents)
+  tool: codex
+  operation: list_agents
+  resource: { kind: tool, match: any }
+  effect: allow
+
+- rule: Work with the Codex agents it started (interrupt_agent)
+  tool: codex
+  operation: interrupt_agent
+  resource: { kind: tool, match: any }
+  effect: allow
+
+- rule: Work with the Codex agents it started (close_agent)
+  tool: codex
+  operation: close_agent
+  resource: { kind: tool, match: any }
+  effect: allow

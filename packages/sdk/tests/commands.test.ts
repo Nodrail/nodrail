@@ -421,8 +421,9 @@ describe("starter packs", () => {
 
   test.each(packs)("%s compiles with nothing unused", (_name, pack) => {
     const result = compile(pack.text);
-    // A list condition becomes one rule per item; the engine allows 500.
-    expect(documentOf(result).rules.length).toBeLessThan(200);
+    // A list condition becomes one rule per item; the engine allows 500,
+    // and a pack leaves most of them to the team's own rules.
+    expect(documentOf(result).rules.length).toBeLessThan(220);
     expect(result.warnings).toEqual([]);
   });
 

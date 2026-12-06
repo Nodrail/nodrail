@@ -1,3 +1,5 @@
+import { CODEX_NAMESPACE } from "../codex-namespace.ts";
+
 /**
  * Which tools each agent checks, and how its hooks are declared. The plugins and
  * the manual setup shown in Nodrail are all generated from this one place.
@@ -31,12 +33,12 @@ const STEP_TIMEOUT_SECONDS = 30;
  * the shell, file edits, MCP tools, and starting or handing work to another
  * agent, so a gate can hold them. Codex names an agent tool from a
  * namespace with the namespace in front (`collaborationsend_message`,
- * `multi_agent_v1send_input`, or a custom one), except `spawn_agent`
- * (Codex 0.172.0, core/src/tools/registry.rs and hook_names.rs), so those
- * match by how the name ends.
+ * `multi_agent_v1send_input`), except `spawn_agent` (Codex 0.174.0,
+ * core/src/tools/registry.rs and protocol/src/tool_name.rs), so those match
+ * in Codex's own namespaces or none, as the hook reads them
+ * (CODEX_NAMESPACE): a dynamic tool such as `crm_send_message` isn't one.
  */
-export const codexGovernedTools =
-  "^(Bash|apply_patch|mcp__.*)$|(spawn_agent|send_input|send_message|followup_task|resume_agent)$";
+export const codexGovernedTools = `^(Bash|apply_patch|mcp__.*)$|^${CODEX_NAMESPACE}(spawn_agent|send_input|send_message|followup_task|resume_agent)$`;
 
 /**
  * Slightly longer than the hook's own deadline for Nodrail's answer, so the

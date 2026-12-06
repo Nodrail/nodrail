@@ -190,6 +190,17 @@ ${["send_input", "send_message", "followup_task", "resume_agent"]
   effect: allow
 `,
   )
+  .join("\n")}
+# Waiting on, listing, interrupting and closing the agents it started.
+${["wait_agent", "list_agents", "interrupt_agent", "close_agent"]
+  .map(
+    (operation) => `- rule: Work with the Codex agents it started (${operation})
+  tool: codex
+  operation: ${operation}
+  resource: { kind: tool, match: any }
+  effect: allow
+`,
+  )
   .join("\n")}`;
 
 const repoWorkRules = `

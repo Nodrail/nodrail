@@ -7,12 +7,20 @@
 // counts only if nothing happened since the child's last one.
 import { isAgentEvent, type RunEvent } from "./runs.ts";
 import type { Step } from "./run-steps.ts";
+import { CODEX_NAMESPACE } from "./codex-namespace.ts";
 
 /** Set by the Codex adapter: "start" on a child's turn starting, "stop" on its end. */
 export const TURN = "nodrail_turn";
 
-/** The tools a parent hands a child more work with (any namespace in front). */
-const RETASK = /(send_input|send_message|followup_task|resume_agent)$/;
+/**
+ * The tools that start a child's turn, with Codex's namespace in front if
+ * any (codex-actions.ts). `send_message` isn't one: it only queues a
+ * message, and "does not trigger a new turn" (Codex 0.174.0,
+ * core/src/tools/handlers/multi_agents_spec.rs).
+ */
+const RETASK = new RegExp(
+  `^${CODEX_NAMESPACE}(send_input|followup_task|resume_agent)$`,
+);
 
 type Event = Record<string, unknown>;
 
@@ -38,6 +46,12 @@ function turnState(events: RunEvent[], base: string) {
   const open = latest !== null && !finished.has(latest) ? latest : null;
   return { started, open, next: `${base}#${ids.size + 1}`, lastFinish };
 }
+
+/** Whether an event is the child's own: under its first step or a turn. */
+const isChild = (event: RunEvent, base: string) =>
+  isAgentEvent(event) &&
+  typeof event.step === "string" &&
+  (event.step === base || event.step.startsWith(`${base}#`));
 
 /**
  * Whether nothing happened since the child last finished: no other agent
@@ -79,9 +93,11 @@ export function codexTurn(
   events: RunEvent[],
 ): TurnPlan | null {
   const marked = event[TURN];
-  // An id too long to number its turns keeps one step, as on other hosts.
-  if ((marked !== "start" && marked !== "stop") || step.id.length > 190)
-    return null;
+  if (marked !== "start" && marked !== "stop") return null;
+  // An id too long to number its turns keeps one step, as on other hosts:
+  // its stops finish it, and a later turn's start records nothing.
+  if (step.id.length > 190)
+    return marked === "start" ? { step, start: false, finish: false } : null;
   const base = step.id;
   const state = turnState(events, base);
   const next = { ...step, id: state.next };
@@ -101,9 +117,11 @@ export function codexTurn(
 
 /**
  * The turn a parent's call hands a child, when it names the child's thread
- * id (`target`, or `id` for `resume_agent`) and that child's latest step
- * finished: its next step, starting now. Null otherwise, as when the call
- * names the child by nickname.
+ * id (`target`, or `id` for `resume_agent`), that child's latest step
+ * finished, and the child did nothing since: its next step, starting now.
+ * Null otherwise, as when the call names the child by nickname, or when the
+ * child acted after its last finish, so a turn whose start wasn't seen is
+ * running: the input joins that turn, whose finish then starts nothing.
  */
 export function handedTurn(event: Event, events: RunEvent[]): Step | null {
   const tool = event.tool_name;
@@ -122,5 +140,8 @@ export function handedTurn(event: Event, events: RunEvent[]): Step | null {
   if (!first || !isAgentEvent(first)) return null;
   if (target.length > 190) return null;
   const state = turnState(events, target);
-  return state.open ? null : { id: state.next, agent: first.agent };
+  if (state.open) return null;
+  if (events.slice(state.lastFinish + 1).some((each) => isChild(each, target)))
+    return null;
+  return { id: state.next, agent: first.agent };
 }

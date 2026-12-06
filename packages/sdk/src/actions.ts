@@ -449,14 +449,19 @@ const describers = new Map<string, Describe>([
   ["WebSearch", (input) => webSearchCall(input)],
 ]);
 
-/** Null means the call cannot be described reliably, so it is blocked. */
+/**
+ * Null means the call cannot be described reliably, so it is blocked.
+ * `host` names the agent whose hook asks: Codex's own agent tools read as
+ * such only on Codex.
+ */
 export function describeToolCall(
   name: string,
   input: ToolInput,
   cwd: string | null = null,
+  host?: string,
 ): ActionDescriptor | null {
   const describe: Describe | undefined =
-    describers.get(name) ?? codexDescriber(name);
+    describers.get(name) ?? codexDescriber(name, host);
   const described = describe
     ? describe(input, cwd, name)
     : otherToolCall(name, input);

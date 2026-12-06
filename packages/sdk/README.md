@@ -617,9 +617,12 @@ the child's thread id and the type it was spawned as, and names that agent on
 each of its calls; the hook records them as steps with the receipt block the
 child's final message ends with, as on Claude Code. Codex runs `SubagentStop`
 at the end of each of the child's turns: the local hook makes a later turn
-a step of its own, so the latest turn decides (see docs/runs.md); with this
-plugin and Cloud the first turn's receipt is kept for now, so give gates
-`since:`. Codex runs each hook only once the person
+a step of its own, so the latest turn decides (see docs/runs.md). Known
+limitation: with this plugin and Cloud the first turn's receipt is the one
+kept, and later turns' receipts aren't read, so give gates `since:`. The
+plugin governs Codex's agent tools in Codex's own namespaces
+(`collaboration`, `multi_agent_v<n>`) or none; a dynamic tool such as
+`crm_send_message` isn't one. Codex runs each hook only once the person
 trusts it in `/hooks`; until the step hooks are trusted, no step is recorded
 and a gate waiting for one stays unmet, so the call is denied.
 
