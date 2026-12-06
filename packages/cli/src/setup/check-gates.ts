@@ -1,31 +1,39 @@
-// What plan notes about gates on a declared check's evidence: Nodrail gives
-// a check's result no meaning of its own, so a gate that names a check whose
-// contract accepts a failure, with no `where`, opens on a failed run too.
+// What plan notes about gates on a declared check's evidence. A check
+// records what it observed ({ exit_code, started_at, finished_at,
+// isolation }, and the fields its `record` derives); it gives a run no
+// meaning of its own. So plan says, for information, where the team's
+// declarations make a gate open on a run that exited non-zero, or never open.
 import { isAccountable } from "@nodrail/sdk";
 import { declaredChecks } from "@nodrail/sdk/yaml";
 import { parse } from "yaml";
-import { acceptsFailure } from "../project/check-result.ts";
+import {
+  acceptsNonZero,
+  judgeRun,
+  type CheckConfig,
+} from "../project/check-result.ts";
 import { readProject, type ProposedProject } from "../project/project.ts";
 import { effectiveDocument, evidenceNeeds } from "./accountable.ts";
 
-/** The check names nodrail.yaml declares, or none when it can't be read. */
-function checkNames(manifest: string | null): Set<string> {
+/** The checks nodrail.yaml declares, or none when it can't be read. */
+export function manifestChecks(
+  manifest: string | null,
+): Map<string, CheckConfig> {
   try {
     const checks = declaredChecks.safeParse(
       (parse(manifest ?? "") as { checks?: unknown } | null)?.checks ?? {},
     );
-    return new Set(checks.success ? Object.keys(checks.data) : []);
+    return new Map(checks.success ? Object.entries(checks.data) : []);
   } catch {
-    return new Set();
+    return new Map();
   }
 }
 
-/** One note per gate requirement a failed check can meet, for information. */
+/** The notes on gate requirements that read a declared check's evidence. */
 export function checkGateNotes(
   project: { root: string; proposed?: ProposedProject },
   effective: string,
 ): string[] {
-  const checks = checkNames(
+  const checks = manifestChecks(
     (project.proposed ?? readProject(project.root)).manifest,
   );
   if (checks.size === 0) return [];
@@ -33,12 +41,19 @@ export function checkGateNotes(
   if (!document || !isAccountable(document)) return [];
   return evidenceNeeds(document).flatMap(({ gateName, need }) => {
     const contract = document.evidence[need.evidence];
-    if (!checks.has(need.evidence) || need.where.length > 0 || !contract)
-      return [];
-    return acceptsFailure(contract)
-      ? [
-          `Gate "${gateName}" opens on any valid ${need.evidence} result, a failed run included: its contract accepts a failure and the requirement has no where. Add where: { status: passed }, or let the contract accept only status: passed.`,
-        ]
-      : [];
+    const check = checks.get(need.evidence);
+    if (!check || !contract) return [];
+    const success = judgeRun(contract, check, 0);
+    if (success.state !== "valid") {
+      const issues = success.issues.map((i) => `${i.path}: ${i.code}`);
+      return [
+        `Gate "${gateName}" never opens on ${need.evidence}: its contract refuses even a run that exits 0 (${issues.join(", ")}). The check records exit_code, started_at, finished_at and isolation where the contract declares them; derive any other field the contract requires with checks.${need.evidence}.record.`,
+      ];
+    }
+    if (need.where.length === 0 && acceptsNonZero(contract, check))
+      return [
+        `Gate "${gateName}" opens on any valid ${need.evidence} result, a run that exits non-zero included: its contract accepts one and the requirement has no where. Add a where, such as where: { exit_code: 0 }, or let the contract accept only that (exit_code: { type: integer, min: 0, max: 0 }).`,
+      ];
+    return [];
   });
 }
