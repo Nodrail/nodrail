@@ -33,6 +33,7 @@ import {
 import {
   describeEvidence,
   evidenceShortfall,
+  pinnedProducer,
   ledgerDirectory,
   readEvidence,
   recordEvidence,
@@ -40,7 +41,7 @@ import {
 } from "@nodrail/sdk/ledger";
 import { cleanRevision, workRevision } from "@nodrail/sdk/revision";
 import { visibleLines } from "../api.ts";
-import { UsageError, type Io } from "../io.ts";
+import { CliError, UsageError, type Io } from "../io.ts";
 import { readBounded } from "../read-bounded.ts";
 import { spawn } from "../spawn.js";
 import { contractOf, parseEvidenceArgs, short } from "./evidence-shared.ts";
@@ -53,6 +54,9 @@ import {
 } from "./subcommands.ts";
 
 export { SUBMIT_EXIT } from "./evidence-submit.ts";
+
+/** What `evidence run` records itself as. */
+const PRODUCER = "cli:evidence-run";
 
 export const EVIDENCE_USAGE = `Usage:
   nodrail evidence run <name> [--policy <file>] -- <command> [args…]
@@ -133,6 +137,11 @@ async function run(
 ) {
   const document = policyHere({ cwd: io.cwd, home: io.home, ...values });
   const contract = contractOf(document, name, "runtime-observed");
+  const pinned = pinnedProducer(contract);
+  if (pinned !== null && pinned !== PRODUCER)
+    throw new CliError(
+      `${name} counts only when ${pinned} records it (the policy's sources pin it), so \`nodrail evidence run\` can't produce it.`,
+    );
   const ledger = ledgerDirectory(io.cwd, io.env);
   const folder = mkdtempSync(join(tmpdir(), "nodrail-evidence-"));
   const out = join(folder, "result.json");
@@ -159,7 +168,7 @@ async function run(
       evidence: name,
       contract: contract.contract,
       projection: projectShape(contract.shape).digest,
-      producer: { class: "runtime-observed", id: "cli:evidence-run" },
+      producer: { class: "runtime-observed", id: PRODUCER },
       subject,
       observed: {
         exit_code: ran.code,
@@ -233,7 +242,12 @@ function show({ name, values }: ReturnType<typeof parseShowArgs>, io: Io) {
                         : evidenceShortfall(
                             need,
                             { gate: gate.id, index },
-                            { subject, clean, evidence: reader },
+                            {
+                              subject,
+                              clean,
+                              evidence: reader,
+                              contract: document.evidence[need.evidence],
+                            },
                           ),
                   },
                 ]
