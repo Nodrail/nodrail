@@ -846,7 +846,7 @@ describe("the ScrubReceiptText migration", () => {
       "The basic idea holds.",
     ]);
     expect(kept.why.startsWith("Pushed with [redacted]. word")).toBe(true);
-    expect([...kept.why]).toHaveLength(SHARED_TEXT.field);
+    expect(Array.from(kept.why)).toHaveLength(SHARED_TEXT.field);
     expect(kept.why.endsWith("…")).toBe(true);
     // Scrubbed again, it changes nothing.
     expect(ScrubReceiptText9999997200000.scrubbed(kept, schema)).toEqual(kept);

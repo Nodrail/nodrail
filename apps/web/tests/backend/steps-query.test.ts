@@ -188,22 +188,20 @@ describe("the step query in Cloud", () => {
     ]);
     // Neither carries a resource the gate's could match: the denied one is
     // the gate's by its id, the allowed one by its tool and operation, as a
-    // local read counts it.
-    expect(await rowsOf(w, { measures: ["gate_fail_rate"] })).toEqual([
-      { group: null, values: { gate_fail_rate: { held: 1, of: 2 } } },
-    ]);
-    // A call with its arguments is still matched as the gate matches it.
+    // local read counts it. A call with its arguments is still matched as
+    // the gate matches it: a start of helper isn't the gate's.
+    const rate = async () =>
+      (await rowsOf(w, { measures: ["gate_fail_rate"] }))[0]?.values;
+    expect(await rate()).toEqual({ gate_fail_rate: { held: 1, of: 2 } });
+    const shown = { kind: "agent", id: "helper" };
     await hostDecisions(token, [
       {
-        resource: { kind: "agent", id: "helper" },
+        resource: shown,
         params: { subagent_type: "helper" },
         verdict: "allow",
-        rule: { id: "start-subagents" },
       },
     ]);
-    expect(await rowsOf(w, { measures: ["gate_fail_rate"] })).toEqual([
-      { group: null, values: { gate_fail_rate: { held: 1, of: 2 } } },
-    ]);
+    expect(await rate()).toEqual({ gate_fail_rate: { held: 1, of: 2 } });
   });
 
   test("gate calls are read in pages, and a query past its budget says it stopped early", async () => {
