@@ -2,7 +2,8 @@
 // falls short, in a fixed order: the first failure is the explanation.
 //   1. the current revision can't be read
 //   2. no event for this revision
-//   3. the producer class is below the authority asked
+//   3. the producer class is below the authority asked, or the evidence is
+//      pinned to one local producer (`sources`) and another recorded it
 //   4. the verifier was revoked (Cloud answers this one)
 //   5. validated against another revision of the contract
 //   6. the value is invalid or missing
@@ -10,8 +11,10 @@
 // Local runtime-observed events are read from the ledger; externally
 // verified ones come from Cloud's answer for the published requirement,
 // never from a condition this side sends.
+import type { EvidenceContract } from "./accountable-document.ts";
 import type { EvidenceEvent } from "./evidence.ts";
 import type { EvidenceNeed } from "./policies.ts";
+import { unreadableRevision } from "./run-receipts.ts";
 import { satisfiesAuthority } from "./shapes/authority.ts";
 import { matchWhere } from "./shapes/validate.ts";
 
@@ -83,12 +86,33 @@ function latest(events: EvidenceEvent[], subject: string) {
   return { any, here };
 }
 
+/** The one local producer whose events count for the evidence, or null for any. */
+export function pinnedProducer(
+  contract: Pick<EvidenceContract, "producers"> | undefined,
+): string | null {
+  const local = contract?.producers.find((p) => p.class === "runtime-observed");
+  return local?.id ?? null;
+}
+
+/** Why the event's producer can't meet the requirement, or null when it can. */
+function producerShortfall(
+  need: EvidenceNeed,
+  here: EvidenceEvent,
+  pinned: string | null,
+): string | null {
+  if (!satisfiesAuthority(here.producer.class, need.authority))
+    return `${need.evidence} here is ${here.producer.class}; this gate needs ${need.authority}`;
+  if (pinned !== null && here.producer.id !== pinned)
+    return `the latest ${need.evidence} for this revision was recorded by ${here.producer.id}; only ${pinned} records it`;
+  return null;
+}
+
 function localShortfall(
   need: EvidenceNeed,
   events: EvidenceEvent[],
-  subject: string,
-  clean: string | null,
+  at: { subject: string; clean: string | null; pinned: string | null },
 ): string | null {
+  const { subject, clean } = at;
   const { any, here } = latest(events, subject);
   if (!here) {
     if (any?.subject && clean && any.subject.digest === clean)
@@ -97,8 +121,8 @@ function localShortfall(
       ? `no ${need.evidence} for this revision (the latest is for ${short(any.subject.digest)}…; the work changed since)`
       : `no ${need.evidence} for this revision`;
   }
-  if (!satisfiesAuthority(here.producer.class, need.authority))
-    return `${need.evidence} here is ${here.producer.class}; this gate needs ${need.authority}`;
+  const producer = producerShortfall(need, here, at.pinned);
+  if (producer) return producer;
   if (here.contract !== need.contract)
     return `the latest ${need.evidence} was validated against another revision of its contract; run the producer again under the published contract`;
   if (here.validation.state === "missing")
@@ -124,21 +148,24 @@ export function evidenceShortfall(
     subject: string | null;
     clean?: string | null;
     evidence: EvidenceReader | null;
+    /** The evidence's contract: a `sources` pin on it narrows who counts. */
+    contract?: Pick<EvidenceContract, "producers">;
+    /** Why the subject is unknown, with what to do. */
+    problem?: string | null;
   },
 ): string | null {
   const { subject, evidence } = reading;
-  if (!subject) return "the current revision can't be read";
+  if (!subject) return unreadableRevision(reading.problem);
   if (!evidence) return `${need.evidence} can't be read here`;
   // A runtime-observed (or weaker) requirement can be met on this machine.
   const local =
     need.authority === "externally-verified"
       ? null
-      : localShortfall(
-          need,
-          evidence.local(need.evidence),
+      : localShortfall(need, evidence.local(need.evidence), {
           subject,
-          reading.clean ?? null,
-        );
+          clean: reading.clean ?? null,
+          pinned: pinnedProducer(reading.contract),
+        });
   if (need.authority !== "externally-verified" && local === null) return null;
   const remote = evidence.remote(where.gate, where.index);
   if (remote?.met) return null;

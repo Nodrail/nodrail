@@ -19,7 +19,7 @@ export {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
-export { git, nodrailDirectory } from "./run-key.ts";
+export { checksDirectory, git, nodrailDirectory } from "./run-key.ts";
 export {
   DISPATCH_REF,
   listDispatches,
@@ -65,6 +65,8 @@ export {
   type DayWindow,
 } from "./budget-windows.ts";
 export {
+  CHECK_PRODUCER,
+  EVIDENCE_RUN_PRODUCER,
   evidenceDirectory,
   evidenceEvent,
   evidenceFile,
@@ -92,6 +94,7 @@ export {
 export {
   describeEvidence,
   evidenceShortfall,
+  pinnedProducer,
   type EvidenceReader,
   type RemoteStatus,
 } from "./run-evidence.ts";

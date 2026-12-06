@@ -56,12 +56,71 @@ export const resourceName = z
     "Lowercase letters, digits, - and _, starting with a letter or digit",
   );
 
+/** What the check runner observes of one run; the team's contract decides what counts. */
+export const CHECK_OBSERVATION = [
+  "exit_code",
+  "started_at",
+  "finished_at",
+  "definition",
+] as const;
+
+const argv = z.array(z.string().min(1).max(2048)).min(1).max(64);
+const recordedScalar = z.union([z.string().max(200), z.number(), z.boolean()]);
+
+/**
+ * A field the check records besides what it observes, derived by the
+ * team's mapping: `from` an observed field, its value as text (`"0"`) to
+ * the recorded value, and `"*"` for any other. A value with no entry and no
+ * `"*"` records nothing.
+ */
+const recordedField = z.strictObject({
+  from: z.enum(["exit_code"]),
+  map: z
+    .record(z.string().min(1).max(64), recordedScalar)
+    .refine((map) => Object.keys(map).length >= 1, "Map at least one value")
+    .refine((map) => Object.keys(map).length <= 50, "Map at most 50 values"),
+});
+
 export const declaredChecks = z
   .record(
     z.string().regex(/^[a-z][a-z0-9-]{0,62}$/),
     z.strictObject({
-      command: z.array(z.string().min(1).max(2048)).min(1).max(64),
+      command: argv,
       timeout_seconds: z.number().int().min(1).max(900).default(120),
+      /**
+       * Run in the clean copy before the command, to get what it needs
+       * that git doesn't track (dependencies, generated files), such as
+       * `[pnpm, install, --frozen-lockfile, --offline]`.
+       */
+      setup: z
+        .strictObject({
+          command: argv,
+          timeout_seconds: z.number().int().min(1).max(1800).default(300),
+        })
+        .optional(),
+      /**
+       * What the result is about: `work`, the commit plus its tracked and
+       * untracked, not-ignored changes (the default); `commit`, the commit
+       * alone, so the check runs only on a clean tree.
+       */
+      subject: z.enum(["work", "commit"]).default("work"),
+      /** Fields derived from the observation, for contracts that ask for them. */
+      record: z
+        .record(
+          z
+            .string()
+            .regex(/^[a-z][a-z0-9_]{0,62}$/)
+            .refine(
+              (name) =>
+                !(CHECK_OBSERVATION as readonly string[]).includes(name),
+              "An observed field is recorded as observed; name the derived field otherwise",
+            ),
+          recordedField,
+        )
+        .refine((fields) => Object.keys(fields).length <= 20, {
+          message: "Record at most 20 derived fields",
+        })
+        .optional(),
     }),
   )
   .refine(

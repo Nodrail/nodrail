@@ -38,6 +38,7 @@ export {
   MODULE_KIND,
   PROJECT_KIND,
   RUNTIMES,
+  CHECK_OBSERVATION,
   declaredChecks,
   type ModuleManifest,
   type ProjectImport,

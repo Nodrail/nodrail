@@ -15,6 +15,16 @@
       "checks.*",
       "checks.*.command",
       "checks.*.command[]",
+      "checks.*.record",
+      "checks.*.record.*",
+      "checks.*.record.*.from",
+      "checks.*.record.*.map",
+      "checks.*.record.*.map.*",
+      "checks.*.setup",
+      "checks.*.setup.command",
+      "checks.*.setup.command[]",
+      "checks.*.setup.timeout_seconds",
+      "checks.*.subject",
       "checks.*.timeout_seconds",
       "connect",
       "connect.credential",
@@ -496,6 +506,11 @@
       "contracts.shapes",
       "contracts.shapes.*"
     ],
+    "rule file: sources": [
+      "sources",
+      "sources.evidence",
+      "sources.evidence.*"
+    ],
     "lock: contracts": [
       "dialect",
       "digest",
@@ -624,6 +639,7 @@
       "event",
       "evidence",
       "observed",
+      "observed.definition",
       "observed.exit_code",
       "observed.finished_at",
       "observed.started_at",
@@ -950,6 +966,16 @@
     "run limit modes": [
       "deny",
       "warn"
+    ],
+    "check observation fields": [
+      "exit_code",
+      "started_at",
+      "finished_at",
+      "definition"
+    ],
+    "local evidence producer ids": [
+      "runtime:check",
+      "cli:evidence-run"
     ]
   }
 }

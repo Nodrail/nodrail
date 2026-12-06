@@ -168,7 +168,7 @@ function checkInput({ document, descriptor, now, run }: SimulationInput) {
 function memo(subject: Subject | null | undefined): Subject | null {
   if (!subject) return null;
   let read: { value: string | null } | null = null;
-  return () => {
+  const reader = () => {
     if (!read)
       try {
         read = { value: subject() };
@@ -177,6 +177,9 @@ function memo(subject: Subject | null | undefined): Subject | null {
       }
     return read.value;
   };
+  return Object.assign(reader, {
+    problem: () => (read ? (subject.problem?.() ?? null) : null),
+  });
 }
 
 /** Each gate, whether it covers this action and what it still needs. */
@@ -195,7 +198,11 @@ function unmetEvidence(gate: PolicyGate, checked: Checked, applies: boolean) {
       {
         // A gate that doesn't cover the action never costs a look at the work.
         subject: applies ? (checked.subject?.() ?? null) : null,
+        problem: applies ? (checked.subject?.problem?.() ?? null) : null,
         evidence: checked.evidence,
+        contract: isAccountable(checked.document)
+          ? checked.document.evidence[need.evidence]
+          : undefined,
       },
     );
     return reason === null ? [] : [{ need, index, reason }];

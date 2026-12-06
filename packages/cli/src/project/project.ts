@@ -9,6 +9,7 @@ import {
 } from "@nodrail/sdk/yaml";
 import {
   asOnDisk,
+  checksSource,
   contractHost,
   contractsSource,
   projectContracts,
@@ -112,8 +113,13 @@ export function planProject(input: {
     catalog,
   });
   // The contracts go first, in their own entry: the hook reads them there.
-  const withEntry = (sources: PolicySource[]) =>
-    entry ? [entry, ...sources] : sources;
+  // The checks' pins go last: they name evidence the contracts declare.
+  const checks = checksSource(input.manifest);
+  const withEntry = (sources: PolicySource[]) => [
+    ...(entry ? [entry] : []),
+    ...sources,
+    ...(checks ? [checks] : []),
+  ];
   const pending = resolution.modules.filter((use) => use.missing.length > 0);
   // What is in effect must compile. While a module waits for values, the
   // whole project is checked with stand-ins, so a file that layers over the

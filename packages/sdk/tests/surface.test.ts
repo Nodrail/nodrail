@@ -13,11 +13,19 @@ import { budgetSources } from "../src/accountable-document";
 import { pathLockItem, runLimitItem } from "../src/compile-coordination";
 import { BUILT_IN } from "../src/connections";
 import { runLimitModes, runLimitScopes } from "../src/coordination-rules";
-import { evidenceEvent } from "../src/evidence";
+import {
+  CHECK_PRODUCER,
+  EVIDENCE_RUN_PRODUCER,
+  evidenceEvent,
+} from "../src/evidence";
 import { listItem, macroItem, versionItem } from "../src/file-fields";
 import { keySourceKinds } from "../src/keys";
 import { budgetMetrics, effects } from "../src/policy-schema";
-import { moduleManifest, projectManifest } from "../src/project-manifest";
+import {
+  CHECK_OBSERVATION,
+  moduleManifest,
+  projectManifest,
+} from "../src/project-manifest";
 import { SESSION_AGENT, resource } from "../src/project-resources";
 import { fixedReceipt } from "../src/receipt-fields";
 import { ruleItem } from "../src/rules-file";
@@ -28,6 +36,7 @@ import {
   guardItem,
 } from "../src/run-entries";
 import { MAIN_AGENT, runEvent } from "../src/runs";
+import { sourcesItem } from "../src/sources-entry";
 import {
   PRODUCER_CLASSES,
   SERVER_ROLES,
@@ -157,6 +166,7 @@ function configSurface() {
     "rule file: run_limit": keyPaths(runLimitItem),
     "rule file: path_lock": keyPaths(pathLockItem),
     "rule file: contracts": keyPaths(contractsItem),
+    "rule file: sources": keyPaths(sourcesItem),
     "lock: contracts": keyPaths(lockDecl),
     "contract test case": keyPaths(caseDecl),
   };
@@ -297,6 +307,8 @@ function reservedSurface() {
     "key source kinds": [...keySourceKinds],
     "run limit scopes": [...runLimitScopes],
     "run limit modes": [...runLimitModes],
+    "check observation fields": [...CHECK_OBSERVATION],
+    "local evidence producer ids": [CHECK_PRODUCER, EVIDENCE_RUN_PRODUCER],
   };
 }
 

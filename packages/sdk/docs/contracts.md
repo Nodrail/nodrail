@@ -323,6 +323,8 @@ nodrail.yaml:
 
 `producers` lists who may produce it: `runtime-observed` (the local runtime saw it happen) or `externally-verified`, which names a verifier configured on the server. A provider name or a URL in the payload proves nothing. `subject: revision` means each event is bound by the runtime to the revision it is about.
 
+A rule file's `sources` entry (engine level 5) pins runtime-observed evidence to the one local producer whose events count for it, such as `- sources: { evidence: { ci-tests: runtime:check } }`; the CLI writes one for each check `nodrail.yaml` declares ([evidence](../../cli/docs/evidence.md#pinning-evidence-to-one-local-producer)). The compiled contract carries the pin as the producer's `id`. A producer id is only as strong as the ledger guard that keeps others from writing the ledger.
+
 #### Evidence requirements (enforced, engine level 5)
 
 > **Control plane.** The local hook enforces evidence requirements at engine level 5. The control plane's side, taking `externally-verified` evidence from CI and answering the status a hook asks, arrives with the matching server release.
@@ -399,7 +401,6 @@ nodrail.yaml:
     shape: project-labels
     values: { team: payments, cost_centre: cc-120 }
 ```
-
 
 Inventory labels are single values, validated against the shape at compile. Labels describe; they never grant a role, move billing or change a project's tenant.
 

@@ -25,13 +25,13 @@ import {
   inputContracts,
   type BriefContract,
 } from "./shapes/brief.ts";
+import { evidenceContracts, pinSources } from "./compile-evidence.ts";
 import { compileContracts } from "./shapes/compile.ts";
 import type { InputContract } from "./shapes/inputs.ts";
 import {
   ACCOUNTABLE_ENGINE_LEVEL,
   CONTRACTS_ENGINE_LEVEL,
 } from "./shapes/limits.ts";
-import type { CompiledContracts } from "./shapes/compile.ts";
 import { receiptContracts, type ReceiptContract } from "./shapes/receipt.ts";
 import type { CompiledCondition } from "./shapes/types.ts";
 
@@ -112,6 +112,13 @@ function itemsOf(compiling: Compiling): Item[] {
 const tooLow = `Contract fields need required_engine_version: ${CONTRACTS_ENGINE_LEVEL} in this file, so older engines refuse it.`;
 const tooLowFor = (what: string) =>
   `${what} need required_engine_version: ${ACCOUNTABLE_ENGINE_LEVEL} in this file, so older engines refuse it.`;
+
+/** A `sources` entry needs engine level 5 in its own file. */
+function checkSourceLevels(compiling: Compiling) {
+  for (const place of compiling.state.sources?.values() ?? [])
+    if (levelOf(compiling, place.file) < ACCOUNTABLE_ENGINE_LEVEL)
+      compiling.collector.error(place, tooLowFor("Evidence sources"));
+}
 
 /** Contract fields need engine version 4 in their own file, so older engines refuse it. */
 function checkLevels(compiling: Compiling, items: Item[]) {
@@ -262,37 +269,6 @@ function evidenceNeedsOf(
   return needs;
 }
 
-/** Each declared evidence, pinned by its contract digest, with its producers. */
-function evidenceContracts(
-  contracts: CompiledContracts,
-  declared: Record<string, unknown> | undefined,
-): Record<string, EvidenceContract> {
-  const found: Record<string, EvidenceContract> = {};
-  for (const binding of contracts.bindings) {
-    if (!binding.name.startsWith("evidence:") || !binding.shape) continue;
-    const compiled = contracts.shapes[binding.shape];
-    const name = binding.name.slice("evidence:".length);
-    const raw = declared?.[name] as
-      | {
-          producers?: { class: string; verifier?: string }[];
-          subject?: string;
-        }
-      | undefined;
-    if (!compiled || !raw?.producers) continue;
-    found[name] = {
-      name: binding.name,
-      contract: compiled.contract,
-      shape: compiled.shape,
-      producers: raw.producers.map((producer) => ({
-        class: producer.class as "runtime-observed" | "externally-verified",
-        verifier: producer.verifier ?? null,
-      })),
-      subject: raw.subject === "revision" ? "revision" : "none",
-    };
-  }
-  return found;
-}
-
 type Outputs = {
   rules: { output: unknown }[];
   gates: { output: unknown }[];
@@ -383,9 +359,14 @@ export function compileGateContracts(
       "budget" in entry ||
       ("gate" in entry && (entry.requires ?? []).some(usesContracts)),
   );
-  if (!compiling.state.contracts && !used) return null;
+  const pinned = compiling.state.sources ?? new Map();
+  if (!compiling.state.contracts && !used && !pinned.size) return null;
   checkLevels(compiling, items);
-  if (!compiling.state.contracts) return null;
+  checkSourceLevels(compiling);
+  if (!compiling.state.contracts) {
+    pinSources(compiling, {});
+    return null;
+  }
   const result = compileContracts(sources(compiling, items));
   for (const issue of result.issues)
     compiling.collector.error(
@@ -394,9 +375,12 @@ export function compileGateContracts(
     );
   if (!result.contracts) return null;
   const receipts = receiptContracts(result.contracts);
-  const evidence = evidenceContracts(
-    result.contracts,
-    compiling.state.contracts.contracts.evidence,
+  const evidence = pinSources(
+    compiling,
+    evidenceContracts(
+      result.contracts,
+      compiling.state.contracts.contracts.evidence,
+    ),
   );
   const conditions = new Map(
     result.contracts.consumers

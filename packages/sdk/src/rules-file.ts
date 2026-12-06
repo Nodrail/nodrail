@@ -18,6 +18,7 @@ import {
   type Place,
   type Where,
 } from "./positions.ts";
+import { addSources, sourcesItem, type SourcesEntry } from "./sources-entry.ts";
 import {
   pathLockItem,
   runLimitItem,
@@ -125,6 +126,7 @@ function kindOf(item: unknown) {
     "gate",
     "budget",
     "contracts",
+    "sources",
     "guard",
     "run_limit",
     "path_lock",
@@ -146,6 +148,8 @@ export type State = {
   pathLocks?: Map<string, PathLockEntry>;
   /** The one `contracts` entry, engine version 4. */
   contracts?: Located<{ contracts: ContractsEntry }>;
+  /** Engine version 5: each evidence's pinned local producer, from `sources` entries. */
+  sources?: Map<string, Place & { id: string }>;
   /** The engine version each file asks for, by file name. */
   levels?: Map<string, number>;
 };
@@ -239,6 +243,7 @@ const schemas = {
   gate: gateItem,
   budget: budgetItem,
   contracts: contractsItem,
+  sources: sourcesItem,
   guard: guardItem,
   run_limit: runLimitItem,
   path_lock: pathLockItem,
@@ -300,7 +305,7 @@ function checkEntry(
   if (!schema || !isMap(doc.getIn([index], true))) {
     collector.error(
       here,
-      "Expected a list, macro, rule, gate, budget, guard, run_limit, path_lock, contracts or required_engine_version entry.",
+      "Expected a list, macro, rule, gate, budget, guard, run_limit, path_lock, contracts, sources or required_engine_version entry.",
     );
     return null;
   }
@@ -353,6 +358,13 @@ function addEntry(
 ) {
   if (kind === "required_engine_version" || kind === "contracts")
     return addFileEntry({ kind, value }, here, state, collector);
+  if (kind === "sources")
+    return addSources(
+      value.sources as SourcesEntry,
+      here,
+      (state.sources ??= new Map()),
+      collector,
+    );
   const located = { ...value, ...here } as never;
   if (kind === "list")
     return mergeNamed(

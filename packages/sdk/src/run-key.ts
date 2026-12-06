@@ -45,6 +45,18 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
   return join(isAbsolute(common) ? common : resolve(cwd, common), "nodrail");
 }
 
+/**
+ * Where the check runner makes its clean copies: `checks` in the person's
+ * ~/.nodrail, so the MCP server and the setup guard (which protects it
+ * like the ledger) find the same folder whatever temp folder each process
+ * is given. It is outside every work tree, and the runner refuses it when a
+ * folder above holds a node_modules a resolver climbing from a copy would
+ * load from.
+ */
+export function checksDirectory(env: Environment = process.env) {
+  return join(env.HOME || homedir(), ".nodrail", "checks");
+}
+
 /** Resolve the run and its on-disk location from a host event. */
 export function runPlacement(
   event: Record<string, unknown>,

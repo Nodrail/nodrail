@@ -2,6 +2,7 @@
 // externally verified evidence (asked only for covering gates, positive
 // answers cached), every budget explanation, the run listing, and what a
 // changed budget or evidence requirement does to permissions.
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -63,6 +64,17 @@ const VERIFIED = `- required_engine_version: 5
     - { evidence: ci-tests, authority: externally-verified, subject: revision }
   otherwise: deny
 `;
+
+/** A reading of the work's revision, as the hook would get it. */
+const readAs = (digest: string | null): revision.ReadResult => ({
+  digest,
+  problem: digest ? null : revision.PROBLEMS.repository,
+  root: null,
+  head: null,
+  filters: [],
+  drivers: [],
+  hidden: { changed: [], removed: [] },
+});
 
 function committed(rules: string) {
   const repo = scratchRepo(rules, "nodrail-reads-", "work");
@@ -144,8 +156,8 @@ describe("Cloud's answers in the hook", { timeout: GIT_TESTS }, () => {
     // Exercise the hook and cache on a stable revision. revision.test.ts
     // covers reading the revision from a real Git worktree.
     using git = vi
-      .spyOn(revision, "workRevision")
-      .mockReturnValue(revision.cleanRevision("a".repeat(40)));
+      .spyOn(revision, "readWorkRevision")
+      .mockReturnValue(readAs(revision.cleanRevision("a".repeat(40))));
     const repo = mkdtempSync(join(tmpdir(), "nodrail-reads-"));
     const document = documentOf(VERIFIED);
     const asked: string[] = [];
@@ -257,7 +269,9 @@ describe("Cloud's answers in the hook", { timeout: GIT_TESTS }, () => {
   test("a covering gate cannot request remote evidence without a Git revision", async ({
     onTestFinished,
   }) => {
-    using git = vi.spyOn(revision, "workRevision").mockReturnValue(null);
+    using git = vi
+      .spyOn(revision, "readWorkRevision")
+      .mockReturnValue(readAs(null));
     const send = vi.fn<typeof fetch>();
     const folder = mkdtempSync(join(tmpdir(), "nodrail-no-revision-"));
     onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
@@ -347,6 +361,15 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
       evidenceShortfall(need, where, { subject: null, evidence: null }),
     ).toBe("the current revision can't be read");
     expect(
+      evidenceShortfall(need, where, {
+        subject: null,
+        evidence: null,
+        problem: "git took more than its time to read the work tree",
+      }),
+    ).toBe(
+      "the current revision can't be read: git took more than its time to read the work tree",
+    );
+    expect(
       evidenceShortfall(need, where, { subject: "s", evidence: null }),
     ).toBe("ci-tests can't be read here");
     expect(
@@ -409,6 +432,97 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
         reading(null, [event({})]),
       ),
     ).toContain("only Cloud can confirm");
+  });
+
+  test("an evidence pinned to one local producer counts only that producer's events", () => {
+    const event = (id: string) =>
+      ({
+        type: "evidence.recorded",
+        event: randomUUID(),
+        evidence: "ci-tests",
+        contract: need.contract,
+        projection: need.contract,
+        producer: { class: "runtime-observed", id },
+        subject: { kind: "revision", digest: "sha256:" + "d".repeat(64) },
+        observed: { exit_code: 0, started_at: at, finished_at: at },
+        validation: { state: "valid", issues: [] },
+        value: { status: "passed" },
+      }) as never;
+    const pinned = {
+      producers: [
+        {
+          class: "runtime-observed" as const,
+          verifier: null,
+          id: "runtime:check",
+        },
+      ],
+    };
+    const shortfall = (id: string, contract?: typeof pinned) =>
+      evidenceShortfall(need, where, {
+        ...reading(null, [event(id)]),
+        contract,
+      });
+    expect(shortfall("cli:evidence-run", pinned)).toBe(
+      "the latest ci-tests for this revision was recorded by cli:evidence-run; only runtime:check records it",
+    );
+    expect(shortfall("runtime:check", pinned)).toBeNull();
+    // Without a pin, any local producer's event counts.
+    expect(shortfall("cli:evidence-run")).toBeNull();
+  });
+
+  test("a sources entry pins the evidence's runtime-observed producers, and only a declared one", () => {
+    const LOCAL = VERIFIED.replace(
+      "producers: [{ class: externally-verified, verifier: github-actions }]",
+      "producers: [{ class: runtime-observed }, { class: externally-verified, verifier: github-actions }]",
+    ).replace("authority: externally-verified", "authority: runtime-observed");
+    const document = documentOf(
+      `${LOCAL}- sources: { evidence: { ci-tests: runtime:check } }\n`,
+    ) as Extract<PolicyDocument, { version: 4 }>;
+    expect(document.evidence["ci-tests"]?.producers).toEqual([
+      { class: "runtime-observed", verifier: null, id: "runtime:check" },
+      { class: "externally-verified", verifier: "github-actions" },
+    ]);
+    // The pin is local: what Cloud is asked about stays the same.
+    expect(evidencePins(document)).toEqual(evidencePins(documentOf(LOCAL)));
+    const refused = (text: string) => {
+      const result = compilePolicies([{ name: "rules.yaml", text }]);
+      return result.ok ? [] : result.issues.map((issue) => issue.message);
+    };
+    expect(
+      refused(`${LOCAL}- sources: { evidence: { lint: runtime:check } }\n`),
+    ).toContain(
+      "sources pins evidence lint to runtime:check, but no contracts entry declares evidence lint.",
+    );
+    expect(
+      refused(
+        `${VERIFIED}- sources: { evidence: { ci-tests: runtime:check } }\n`,
+      ),
+    ).toContain(
+      "sources pins evidence ci-tests to runtime:check, but ci-tests has no runtime-observed producer.",
+    );
+    expect(
+      refused(
+        `${LOCAL}- sources: { evidence: { ci-tests: runtime:check } }\n- sources: { evidence: { ci-tests: cli:evidence-run } }\n`,
+      ).join("\n"),
+    ).toContain("sources already pins evidence ci-tests");
+    expect(
+      refused(`${LOCAL}- sources: { evidence: { ci-tests: Runtime } }\n`).join(
+        "\n",
+      ),
+    ).toContain("A producer id such as runtime:check");
+    // Its own file asks for engine level 5, so older engines refuse it.
+    const low = compilePolicies([
+      { name: "rules.yaml", text: LOCAL },
+      {
+        name: "pins.yaml",
+        text: "- required_engine_version: 4\n- sources: { evidence: { ci-tests: runtime:check } }\n",
+      },
+    ]);
+    expect(
+      low.ok ? [] : low.issues.map((i) => `${i.file}: ${i.message}`),
+    ).toContain(
+      "pins.yaml: Evidence sources need required_engine_version: 5 in this file, so older engines refuse it.",
+    );
   });
 
   test("evidence files skip unreadable lines and dedupe events", () => {
@@ -697,6 +811,25 @@ describe(
     });
   },
 );
+
+describe("an unreadable revision in the hook", { timeout: GIT_TESTS }, () => {
+  test("the denial says why the revision can't be read, and what to do", async () => {
+    const rules = VERIFIED.replaceAll(
+      "externally-verified, verifier: github-actions",
+      "runtime-observed",
+    ).replace(
+      "authority: externally-verified",
+      "authority: runtime-observed",
+    );
+    const { repo, file } = committed(rules);
+    spawnSync("git", ["config", "include.path", "elsewhere"], { cwd: repo });
+    const { stdout } = await cli(["hook", file], pushEvent(repo));
+    expect(stdout).toContain('"deny"');
+    expect(stdout).toContain(
+      `the current revision can't be read: ${revision.PROBLEMS.include}`,
+    );
+  });
+});
 
 describe("the run listing", { timeout: GIT_TESTS }, () => {
   test("shows reservations, settlements and measurements", async () => {

@@ -6,18 +6,21 @@ import { resolve } from "node:path";
 import type { PolicyDocument } from "@nodrail/sdk";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import { CliError } from "../io.ts";
+import type { ProposedProject } from "../project/project.ts";
 import { frozenPolicy } from "./project.ts";
 
 export function policyHere(input: {
   cwd: string;
   home: string;
   policy?: string;
+  /** The manifest and lock as already read, so they are read once. */
+  proposed?: ProposedProject;
 }): PolicyDocument {
   const { cwd, home } = input;
   const name = input.policy ?? "the locked policy";
   const text = input.policy
     ? readFileSync(resolve(cwd, input.policy), "utf8")
-    : frozenPolicy({ root: cwd, home }).text;
+    : frozenPolicy({ root: cwd, home, proposed: input.proposed }).text;
   const compiled = compilePolicies([{ name, text }]);
   if (!compiled.ok)
     throw new CliError(

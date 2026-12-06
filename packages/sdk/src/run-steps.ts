@@ -6,7 +6,8 @@
 import { nonEmptyText } from "./actions.ts";
 import { evidenceOf, hasContracts, type PolicyDocument } from "./policies.ts";
 import { parseReceipt } from "./receipts.ts";
-import { workRevision } from "./revision.ts";
+import { readWorkRevision, workRevision } from "./revision.ts";
+import type { Subject } from "./run-receipts.ts";
 import type { ReceiptRecord, RunEvent } from "./runs.ts";
 import { readContractReceipt, type ReceiptReading } from "./shapes/receipt.ts";
 
@@ -27,7 +28,10 @@ const needsSubject = (document: PolicyDocument, agent: string) =>
   );
 
 /** The current revision for a document that asks for one; unknown on any failure. */
-export function subjectReader(document: PolicyDocument, cwd: string) {
+export function subjectReader(
+  document: PolicyDocument,
+  cwd: string,
+): Subject | null {
   const asked =
     hasContracts(document) &&
     document.gates.some(
@@ -37,8 +41,9 @@ export function subjectReader(document: PolicyDocument, cwd: string) {
     );
   if (!asked) return null;
   // Read once per hook call, however many gates and views ask.
-  let read: { revision: string | null } | null = null;
-  return () => (read ??= { revision: workRevision(cwd) }).revision;
+  let read: ReturnType<typeof readWorkRevision> | null = null;
+  const reader = () => (read ??= readWorkRevision(cwd)).digest;
+  return Object.assign(reader, { problem: () => read?.problem ?? null });
 }
 
 function record(

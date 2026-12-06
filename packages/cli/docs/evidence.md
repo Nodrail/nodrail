@@ -29,14 +29,15 @@ A gate can wait for **evidence**: the declared result of a check (tests, a QA pa
   otherwise: deny
 ```
 
-A requirement is met only by the latest event about **this** revision: the commit, the tracked changes and the untracked files. An old result never opens a gate for new work, and passing a gate never allows what no rule allows.
+A requirement is met only by the latest event about **this** revision: the commit, the tracked changes and the untracked files git doesn't ignore. An old result never opens a gate for new work, and passing a gate never allows what no rule allows.
 
 ## Who produces it
 
-| Producer              | Command                                                     | Where it is kept                                                               | What it can satisfy                                                            |
-| --------------------- | ----------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
-| `runtime-observed`    | `nodrail evidence run <name> -- <command>`, on this machine | the ledger folder (`.git/nodrail/runs/evidence/<name>.jsonl`), never committed | local gates asking for `runtime-observed` or less; never a control-plane gate  |
-| `externally-verified` | `nodrail evidence submit <name>` in a GitHub Actions job    | The control plane, checked against a verifier                                  | every authority, local (the hook asks the control plane) and the control plane |
+| Producer              | Command                                                                                            | Where it is kept                                                               | What it can satisfy                                                            |
+| --------------------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ |
+| `runtime-observed`    | `nodrail evidence run <name> -- <command>`, on this machine                                        | the ledger folder (`.git/nodrail/runs/evidence/<name>.jsonl`), never committed | local gates asking for `runtime-observed` or less; never a control-plane gate  |
+| `runtime-observed`    | `nodrail_run_check` from `nodrail mcp --allow-checks`, for a check `nodrail.yaml` declares (below) | the ledger folder (`.git/nodrail/runs/evidence/<name>.jsonl`), never committed | local gates asking for `runtime-observed` or less; never a control-plane gate  |
+| `externally-verified` | `nodrail evidence submit <name>` in a GitHub Actions job                                           | The control plane, checked against a verifier                                  | every authority, local (the hook asks the control plane) and the control plane |
 
 A URL, a provider name or an exit code in the payload proves nothing: who produced the evidence is the runtime's or the verifier's to say, never the value's.
 
@@ -65,12 +66,14 @@ The command's exit code is recorded but is never a value: a check that exits 0 w
 nodrail evidence run ci-tests -- sh -c 'npm test && echo "{\"status\":\"passed\",\"tests\":$(cat .count)}" > "$NODRAIL_EVIDENCE_OUT"'
 ```
 
-**Only a person runs it.** Local runtime-observed evidence is worth something only if agents can't make it up, so a gate that reads it needs the **setup guard**: the policy hook with the protect list, which refuses `nodrail` run by an agent. With the protect list, the hook also checks each call for writes to the run ledger (`.git/nodrail`, or `NODRAIL_LEDGER` when set), all of `.git`, and the setup's folders (`.nodrail`, `.claude`, …). It checks:
+**Only a person runs it.** Local runtime-observed evidence is worth something only if agents can't make it up, so a gate that reads it needs the **setup guard**: the policy hook with the protect list, which refuses `nodrail` run by an agent. With the protect list, the hook also checks each call for writes to the run ledger (`.git/nodrail`, or `NODRAIL_LEDGER` when set), all of `.git`, the check runner's folder (`~/.nodrail/checks`), the person's git config (`~/.gitconfig`, `~/.config/git/config`, `$XDG_CONFIG_HOME/git/config`), and the setup's folders (`.nodrail`, `.claude`, …). It checks:
 
 - file tools (Write, Edit, a patch) on a path there: denied;
 - the words of a shell command, as written and as the shell joins quoted pieces (`".git/nod""rail/…"`): a command naming a path there is denied, and so is a wildcard that could match one, by its pattern or by what it matches on disk now (`.gi?/…`, `sub/g*` through a link to `.git`);
 - a link (`ln`, `link`, `cp -s`) whose target is a protected folder, inside one or above one (`..`, the project folder): denied. A line that makes a link and runs anything after it is judged whole, as a compound command;
 - a recursive copy, move or sync (`cp -r`, `mv`, `install`, `ditto`, `rsync -a`) into a protected folder: denied. Into a folder that holds one, such as the project folder, it is denied only when it would create or overwrite one: a source named like it (`cp -r sub/fake/.claude .`), or a contents copy (`SRC/.`, `SRC/*`, rsync's `SRC/`) whose source holds such a name or can't be read, and always when another part of the same line runs before it (`… && cp -R sub/x/. ./`), since that part can change the source first. `cp -r sub/deep .` and `mkdir -p dist && rsync -a src/ dist/` are left to the rules. Archives can't be read from the line, so `tar -x` and `unzip` into such a folder are denied unless `-C`/`-d` points elsewhere.
+
+- `git config` writing anywhere but the repository's own config: `--global`, `--system`, `--file`/`-f` and `--edit`/`-e`, after any `git -C <dir>` or `-c` chain, behind a prefix (`env`, `sudo`, `VAR=value`), anywhere in a chain, and inside a quoted line a shell runs (`sh -c "…"`): denied. The person's git config is theirs: a filter driver there runs in every repository, so an agent that could write it could make an edited file read as committed. `git config <key> <value>` in the repository, and reads such as `git config --get`, are left to the rules.
 
 Git itself changes `.git` as usual: `git commit` names no path there.
 
@@ -78,73 +81,144 @@ Git itself changes `.git` as usual: `git commit` names no path there.
 
 ## Run a project-declared check through MCP
 
-The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool.
-
-Each check name must also be declared as runtime-observed evidence in the policy, with a contract the team writes. The runtime records `{ status: passed }` or `{ status: failed }`, with the observed exit code as `exit_code` where the contract declares it, plus timestamps. It validates that value against the pinned evidence contract and binds it to the work revision only when the revision stays unchanged for the duration of the check. A result the contract refuses is recorded as invalid evidence, and invalid evidence never meets a requirement. A revision change has no usable subject and cannot satisfy a revision-bound requirement.
-
-Nodrail gives a check's result no meaning of its own: a requirement without `where` asks only that valid evidence exists. Whether a failed check counts is up to the contract.
+The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its committed, locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool.
 
 ```yaml
 checks:
   typecheck:
     command: [pnpm, check]
     timeout_seconds: 300
-  migration-review:
-    command: [python, scripts/check_migrations.py]
-    timeout_seconds: 120
+    setup:
+      command: [pnpm, install, --frozen-lockfile, --offline]
+      timeout_seconds: 600
+  release-tests:
+    command: [pnpm, test]
+    subject: commit
 ```
 
-A gate names the checks it waits for. The recommended contract accepts only `status: passed`, so a failed run is recorded as invalid evidence and no gate on the check opens until it passes:
+**What the server refuses to start with.** `--allow-checks` reads `nodrail.yaml` and `nodrail.lock.yaml` once, at start, and refuses to register any check when:
+
+- either file is a link, resolves outside the git work tree, or differs from the version committed at HEAD, as git compares them: hashed from the work tree with the person's line-ending settings, so a CRLF checkout of an LF commit is unchanged;
+- `nodrail.yaml` isn't the file the lock recorded (its sha256 differs from the lock's);
+- the folder isn't in a git work tree: a check's result is bound to its revision.
+
+So a check's command, setup or mapping changes only through a commit, and the team reviews that change the way it reviews any other: in the pull request. A change to either file while the server runs refuses every later call; restart the server after reviewing it. Each event records `observed.definition`, the sha256 of the check's definition as it ran, so a result from a changed check is visible.
+
+**What a check's result is about.** The `subject` of a check is one of:
+
+| `subject`        | The check runs on                                                                                             | Its result is bound to                                                   |
+| ---------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `work` (default) | HEAD's files, with the tracked changes and the untracked files git doesn't ignore as the live tree holds them | the work's revision: the commit, those changes and those untracked files |
+| `commit`         | HEAD's files alone; the check refuses to run while the tree has any change or untracked file                  | the commit's revision, the one CI evidence for it has                    |
+
+An untracked file that git doesn't ignore is part of the work's revision and of the copy, whoever wrote it. For a gate on a push or a pull request, declare `subject: commit`: the result is about exactly what is pushed.
+
+**Where a check runs.** Each run happens in a copy, never in the live checkout:
+
+1. Reads the work's revision, with git hardened (below). When it can't be read, no check runs, and the answer says why.
+2. Writes HEAD's files from git's object store (`git ls-tree`, `git cat-file --batch`), with no checkout, hook or fsmonitor. With `subject: work`, it then copies each tracked change and untracked, not-ignored file byte for byte from the live tree, including files the index hides (assume-unchanged, skip-worktree) that differ from it. A file Git LFS stores is copied as the live tree holds it, which git compares equal to the commit's. A commit with a submodule, a file reached through a linked folder, or a link (tracked or untracked) whose target is absolute or leads outside the copy is refused.
+3. Hashes every file of the copy with `git hash-object --no-filters` against the blob it should be, and reads the live revision again: if either differs, nothing runs.
+4. Runs the check's `setup`, if it declares one, then its `command`, in the copy (in the same subfolder the server runs in). After each, it hashes the copy's files again: a setup or a command that changed one of them records nothing. Both may add files.
+5. Records the event for that revision and removes the copy.
+
+The copies live in the person's checks folder, `~/.nodrail/checks` (readable by this user only), outside every work tree, so a resolver that climbs folders from the copy, such as Node's `node_modules` lookup, never reaches the live checkout's ignored files. The server and the setup guard, which protects the folder like the ledger, find it from the home folder, whatever temp folder each is given. The server refuses to start when a folder above it holds a `node_modules`, which a check's tools would load from by climbing out of the copy; move it away. A check runs with `GIT_CEILING_DIRECTORIES` set to the checks folder, so git in a check finds no repository above its copy. Each copy has a marker with the id and start time of the server that made it and of the check's process group. At the next start, a copy whose server no longer runs (an id now held by a process with another start time counts as gone) is removed, and the process group its check left running is killed. A server stopped by SIGTERM, SIGINT or its client closing stdin kills the running check and removes its copy.
+
+Nothing git ignores is in the copy. The trade-off is cost. Without `setup`, a check that needs installed dependencies, generated code or local settings fails there. A `setup` command gets them, declared by the team: for example `pnpm install --frozen-lockfile --offline` from the package manager's store, which needs no network when the store is warm. Each run pays for writing the whole tree, hashing it three times, and the setup; a large repository or a cold install makes every run slower. Reading the revision and building the copy has a budget of 120 seconds. If setup exits non-zero or times out (`timeout_seconds`, 300 by default), the check doesn't run and nothing is recorded; the answer carries setup's exit code and the end of its output. The copy has no `.git`, so a check that runs git commands needs another way.
+
+**Git, hardened.** The attack surface is config an agent can change with an ordinary git command in the repository; the person's system and global config are theirs. So every git command that reads a revision, here and in the hook:
+
+- reads the person's system and global config as git does for them: `safe.directory`, `core.excludesFile` and line endings apply;
+- runs only one filter driver, from any config level: Git LFS's, exactly as `git lfs install` writes it (`clean = git-lfs clean -- %f`, `smudge = git-lfs smudge -- %f`, `process = git-lfs filter-process`, `required = true`), or `git lfs install --skip-smudge` (`smudge = git-lfs smudge --skip -- %f`, `process = git-lfs filter-process --skip`). A clean tree with Git LFS reads as its commit. When tracked files use any other driver, or Git LFS's with any value changed, the revision is unknown, and the reason names the driver. A driver could clean an edited file into the commit's blob, so the edit would read as committed;
+- drops the caller's `GIT_*` variables, and uses no replace refs;
+- runs nothing any config names: `core.fsmonitor=false`, `core.hooksPath=/dev/null`, `--no-ext-diff`, `--no-textconv`, and `--ignore-submodules=none`;
+- reads the revision as unknown when the repository's own config (`.git/config`, or a worktree's) includes other files. A filter driver no tracked file uses is turned off;
+- reads files the index hides from git's diff (assume-unchanged, skip-worktree) from the work tree, as their own part of the revision: one that differs from its index entry changes the revision, so a hidden edit can't pass as the commit, and a sparse checkout reads as its commit.
+
+The revision includes the untracked files git doesn't ignore, by name and content, as the person's excludes decide. When the revision can't be read, the hook's denial, the simulator and `nodrail evidence show` say why and what to do. Reading it needs git 2.31 or later (`git config --show-scope`, and the `GIT_CONFIG_*` variables through which drivers are turned off); with an older git the revision is unknown, and the reason says so. Every git command runs with constant options: a path goes on stdin, or once as `--path=<path>`, never as an argument git could read as an option.
+
+**Processes.** A check's command, and its setup, see only `PATH`, `PATHEXT`, `HOME`, `TEMP`/`TMP`/`TMPDIR`, `LANG`, `CI`, and on Windows `USERPROFILE`, `APPDATA`, `LOCALAPPDATA`, `SystemRoot` and `ComSpec`, plus `GIT_CEILING_DIRECTORIES`. On POSIX each starts in its own process group: on a timeout the whole group is killed, and once the command exits, whatever it left in its group is killed too. A descendant that starts its own session leaves the group and isn't. On Windows the tree is killed with `taskkill /T /F` on a timeout, while the command is still running; a process it leaves behind after exiting on its own isn't found, because Windows offers no tree for an exited process without native code, and an exited PID is never killed. A run that timed out is recorded with the exit code of the kill (`137`, 128 + SIGKILL, on POSIX) and answers `timed_out: true`.
+
+**What is recorded.** The check runner observes four fields and gives a run no meaning of its own:
+
+| Field         | Value                                                                                        |
+| ------------- | -------------------------------------------------------------------------------------------- |
+| `exit_code`   | The command's exit code; 128 + the signal when a signal ended it; 127 when it couldn't start |
+| `started_at`  | When the command started                                                                     |
+| `finished_at` | When it finished                                                                             |
+| `definition`  | `sha256:` over the check's name and its definition as `nodrail.yaml` resolves it             |
+
+The event keeps all four under `observed`. The value validated against the evidence's contract has each of them that the contract's shape declares, plus any field the check's `record` derives (below). The team's contract decides what is valid evidence; a gate's `where` decides what counts. A result the contract refuses is recorded as invalid evidence, which never meets a requirement. Each check name must be declared as runtime-observed evidence with a contract the team writes.
+
+Only the check runner's own events count for a check's evidence: `plan` pins each check's evidence to the producer `runtime:check` (a `sources` entry in the locked policy, below). An event that `nodrail evidence run`, or anything else, recorded under that name never meets a gate, and `evidence run` refuses the name.
+
+**The answer.** The tool answers with the event id, the revision, what it observed, the validation state and issues, and the end of the command's stdout and stderr (at most 4 KiB each, with what looks like a secret redacted) for diagnosing a failure. The output stays in that answer: it is never written to the ledger or the evidence value, and never leaves the machine.
+
+### What local check evidence can and can't stop
+
+Local runtime-observed evidence stops accidents and casual gaming: a stale result, a result for other work, a command the agent picked, a file planted where git ignores it, a check edited without review, a result written by another local producer, and an agent limited to the host's file tools and the rules' allowed commands. It doesn't stop an agent that can run arbitrary shell commands as the same user. Such an agent can write the copy while a check reads it and put it back before the check exits, plant files in folders above the checks folder, write the person's git config in a way the guard can't see (a script, a variable, a program that writes it), kill or replace the server, or edit the ledger through a path the guard can't see. The guard denies the common ways to write the person's git config (above), and only Git LFS's own filter driver is trusted, so a changed driver makes the revision unknown rather than clean. The guard reads commands as written; it is not a sandbox. A check and its setup run project code with the MCP process's permissions and can reach the network and the rest of the machine; use an isolated environment for untrusted check commands.
+
+A gate that must hold against such an agent requires `authority: externally-verified` evidence from CI (below), which the agent's machine can't produce.
+
+### Contracts for a check
+
+One contract reads the exit code, and the gate asks for 0. This page's examples are a starting point; every name in them is the team's:
 
 ```yaml
 - required_engine_version: 6
 - contracts:
     shapes:
-      check-passed:
+      check-run:
         properties:
-          status: { values: [passed], report: true }
-          exit_code: { type: integer, min: 0 }
+          exit_code: { type: integer }
     evidence:
       typecheck:
-        shape: check-passed
+        shape: check-run
         producers: [{ class: runtime-observed }]
         subject: revision
 - gate: Checked before deploying
   command: { prefix: pnpm deploy }
   requires:
-    - { evidence: typecheck, authority: runtime-observed, subject: revision }
-  otherwise: deny
-```
-
-To keep failures as valid evidence, for a report or a view, accept both statuses and write the condition in the gate:
-
-```yaml
-- contracts:
-    shapes:
-      check-result:
-        properties:
-          status: { values: [passed, failed], report: true }
-          exit_code: { type: integer, min: 0 }
-    evidence:
-      migration-review:
-        shape: check-result
-        producers: [{ class: runtime-observed }]
-        subject: revision
-- gate: Reviewed before migrating
-  command: { prefix: pnpm migrate }
-  requires:
     - {
-        evidence: migration-review,
+        evidence: typecheck,
         authority: runtime-observed,
         subject: revision,
-        where: { status: passed },
+        where: { exit_code: 0 },
       }
   otherwise: deny
 ```
 
-Without that `where`, a failed `migration-review` would meet the gate. `plan` notes, for information, each gate on a declared check whose contract accepts a failure and whose requirement has no `where`. Either way, `nodrail evidence show <name>` says whether the gate is met. Rerun the check after a fix: only the latest result for the current revision counts.
+A contract that accepts only a successful run (`exit_code: { type: integer, min: 0, max: 0 }`) records any other run as invalid evidence, so the gate needs no `where`. A contract that accepts failures too keeps them as valid evidence for a report or a view; then the `where` is what keeps the gate shut.
 
-The project chooses evidence names, check commands, gates, allowed agents, action scopes and sequencing. The same check can be gated on a tool call, a dispatch or another supported action. A project can also use `nodrail evidence run` when it needs a custom result payload. As with other runtime-observed evidence, this executes project code with the MCP process's permissions. Use an appropriately isolated environment for untrusted check commands.
+A contract written in other words, such as `status: { values: [passed] }`, asks for a field the check doesn't observe. The check derives it with a declared mapping, `record`: `from` an observed field (`exit_code`), and `map` from its value, written as text, to the recorded value, with `"*"` for any other. A value with no entry and no `"*"` records nothing.
+
+```yaml
+checks:
+  typecheck:
+    command: [pnpm, check]
+    record:
+      status: { from: exit_code, map: { "0": passed, "*": failed } }
+```
+
+`plan` notes, for information:
+
+- each gate on a declared check whose contract accepts a run that exits non-zero, and whose requirement has no `where`: such a gate opens on a failed run;
+- each gate on a declared check whose contract refuses even a run that exits 0, for example a contract that asks for `status` with no `record` for it: such a gate never opens.
+
+Either way, `nodrail evidence show <name>` says whether the gate is met. Rerun the check after a fix: only the latest result for the current revision counts.
+
+The project chooses evidence names, check commands, setup, subjects, gates, allowed agents, action scopes and sequencing. The same check can be gated on a tool call, a dispatch or another supported action. A project can also use `nodrail evidence run` for evidence that isn't a declared check when it needs a custom result payload.
+
+### Pinning evidence to one local producer
+
+A `sources` entry in a rule file (engine level 5, in that file) pins evidence to the one local producer whose runtime-observed events count for it, by the id that producer records: `runtime:check` for the check runner, `cli:evidence-run` for `nodrail evidence run`.
+
+```yaml
+- required_engine_version: 5
+- sources:
+    evidence: { ci-tests: cli:evidence-run }
+```
+
+`plan` writes one for every check `nodrail.yaml` declares, so a check whose evidence isn't declared as runtime-observed evidence in the policy is refused when the project is locked. An evidence is pinned once across the policy. The pin is local: what the control plane checks for externally verified evidence doesn't change. A producer id is only as strong as the ledger guard: it names the program that recorded an event, and anything that can write the ledger can write any id.
 
 `plan` fails activation when the guard isn't on (for example a settings file that sets `disableAllHooks`): "runtime-observed evidence needs the setup guard". There is no command that records evidence from a file.
 

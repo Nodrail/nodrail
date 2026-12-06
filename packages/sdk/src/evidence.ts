@@ -25,6 +25,11 @@ const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const time = z.iso.datetime({ offset: true });
 export const evidenceName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 
+/** The producer id of the check runner (`nodrail mcp --allow-checks`). */
+export const CHECK_PRODUCER = "runtime:check";
+/** The producer id of `nodrail evidence run`. */
+export const EVIDENCE_RUN_PRODUCER = "cli:evidence-run";
+
 export const evidenceEvent = z
   .object({
     type: z.literal("evidence.recorded"),
@@ -50,6 +55,8 @@ export const evidenceEvent = z
         exit_code: z.number().int(),
         started_at: time,
         finished_at: time,
+        /** The check runner's: the digest of the check's definition as it ran. */
+        definition: digest.optional(),
       })
       .strict(),
     validation: z
