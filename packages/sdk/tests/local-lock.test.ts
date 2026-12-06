@@ -22,6 +22,7 @@ let io: {
   kill: typeof process.kill;
   platform?: NodeJS.Platform;
   pause?: (ms: number) => void;
+  warn?: (message: string) => void;
 };
 
 let folder: string;
@@ -225,13 +226,18 @@ describe("on Windows, a lock path another process is deleting", () => {
     | "renameSync"
     | "utimesSync";
   let pause: ReturnType<typeof vi.fn<(ms: number) => void>>;
+  let warn: ReturnType<typeof vi.fn<(message: string) => void>>;
+  /** Milliseconds waited so far, as the lock asked to pause. */
+  const waited = () => pause.mock.calls.reduce((sum, [ms]) => sum + ms, 0);
 
   beforeEach(() => {
     pause = vi.fn<(ms: number) => void>();
+    warn = vi.fn<(message: string) => void>();
     io = {
       ...io,
       platform: "win32",
       pause,
+      warn,
       // 42 owns nothing any more; every other process is alive.
       kill: (pid, signal) => {
         if (pid === 42) throw errno("ESRCH");
@@ -328,6 +334,8 @@ describe("on Windows, a lock path another process is deleting", () => {
       setup();
       deleting(method, at, code);
       expect(() => acquireLocalLock(lockAt(), { io })).toThrow(LocalLockBusy);
+      // However many steps ran into it, the claim waited 1.5 s at most.
+      expect(waited()).toBeLessThanOrEqual(1_500);
       // Nothing of this claim is left: no prepared folder, no entry of its own.
       expect(
         readdirSync(folder).filter((name) => name.includes(".claim-")),
@@ -340,6 +348,19 @@ describe("on Windows, a lock path another process is deleting", () => {
         ).toEqual([]);
     },
   );
+
+  test("the lock, its guard and their release share one wait", () => {
+    expiredMarker(lockAt());
+    // The expired entry never goes, and the guard is slow to release.
+    let guardFailures = 8;
+    vi.spyOn(io.fs, "unlinkSync").mockImplementation((path) => {
+      if (inLock(String(path))) throw errno("EPERM");
+      if (inGuard(String(path)) && guardFailures-- > 0) throw errno("EPERM");
+      return fs.unlinkSync(path);
+    });
+    expect(() => acquireLocalLock(lockAt(), { io })).toThrow(LocalLockBusy);
+    expect(waited()).toBeLessThanOrEqual(1_500);
+  });
 
   test("a live holder's entry stays held while it can't be read", () => {
     const held = acquireLocalLock(lockAt(), { io });
@@ -373,6 +394,43 @@ describe("on Windows, a lock path another process is deleting", () => {
     expect(() => lock.renew()).toThrow("local write lock expired");
     deleting("unlinkSync", inLock, "EPERM");
     expect(() => lock.release()).not.toThrow();
+    // Its lease runs out and the next claim reclaims it: nothing to say.
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  test("renewal outlasts a timestamp that can never be set, briefly on a heartbeat", () => {
+    vi.useFakeTimers();
+    const lock = acquireLocalLock(lockAt(), { io });
+    try {
+      deleting("utimesSync", inLock, "EPERM");
+      expect(() => lock.renew()).not.toThrow();
+      expect(waited()).toBeGreaterThan(0);
+      expect(waited()).toBeLessThanOrEqual(1_500);
+      expect(lock.commit(() => "saved")).toBe("saved");
+      pause.mockClear();
+      vi.advanceTimersByTime(5_000);
+      // The heartbeat ran on the event loop: it waited 50 ms at most.
+      expect(waited()).toBeGreaterThan(0);
+      expect(waited()).toBeLessThanOrEqual(50);
+    } finally {
+      vi.restoreAllMocks();
+      lock.release();
+    }
+  });
+
+  test("a process lock that can never be released says others are blocked", () => {
+    const directory = lockAt();
+    deleting("unlinkSync", inLock, "EPERM");
+    expect(withProcessLock(directory, () => "done", io)).toBe("done");
+    expect(waited()).toBeLessThanOrEqual(1_500);
+    expect(warn).toHaveBeenCalledOnce();
+    expect(warn.mock.calls[0]![0]).toContain("until this one exits");
+    // Still held, as the warning says.
+    vi.restoreAllMocks();
+    expect(readdirSync(directory)).toHaveLength(1);
+    expect(() => withProcessLock(directory, () => "again", io)).toThrow(
+      "Another nodrail",
+    );
   });
 
   test("elsewhere, EPERM on the lock is a real error", () => {
@@ -381,5 +439,12 @@ describe("on Windows, a lock path another process is deleting", () => {
     deleting("readdirSync", (path) => path === lockAt(), "EPERM");
     expect(() => acquireLocalLock(lockAt(), { io })).toThrow("EPERM");
     expect(pause).not.toHaveBeenCalled();
+  });
+
+  test("elsewhere, EBUSY on a claim is a real error", () => {
+    io.platform = "linux";
+    deleting("renameSync", (path) => path === lockAt(), "EBUSY");
+    expect(() => acquireLocalLock(lockAt(), { io })).toThrow("EBUSY");
+    expect(readdirSync(folder)).toEqual([]);
   });
 });

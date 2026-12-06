@@ -8,6 +8,7 @@ const native = {
   platform: process.platform,
   pause: (ms: number) =>
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
+  warn: (message: string) => process.emitWarning(message),
 };
 type LockIO = {
   fs: Pick<
@@ -26,11 +27,32 @@ type LockIO = {
   kill: typeof process.kill;
   platform?: NodeJS.Platform;
   pause?: (ms: number) => void;
+  warn?: (message: string) => void;
 };
 
 const leaseMs = 30_000;
-/** Waits for paths being deleted elsewhere: about a second in all. */
-const settleWaits = [5, 10, 20, 40, 80, 120, 160, 200, 200, 200];
+/**
+ * The most an acquire, a commit or a release waits in all for paths being
+ * deleted elsewhere, however many of its steps (the lock, its guard, their
+ * entries) run into one. Each step's own filesystem calls come on top.
+ */
+const settleMs = 1_500;
+/** A heartbeat blocks the event loop, so it waits far less. */
+const heartbeatSettleMs = 50;
+
+/** Time left to wait, shared by every step of one operation. */
+type Budget = { left: number; next: number };
+const budget = (ms: number): Budget => ({ left: ms, next: 5 });
+
+/** Waits a little longer each time: false, without waiting, once spent. */
+function wait(io: LockIO, time: Budget) {
+  if (time.left <= 0) return false;
+  const ms = Math.min(time.next, time.left);
+  time.left -= ms;
+  time.next = Math.min(time.next * 2, 200);
+  (io.pause ?? native.pause)(ms);
+  return true;
+}
 
 function errno(error: unknown) {
   return (error as NodeJS.ErrnoException).code;
@@ -61,17 +83,15 @@ function settle<T>(io: LockIO, step: () => T): T {
   }
 }
 
-/** Runs `step` again while a deletion elsewhere is pending, then gives up. */
-function retrying<T>(io: LockIO, step: () => T): T {
-  for (const wait of settleWaits) {
+/** Runs `step` again while a deletion elsewhere is pending, within `time`. */
+function retrying<T>(io: LockIO, time: Budget, step: () => T): T {
+  for (;;) {
     try {
       return settle(io, step);
     } catch (error) {
-      if (!(error instanceof Pending)) throw error;
-      (io.pause ?? native.pause)(wait);
+      if (!(error instanceof Pending) || !wait(io, time)) throw error;
     }
   }
-  return settle(io, step);
 }
 
 export function processAlive(pid: number, kill = native.kill) {
@@ -124,7 +144,7 @@ function observedStale(folder: string, leased: boolean, io: LockIO) {
   return true;
 }
 
-function reclaim(folder: string, leased: boolean, io: LockIO) {
+function reclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
   const stale = observedStale(folder, leased, io);
   if (!stale) return false;
   // Recheck under the same guard used for committing a staged write. The
@@ -145,7 +165,7 @@ function reclaim(folder: string, leased: boolean, io: LockIO) {
   };
   if (!leased) return clear();
   try {
-    return withProcessLock(`${folder}.commit`, clear, io);
+    return guarded(`${folder}.commit`, clear, io, time);
   } catch (error) {
     if (error instanceof LocalLockBusy) return false;
     throw error;
@@ -159,7 +179,12 @@ export function withProcessLock<T>(
   work: () => T,
   io: LockIO = native,
 ): T {
-  const lock = acquireLocalLock(folder, { leased: false, io });
+  return guarded(folder, work, io, budget(settleMs));
+}
+
+/** Runs `work` under a process lock taken, and given back, within `time`. */
+function guarded<T>(folder: string, work: () => T, io: LockIO, time: Budget) {
+  const lock = acquire(folder, false, io, time);
   try {
     return work();
   } finally {
@@ -168,15 +193,14 @@ export function withProcessLock<T>(
 }
 
 /** Whether a failed claim found the lock taken, rather than failing outright. */
-const taken = (error: unknown) =>
-  ["EEXIST", "ENOTEMPTY", "EPERM", "EACCES", "EBUSY"].includes(
-    errno(error) ?? "",
-  );
+const taken = (error: unknown, io: LockIO) =>
+  ["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(errno(error) ?? "") ||
+  (errno(error) === "EBUSY" && pending(error, io));
 
 /** Reclaims what's stale: "cleared", "held", or "pending" mid-deletion elsewhere. */
-function tryReclaim(folder: string, leased: boolean, io: LockIO) {
+function tryReclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
   try {
-    return reclaim(folder, leased, io) ? "cleared" : "held";
+    return reclaim(folder, leased, io, time) ? "cleared" : "held";
   } catch (error) {
     if (error instanceof Pending) return "pending";
     throw error;
@@ -184,25 +208,24 @@ function tryReclaim(folder: string, leased: boolean, io: LockIO) {
 }
 
 /** Moves the prepared folder into place, reclaiming what's stale; false when busy. */
-function claim(prepared: string, folder: string, leased: boolean, io: LockIO) {
-  let waits = 0;
+function claim(
+  prepared: string,
+  folder: string,
+  { leased, io, time }: { leased: boolean; io: LockIO; time: Budget },
+) {
   for (let attempt = 0; attempt < 4;) {
     try {
       io.fs.renameSync(prepared, folder);
       return true;
     } catch (error) {
-      if (!taken(error)) throw error;
+      if (!taken(error, io)) throw error;
     }
-    const outcome = tryReclaim(folder, leased, io);
+    const outcome = tryReclaim(folder, leased, io, time);
     if (outcome === "held") return false;
     if (outcome === "cleared") attempt++;
-    else {
-      // Another contender is deleting part of the lock: look again once it
-      // has finished, and report busy if it never does.
-      const wait = settleWaits[waits++];
-      if (wait === undefined) return false;
-      (io.pause ?? native.pause)(wait);
-    }
+    // Another contender is deleting part of the lock: look again once it
+    // has finished, and report busy if it doesn't in time.
+    else if (!wait(io, time)) return false;
   }
   return false;
 }
@@ -212,10 +235,10 @@ function holding(marker: string, leased: boolean, io: LockIO) {
   const expired = () =>
     new LocalLockBusy("The local write lock expired. Run the command again.");
   return {
-    renew: () => {
+    renew: (time: Budget) => {
       let state: fs.Stats | undefined;
       try {
-        state = retrying(io, () =>
+        state = retrying(io, time, () =>
           io.fs.statSync(marker, { throwIfNoEntry: false }),
         );
       } catch (error) {
@@ -226,23 +249,29 @@ function holding(marker: string, leased: boolean, io: LockIO) {
         throw expired();
       const now = new Date();
       try {
-        retrying(io, () => io.fs.utimesSync(marker, now, now));
+        retrying(io, time, () => io.fs.utimesSync(marker, now, now));
       } catch (error) {
         // Still fresh, as just checked: the next heartbeat renews it.
         if (!(error instanceof Pending)) throw error;
       }
     },
     /** Whether the marker is gone, so its folder may be removed. */
-    remove: () => {
+    remove: (time: Budget) => {
       try {
-        retrying(io, () => io.fs.unlinkSync(marker));
+        retrying(io, time, () => io.fs.unlinkSync(marker));
         return true;
       } catch (error) {
         if (errno(error) === "ENOENT") return false;
-        // Already being deleted, by a reclaimer of an expired lease, or held
-        // open past every wait. Either way, the release has no more to do.
-        if (error instanceof Pending) return false;
-        throw error;
+        if (!(error instanceof Pending)) throw error;
+        // A leased marker left behind expires with its lease, and the next
+        // claim reclaims it. A process lock's marker counts as held for as
+        // long as this process lives, so other nodrail processes are busy
+        // until it exits: say so rather than leave them blocked unexplained.
+        if (!leased)
+          (io.warn ?? native.warn)(
+            `nodrail could not release the lock at ${dirname(marker)}: Windows keeps its entry in use. Other nodrail processes will find it busy until this one exits.`,
+          );
+        return false;
       }
     },
   };
@@ -253,13 +282,25 @@ export function acquireLocalLock(
   folder: string,
   { leased = true, io = native }: { leased?: boolean; io?: LockIO } = {},
 ) {
+  return acquire(folder, leased, io);
+}
+
+/**
+ * Takes the lock. A process lock taken as one step of a larger operation
+ * shares its `time`, for the claim and for the release.
+ */
+function acquire(folder: string, leased: boolean, io: LockIO, shared?: Budget) {
   io.fs.mkdirSync(dirname(folder), { recursive: true, mode: 0o700 });
   const prepared = io.fs.mkdtempSync(`${folder}.claim-`);
   const name = `${process.pid}-${randomUUID()}`;
   io.fs.writeFileSync(join(prepared, name), "", { flag: "wx", mode: 0o600 });
   let acquired = false;
   try {
-    acquired = claim(prepared, folder, leased, io);
+    acquired = claim(prepared, folder, {
+      leased,
+      io,
+      time: shared ?? budget(settleMs),
+    });
     if (!acquired)
       throw new LocalLockBusy(
         "Another nodrail is changing this project or machine. Try again when it has finished.",
@@ -268,12 +309,13 @@ export function acquireLocalLock(
     if (!acquired)
       io.fs.rmSync(prepared, { recursive: true, force: true, maxRetries: 5 });
   }
-  const { renew, remove } = holding(join(folder, name), leased, io);
+  const marker = holding(join(folder, name), leased, io);
+  const renew = () => marker.renew(budget(settleMs));
 
   const heartbeat = leased
     ? setInterval(() => {
         try {
-          renew();
+          marker.renew(budget(heartbeatSettleMs));
         } catch {
           // The next operation will reject this expired instance.
         }
@@ -283,18 +325,20 @@ export function acquireLocalLock(
   return {
     renew,
     commit<T>(write: () => T) {
-      return withProcessLock(
+      const time = budget(settleMs);
+      return guarded(
         `${folder}.commit`,
         () => {
-          renew();
+          marker.renew(time);
           return write();
         },
         io,
+        time,
       );
     },
     release() {
       clearInterval(heartbeat);
-      if (remove()) removeEmpty(folder, io);
+      if (marker.remove(shared ?? budget(settleMs))) removeEmpty(folder, io);
     },
   };
 }
