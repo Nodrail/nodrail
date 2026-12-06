@@ -422,8 +422,7 @@ function otherCodexHooks(
 export function appliedCodexHook(root: string) {
   return (
     nodrailCodexHooks(root).find(
-      ({ event, command }) =>
-        event === "PreToolUse" && !isObserveHook(command),
+      ({ event, command }) => event === "PreToolUse" && !isObserveHook(command),
     )?.command ?? null
   );
 }

@@ -133,7 +133,9 @@ describe("run limits at a hook without a control plane", () => {
         }),
         place,
       ).refusal,
-    ).toContain("background Agent calls have no synchronous completion boundary");
+    ).toContain(
+      "background Agent calls have no synchronous completion boundary",
+    );
     // A host that can't count dispatches still runs every other call.
     expect(runLimitGate(call(cwd), { ...place, host: "codex" })).toEqual({});
     expect(runLimitGate(call(cwd), place)).toEqual({});

@@ -9,12 +9,7 @@ import { holdProject, type Place } from "../project/store.ts";
 import { claudeUndoSteps, type UndoStep } from "./claude-settings.ts";
 import type { Step } from "./plan.ts";
 import { readBytes, removalStep, restoreThrough } from "./steps.ts";
-import {
-  adoptedCopy,
-  leadsOut,
-  readAdopted,
-  type Adopted,
-} from "./adopted.ts";
+import { adoptedCopy, leadsOut, readAdopted, type Adopted } from "./adopted.ts";
 import { CODEX_MARKETPLACE } from "./plugins.ts";
 import {
   applyUserUsage,

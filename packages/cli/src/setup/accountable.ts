@@ -34,7 +34,7 @@ import { compilePolicies } from "@nodrail/sdk/yaml";
 import type { Env } from "../config.ts";
 import { resolveUrl } from "../config.ts";
 import { unsharedKeyLimits } from "./key-limits.ts";
-import { HOST_NAMES, type Runtime } from "./state.ts";
+import type { Runtime } from "./state.ts";
 import { claudeActivation, lockedRevision } from "./status.ts";
 import { PROTECT_LIST, type DesiredFile } from "./team-files.ts";
 
@@ -276,24 +276,6 @@ function coordinationProblems(
 }
 
 /**
- * Dispatches are counted only on Claude Code, whose synchronous Agent calls
- * end in an outcome the hook sees. On another host a limit that counts
- * them only warns, whatever its mode, so the same policy keeps denying on
- * Claude Code.
- */
-function uncountedDispatches(document: PolicyDocument | null, host?: Runtime) {
-  if (!document || !host || host === "claude-code") return [];
-  return runLimitsOf(document)
-    .filter(
-      (limit) => limit.mode !== "warn" && limitCount(limit) === "dispatches",
-    )
-    .map(
-      ({ id }) =>
-        `Run limit ${id} counts dispatches, and ${HOST_NAMES[host]} doesn't report when a dispatch ends: here it only warns at each dispatch and counts none. Claude Code enforces it.`,
-    );
-}
-
-/**
  * Who records local evidence for a requirement: the check runner, when the
  * policy pins the evidence to it (a check of the same name), which an agent
  * runs with the MCP check tool; else the one local producer pinned, else a
@@ -436,12 +418,7 @@ export function accountablePlan(input: {
         : [],
     ),
   ];
-  return {
-    budgets,
-    evidence,
-    problems,
-    notes: uncountedDispatches(document, input.host),
-  };
+  return { budgets, evidence, problems };
 }
 
 /**

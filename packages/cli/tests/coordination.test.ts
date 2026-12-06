@@ -11,7 +11,11 @@ import { afterEach, describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
 import { nodrailDirectory } from "@nodrail/sdk/ledger";
 import { admitLeases } from "../../sdk/src/lease-store.ts";
-import { accountablePlan } from "../src/setup/accountable.ts";
+import {
+  accountablePlan,
+  effectiveDocument,
+} from "../src/setup/accountable.ts";
+import { uncountedDispatches } from "../src/setup/host-losses.ts";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
 import type { Runtime } from "../src/setup/state.ts";
 import { missingHooks } from "../src/setup/hook-drift.ts";
@@ -258,12 +262,7 @@ ${fields}`;
     // same policy keeps denying on Claude Code.
     expect(problems(grouped(), { host: "codex" })).toEqual([]);
     const notes = (host: Runtime, fields = "") =>
-      accountablePlan({
-        effective: grouped(fields),
-        guard: { active: true, detail: "" },
-        cloud: false,
-        host,
-      }).notes;
+      uncountedDispatches(effectiveDocument(grouped(fields)), host);
     expect(notes("codex")).toEqual([
       "Run limit one-per-customer counts dispatches, and Codex doesn't report when a dispatch ends: here it only warns at each dispatch and counts none. Claude Code enforces it.",
     ]);

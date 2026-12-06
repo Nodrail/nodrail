@@ -1011,12 +1011,12 @@ description: Translates content.`,
       expect(out).toContain("Read from outside the project");
       expect(out).toContain(".codex/agents/analyst.toml");
       expect(out).toContain(".github/agents/translator.agent.md");
-      expect(readlinkSync(join(p.cwd, ".codex", "agents", "analyst.toml"))).toBe(
-        relative(join(p.cwd, ".codex", "agents"), external.codex),
-      );
-      expect(readlinkSync(join(p.cwd, ".github", "agents", "translator.agent.md"))).toBe(
-        relative(join(p.cwd, ".github", "agents"), external.copilot),
-      );
+      expect(
+        readlinkSync(join(p.cwd, ".codex", "agents", "analyst.toml")),
+      ).toBe(relative(join(p.cwd, ".codex", "agents"), external.codex));
+      expect(
+        readlinkSync(join(p.cwd, ".github", "agents", "translator.agent.md")),
+      ).toBe(relative(join(p.cwd, ".github", "agents"), external.copilot));
     });
 
     test("without --follow-links, each link out is skipped with a hint, and the rest comes through", async () => {
