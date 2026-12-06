@@ -3,6 +3,7 @@ import { readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { readHostCredential, telemetryId } from "@nodrail/sdk/command-line";
+import { parse } from "yaml";
 import { z } from "zod";
 import { saveToken } from "../src/config.ts";
 import { appliedEnrollments } from "../src/setup/applied-enrollment.ts";
@@ -40,7 +41,7 @@ function machineStatus(
   });
 }
 
-async function connected() {
+async function connected(overrides: Record<string, string> = {}) {
   const state = {
     revision: 1,
     additions: ["agent lead", "Never read secrets (.env)", "Project rule"],
@@ -232,6 +233,7 @@ async function connected() {
   const p = await locked(
     {
       ...RESOURCES,
+      ...overrides,
       "nodrail.yaml": `${RESOURCES["nodrail.yaml"].replace("imports:\n", 'imports:\n  - "@nodrail/read-only"\n')}id: ${ID}
 connect:
   url: ${ORIGIN}
@@ -731,6 +733,32 @@ connect: { url: ${ORIGIN}, workspace: acme, environment: development, decide: cl
     expect(result.out).toContain("then run `nodrail apply` again");
     expect(state.applies).toEqual([]);
     expect(readFileSync(file, "utf8")).toBe("damaged");
+  });
+
+  test("a Team with no entry declares the session agent its rules name", async () => {
+    const { p, state } = await connected({
+      "resources/team.yaml": RESOURCES["resources/team.yaml"].replace(
+        "  entry: lead\n",
+        "",
+      ),
+    });
+    const apply = await p.run("apply", "--yes");
+    expect(apply.code, apply.out).toBe(0);
+    const [sent] = state.applies;
+    const declared = new Set(sent?.declarations.agents.map(({ key }) => key));
+    expect(declared).toContain("main");
+    const named = (parse(sent!.yaml) as { agent?: string }[])
+      .flatMap((item) => (item.agent ? [item.agent] : []))
+      .filter((name, index, all) => all.indexOf(name) === index);
+    expect(named).toContain("main");
+    for (const name of named) expect(declared).toContain(name);
+  });
+
+  test("a Team with an entry declares only its Agents", async () => {
+    const { p, state } = await connected();
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const keys = state.applies[0]?.declarations.agents.map(({ key }) => key);
+    expect(keys).toEqual(["lead", "loner", "publisher"]);
   });
 
   test("previews and adopts bootstrap, publishes intentions, then reuses or rotates the machine key", async () => {

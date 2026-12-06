@@ -5,6 +5,7 @@ import type { Runtime, Tested } from "./project-manifest.ts";
 import type { Connect } from "./connect-schema.ts";
 import type { Telemetry } from "./telemetry-schema.ts";
 import { localRef, resourceName } from "./project-manifest.ts";
+import { MAIN_AGENT } from "./runs.ts";
 
 /**
  * The setup's typed resources, Kubernetes style: each document says its
@@ -139,8 +140,11 @@ export const RESOURCE_KINDS: readonly ResourceKind[] = [
   "PolicyBinding",
 ];
 
-/** Who the policy hook says a session is when the team names no entry. */
-export const SESSION_AGENT = "main";
+/**
+ * Who the policy hook says a session is when the team names no entry: the
+ * agent a run's events name outside any step, so rules and runs agree.
+ */
+export const SESSION_AGENT = MAIN_AGENT;
 
 /** Where a resource was declared, for messages and for its relative paths. */
 type Declared = { name: string; file: string };
