@@ -347,11 +347,17 @@ describe("a check's processes", () => {
       const pidFile = join(marks, "grandchild.pid");
       const late = join(marks, "late.txt");
       // The grandchild records its pid, then writes `late` if it survives.
-      const grandchild = `require('fs').writeFileSync(${JSON.stringify(pidFile)}, String(process.pid)); setTimeout(() => require('fs').writeFileSync(${JSON.stringify(late)}, 'alive'), 2500)`;
-      const parent = `require('child_process').spawn(process.execPath, ['-e', ${JSON.stringify(grandchild)}], { stdio: 'ignore' }); setInterval(() => {}, 1000)`;
+      // Both scripts are constant: the paths reach them as arguments.
+      const grandchild =
+        "const [pid, late] = process.argv.slice(1); require('fs').writeFileSync(pid, String(process.pid)); setTimeout(() => require('fs').writeFileSync(late, 'alive'), 2500)";
+      const parent =
+        "require('child_process').spawn(process.execPath, ['-e', ...process.argv.slice(1)], { stdio: 'ignore' }); setInterval(() => {}, 1000)";
+      const argv = [parent, grandchild, pidFile, late].map((value) =>
+        JSON.stringify(value),
+      );
       const project = await lockedProject({
         "nodrail.yaml": manifest(
-          `  hang:\n    command: [${node}, "-e", ${JSON.stringify(parent)}]\n    timeout_seconds: 1\n`,
+          `  hang:\n    command: [${node}, "-e", ${argv.join(", ")}]\n    timeout_seconds: 1\n`,
         ),
         "policy.yaml": OBSERVED(["hang"]),
       });
