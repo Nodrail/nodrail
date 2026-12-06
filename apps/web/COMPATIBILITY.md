@@ -51,6 +51,19 @@ step, and as `issue` in each access check.
 - With `runs:` in nodrail.yaml, apply passes `--runs` to the hook. An older
   hook doesn't take the flag and refuses every call, so update the CLI and
   the hook together.
+- Issue keys are read from the branch, or from a dispatch brief's `issue`,
+  only when nodrail.yaml declares `runs.issue_pattern` or the policy has a
+  limit `across: issue`. A project built from an earlier revision of this
+  line read them by default; it now records only `NODRAIL_ISSUE`. To keep
+  reading keys such as `ENG-123`, add the old default and run
+  `nodrail apply`:
+
+  ```yaml
+  runs:
+    issue_pattern: '[A-Z][A-Z0-9]+-\d+'
+  ```
+
+  Keys a run already pinned in its ledger stay pinned.
 
 ## Run limits per issue
 
@@ -62,12 +75,51 @@ full limit that only warns answers as `run_limit_warning`; a hook from
 before this revision can't read a policy that has either, so it fails
 closed. No migration: a limit per issue counts `active_sessions.issue_key`.
 
-Cloud admission replies with `unsupported_group_by` for grouped limits because
-it lacks validated dispatch fields and completion events. It reports the rule
-as uncounted in `mode: warn`. Local Claude Code supports project-scoped
-synchronous `Agent` and `Task` calls grouped by a validated, reportable scalar
-brief field. The recorded lifetime spans admission through the matching tool
-outcome or parent `SessionEnd`.
+## Run limits grouped by a brief field
+
+A run limit with `group_by` counts synchronous subagent dispatches, never
+runs. The access check counts nothing for it yet, because it lacks the
+validated brief field and the dispatch's outcome. A connected hook from this
+revision marks a call that starts a subagent with `dispatch=1`, and the
+access check answers only that call: with `run_limit` carrying
+`unsupported_group_by` in deny mode, or `run_limit_warning` in `mode: warn`.
+Every other call and heartbeat is admitted as if the grouped limit weren't
+there. `plan` and `apply` refuse a connected project with a grouped limit in
+deny mode, since every dispatch would be denied; `mode: warn` is allowed.
+
+- A server from before this revision refused every call of a run under a
+  grouped deny limit, and a hook from before it sends no `dispatch`. Upgrade
+  the server and the hook together.
+- An older server ignores `dispatch`.
+- A hook from before `group_by` existed reads the compiled run limit with a
+  strict schema, so it can't read a policy that has one and fails closed:
+  it denies every call until it is updated. Update hooks before publishing
+  such a policy.
+- Local Claude Code counts project-scoped synchronous `Agent` and `Task`
+  calls grouped by a reported, unclassified scalar brief field. A dispatch
+  counts from admission until its matching outcome, its parent session's
+  `Stop` or `SessionEnd`, a resumed session, or an hour after its session's
+  last sign of life. The leases are kept in `dispatch-leases.json` in the
+  clone's Nodrail folder. A lease file written by this revision carries a
+  session ref and limit id per lease, which a hook from before it can't read,
+  so it fails closed on grouped dispatches until updated.
+
+## Receipt telemetry (schema 3)
+
+`telemetry.traces.receipts: true` turns a report-only project's OTLP export
+into schema 3 and adds a `nodrail.contract.event` span for each declared
+receipt, with only its projected fields. The Insights scorecard can then
+group those finishes by a receipt field. A server from before this revision
+keeps the receipt events but has no `field` grouping, so the events count
+toward a field scorecard once the server is upgraded. A receipt whose
+projection digest isn't registered is rejected either way. A CLI or SDK from before this
+revision rejects a telemetry file with `receipts`, as the file's schema is
+strict: the hook warns and turns telemetry off, and decisions are
+unaffected. Update the CLI and hook before setting it.
+
+Scorecard attribution in both report-only and connected projects comes
+from receipts the agents report about their own work. Treat a field
+scorecard as the agents' account, checked for shape, not as an audit.
 
 ## Receipt text (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
 

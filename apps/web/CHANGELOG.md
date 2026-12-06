@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- A run limit grouped by a brief field no longer refuses every call of a connected run. The access check answers it only for a call the hook marks `dispatch=1`, a subagent dispatch, which it still refuses (or warns of in `mode: warn`) because it can't count dispatches by brief field yet.
+
 - Moved public source and releases to [Nodrail/nodrail](https://github.com/Nodrail/nodrail). Public CI starts Mailpit for the real SMTP notification test.
 - Isolated the pinned Cloud build, database migration and Vercel upload so each runs with only the inputs and credentials it needs.
 

@@ -17,6 +17,8 @@ export type Beat = {
   call?: string;
   /** The issue the run works on (`ENG-123`), as the hook said. */
   issue?: string;
+  /** The call starts a subagent: the only call a grouped run limit counts. */
+  dispatch?: boolean;
 };
 
 /**

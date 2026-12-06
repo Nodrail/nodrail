@@ -8,6 +8,7 @@ import {
 } from "./coordination-rules.ts";
 import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
+import { isDispatchCall } from "./grouped-dispatch.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
@@ -90,7 +91,14 @@ const unplaced =
  * Where a call is: its run, its session's hash, the heartbeat event and the
  * run's issue key.
  */
-type Place = { run?: string; session?: string; event?: string; issue?: string };
+type Place = {
+  run?: string;
+  session?: string;
+  event?: string;
+  issue?: string;
+  /** "1" on a call that starts a subagent, the one call grouped limits count. */
+  dispatch?: "1";
+};
 
 export function accessChecks(
   config: RemoteConfig | null | undefined,
@@ -145,7 +153,12 @@ export function accessChecks(
  * sent. Throws when the key can't be computed.
  */
 function runOf(
-  event: { session_id?: unknown; cwd?: unknown; hook_event_name?: unknown },
+  event: {
+    session_id?: unknown;
+    cwd?: unknown;
+    hook_event_name?: unknown;
+    tool_name?: unknown;
+  },
   env: Environment,
   issues: IssueSettings,
 ): Place {
@@ -164,6 +177,9 @@ function runOf(
     session: sessionRef(session),
     ...(typeof name === "string" && HEARTBEATS.has(name)
       ? { event: name }
+      : {}),
+    ...(name === "PreToolUse" && isDispatchCall(event)
+      ? { dispatch: "1" as const }
       : {}),
   };
 }

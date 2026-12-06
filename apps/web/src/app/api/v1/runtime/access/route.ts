@@ -93,13 +93,19 @@ function readPlace(query: URLSearchParams) {
       query.get("event") ?? undefined,
     ),
     issue: parseInput(issueKey.optional(), query.get("issue") ?? undefined),
+    /** `dispatch=1`: the call starts a subagent, which grouped limits count. */
+    dispatch:
+      parseInput(
+        z.literal("1").optional(),
+        query.get("dispatch") ?? undefined,
+      ) === "1",
   };
 }
 
 /** What the answer says of the call's run: its stop, and its run limit. */
 async function runAnswer(
   context: RuntimeContext,
-  { run, session, event, issue }: ReturnType<typeof readPlace>,
+  { run, session, event, issue, dispatch }: ReturnType<typeof readPlace>,
   pinned: {
     call: string | undefined;
     digest: string | null;
@@ -113,7 +119,7 @@ async function runAnswer(
   // A stopped run, like a paused agent, is denied anyway: it takes no slot.
   const coordinated = await coordinateRun(
     context,
-    run && session ? { run, session, event, call, issue } : null,
+    run && session ? { run, session, event, call, issue, dispatch } : null,
     { ...admission, refused: admission.refused || !!stopped },
   );
   return {
