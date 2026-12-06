@@ -6,6 +6,7 @@ import type {
   PolicyRule,
   Requirement,
 } from "./policies.ts";
+import { describeWhere } from "./run-receipts.ts";
 import {
   acceptedRelation,
   combineRelations,
@@ -154,8 +155,14 @@ export function entryAspects(before: Entry, after: Entry, gate: boolean) {
   ];
 }
 
-export const describeRequirement = ({ agent, verdicts, since }: Requirement) =>
-  `${agent}: ${verdicts.join(" or ") || "a valid receipt"}${since.length ? ` since ${since.join(", ")}` : ""}`;
+/** "qa: pass since dev", "builder: a valid receipt where status is done". */
+export const describeRequirement = ({
+  agent,
+  verdicts,
+  since,
+  where = [],
+}: Requirement) =>
+  `${agent}: ${verdicts.join(" or ") || "a valid receipt"}${where.length ? ` where ${describeWhere(where)}` : ""}${since.length ? ` since ${since.join(", ")}` : ""}`;
 
 /**
  * Agents a gate waits for check the work, so their commands don't count as

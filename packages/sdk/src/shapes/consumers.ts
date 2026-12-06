@@ -11,10 +11,15 @@ import {
 } from "./grammar.ts";
 import { REMOVED_KEYS } from "../removed-syntax.ts";
 import { satisfiesAuthority } from "./authority.ts";
-import { ACCOUNTABLE_ENGINE_LEVEL, CONTRACTS_ENGINE_LEVEL } from "./limits.ts";
+import {
+  ACCOUNTABLE_ENGINE_LEVEL,
+  CONTRACTS_ENGINE_LEVEL,
+  GENERAL_ENGINE_LEVEL,
+} from "./limits.ts";
 import { bound, dotted, type Registry } from "./registry.ts";
 import type { Path } from "./resolve.ts";
 import type { ResolvedShape } from "./types.ts";
+import { roleProperty } from "./validate.ts";
 import { compileWhere, propertyAt, single, type Scope } from "./where.ts";
 
 const grammarIssues = (
@@ -63,6 +68,16 @@ const usesContracts = (item: PolicyItem) =>
       ["where", "authority", "subject", "evidence"].some((key) => key in r),
   );
 
+/** A requirement on an agent with no verdict is engine level 7. */
+const usesGeneral = (item: PolicyItem) =>
+  (item.requires ?? []).some(
+    (r) =>
+      typeof r === "object" &&
+      r !== null &&
+      !("evidence" in r) &&
+      !("verdict" in r),
+  );
+
 /** Evidence requirements and numeric budgets (C03) are engine level 5. */
 const usesAccountable = (item: PolicyItem) =>
   Boolean(item.sum || item.unit) ||
@@ -96,9 +111,7 @@ function checkVerdicts(
   words: string[],
   at: Path,
 ) {
-  const verdict = Object.values(shape.properties).find(
-    (p) => p.role === "verdict",
-  );
+  const [, verdict] = roleProperty(shape, "verdict") ?? [];
   if (words.length && !verdict)
     registry.report(
       "verdict-value",
@@ -344,7 +357,13 @@ export function compilePolicy(registry: Registry, items: unknown[], at: Path) {
   );
   parsed.forEach((item, index) => {
     if (!item) return;
-    if (usesContracts(item) && level < CONTRACTS_ENGINE_LEVEL)
+    if (usesGeneral(item) && level < GENERAL_ENGINE_LEVEL)
+      registry.report(
+        "engine-level",
+        [...at, index],
+        `A requirement without verdict needs required_engine_version: ${GENERAL_ENGINE_LEVEL} in this file, so older engines refuse it`,
+      );
+    else if (usesContracts(item) && level < CONTRACTS_ENGINE_LEVEL)
       registry.report(
         "engine-level",
         [...at, index],

@@ -162,10 +162,21 @@ export function roleValue(
   value: Record<string, unknown>,
   role: "verdict" | "findings" | "usage",
 ) {
-  const name = Object.keys(shape.properties).find(
-    (key) => shape.properties[key]!.role === role,
-  );
+  const [name] = roleProperty(shape, role) ?? [];
   return name === undefined ? undefined : value[name];
+}
+
+/**
+ * The top-level property a shape gives a role, with its name: where every
+ * reader of a role finds it. Undefined when the shape gives none.
+ */
+export function roleProperty(
+  shape: ResolvedShape,
+  role: NonNullable<ResolvedProperty["role"]>,
+): [string, ResolvedProperty] | undefined {
+  return Object.entries(shape.properties).find(
+    ([, property]) => property.role === role,
+  );
 }
 
 /**

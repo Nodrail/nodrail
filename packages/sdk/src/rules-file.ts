@@ -50,10 +50,11 @@ export {
  * requirements with `where`, `authority` and `subject` (document version 3).
  * 5 adds numeric budgets and evidence (document version 4); 6 adds loop
  * guards, run limits, path locks and telemetry budgets (document version 5).
- * Engines up to 3 refuse a file that asks for 4, so a contract is never
- * read with its checks ignored.
+ * 7 adds requirements with only `where` and receipts with no verdict role,
+ * in the same documents. Engines up to 3 refuse a file that asks for 4, so a
+ * contract is never read with its checks ignored.
  */
-export const ENGINE_VERSION = 6;
+export const ENGINE_VERSION = 7;
 
 const MAX_FILE_BYTES = 1024 * 1024;
 

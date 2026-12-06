@@ -86,7 +86,11 @@ export const accepts = (event: Finished, requirement: Requirement) =>
 
 /** With a contract: only a valid receipt, read with the pinned contract, counts. */
 function receiptShortfall(event: Finished, requirement: Requirement) {
-  if (!requirement.contract) return null;
+  // Nothing to accept by, as Cloud's SQL: no verdicts and no contract.
+  if (!requirement.contract)
+    return requirement.verdicts.length
+      ? null
+      : "it names neither a verdict nor a declared receipt";
   const { receipt } = event;
   if (!receipt || receipt.state === "missing")
     return `its last step ended without a ${requirement.agent} receipt`;
@@ -141,6 +145,10 @@ function describeCondition(condition: CompiledCondition) {
   return `${path} is ${ends.join(" and ")}`;
 }
 
+/** A requirement's `where` in words: "status is done and findings.major is at most 2". */
+export const describeWhere = (where: CompiledCondition[]) =>
+  where.map(describeCondition).join(" and ");
+
 /** The requirement in words: only declared values, never an observed one. */
 export function describeRequirement({
   agent,
@@ -154,8 +162,7 @@ export function describeRequirement({
       ? `${agent} with ${verdicts.join(" or ")}`
       : `a valid ${agent} receipt`,
   ];
-  if (where?.length)
-    parts.push(`where ${where.map(describeCondition).join(" and ")}`);
+  if (where?.length) parts.push(`where ${describeWhere(where)}`);
   if (since.length)
     parts.push(`after the last change or ${since.join(" or ")} work`);
   if (subject === "revision") parts.push("on the current revision");

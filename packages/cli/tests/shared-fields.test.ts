@@ -123,7 +123,10 @@ describe("plan's note on gate conditions over receipt values", () => {
     const lines = notes(
       { decide: "cloud" },
       local,
-      GATE.replace("      verdict: pass\n", ""),
+      GATE.replace("      verdict: pass\n", "").replace(
+        "required_engine_version: 4",
+        "required_engine_version: 7",
+      ),
     );
     expect(lines.join("\n")).not.toContain("keeps its verdict local");
     expect(lines).toContain(

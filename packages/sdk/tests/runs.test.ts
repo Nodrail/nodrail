@@ -637,8 +637,8 @@ describe("9. versions", () => {
   });
 
   test("a file asking for a newer engine is refused", () => {
-    expect(issues("- required_engine_version: 7\n")).toEqual([
-      "This file needs engine version 7; this is 6.",
+    expect(issues("- required_engine_version: 8\n")).toEqual([
+      "This file needs engine version 8; this is 7.",
     ]);
   });
 });

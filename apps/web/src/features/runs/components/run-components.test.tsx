@@ -1,6 +1,10 @@
 import { render, screen, within } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
-import { requirementStatusText, type RunEntryDto } from "@/contracts/v1/runs";
+import {
+  requirementLabel,
+  requirementStatusText,
+  type RunEntryDto,
+} from "@/contracts/v1/runs";
 import { gateHold } from "../../../../tests/support/hold-fixture";
 import { RunHold } from "./run-hold";
 import { RunTimeline } from "./run-timeline";
@@ -194,5 +198,40 @@ describe("requirement status lines", () => {
     ],
   ])("%o reads %s", (status, text) => {
     expect(requirementStatusText({ ...base, ...status })).toBe(text);
+  });
+});
+
+describe("a requirement with only where", () => {
+  const base = {
+    agent: "builder",
+    verdicts: [],
+    since: [],
+    where: [{ path: ["status"], op: "eq" as const, value: "done" }],
+  };
+  const at = "2026-11-01T10:00:00Z";
+
+  test("reads its conditions, and never an empty verdict list", () => {
+    expect(requirementLabel(base)).toBe(
+      "builder must give a valid receipt where status is done",
+    );
+    expect(requirementLabel({ ...base, since: ["dev"] })).toBe(
+      "builder must give a valid receipt where status is done after the latest change and after any dev step",
+    );
+  });
+
+  test.each([
+    [
+      { met: false, reported: null },
+      "builder hasn't reported (needs a valid receipt where status is done)",
+    ],
+    [
+      { met: false, reported: { verdict: null, at } },
+      "builder reported (needs a valid receipt where status is done)",
+    ],
+    [{ met: true, reported: { verdict: null, at } }, "builder reported"],
+  ])("%o reads %s", (status, text) => {
+    const line = requirementStatusText({ ...base, ...status });
+    expect(line).toBe(text);
+    expect(line).not.toMatch(/verdict|needs \(\)|needs \)/);
   });
 });

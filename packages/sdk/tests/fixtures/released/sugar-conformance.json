@@ -701,6 +701,20 @@
     "An evidence requirement says subject: revision, so only evidence about the current work counts (subject)"
    ]
   },
+  "packages/sdk/tests/fixtures/contracts/C01/rejected-requirement-without-verdict.yaml": {
+   "issues": [
+    "grammar@policy.1.requires.0",
+    "unknown-reference@policy.1.requires.1.agent",
+    "verdict-value@policy.1.requires.2.verdict"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f",
+   "policy": [
+    "A requirement on a receipt names its verdict, a where, or both (grammar)",
+    "developer has no declared receipt: name the verdict it must give (unknown-reference)",
+    "This receipt has no verdict role: gate on its fields with where (verdict-value)"
+   ]
+  },
   "packages/sdk/tests/fixtures/contracts/C01/rejected-where-missing-receipt.yaml": {
    "issues": [
     "unknown-reference@policy.1.requires.0.agent"
@@ -709,6 +723,17 @@
    "shapes": "74234e98afe7498f",
    "policy": [
     "developer has no declared receipt to read where from (unknown-reference)"
+   ]
+  },
+  "packages/sdk/tests/fixtures/contracts/C01/rejected-where-only-below-level-7.yaml": {
+   "issues": [
+    "engine-level@policy.1"
+   ],
+   "digests": [],
+   "shapes": "74234e98afe7498f",
+   "policy": [
+    "A requirement without verdict reads writer's declared receipt with where; it needs required_engine_version: 7 in this file, so older engines refuse it.",
+    "receipt writer has no verdict role; it needs required_engine_version: 7 in this file, so older engines refuse it."
    ]
   },
   "packages/sdk/tests/fixtures/contracts/C01/valid-merge-gate.yaml": {
@@ -1049,6 +1074,31 @@
    ],
    "digests": [],
    "shapes": "74234e98afe7498f"
+  },
+  "packages/sdk/tests/fixtures/contracts/S01/valid-receipt-without-verdict.yaml": {
+   "issues": [],
+   "digests": [
+    ".digest=437fd0c4de736b55",
+    ".shapes.notes.contract=ea13889e86462d37",
+    ".shapes.notes.projection.digest=28119742130bfc6e",
+    ".bindings[0].digest=abf42b0d0502ecb2"
+   ],
+   "shapes": "97dfd9a23be510f1",
+   "document": "811d20424e4483df",
+   "decisions": [
+    "written-before-publishing | writer | its last step ended without a writer receipt | Gate written-before-publishing needs a valid writer receipt where status is done (its last step ended without a writer receipt).",
+    "written-before-publishing | writer | its last step ended without a writer receipt | Gate written-before-publishing needs a valid writer receipt where status is done (its last step ended without a writer receipt).",
+    "written-before-publishing | writer | its last receipt doesn't meet the where conditions | Gate written-before-publishing needs a valid writer receipt where status is done (its last receipt doesn't meet the where conditions).",
+    "written-before-publishing | writer | met | open",
+    "written-before-publishing | writer | its last receipt doesn't meet the where conditions | Gate written-before-publishing needs a valid writer receipt where status is done (its last receipt doesn't meet the where conditions).",
+    "written-before-publishing | writer | its last receipt doesn't meet the where conditions | Gate written-before-publishing needs a valid writer receipt where status is done (its last receipt doesn't meet the where conditions).",
+    "written-before-publishing | writer | met | open",
+    "written-before-publishing | writer | its last receipt was invalid ((value): not-final) | Gate written-before-publishing needs a valid writer receipt where status is done (its last receipt was invalid ((value): not-final)).",
+    "written-before-publishing | writer | its last step ended without a writer receipt | Gate written-before-publishing needs a valid writer receipt where status is done (its last step ended without a writer receipt).",
+    "written-before-publishing | writer | its last receipt was validated against another revision of the contract | Gate written-before-publishing needs a valid writer receipt where status is done (its last receipt was validated against another revision of the contract).",
+    "written-before-publishing | writer | met | open",
+    "written-before-publishing | writer | met | open"
+   ]
   },
   "packages/sdk/tests/fixtures/contracts/S01/valid-team-developer-header.yaml": {
    "issues": [],

@@ -323,7 +323,7 @@ describe("agents without a declared receipt", () => {
 
 // A receipt with no verdict role, gated on the team's own field: Cloud
 // evaluates the requirement's `where` alone, as the hook does.
-const WHERE_ONLY_RULES = `- required_engine_version: 4
+const WHERE_ONLY_RULES = `- required_engine_version: 7
 
 - contracts:
     shapes:
@@ -402,5 +402,29 @@ describe("a requirement with only where, on a receipt with no verdict role", () 
     expect(answer.rows).toEqual([
       { group: null, values: { first_pass: { count: 1, of: 3 } } },
     ]);
+  });
+});
+
+describe("a requirement with only where, after its contract changes", () => {
+  test("a receipt checked against the earlier contract holds, as contract_changed", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, WHERE_ONLY_RULES);
+    await built(token, "feat/stale", "done");
+    expect((await dispatch(token, "github", { key: "feat/stale" })).code).toBe(
+      "READY",
+    );
+    await publish(
+      w,
+      WHERE_ONLY_RULES.replace(
+        "status: { values: [done, blocked] }",
+        "status: { values: [done, blocked] }\n          note: { type: string, max: 200, optional: true }",
+      ),
+    );
+    const held = await heldCheck(w, token, "feat/stale");
+    expect(held).toMatchObject({
+      met: false,
+      check: { reason: "contract_changed" },
+    });
+    expect(JSON.stringify(held?.check)).not.toMatch(/verdict/i);
   });
 });

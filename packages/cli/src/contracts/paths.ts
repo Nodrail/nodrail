@@ -5,6 +5,7 @@ import {
   isShared,
   isText,
   projectShape,
+  roleProperty,
   type CompiledContracts,
   type ResolvedProperty,
   type ResolvedShape,
@@ -145,9 +146,7 @@ const LOCAL_VERDICT = "the contract keeps its verdict local";
  * there.
  */
 function localVerdict(shape: ResolvedShape) {
-  const found = Object.entries(shape.properties).find(
-    ([, property]) => property.role === "verdict",
-  );
+  const found = roleProperty(shape, "verdict");
   return found && !isShared(found[1]) ? found[0] : null;
 }
 

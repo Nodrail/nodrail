@@ -2,6 +2,11 @@ export { evidencePins } from "./evidence-pins.ts";
 export { compilePolicies } from "./compile.ts";
 export { renderPolicies } from "./render.ts";
 export {
+  GENERAL_ENGINE_LEVEL,
+  usesGeneralForm,
+  withoutVerdictRole,
+} from "./general-form.ts";
+export {
   permissionChanges,
   type PermissionChange,
   type PermissionImpact,

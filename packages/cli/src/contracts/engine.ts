@@ -14,6 +14,8 @@ export {
   projectValue,
   readBrief,
   readContractReceipt,
+  receiptContracts,
+  roleProperty,
   headerMatcher,
   validateValue,
   PAYLOAD_BYTES,

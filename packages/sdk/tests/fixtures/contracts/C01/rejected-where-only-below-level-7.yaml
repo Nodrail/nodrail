@@ -1,0 +1,25 @@
+description: >-
+  A requirement with only where asks for engine level 7 in its file, so an
+  engine that would wait for a verdict it can't get refuses the file instead.
+nodrail.yaml:
+  shapes:
+    notes:
+      properties:
+        status: { values: [done, blocked] }
+  receipts:
+    writer: { shape: notes }
+resources:
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: writer }
+    spec: { receipt: writer }
+policy:
+  - required_engine_version: 6
+  - gate: Written before publishing
+    tool: outbox
+    operation: publish
+    resource: { kind: channel, match: any }
+    requires:
+      - { agent: writer, where: { status: done } }
+expect:
+  - { code: engine-level, path: policy.1 }

@@ -58,7 +58,11 @@ export function reportSchemaIssues(
   fallback: string,
   collector: Collector,
 ) {
+  // A requirement without verdict that reads no receipt is already refused
+  // at its own line, in words; its empty `verdicts` would only repeat it.
+  const refused = collector.issues.length > 0;
   for (const issue of issues) {
+    if (refused && issue.path.at(-1) === "verdicts") continue;
     const section = (
       typeof issue.path[0] === "string" && issue.path[0] in sections
         ? issue.path[0]

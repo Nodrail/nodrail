@@ -166,7 +166,7 @@ describe("older engines refuse contracts instead of ignoring them", () => {
 
   test("a rule file asking for a later engine level, or with a rule where", () => {
     const level = compilePolicies([
-      { name: "a.yaml", text: "- required_engine_version: 7\n" },
+      { name: "a.yaml", text: "- required_engine_version: 8\n" },
     ]);
     expect(level.ok).toBe(false);
     const where = compilePolicies([

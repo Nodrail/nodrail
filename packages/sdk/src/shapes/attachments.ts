@@ -10,7 +10,7 @@ import { agentResource } from "./grammar-agent.ts";
 import { bind, type Registry } from "./registry.ts";
 import type { Path } from "./resolve.ts";
 import type { ResolvedShape } from "./types.ts";
-import { validateValue } from "./validate.ts";
+import { roleProperty, validateValue } from "./validate.ts";
 
 const M = "nodrail.yaml";
 
@@ -281,8 +281,7 @@ function bindMemory(registry: Registry) {
       at,
     );
     checkOperations(registry, memory, at);
-    const kind =
-      shape && Object.values(shape.properties).find((p) => p.role === "kind");
+    const [, kind] = (shape && roleProperty(shape, "kind")) || [];
     for (const [value, agents] of Object.entries(writers)) {
       if (kind?.type === "enum" && !kind.values.includes(value))
         registry.report(

@@ -31,9 +31,11 @@ import type { InputContract } from "./shapes/inputs.ts";
 import {
   ACCOUNTABLE_ENGINE_LEVEL,
   CONTRACTS_ENGINE_LEVEL,
+  GENERAL_ENGINE_LEVEL,
 } from "./shapes/limits.ts";
 import { receiptContracts, type ReceiptContract } from "./shapes/receipt.ts";
 import type { CompiledCondition } from "./shapes/types.ts";
+import { verdictRoleLevels } from "./general-form.ts";
 
 type Gate = Located<GateFields & { gate: string }>;
 type Rule = Located<RuleFields & { rule: string }>;
@@ -169,13 +171,13 @@ function checkLevels(compiling: Compiling, items: Item[]) {
           );
         return;
       }
-      if (low)
-        collector.error(
-          at,
-          need.verdict === undefined
-            ? `A requirement without verdict reads ${need.agent}'s declared receipt with where; it needs required_engine_version: ${CONTRACTS_ENGINE_LEVEL} in this file, or a verdict.`
-            : tooLow,
-        );
+      if (need.verdict === undefined) {
+        if (levelOf(compiling, entry.file) < GENERAL_ENGINE_LEVEL)
+          collector.error(
+            at,
+            `A requirement without verdict reads ${need.agent}'s declared receipt with where; it needs required_engine_version: ${GENERAL_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+          );
+      } else if (low) collector.error(at, tooLow);
       if (!contracts)
         collector.error(
           at,
@@ -208,7 +210,7 @@ function sources(compiling: Compiling, items: Item[]) {
     })),
     // Each file's own level is checked above, at its own line.
     policy: [
-      { required_engine_version: ACCOUNTABLE_ENGINE_LEVEL },
+      { required_engine_version: GENERAL_ENGINE_LEVEL },
       ...items.map(({ item }) => item),
     ],
   };
@@ -383,6 +385,11 @@ export function compileGateContracts(
     );
   if (!result.contracts) return null;
   const receipts = receiptContracts(result.contracts);
+  verdictRoleLevels(
+    compiling,
+    receipts,
+    levelOf(compiling, compiling.state.contracts.file),
+  );
   const evidence = pinSources(
     compiling,
     evidenceContracts(

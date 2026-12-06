@@ -300,9 +300,9 @@ describe("engine level 5 and document version 4", () => {
 
   test("an engine at level 4 refuses a level 5 file: the file's level is above its own", () => {
     // Every engine compares a file's required_engine_version with its own;
-    // this one is 6, so a file asking for 7 is refused the same way 4 refuses 5.
-    expect(issues("- required_engine_version: 7\n")).toEqual([
-      "This file needs engine version 7; this is 6.",
+    // this one is 7, so a file asking for 8 is refused the same way 4 refuses 5.
+    expect(issues("- required_engine_version: 8\n")).toEqual([
+      "This file needs engine version 8; this is 7.",
     ]);
   });
 });

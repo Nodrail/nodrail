@@ -536,13 +536,15 @@ describe("contracts in a project", () => {
   test("explain shows a requirement with only where without a verdict", async () => {
     const p = await locked({
       ...FILES,
-      "policies/base.yaml": `- required_engine_version: 4\n${FILES[
+      "policies/base.yaml": `- required_engine_version: 7\n${FILES[
         "policies/base.yaml"
       ].replace(
         "{ agent: lead, verdict: [ship, ship-with-debt] }",
         "{ agent: lead, where: { findings.blocker: 0 } }",
       )}`,
     });
+    // The lock asks for engine level 7, so an older nodrail refuses it.
+    expect(p.read("nodrail.lock.yaml")).toContain("\nengine: 7\n");
     const gate = (await p.run("contracts", "explain", "reviewed")).out;
     const [lead] = gate.split("2. loner");
     expect(lead).toContain("1. lead gives a valid receipt");
@@ -554,6 +556,19 @@ describe("contracts in a project", () => {
     const binding = (await p.run("contracts", "explain", "receipt:reviewer"))
       .out;
     expect(binding).toContain('gate "Publish after review": findings.blocker');
+  });
+
+  test("a receipt with no verdict role in nodrail.yaml makes the lock ask for engine level 7", async () => {
+    const before = await locked(FILES);
+    expect(before.read("nodrail.lock.yaml")).not.toContain("\nengine: 7\n");
+    const p = await locked({
+      ...FILES,
+      "nodrail.yaml": FILES["nodrail.yaml"].replace(
+        "      result: { values: [done, partial, blocked], role: verdict }",
+        "      result: { values: [done, partial, blocked] }",
+      ),
+    });
+    expect(p.read("nodrail.lock.yaml")).toContain("\nengine: 7\n");
   });
 
   test("a gate waiting for a verdict the receipt can't give, and unknown keys, are refused", async () => {

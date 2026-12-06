@@ -218,6 +218,7 @@ export {
   STEP_PATH,
   STEP_SINCE,
   compareGroups,
+  describeWhere,
   fieldOf,
   gateCovers,
   newestSteps,

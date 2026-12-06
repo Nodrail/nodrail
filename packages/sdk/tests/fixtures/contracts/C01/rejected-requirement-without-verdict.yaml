@@ -18,7 +18,7 @@ resources:
     metadata: { name: developer }
     spec: {}
 policy:
-  - required_engine_version: 4
+  - required_engine_version: 7
   - gate: Written before publishing
     tool: outbox
     operation: publish

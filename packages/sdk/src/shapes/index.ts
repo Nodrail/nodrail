@@ -11,6 +11,7 @@ export {
   CONTRACTS_ENGINE_LEVEL,
   ACCOUNTABLE_DOCUMENT_VERSION,
   ACCOUNTABLE_ENGINE_LEVEL,
+  GENERAL_ENGINE_LEVEL,
   ENUM_VALUE,
   LIMITS,
   PAYLOAD_BYTES,
@@ -52,6 +53,7 @@ export { walk } from "./resolve.ts";
 export {
   findingsCount,
   matchWhere,
+  roleProperty,
   roleValue,
   validateValue,
   valueAt,

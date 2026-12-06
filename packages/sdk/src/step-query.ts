@@ -8,13 +8,14 @@ import { z } from "zod";
 import { KEY_NAME, KEY_REFERENCE, KEY_VALUE } from "./keys.ts";
 import type { PolicyGate, Requirement } from "./policies.ts";
 import {
+  describeWhere,
   requirementWhere,
   stepRecord,
   type StepRecord,
 } from "./run-receipts.ts";
 import { valueAt } from "./shapes/validate.ts";
 
-export { requirementWhere, stepRecord, type StepRecord };
+export { describeWhere, requirementWhere, stepRecord, type StepRecord };
 
 /** A field of a step's record: up to five names joined by dots. */
 export const STEP_PATH =

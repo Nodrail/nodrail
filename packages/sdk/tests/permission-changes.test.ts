@@ -137,6 +137,51 @@ describe("permissionChanges", () => {
     ]);
   });
 
+  // Changed in this release: a requirement's line names its `where`, and a
+  // changed `where` is flagged (0.12.0 called it narrower and named neither).
+  test("a changed where is named and flagged; a where-only requirement reads without verdicts", () => {
+    const contracted = (requires: string) => `- required_engine_version: 7
+- contracts:
+    shapes:
+      review:
+        properties:
+          verdict: { values: [ship, fix-first], role: verdict }
+          blocker: { type: integer, min: 0 }
+      task:
+        properties:
+          status: { values: [done, blocked] }
+    receipts:
+      reviewer: { shape: review }
+      builder: { shape: task }
+${gate(requires).replace(v3, "")}`;
+    const strict = contracted(
+      "    - { agent: reviewer, verdict: ship, where: { blocker: 0 } }",
+    );
+    const loose = contracted(
+      "    - { agent: reviewer, verdict: ship, where: { blocker: { max: 2 } } }",
+    );
+    expect(diff(strict, loose).map(brief)).toEqual([
+      {
+        impact: "needs_review",
+        warning: true,
+        id: "review-push",
+        summary:
+          "requirement reviewer: ship where blocker is 0 → reviewer: ship where blocker is at most 2",
+      },
+    ]);
+    const built = contracted(
+      "    - { agent: reviewer, verdict: ship, where: { blocker: 0 } }\n    - { agent: builder, where: { status: done } }",
+    );
+    expect(diff(strict, built).map(brief)).toEqual([
+      {
+        impact: "tightened",
+        warning: false,
+        id: "review-push",
+        summary: "requires builder: a valid receipt where status is done",
+      },
+    ]);
+  });
+
   test("a new checker next to a `since` requirement needs review", () => {
     const one = gate("    - { agent: reviewer, verdict: ship, since: [dev] }");
     const two = gate(

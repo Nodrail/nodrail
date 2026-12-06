@@ -8,7 +8,9 @@
 import { CHECK_PRODUCER } from "@nodrail/sdk/ledger";
 import {
   declaredChecks,
+  GENERAL_ENGINE_LEVEL,
   RESOURCE_API,
+  withoutVerdictRole,
   type ProjectHost,
   type ProjectResolution,
   type ProjectSetup,
@@ -20,6 +22,7 @@ import {
   ACCOUNTABLE_ENGINE_LEVEL,
   compileContracts,
   CONTRACTS_ENGINE_LEVEL,
+  receiptContracts,
   type CompiledContracts,
 } from "./engine.ts";
 
@@ -306,9 +309,12 @@ export function contractsSource(
   if (!some(agents) && !some(connections) && !some(evidence) && !some(keys))
     return null;
   declaredOnce(resolution);
-  const level = some(evidence)
-    ? ACCOUNTABLE_ENGINE_LEVEL
-    : CONTRACTS_ENGINE_LEVEL;
+  // A receipt with no verdict role is level 7, so older engines refuse it.
+  const level = withoutVerdictRole(Object.values(receiptContracts(contracts)))
+    ? GENERAL_ENGINE_LEVEL
+    : some(evidence)
+      ? ACCOUNTABLE_ENGINE_LEVEL
+      : CONTRACTS_ENGINE_LEVEL;
   const entry = [
     { required_engine_version: level },
     {

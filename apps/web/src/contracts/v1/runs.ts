@@ -1,5 +1,6 @@
 import type { RunActivityDto } from "./coordination";
 import {
+  describeWhere,
   resourceScope,
   type Requirement,
   type ResourceScope,
@@ -161,14 +162,26 @@ export type RunDetailDto = RunSummaryDto & { timeline: RunEntryDto[] };
 export type RunListDto = { runs: RunSummaryDto[]; nextCursor: string | null };
 
 /**
- * How a requirement reads on screen: "qa must report pass after the latest
- * change and after any dev or infra step".
+ * What a requirement needs, in words: "pass", or, with no verdicts, "a valid
+ * receipt where status is done".
  */
-export function requirementLabel({ agent, verdicts, since }: Requirement) {
+const neededText = ({ verdicts, where }: Requirement) =>
+  verdicts.length
+    ? verdicts.join(" or ")
+    : `a valid receipt${where?.length ? ` where ${describeWhere(where)}` : ""}`;
+
+/**
+ * How a requirement reads on screen: "qa must report pass after the latest
+ * change and after any dev or infra step", or "builder must give a valid
+ * receipt where status is done".
+ */
+export function requirementLabel(requirement: Requirement) {
+  const { agent, verdicts, since } = requirement;
   const after = since.length
     ? ` after the latest change and after any ${since.join(" or ")} step`
     : "";
-  return `${agent} must report ${verdicts.join(" or ")}${after}`;
+  const must = verdicts.length ? "must report" : "must give";
+  return `${agent} ${must} ${neededText(requirement)}${after}`;
 }
 
 /** How one requirement stood: met, reported something else, or silent. */
@@ -184,12 +197,15 @@ export function requirementState(
 /**
  * One requirement's status line: "qa reported fail (needs pass)", "reviewer
  * hasn't reported (needs ship)", "qa reported pass". A verdict the gate
- * accepts that still doesn't meet it came before the latest change.
+ * accepts that still doesn't meet it came before the latest change. With no
+ * verdicts, only the receipt's fields decide, and no verdict is named.
  */
 export function requirementStatusText(status: RequirementStatusDto) {
   const { agent, verdicts, reported, met } = status;
-  const needs = `needs ${verdicts.join(" or ")}`;
+  const needs = `needs ${neededText(status)}`;
   if (!reported) return `${agent} hasn't reported (${needs})`;
+  if (!verdicts.length)
+    return met ? `${agent} reported` : `${agent} reported (${needs})`;
   const said = reported.verdict
     ? `${agent} reported ${reported.verdict}`
     : `${agent} finished without a verdict`;
