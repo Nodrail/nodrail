@@ -9,23 +9,28 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { basename, join, posix, win32 } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, onTestFinished, test } from "vitest";
+import { cleanRevision } from "@nodrail/sdk/revision";
 import {
+  checksDirectory,
   ledgerDirectory,
   readEvidence,
   recordEvidence,
 } from "@nodrail/sdk/ledger";
-import { insideTree } from "../src/mcp/check-copy.ts";
+import { insideTree, linkStaysInside } from "../src/mcp/check-copy.ts";
 import { OUTPUT_TAIL_BYTES, treeKill } from "../src/mcp/check-process.ts";
 import { serverFor } from "../src/mcp/main.ts";
+import { definitionOf } from "../src/project/check-result.ts";
 import { projectFolder } from "./support/project-folder.ts";
 
 const node = JSON.stringify(process.execPath);
@@ -37,7 +42,6 @@ const OBSERVED = (names: string[], extra = "") => `- required_engine_version: 6
       check-run:
         properties:
           exit_code: { type: integer }
-          isolation: { values: [worktree, worktree-setup], optional: true }
     evidence:
 ${names
   .map(
@@ -65,6 +69,29 @@ checks:
 ${checks}`;
 
 /** A project with these files, its policy locked and committed. */
+/** Commits everything in the folder. */
+function commit(cwd: string) {
+  const git = (...args: string[]) => execFileSync("git", args, { cwd });
+  git("add", "--all");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=user@example.com",
+    "commit",
+    "-qm",
+    "more",
+  );
+}
+
+/** The copies this process left in the checks folder. */
+const copiesLeft = () =>
+  existsSync(checksDirectory())
+    ? readdirSync(checksDirectory()).filter((name) =>
+        name.startsWith(`${process.pid}-`),
+      )
+    : [];
+
 async function lockedProject(files: Record<string, string>) {
   const project = projectFolder(files);
   onTestFinished(() => {
@@ -121,14 +148,37 @@ describe("what the check runner registers", () => {
       ),
       "policy.yaml": OBSERVED(["typecheck"]),
     });
-    // An edited command, never locked.
+    // An edited command, never locked: not even once committed.
     project.write(
       "nodrail.yaml",
       project.read("nodrail.yaml").replace("exit(1)", "exit(0)"),
     );
     await expect(checksServer(project)).rejects.toThrow(
+      "refuses nodrail.yaml: it isn't committed as it is",
+    );
+    commit(project.cwd);
+    await expect(checksServer(project)).rejects.toThrow(
       "nodrail.yaml changed since it was locked",
     );
+  });
+
+  test("refuses a manifest and lock that are locked but not committed", async () => {
+    const project = await lockedProject({
+      "nodrail.yaml": manifest(
+        `  typecheck:\n    command: [${node}, "-e", "process.exit(1)"]\n`,
+      ),
+      "policy.yaml": OBSERVED(["typecheck"]),
+    });
+    project.write(
+      "nodrail.yaml",
+      project.read("nodrail.yaml").replace("exit(1)", "exit(0)"),
+    );
+    expect((await project.run("policy", "lock")).code).toBe(0);
+    await expect(checksServer(project)).rejects.toThrow(
+      "isn't committed as it is",
+    );
+    commit(project.cwd);
+    await expect(checksServer(project)).resolves.toBeDefined();
   });
 
   test("refuses a nodrail.yaml or lock that is a link", async () => {
@@ -181,7 +231,6 @@ describe("a clean copy of the observed revision", () => {
     project.write("node_modules/runner/run.mjs", "process.exit(0);\n");
     const { call } = await clientOf(await checksServer(project));
     const answer = (await call("unit")).json();
-    expect(answer.observed).toMatchObject({ isolation: "worktree" });
     expect(answer.observed.exit_code).not.toBe(0);
     expect((await project.run("evidence", "show", "unit")).out).toContain(
       "not met",
@@ -208,7 +257,8 @@ describe("a clean copy of the observed revision", () => {
     expect((await project.run("evidence", "show", "unit")).out).toContain(
       "met here",
     );
-    // The copy is gone, and so is git's record of it.
+    // The copy is gone; git never knew of it.
+    expect(copiesLeft()).toEqual([]);
     const worktrees = execFileSync("git", ["worktree", "list"], {
       cwd: project.cwd,
       encoding: "utf8",
@@ -216,10 +266,11 @@ describe("a clean copy of the observed revision", () => {
     expect(worktrees.trim().split("\n")).toHaveLength(1);
   });
 
-  test("a declared setup runs in the copy first, and is recorded as the isolation", async () => {
+  test("a declared setup runs in the copy first, and may only add files", async () => {
     const make = `const fs = require('fs'); fs.mkdirSync('node_modules/runner', { recursive: true }); fs.writeFileSync('node_modules/runner/run.mjs', 'process.exit(0);')`;
     const project = await lockedProject({
       ".gitignore": "node_modules/\n",
+      "src.txt": "source",
       "nodrail.yaml": manifest(
         [
           `  unit:`,
@@ -227,7 +278,7 @@ describe("a clean copy of the observed revision", () => {
           `    setup: { command: [${node}, "-e", ${JSON.stringify(make)}] }`,
           `  dirty:`,
           `    command: [${node}, "-e", "process.exit(0)"]`,
-          `    setup: { command: [${node}, "-e", "require('fs').writeFileSync('stray.txt', 'x')"] }`,
+          `    setup: { command: [${node}, "-e", "require('fs').writeFileSync('src.txt', 'rewritten')"] }`,
           `  broken:`,
           `    command: [${node}, "-e", "process.exit(0)"]`,
           `    setup: { command: [${node}, "-e", "console.error('no network'); process.exit(4)"] }`,
@@ -239,7 +290,7 @@ describe("a clean copy of the observed revision", () => {
     const { call } = await clientOf(await checksServer(project));
     expect((await call("unit")).json()).toMatchObject({
       recorded: true,
-      observed: { exit_code: 0, isolation: "worktree-setup" },
+      observed: { exit_code: 0 },
       validation: { state: "valid" },
     });
     // The live checkout never got what setup made.
@@ -247,7 +298,7 @@ describe("a clean copy of the observed revision", () => {
     // A setup that changes the work makes the check about something else.
     expect((await call("dirty")).json()).toMatchObject({
       recorded: false,
-      reason: expect.stringContaining("Make setup write only ignored files"),
+      reason: expect.stringContaining("Setup may only add files"),
     });
     expect((await call("broken")).json()).toMatchObject({
       recorded: false,
@@ -347,10 +398,10 @@ describe("the team's declarations decide what a run means", () => {
     const [ok] = readEvidence(ledger, "ok");
     expect(ok).toMatchObject({
       producer: { id: "runtime:check" },
-      observed: { exit_code: 0, isolation: "worktree" },
-      value: { exit_code: 0, isolation: "worktree" },
+      observed: { exit_code: 0, definition: expect.stringMatching(/^sha256:/) },
+      value: { exit_code: 0 },
     });
-    expect(Object.keys(ok!.value!).sort()).toEqual(["exit_code", "isolation"]);
+    expect(Object.keys(ok!.value!)).toEqual(["exit_code"]);
     // Valid evidence of a failed run: the gate's where keeps it shut.
     expect((await project.run("evidence", "show", "ok")).out).toContain(
       "met here",
@@ -489,5 +540,180 @@ describe("paths on every platform", () => {
     expect((await call("here")).json()).toMatchObject({
       observed: { exit_code: 0 },
     });
+  });
+});
+
+describe("nothing in the repository's config or index steers the copy", () => {
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" });
+  /** A program that leaves a mark if anything runs it. */
+  const tripwire = () => {
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-tripwire-"));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    const mark = join(folder, "ran");
+    const script = join(folder, "program.sh");
+    writeFileSync(script, `#!/bin/sh\ntouch '${mark}'\ncat\n`, { mode: 0o755 });
+    return { mark, script };
+  };
+  const reads = (expected: string) =>
+    `  exact:\n    command: [${node}, "-e", "process.exit(require('fs').readFileSync('a.txt', 'utf8').trim() === '${expected}' ? 0 : 9)"]\n`;
+
+  test.skipIf(process.platform === "win32")(
+    "fsmonitor, filters and textconv never run, and the copy holds the stored bytes",
+    async () => {
+      const program = tripwire();
+      const project = await lockedProject({
+        ".gitattributes": "a.txt filter=x diff=t\n",
+        "a.txt": "stored\n",
+        "nodrail.yaml": manifest(reads("changed")),
+        "policy.yaml": OBSERVED(["exact"]),
+      });
+      git(project.cwd, "config", "core.fsmonitor", program.script);
+      git(project.cwd, "config", "filter.x.clean", program.script);
+      git(project.cwd, "config", "filter.x.smudge", "sed s/changed/smudged/");
+      git(project.cwd, "config", "diff.t.textconv", program.script);
+      project.write("a.txt", "changed\n");
+      const { call } = await clientOf(await checksServer(project));
+      expect((await call("exact")).json()).toMatchObject({
+        recorded: true,
+        observed: { exit_code: 0 },
+      });
+      expect(existsSync(program.mark)).toBe(false);
+    },
+  );
+
+  test("files marked assume-unchanged or skip-worktree make the work unreadable", async () => {
+    const project = await lockedProject({
+      "a.txt": "stored\n",
+      "nodrail.yaml": manifest(reads("stored")),
+      "policy.yaml": OBSERVED(["exact"]),
+    });
+    git(project.cwd, "update-index", "--assume-unchanged", "a.txt");
+    // Hidden from git, so a revision would call it the commit.
+    project.write("a.txt", "changed\n");
+    const { call } = await clientOf(await checksServer(project));
+    expect((await call("exact")).json()).toMatchObject({
+      recorded: false,
+      reason: expect.stringContaining("assume-unchanged or skip-worktree"),
+    });
+    git(project.cwd, "update-index", "--no-assume-unchanged", "a.txt");
+    git(project.cwd, "update-index", "--skip-worktree", "a.txt");
+    expect((await call("exact")).json()).toMatchObject({ recorded: false });
+  });
+
+  test.skipIf(process.platform === "win32")(
+    "a link, tracked or untracked, that leads outside the copy is refused",
+    async () => {
+      const project = await lockedProject({
+        "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+        "policy.yaml": OBSERVED(["any"]),
+      });
+      const { call } = await clientOf(await checksServer(project));
+      // A real file beside the project, so git can read the link's target.
+      const beside = `${basename(project.cwd)}-outside.txt`;
+      writeFileSync(join(project.cwd, "..", beside), "outside\n");
+      onTestFinished(() => rmSync(join(project.cwd, "..", beside)));
+      symlinkSync(`../${beside}`, join(project.cwd, "untracked-link"));
+      expect((await call("any")).json()).toMatchObject({
+        recorded: false,
+        reason: expect.stringContaining("untracked-link is a link to ../"),
+      });
+      rmSync(join(project.cwd, "untracked-link"));
+      symlinkSync("/etc/hosts", join(project.cwd, "tracked-link"));
+      commit(project.cwd);
+      expect((await call("any")).json()).toMatchObject({
+        recorded: false,
+        reason: expect.stringContaining("tracked-link is a link to /etc/hosts"),
+      });
+      expect(copiesLeft()).toEqual([]);
+    },
+  );
+
+  test("a link inside the copy is kept as a link", () => {
+    expect(linkStaysInside("src/link", "../a.txt", posix)).toBe(true);
+    expect(linkStaysInside("link", "sub/b", posix)).toBe(true);
+    expect(linkStaysInside("link", "../a.txt", posix)).toBe(false);
+    expect(linkStaysInside("src/link", "../../a.txt", posix)).toBe(false);
+    expect(linkStaysInside("link", "/etc/hosts", posix)).toBe(false);
+    expect(linkStaysInside("link", "C:/Windows", posix)).toBe(false);
+    expect(linkStaysInside("src\\link", "..\\a.txt", win32)).toBe(true);
+    expect(linkStaysInside("link", "..\\a.txt", win32)).toBe(false);
+    expect(linkStaysInside("link", "D:\\x", win32)).toBe(false);
+  });
+
+  test("a check that rewrites the revision's files while it runs isn't recorded", async () => {
+    const project = await lockedProject({
+      "a.txt": "stored\n",
+      "nodrail.yaml": manifest(
+        `  racer:\n    command: [${node}, "-e", "require('fs').writeFileSync('a.txt', 'passed')"]\n`,
+      ),
+      "policy.yaml": OBSERVED(["racer"]),
+    });
+    const { call } = await clientOf(await checksServer(project));
+    expect((await call("racer")).json()).toMatchObject({
+      recorded: false,
+      reason: expect.stringContaining("a.txt changed in the copy"),
+    });
+    expect(readEvidence(ledgerDirectory(project.cwd, {}), "racer")).toEqual([]);
+  });
+
+  test("a resolver climbing from the copy never reaches the live checkout", async () => {
+    const project = await lockedProject({
+      ".gitignore": "node_modules/\n",
+      "nodrail.yaml": manifest(
+        `  unit:\n    command: [${node}, "-e", "require('runner')"]\n`,
+      ),
+      "policy.yaml": OBSERVED(["unit"]),
+    });
+    project.write("node_modules/runner/index.js", "process.exit(0);\n");
+    const { call } = await clientOf(await checksServer(project));
+    expect((await call("unit")).json().observed.exit_code).not.toBe(0);
+  });
+
+  test("subject: commit runs only on a clean tree, about the commit", async () => {
+    const project = await lockedProject({
+      "a.txt": "stored\n",
+      "nodrail.yaml": manifest(
+        `  release:\n    command: [${node}, "-e", "0"]\n    subject: commit\n`,
+      ),
+      "policy.yaml": OBSERVED(["release"]),
+    });
+    const { call } = await clientOf(await checksServer(project));
+    const head = git(project.cwd, "rev-parse", "HEAD").trim();
+    expect((await call("release")).json()).toMatchObject({
+      recorded: true,
+      revision: cleanRevision(head),
+    });
+    project.write("untracked.txt", "x");
+    expect((await call("release")).json()).toMatchObject({
+      recorded: false,
+      reason: expect.stringContaining("this check's subject is the commit"),
+    });
+  });
+
+  test("a copy a stopped server left behind is swept at the next start", async () => {
+    const project = await lockedProject({
+      "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+      "policy.yaml": OBSERVED(["any"]),
+    });
+    mkdirSync(checksDirectory(), { recursive: true, mode: 0o700 });
+    // No process has this id: the largest a pid can be on Linux, plus one.
+    const stale = join(checksDirectory(), "4194305-stale");
+    mkdirSync(join(stale, "work"), { recursive: true });
+    await checksServer(project);
+    expect(existsSync(stale)).toBe(false);
+  });
+
+  test("the definition digest changes with the check's definition", () => {
+    const check = {
+      command: ["a"],
+      timeout_seconds: 120,
+      subject: "work" as const,
+    };
+    expect(definitionOf("x", check)).toBe(definitionOf("x", { ...check }));
+    expect(definitionOf("x", check)).not.toBe(
+      definitionOf("x", { ...check, command: ["b"] }),
+    );
+    expect(definitionOf("x", check)).not.toBe(definitionOf("y", check));
   });
 });

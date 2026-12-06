@@ -1,14 +1,13 @@
 // `nodrail mcp --allow-checks`: the check runner, an adapter that runs a
-// check the project's locked nodrail.yaml declares and records what it
-// observed as runtime-observed evidence. It runs each check in a clean copy
-// of the observed revision (check-copy.ts) and kills the check's whole
-// process tree (check-process.ts). It observes `{ exit_code, started_at,
-// finished_at, isolation }` and gives a run no meaning of its own: the
+// check the project's committed, locked nodrail.yaml declares
+// (check-project.ts) and records what it observed as runtime-observed
+// evidence. It runs each check in a copy of the observed revision built
+// from git's raw objects (check-copy.ts), and kills the check's process
+// tree on timeout (check-process.ts). It observes `{ exit_code, started_at,
+// finished_at, definition }` and gives a run no meaning of its own: the
 // team's contract decides what is valid, and a gate's `where` what counts.
 import { randomUUID } from "node:crypto";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import {
   checkValue,
@@ -21,38 +20,33 @@ import {
   recordEvidence,
   type EvidenceEvent,
 } from "@nodrail/sdk/ledger";
-import { declaredChecks } from "@nodrail/sdk/yaml";
-import { parse } from "yaml";
 import { z } from "zod";
-import { contractOf } from "../commands/evidence-shared.ts";
-import { policyHere } from "../commands/policy-here.ts";
 import {
   checkResult,
-  isolationOf,
   type CheckConfig,
   type CheckObservation,
 } from "../project/check-result.ts";
-import {
-  LOCK_FILE,
-  MANIFEST_FILE,
-  readLock,
-  sha256,
-} from "../project/lockfile.ts";
-import {
-  cleanCopy,
-  insideTree,
-  workTreeTop,
-  type CleanCopy,
-} from "./check-copy.ts";
+import { cleanCopy, type CleanCopy } from "./check-copy.ts";
+import { sweepCopies } from "./check-files.ts";
 import { runProcess, type ProcessRun } from "./check-process.ts";
+import { prepareChecks, readLocked, type Selected } from "./check-project.ts";
 import { answer, refused, type LocalOptions } from "./results.ts";
 
 const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 
-/** The variables a check sees: enough to find programs and a temp folder. */
-const PASSED_ENV = [
+/**
+ * The variables a check and its setup see: enough to find programs, a home
+ * and a temp folder, and on Windows the profile folders package managers
+ * keep their stores in. Nothing else of the server's environment.
+ */
+export const PASSED_ENV = [
   "PATH",
   "Path",
+  "PATHEXT",
+  "HOME",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
   "SystemRoot",
   "ComSpec",
   "TEMP",
@@ -62,84 +56,35 @@ const PASSED_ENV = [
   "CI",
 ];
 
-/**
- * One project file as it is on disk, or null when it isn't there. Refused
- * when it is a link or resolves outside the work tree: what the checks run
- * must be the file the repository tracks.
- */
-function projectFile(root: string, top: string, name: string): string | null {
-  const path = join(root, name);
-  let stat;
-  try {
-    stat = lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-  if (stat.isSymbolicLink())
-    throw new Error(
-      `--allow-checks refuses ${name}: it is a link. Commit the file itself.`,
-    );
-  if (!stat.isFile() || !insideTree(top, realpathSync(path)))
-    throw new Error(
-      `--allow-checks refuses ${name}: it isn't a file inside the git work tree.`,
-    );
-  return readFileSync(path, "utf8");
-}
-
-/** The manifest and lock as they are now, checked to be the project's own. */
-function readLocked(root: string) {
-  const top = workTreeTop(root);
-  if (!top)
-    throw new Error(
-      "--allow-checks needs a git work tree: a check's result is bound to its revision.",
-    );
-  const manifest = projectFile(root, top, MANIFEST_FILE);
-  const lockText = projectFile(root, top, LOCK_FILE);
-  return { manifest, lockText };
-}
-
-/**
- * The declared checks, each with its pinned contract, from a locked
- * project whose nodrail.yaml is the one its lock recorded.
- */
-function prepareChecks(root: string, home: string) {
-  const { manifest, lockText } = readLocked(root);
-  const lock = lockText === null ? null : readLock(lockText);
-  if (manifest === null || lock === null)
-    throw new Error(
-      "--allow-checks needs a locked Nodrail project in the server's working directory.",
-    );
-  if (typeof lock === "string") throw new Error(lock);
-  // The checks run what nodrail.yaml says only as the lock recorded it.
-  if (sha256(manifest) !== lock.manifest.sha256)
-    throw new Error(
-      `--allow-checks refuses to start: ${MANIFEST_FILE} changed since it was locked. Review the change and run \`nodrail policy lock\`.`,
-    );
-  const checks = declaredChecks.parse(parse(manifest)?.checks ?? {});
-  const policy = policyHere({ cwd: root, home, proposed: { manifest, lock } });
-  const available = new Map(
-    Object.entries(checks).map(([name, check]) => {
-      // Validated against the team's contract when it runs: one that refuses
-      // a result records it as invalid evidence, which meets no gate.
-      const contract = contractOf(policy, name, "runtime-observed");
-      return [name, { check, contract }] as const;
-    }),
-  );
-  return { available, manifest, lockText };
-}
-
-type Selected = {
-  check: CheckConfig;
-  contract: ReturnType<typeof contractOf>;
-};
-
 const envOf = (local: LocalOptions) =>
   Object.fromEntries(
     PASSED_ENV.flatMap((key) =>
       local.env[key] === undefined ? [] : [[key, local.env[key]!]],
     ),
   );
+
+/** What runs now, so a server that shuts down takes it down too. */
+const active = new Set<{ kill?: () => void; copy?: CleanCopy }>();
+let watching = false;
+function stopOnShutdown() {
+  if (watching) return;
+  watching = true;
+  const stop = () => {
+    for (const run of active) {
+      run.kill?.();
+      run.copy?.remove();
+    }
+    active.clear();
+  };
+  for (const signal of ["SIGTERM", "SIGINT"] as const)
+    process.once(signal, () => {
+      stop();
+      process.exit(128 + (signal === "SIGINT" ? 2 : 15));
+    });
+  // A stdio server ends when its client closes stdin.
+  process.stdin.once("close", stop);
+  process.once("exit", stop);
+}
 
 /** What the agent gets back of a process: its code and the end of its output. */
 const shown = (run: ProcessRun) => ({
@@ -148,39 +93,44 @@ const shown = (run: ProcessRun) => ({
   output: run.output,
 });
 
+const notRecorded = (check: string, reason: string, extra = {}) => ({
+  check,
+  recorded: false,
+  reason,
+  ...extra,
+});
+
 /**
  * Runs the check's setup in the copy, if it declares one: why the check
  * can't run after it, or null when it can.
  */
-async function prepareCopy(
+async function runSetup(
   name: string,
   check: CheckConfig,
-  copy: CleanCopy,
+  run: { kill?: () => void; copy: CleanCopy },
   env: Record<string, string>,
 ) {
   if (!check.setup) return null;
   const setup = await runProcess({
     argv: check.setup.command,
-    cwd: copy.cwd,
+    cwd: run.copy.cwd,
     env,
     timeoutMs: check.setup.timeout_seconds * 1000,
+    started: (kill) => (run.kill = kill),
   });
   if (setup.code !== 0 || setup.timedOut)
-    return {
-      check: name,
-      recorded: false,
-      reason: "The check's setup didn't finish; the check didn't run.",
-      setup: shown(setup),
-    };
-  // Setup writes only what git ignores; anything else changes the work.
-  if (!copy.unchanged())
-    return {
-      check: name,
-      recorded: false,
-      reason:
-        "The check's setup changed tracked or untracked files in the copy, so the check wouldn't be about this revision. Make setup write only ignored files.",
-    };
-  return null;
+    return notRecorded(
+      name,
+      "The check's setup didn't finish; the check didn't run.",
+      { setup: shown(setup) },
+    );
+  const changed = await run.copy.verify();
+  return changed
+    ? notRecorded(
+        name,
+        `The check's setup changed the revision's files (${changed}), so the check wouldn't be about this revision. Setup may only add files.`,
+      )
+    : null;
 }
 
 /** The event for what the check observed, its value validated by the team's contract. */
@@ -204,7 +154,7 @@ function eventOf(
     contract: contract.contract,
     projection: projectShape(contract.shape).digest,
     producer: { class: "runtime-observed", id: CHECK_PRODUCER },
-    // The copy was at this revision when the check started in it.
+    // The copy held this revision's files before and after the check ran.
     subject: { kind: "revision", digest: revision },
     observed,
     validation: valid
@@ -214,56 +164,77 @@ function eventOf(
   };
 }
 
-async function executeCheck(input: {
+async function runInCopy(
+  { name, selected, local, ledger }: Request,
+  run: { kill?: () => void; copy: CleanCopy },
+) {
+  const { check } = selected;
+  const env = envOf(local);
+  const refusal = await runSetup(name, check, run, env);
+  if (refusal) return refusal;
+  const startedAt = new Date().toISOString();
+  const ran = await runProcess({
+    argv: check.command,
+    cwd: run.copy.cwd,
+    env,
+    timeoutMs: check.timeout_seconds * 1000,
+    started: (kill) => (run.kill = kill),
+  });
+  const finishedAt = new Date().toISOString();
+  // A file of the revision changed while it ran: the result isn't about it.
+  const changed = await run.copy.verify();
+  if (changed)
+    return notRecorded(
+      name,
+      `The revision's files changed in the copy while the check ran (${changed}), so its result isn't about this revision. A check may add files, not change them.`,
+      shown(ran),
+    );
+  const observed: CheckObservation = {
+    exit_code: ran.code,
+    started_at: startedAt,
+    finished_at: finishedAt,
+    definition: selected.definition,
+  };
+  const event = eventOf(name, selected, observed, run.copy.revision);
+  recordEvidence(ledger, event);
+  return {
+    event: event.event,
+    check: name,
+    recorded: true,
+    revision: run.copy.revision,
+    observed,
+    validation: event.validation,
+    timed_out: ran.timedOut,
+    // The end of its output, redacted, for this answer only.
+    output: ran.output,
+  };
+}
+
+type Request = {
   name: string;
   selected: Selected;
   local: LocalOptions;
   ledger: string;
-}) {
-  const { name, selected, local, ledger } = input;
-  const { check } = selected;
-  const env = envOf(local);
-  let copy: CleanCopy;
+};
+
+async function executeCheck(request: Request) {
+  const { name, selected, local } = request;
+  const run: { kill?: () => void; copy?: CleanCopy } = {};
+  active.add(run);
   try {
-    copy = cleanCopy(local.cwd);
-  } catch (error) {
-    return {
-      check: name,
-      recorded: false,
-      reason: `The check can't run in a clean copy of this revision: ${(error as Error).message}.`,
-    };
-  }
-  try {
-    const refusal = await prepareCopy(name, check, copy, env);
-    if (refusal) return refusal;
-    const startedAt = new Date().toISOString();
-    const run = await runProcess({
-      argv: check.command,
-      cwd: copy.cwd,
-      env,
-      timeoutMs: check.timeout_seconds * 1000,
-    });
-    const observed: CheckObservation = {
-      exit_code: run.code,
-      started_at: startedAt,
-      finished_at: new Date().toISOString(),
-      isolation: isolationOf(check),
-    };
-    const event = eventOf(name, selected, observed, copy.revision);
-    recordEvidence(ledger, event);
-    return {
-      event: event.event,
-      check: name,
-      recorded: true,
-      revision: copy.revision,
-      observed,
-      validation: event.validation,
-      timed_out: run.timedOut,
-      // The end of its output, redacted, for this answer only.
-      output: run.output,
-    };
+    try {
+      run.copy = await cleanCopy(local.cwd, selected.check.subject);
+    } catch (error) {
+      return notRecorded(
+        name,
+        `The check can't run in a copy of this revision: ${(error as Error).message}.`,
+      );
+    }
+    return await runInCopy(request, run as { copy: CleanCopy });
   } finally {
-    copy.remove();
+    active.delete(run);
+    // Best effort: a copy left behind is swept at the next start.
+    run.copy?.remove();
   }
 }
 
@@ -275,6 +246,8 @@ export function registerCheckTools(
 ) {
   const { available, manifest, lockText } = prepareChecks(local.cwd, home);
   if (!available.size) return;
+  sweepCopies();
+  stopOnShutdown();
 
   const ledger = ledgerDirectory(local.cwd, local.env);
   const unchanged = () => {
@@ -289,7 +262,7 @@ export function registerCheckTools(
   server.registerTool(
     "nodrail_run_check",
     {
-      description: `Run a configured local check in a clean copy of the current revision and record what it observed (exit code, times, isolation) as runtime-observed evidence for this revision. Answers with the end of its output. Available checks: ${[...available.keys()].join(", ")}.`,
+      description: `Run a configured local check in a copy of the current revision and record what it observed (exit code, times, the check's definition) as runtime-observed evidence for this revision. Answers with the end of its output. Available checks: ${[...available.keys()].join(", ")}.`,
       inputSchema: { name: checkName },
       annotations: {
         readOnlyHint: false,

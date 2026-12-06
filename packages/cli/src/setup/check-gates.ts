@@ -1,6 +1,6 @@
 // What plan notes about gates on a declared check's evidence. A check
 // records what it observed ({ exit_code, started_at, finished_at,
-// isolation }, and the fields its `record` derives); it gives a run no
+// definition }, and the fields its `record` derives); it gives a run no
 // meaning of its own. So plan says, for information, where the team's
 // declarations make a gate open on a run that exited non-zero, or never open.
 import { isAccountable } from "@nodrail/sdk";
@@ -47,7 +47,7 @@ export function checkGateNotes(
     if (success.state !== "valid") {
       const issues = success.issues.map((i) => `${i.path}: ${i.code}`);
       return [
-        `Gate "${gateName}" never opens on ${need.evidence}: its contract refuses even a run that exits 0 (${issues.join(", ")}). The check records exit_code, started_at, finished_at and isolation where the contract declares them; derive any other field the contract requires with checks.${need.evidence}.record.`,
+        `Gate "${gateName}" never opens on ${need.evidence}: its contract refuses even a run that exits 0 (${issues.join(", ")}). The check records exit_code, started_at, finished_at and definition where the contract declares them; derive any other field the contract requires with checks.${need.evidence}.record.`,
       ];
     }
     if (need.where.length === 0 && acceptsNonZero(contract, check))

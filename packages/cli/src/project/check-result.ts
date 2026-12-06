@@ -2,9 +2,9 @@
 // the MCP check tool and by `plan`, which reads the same contracts. The
 // runner observes; it never says whether a run passed. The contract decides
 // what is valid evidence, and a gate's `where` decides what counts.
+import { createHash } from "node:crypto";
 import type { EvidenceContract } from "@nodrail/sdk";
 import { checkValue, PAYLOAD_BYTES } from "@nodrail/sdk/contracts";
-import type { CHECK_ISOLATIONS } from "@nodrail/sdk/ledger";
 import { CHECK_OBSERVATION, type declaredChecks } from "@nodrail/sdk/yaml";
 import type { z } from "zod";
 
@@ -15,14 +15,28 @@ export type CheckObservation = {
   exit_code: number;
   started_at: string;
   finished_at: string;
-  isolation: (typeof CHECK_ISOLATIONS)[number];
+  /** The digest of the check's definition as it ran: see definitionOf. */
+  definition: string;
 };
 
-/** The isolation a check runs in: a clean copy, after its setup if it declares one. */
-export const isolationOf = (
-  check: CheckConfig,
-): CheckObservation["isolation"] =>
-  check.setup ? "worktree-setup" : "worktree";
+/** JSON with each object's keys in order, so equal values read the same. */
+function canonical(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+    const keys = Object.keys(record).sort();
+    return `{${keys.map((key) => `${JSON.stringify(key)}:${canonical(record[key])}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+/**
+ * `sha256:` over the check's name and its definition as nodrail.yaml
+ * resolves it (defaults filled in), so a changed command, setup, subject,
+ * timeout or mapping is visible in every event it records.
+ */
+export const definitionOf = (name: string, check: CheckConfig) =>
+  `sha256:${createHash("sha256").update(canonical({ name, check })).digest("hex")}`;
 
 /**
  * The value a run offers the contract: each observed field the contract's
@@ -51,7 +65,7 @@ const imagined = (check: CheckConfig, code: number): CheckObservation => ({
   exit_code: code,
   started_at: "2000-01-01T00:00:00.000Z",
   finished_at: "2000-01-01T00:00:01.000Z",
-  isolation: isolationOf(check),
+  definition: definitionOf("check", check),
 });
 
 /** The contract's verdict on a run that exited with this code. */

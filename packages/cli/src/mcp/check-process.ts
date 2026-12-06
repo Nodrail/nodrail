@@ -1,6 +1,11 @@
-// One process of a declared check (its setup or its command): started in
-// its own process group, killed whole on timeout and once it exits, so a
-// grandchild can't outlive it. Its output is kept as a short tail for the
+// One process of a declared check (its setup or its command). On POSIX it
+// starts its own process group, killed whole on timeout and once the
+// command exits, so a descendant still in the group can't outlive it (one
+// that starts its own session can). On Windows the tree is killed with
+// taskkill only while the command is still running, on timeout or on
+// shutdown: a process it left behind after exiting on its own isn't found,
+// and an exited PID is never killed, since Windows may give it to another
+// process. Its output is kept as a short tail for the
 // person or agent diagnosing a failure, redacted, and never recorded.
 import { spawnSync, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
@@ -80,6 +85,8 @@ export function runProcess(input: {
   cwd: string;
   env: Record<string, string>;
   timeoutMs: number;
+  /** Given a way to kill the tree now, for a server that shuts down mid-run. */
+  started?: (kill: () => void) => void;
 }): Promise<ProcessRun> {
   const [command, ...args] = input.argv;
   const stdout = tail(OUTPUT_TAIL_BYTES);
@@ -113,17 +120,24 @@ export function runProcess(input: {
       });
     };
     let drain: NodeJS.Timeout | undefined;
+    let exited = false;
+    const kill = () => {
+      if (!exited) killAll(child, input.env);
+    };
+    input.started?.(kill);
     const timer = setTimeout(() => {
       timedOut = true;
-      killAll(child, input.env);
+      kill();
     }, input.timeoutMs);
     child.stdout?.on("data", (chunk: Buffer) => stdout.add(chunk));
     child.stderr?.on("data", (chunk: Buffer) => stderr.add(chunk));
     child.once("error", () => finish(127));
     child.once("exit", (exit, signal) => {
       code = exit ?? signalCode(signal);
-      // Whatever it left running goes with it.
-      killAll(child, input.env);
+      exited = true;
+      // What it left running in its group goes with it (POSIX only: the
+      // group outlives its leader, a Windows PID doesn't).
+      if (process.platform !== "win32") killAll(child, input.env);
       // A descendant outside the group could hold the pipes open.
       drain = setTimeout(() => finish(code!), DRAIN_MS);
     });

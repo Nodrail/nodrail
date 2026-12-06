@@ -344,7 +344,11 @@ export function checksSource(manifest: string): {
   const entry = [
     { required_engine_version: ACCOUNTABLE_ENGINE_LEVEL },
     {
-      sources: Object.fromEntries(checks.map((name) => [name, CHECK_PRODUCER])),
+      sources: {
+        evidence: Object.fromEntries(
+          checks.map((name) => [name, CHECK_PRODUCER]),
+        ),
+      },
     },
   ];
   return {
