@@ -10,7 +10,12 @@ import {
   type StepQueryInput,
 } from "@nodrail/sdk";
 import * as projections from "@/app/api/v1/contracts/projections/route";
-import { readWorkspace, withWorkspace } from "@/server/db/context";
+import { randomUUID } from "node:crypto";
+import { compilePolicies } from "@nodrail/sdk/yaml";
+import { readWorkspace, withRuntime, withWorkspace } from "@/server/db/context";
+import { admissionId } from "@/server/modules/runtime/admission";
+import { runtimeCaller } from "@/server/modules/runtime/caller";
+import { recordHostDecisions } from "@/server/modules/runtime/host-decisions";
 import { outcomeRunKey } from "@/server/modules/outcomes/ingest";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
 import { findEnvironment } from "@/server/modules/workspaces";
@@ -42,6 +47,7 @@ import {
   expectCode,
   publish,
   rig,
+  RULES,
   seedFixture,
   step,
   work,
@@ -66,6 +72,28 @@ const query = (w: TestWorkspace, input: StepQueryInput) =>
 
 const rowsOf = async (w: TestWorkspace, input: StepQueryInput) =>
   (await query(w, input)).rows;
+
+/** Agent starts a connected hook decided, admitted, in one run. */
+const hostDecisions = (token: string, items: Record<string, unknown>[]) =>
+  withRuntime(token, "decisions:write", async (context) => {
+    const caller = await runtimeCaller(context);
+    const decisions = items.map((item) => {
+      const key = `claude-code:${randomUUID()}`;
+      const digest = "a".repeat(64);
+      return {
+        idempotency_key: key,
+        tool: "claude-code",
+        operation: "agent",
+        decided_at: new Date().toISOString(),
+        policy_digest: digest,
+        run: { key: "feat/hooked" },
+        admission_id: admissionId(caller, key, digest),
+        ...item,
+      };
+    });
+    const { results } = await recordHostDecisions(context, { decisions });
+    for (const result of results) expect(result).toHaveProperty("action_id");
+  });
 
 const CUSTOM_RECEIPTS = `- required_engine_version: 4
 - contracts:
@@ -135,6 +163,46 @@ describe("the step query in Cloud", () => {
     );
     expect(await rowsOf(w, { measures })).toEqual([
       { group: null, values: { gate_fail_rate: { held: 1, of: 1 } } },
+    ]);
+  });
+
+  test("a call a hook denied by a gate, sent without its arguments, counts as held", async () => {
+    const { w, token } = await rig();
+    const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
+    if (!compiled.ok || compiled.document.version === 1)
+      throw new Error("RULES");
+    const gate = compiled.document.gates.find(
+      ({ name }) => name === "QA before a deploy",
+    )!;
+    // As a connected hook reports them by default: the gate by the id the
+    // file gives it, the call with no resource value and no parameters.
+    const hidden = { resource: { kind: "agent", id: "redacted" }, params: {} };
+    await hostDecisions(token, [
+      {
+        ...hidden,
+        verdict: "deny",
+        rule: { id: gate.id },
+        denial: { kind: "gate", id: gate.id },
+      },
+      { ...hidden, verdict: "allow", rule: { id: "start-subagents" } },
+    ]);
+    // Neither carries a resource the gate's could match: the denied one is
+    // the gate's by its id, the allowed one by its tool and operation, as a
+    // local read counts it.
+    expect(await rowsOf(w, { measures: ["gate_fail_rate"] })).toEqual([
+      { group: null, values: { gate_fail_rate: { held: 1, of: 2 } } },
+    ]);
+    // A call with its arguments is still matched as the gate matches it.
+    await hostDecisions(token, [
+      {
+        resource: { kind: "agent", id: "helper" },
+        params: { subagent_type: "helper" },
+        verdict: "allow",
+        rule: { id: "start-subagents" },
+      },
+    ]);
+    expect(await rowsOf(w, { measures: ["gate_fail_rate"] })).toEqual([
+      { group: null, values: { gate_fail_rate: { held: 1, of: 2 } } },
     ]);
   });
 
