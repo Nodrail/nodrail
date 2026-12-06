@@ -47,6 +47,10 @@ carries the pin as its runtime-observed producer's `id`.
   bindings the server stores, and Cloud never reads local evidence.
 - An older hook refuses the whole policy instead of ignoring the entry,
   so update the CLI and the hook together.
+- The hook, `nodrail evidence show` and the check runner read the work's
+  revision with `git config --show-scope`, so they need git 2.26 or later
+  on the machine. With an older git the revision is unknown, the reason
+  says so, and revision-bound gates stay closed.
 
 ## Issue keys
 
