@@ -18,9 +18,16 @@ export type TokenType = (typeof TOKEN_TYPES)[number];
  * Where a cost came from: the agent's telemetry said it, or Nodrail
  * estimated it from the tokens at the model's list price (Codex reports
  * none). A token count is `reported`, or `unpriced` when its request got
- * no cost at all (a model or tier without a known price).
+ * no cost at all (a model or tier without a known price). Codex's token
+ * counts kept before estimates are `unpriced_historic`: unpriced too, but
+ * they never hold a spend budget. Ingest never writes that one.
  */
-export const COST_SOURCES = ["reported", "estimated", "unpriced"] as const;
+export const COST_SOURCES = [
+  "reported",
+  "estimated",
+  "unpriced",
+  "unpriced_historic",
+] as const;
 export type CostSource = (typeof COST_SOURCES)[number];
 
 export const AGENT_SCOPES = ["main", "subagent", "auxiliary"] as const;

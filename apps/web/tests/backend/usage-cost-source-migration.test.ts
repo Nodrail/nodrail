@@ -78,14 +78,15 @@ test(
         await owner.runMigrations();
         // A constant default is a catalog change: no row was rewritten.
         expect(await file()).toBe(before);
-        // Codex's requests never had a cost: their tokens are unpriced.
+        // Codex's requests never had a cost: their tokens are unpriced,
+        // marked as kept before estimates, so they hold no budget.
         expect(
           await seed.query(
             "SELECT source, cost_source FROM nodrail.usage_points ORDER BY source",
           ),
         ).toEqual([
           { source: "claude_code.api_request", cost_source: "reported" },
-          { source: "codex.sse_event", cost_source: "unpriced" },
+          { source: "codex.sse_event", cost_source: "unpriced_historic" },
         ]);
         // Row security is back as it was.
         expect(
@@ -118,6 +119,61 @@ test(
             "SELECT count(*)::int AS n FROM nodrail.usage_points",
           ),
         ).toEqual([{ n: 2 }]);
+      },
+    ),
+  120_000,
+);
+
+test(
+  "where the earlier-numbered UsageCostSource already ran, it runs again cleanly",
+  () =>
+    withMigrationScratch(
+      `${backendTestDatabase().database}_cost_source_again`,
+      [UsageCostSource9999997300000],
+      async ({ owner, seed, ownerUrl }) => {
+        revertMigrationsThrough(ownerUrl, "UsageCostSource");
+        const [workspace, environment] = [randomUUID(), randomUUID()];
+        await seed.query("SET session_replication_role = replica");
+        await seed.query(
+          `INSERT INTO nodrail.usage_points
+             (workspace_id, environment_id, session_ref, host, signal, source,
+              token_type, tokens, cost_usd, temporality, window_start,
+              window_end, grew_at, point_key)
+           VALUES ($1, $2, $3, 'codex', 'log', 'codex.sse_event', 'input',
+                   100, NULL, 'event', '2026-11-30T10:00:00Z',
+                   '2026-11-30T10:00:00Z', '2026-11-30T10:00:00Z', $4)`,
+          [workspace, environment, key("s").slice(0, 32), key("old/point")],
+        );
+        // What 9999997000000-UsageCostSource left: its column, its Codex
+        // rows unpriced, its check, and its row in the migrations table.
+        await seed.query(`
+          ALTER TABLE nodrail.usage_points
+            ADD COLUMN cost_source text NOT NULL DEFAULT 'reported';
+          UPDATE nodrail.usage_points SET cost_source = 'unpriced'
+            WHERE source = 'codex.sse_event';
+          ALTER TABLE nodrail.usage_points ADD CONSTRAINT usage_points_cost_source
+            CHECK ("cost_source" IN ('reported', 'estimated', 'unpriced') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" <> 'unpriced' OR "tokens" IS NOT NULL));
+        `);
+        await seed.query(
+          `INSERT INTO public.nodrail_migrations ("timestamp", name)
+           VALUES (9999997000000, 'UsageCostSource9999997000000')`,
+        );
+        await seed.query("SET session_replication_role = origin");
+
+        await owner.runMigrations();
+        expect(
+          await seed.query(
+            "SELECT cost_source FROM nodrail.usage_points WHERE workspace_id = $1",
+            [workspace],
+          ),
+        ).toEqual([{ cost_source: "unpriced_historic" }]);
+        expect(
+          await seed.query(
+            `SELECT pg_get_constraintdef(oid) LIKE '%unpriced_historic%' AS current,
+                    convalidated
+             FROM pg_constraint WHERE conname = 'usage_points_cost_source'`,
+          ),
+        ).toEqual([{ current: true, convalidated: true }]);
       },
     ),
   120_000,

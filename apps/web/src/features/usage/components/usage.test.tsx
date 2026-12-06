@@ -133,9 +133,10 @@ describe("estimated costs", () => {
 
   test("a run's page and Insights label Codex's estimated cost", () => {
     const codex = {
+      // gpt-5.6-sol: 1000 × $5 + 9000 × $0.50 + 500 × $30, per million.
       model: "gpt-5.6-sol",
-      costUsd: "0.0176",
-      estimatedCostUsd: "0.0176",
+      costUsd: "0.0245",
+      estimatedCostUsd: "0.0245",
       unpricedTokens: 0,
       tokens: tokens(1000, 500, 9000),
     };
@@ -143,8 +144,8 @@ describe("estimated costs", () => {
       <RunUsagePanel
         usage={{
           ...usage,
-          costUsd: "0.068",
-          estimatedCostUsd: "0.0176",
+          costUsd: "0.0749",
+          estimatedCostUsd: "0.0245",
           unpricedTokens: 0,
           byModel: [...usage.byModel, codex],
         }}

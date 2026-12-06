@@ -390,6 +390,16 @@ describe("events", () => {
       session_ref: sessionRef(CODEX_CONVERSATION),
     });
     nothingForbidden(kept);
+    // Codex tokens kept before estimates (the migration marks them so)
+    // read as unpriced too.
+    await admin.query(
+      `UPDATE nodrail.usage_points SET cost_source = 'unpriced_historic'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(await spendOverHttp(w, "range=24h&by=model")).toMatchObject({
+      rows: [{ cost_usd: null, unpriced_tokens: 10_200 }],
+    });
   });
 
   test("a Codex response on a model with a list price gets its cost estimated, once", async () => {

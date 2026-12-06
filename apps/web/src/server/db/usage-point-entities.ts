@@ -99,7 +99,7 @@ abstract class Placed {
 @Check("usage_points_key", `"point_key" ~ '^[0-9a-f]{64}$'`)
 @Check(
   "usage_points_cost_source",
-  `"cost_source" IN ('reported', 'estimated', 'unpriced') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" <> 'unpriced' OR "tokens" IS NOT NULL)`,
+  `"cost_source" IN ('reported', 'estimated', 'unpriced', 'unpriced_historic') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" NOT IN ('unpriced', 'unpriced_historic') OR "tokens" IS NOT NULL)`,
 )
 export class UsagePoint extends Placed {
   /** From a machine credential (`ndr_`), with its installation. */
@@ -122,8 +122,9 @@ export class UsagePoint extends Placed {
   /**
    * `estimated` when Nodrail estimated the cost from the tokens at the
    * model's list price (prices.ts); `unpriced` on a token count whose
-   * request got no cost at all; `reported` for anything else the telemetry
-   * said itself.
+   * request got no cost at all; `unpriced_historic` on Codex's token counts
+   * kept before estimates, which never hold a budget; `reported` for
+   * anything else the telemetry said itself.
    */
   @Text({ default: "reported" }) costSource!: CostSource;
   @Text() temporality!: "delta" | "cumulative" | "event";

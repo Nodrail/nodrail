@@ -10,9 +10,16 @@ import { briefly, fillInBatches } from "../batched-migration";
  *
  * Rows kept before this have no estimate: a cost is reported, and so is a
  * token count, except Codex's, whose requests never had a cost, which are
- * marked unpriced. (A Claude Code `api_request` kept before this without
- * `cost_usd` keeps `reported` tokens: which request a row came from isn't
- * kept, so it can't be told.)
+ * marked `unpriced_historic`: shown as unpriced, but never holding a spend
+ * budget, which only usage marked `unpriced` at ingest does, so deploying
+ * this holds no budget that wasn't held before. (A Claude Code
+ * `api_request` kept before this without `cost_usd` keeps `reported`
+ * tokens: which request a row came from isn't kept, so it can't be told.)
+ *
+ * It may run where this migration ran before under its earlier number
+ * (9999997000000): the column is kept, the earlier check is replaced, and
+ * the Codex token rows that one marked `unpriced` are marked
+ * `unpriced_historic` too.
  *
  * usage_points is the busiest table, so nothing here holds a strong lock
  * for longer than a catalog change: a column with a constant default is
@@ -33,6 +40,8 @@ export class UsageCostSource9999997300000 implements MigrationInterface {
       runner.query(`
         ALTER TABLE ${table}
           ADD COLUMN IF NOT EXISTS cost_source text NOT NULL DEFAULT 'reported';
+        -- The earlier number's check knows no 'unpriced_historic'.
+        ALTER TABLE ${table} DROP CONSTRAINT IF EXISTS usage_points_cost_source;
         -- Row security binds the owner too (FORCE): lifted for the backfill only.
         DROP POLICY IF EXISTS cost_source_backfill ON ${table};
         CREATE POLICY cost_source_backfill ON ${table}
@@ -43,8 +52,8 @@ export class UsageCostSource9999997300000 implements MigrationInterface {
       await fillInBatches(
         runner,
         table,
-        "cost_source = 'unpriced'",
-        "source = 'codex.sse_event' AND tokens IS NOT NULL AND cost_source = 'reported'",
+        "cost_source = 'unpriced_historic'",
+        "source = 'codex.sse_event' AND tokens IS NOT NULL AND cost_source IN ('reported', 'unpriced')",
       );
     } finally {
       // Lifted for the backfill only, whatever became of it.
@@ -55,7 +64,7 @@ export class UsageCostSource9999997300000 implements MigrationInterface {
     await briefly(runner, () =>
       runner.query(`
         ALTER TABLE ${table} ADD CONSTRAINT usage_points_cost_source
-          CHECK ("cost_source" IN ('reported', 'estimated', 'unpriced') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" <> 'unpriced' OR "tokens" IS NOT NULL))
+          CHECK ("cost_source" IN ('reported', 'estimated', 'unpriced', 'unpriced_historic') AND ("cost_source" <> 'estimated' OR "cost_usd" IS NOT NULL) AND ("cost_source" NOT IN ('unpriced', 'unpriced_historic') OR "tokens" IS NOT NULL))
           NOT VALID;
       `),
     );

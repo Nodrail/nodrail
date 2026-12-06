@@ -115,6 +115,8 @@ const action = describeToolCall("Bash", { command: "git status" });
 
 It returns `null` for a call it can't describe, which you should treat as blocked.
 
+Its optional fourth argument names the host whose hook asks. Codex's own agent tools (`spawn_agent`, `send_input`, `wait_agent` and the rest, bare or in Codex's `collaboration` or `multi_agent_v<n>` namespace) are read as `codex` calls only with `"codex"` there: `describeToolCall("spawn_agent", input, cwd, "codex")`. Without it, such a name is described as any other tool.
+
 ## OTLP exports
 
 The control plane reads OpenTelemetry exports with the same decoders, which the main entry exports: `decodeSpans` for traces, `decodeMetrics` for metrics (sum and gauge points, with their temporality) and `decodeLogs` for log records. Each takes the request body as a `Uint8Array` and its content type, `application/x-protobuf` or `application/json`, and throws on a body it can't read. `sessionRef(sessionId)` gives the hash Nodrail names a session by off the machine: the first 32 hex characters of its SHA-256.

@@ -94,8 +94,9 @@ const whole = (text: string) => {
  * `group`: spend in whole US cents (rounded down, so a budget is used up
  * only once its limit is reached) or tokens of its types, on its model.
  * A spend budget also says how many tokens it measured whose request has no
- * cost at all (`cost_source = 'unpriced'`: a model without a known price),
- * which it can't count: `unpriced`, 0 for a token budget.
+ * cost at all, which it can't count: `unpriced`, 0 for a token budget. Only
+ * tokens ingest marked `unpriced` (a model without a known price) count;
+ * Codex's `unpriced_historic` rows, kept before estimates, never do.
  */
 export async function measuredUsage(
   manager: EntityManager,

@@ -112,7 +112,9 @@ export async function usageBy(
                 sum(p.tokens)::text AS tokens, sum(p.cost_usd)::text AS cost_usd,
                 sum(p.cost_usd) FILTER (WHERE p.cost_source = 'estimated')::text
                   AS estimated_usd,
-                sum(p.tokens) FILTER (WHERE p.cost_source = 'unpriced')::text
+                sum(p.tokens) FILTER (
+                  WHERE p.cost_source IN ('unpriced', 'unpriced_historic')
+                )::text
                   AS unpriced,
                 max(p.window_end) AS through
          FROM effective p

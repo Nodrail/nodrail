@@ -96,6 +96,8 @@ type Point = {
    * no cost, whose model has no known price.
    */
   codex?: boolean;
+  /** A Codex token count kept before estimates, as the migration marked it. */
+  historic?: boolean;
 };
 
 /** Where a point comes from: an event, or a cost or token counter. */
@@ -137,7 +139,13 @@ async function usage(w: TestWorkspace, point: Point) {
       at,
       createHash("sha256").update(randomUUID()).digest("hex"),
       point.codex ? "codex" : "claude-code",
-      point.codex ? (point.cost ? "estimated" : "unpriced") : "reported",
+      point.historic
+        ? "unpriced_historic"
+        : point.codex
+          ? point.cost
+            ? "estimated"
+            : "unpriced"
+          : "reported",
     ],
   );
 }
@@ -228,6 +236,22 @@ describe("where telemetry budgets stand for a host's run", () => {
       used: 2050,
       state: "exhausted",
     });
+  });
+
+  test("Codex usage kept before estimates holds no spend budget", async () => {
+    const { w, agent, token } = await rig();
+    await usage(w, { installation: agent.installationId, cost: "5" });
+    await usage(w, {
+      installation: agent.installationId,
+      session: sessionRef("codex-conversation"),
+      codex: true,
+      historic: true,
+      model: "gpt-5.6-sol",
+      tokens: { type: "output", count: 1_000_000 },
+    });
+    const held = byId(await standing(token), "run-spend");
+    expect(held).toMatchObject({ used: 500, state: "ok" });
+    expect(held).not.toHaveProperty("unpricedTokens");
   });
 
   test("a spend budget holds once its window has usage with no known price", async () => {

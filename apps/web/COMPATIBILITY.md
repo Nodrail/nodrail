@@ -132,23 +132,27 @@ receipt text is shared, and the hook asks the server once more per agent.
 ### Deploying it
 
 1. Run the migrations first. `UsageCostSource` adds `usage_points.cost_source`
-   (`reported`, `estimated` or `unpriced`) with a default, so the server
-   already running keeps ingesting; the ingest from this release writes the
-   column, and against a database without it every OTLP export fails. The
-   migration marks the Codex token rows kept before it `unpriced` (they
-   never had a cost). Rows an older server keeps between the migration and
-   the cutover take the default, `reported`: their cost stays unknown, and
-   they aren't counted as unpriced.
+   (`reported`, `estimated`, `unpriced` or `unpriced_historic`) with a
+   default, so the server already running keeps ingesting; the ingest from
+   this release writes the column, and against a database without it every
+   OTLP export fails. The migration marks the Codex token rows kept before
+   it `unpriced_historic` (they never had a cost): shown as unpriced, but
+   they never hold a budget. Rows an older server keeps between the
+   migration and the cutover take the default, `reported`: their cost stays
+   unknown, and they aren't counted as unpriced. A database where this
+   migration already ran under its earlier number (`9999997000000`) takes
+   it again cleanly: the column is kept, the check replaced, and the Codex
+   rows it marked `unpriced` become `unpriced_historic`.
 2. Switch traffic to the new server.
 
 A USD telemetry budget (`spend: { source: telemetry }`) now holds once its
-window has unpriced tokens: it stands as `exhausted`, with `unpricedTokens`
-on its standing, and the hook denies further work with a reason that says
-so. Right after the migration this includes the Codex usage it marked: a
-`per: day` budget whose window already has Codex usage holds until the
-window resets, and a `per: run` one until a new run starts. A hook from
-before this release ignores `unpricedTokens` and denies with its used-up
-wording; a token budget is unchanged.
+window has tokens this release's ingest marked `unpriced` (a model with no
+known price): it stands as `exhausted`, with `unpricedTokens` on its
+standing, and the hook denies further work with a reason that says so.
+Usage kept before the upgrade never holds a budget, so deploying holds
+nothing that wasn't held before. A hook from before this release ignores
+`unpricedTokens` and denies with its used-up wording; a token budget is
+unchanged.
 
 ### New response fields
 
