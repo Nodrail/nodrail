@@ -34,7 +34,7 @@ const document = (fields = "") => {
 - run_limit: Solo
   id: solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
 ${fields}`,
     },
   ]);
@@ -88,7 +88,8 @@ describe("run limits at a hook without a control plane", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `,
       },
     ]);
@@ -118,7 +119,7 @@ describe("run limits at a hook without a control plane", () => {
         ...place,
         host: "codex",
       }).refusal,
-    ).toContain("cannot enforce grouped dispatches on codex");
+    ).toContain("codex doesn't report when a dispatch ends");
     // A host that can't count dispatches still runs every other call.
     expect(runLimitGate(call(cwd), { ...place, host: "codex" })).toEqual({});
     expect(runLimitGate(call(cwd), place)).toEqual({});
@@ -126,7 +127,9 @@ describe("run limits at a hook without a control plane", () => {
       runLimitGate(dispatch("s1", "call-1", "acme"), place).refusal,
     ).toBeUndefined();
     const full = runLimitGate(dispatch("s2", "call-2", "acme"), place);
-    expect(full.refusal).toContain("1 of 1 synchronous agent dispatches");
+    expect(full.refusal).toContain(
+      "1 of 1 subagent dispatches with brief.customer_ref acme are active in project",
+    );
     expect(
       runLimitGate(dispatch("s3", "call-3", "other"), place).refusal,
     ).toBeUndefined();
@@ -163,7 +166,8 @@ describe("run limits at a hook without a control plane", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `,
       },
     ]);
@@ -187,13 +191,13 @@ describe("run limits at a hook without a control plane", () => {
     expect(
       runLimitGate(dispatch("s1", "call-1"), place).refusal,
     ).toBeUndefined();
-    const afterHorizon = runLimitGate(dispatch("s2", "call-2"), {
+    const quiet = runLimitGate(dispatch("s2", "call-2"), {
       ...place,
-      now: new Date("2026-01-01T00:11:00Z"),
+      now: new Date("2026-01-01T00:09:00Z"),
     });
     const ref = createHash("sha256").update("s1").digest("hex").slice(0, 12);
-    expect(afterHorizon.refusal).toBe(
-      `Nodrail: run limit one-per-customer: 1 of 1 synchronous agent dispatches are active in project; the oldest is session ${ref}'s, whose status is unknown: it was last active 11 min ago. It is given back when that dispatch finishes or its session stops or ends; else 49 min from now if the session stays quiet. If that session has ended, \`nodrail dispatch release ${ref} --confirm-ended\` frees it now. Wait for one to finish, then retry.`,
+    expect(quiet.refusal).toBe(
+      `Nodrail: run limit one-per-customer: 1 of 1 subagent dispatches with brief.customer_ref acme are active in project; the oldest is session ${ref}'s, last active 9 min ago. It is given back when that dispatch finishes or its session stops or ends; else its lease runs out 1 min from now if it stays quiet. If that session has ended, \`nodrail leases release ${ref} --confirm-ended\` frees it now. Then retry.`,
     );
     expect(
       runLimitGate(
@@ -227,7 +231,8 @@ describe("run limits at a hook without a control plane", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `,
       },
     ]);
@@ -264,7 +269,8 @@ describe("run limits at a hook without a control plane", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: skip }
+  per: brief.customer_ref
+  missing: skip
 `,
       },
     ]);
@@ -321,12 +327,14 @@ describe("run limits at a hook without a control plane", () => {
   id: first
   max_active_runs: 2
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 - run_limit: Second customer dispatches
   id: second
   max_active_runs: 2
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `,
       },
     ]);
@@ -375,7 +383,8 @@ describe("run limits at a hook without a control plane", () => {
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `,
       },
     ]);
@@ -499,7 +508,7 @@ describe("run limits at a hook without a control plane", () => {
     expect(runLimitGate(call(cwd), place)).toEqual({});
     const refused = runLimitGate(call(cwd, { session_id: "s2" }), place);
     expect(refused.refusal).toContain(
-      "already has 1 of 1 live session: another run was last active",
+      "1 of 1 live sessions with key.issue ENG-1 are active in project; the oldest is session ",
     );
     expect(refused.refusal).not.toContain("s1");
     expect(refused.denial).toEqual({
@@ -518,7 +527,7 @@ describe("run limits at a hook without a control plane", () => {
       runLimitGate(unnamed, { document: document(), connected: false, env }),
     ).toMatchObject({
       refusal:
-        "Nodrail: run limit solo counts sessions per issue, and this call's run can't be told (it has no session id), so this call is blocked.",
+        "Nodrail: run limit solo can't count this call: its run can't be told (it has no session id), so it is blocked.",
     });
     expect(
       runLimitGate(unnamed, {
@@ -528,7 +537,7 @@ describe("run limits at a hook without a control plane", () => {
       }),
     ).toEqual({
       warning:
-        "Nodrail: warning: run limit solo can't count this call: this call's run can't be told (it has no session id).",
+        "Nodrail: warning: run limit solo can't count this call: its run can't be told (it has no session id). This call goes ahead: the limit only warns.",
     });
   });
 
@@ -543,7 +552,7 @@ describe("run limits at a hook without a control plane", () => {
       env: { HOME: file, NODRAIL_ISSUE: "ENG-1" },
     });
     expect(answer.refusal).toMatch(
-      /^Nodrail: run limit solo counts sessions per issue, and the lease on issue ENG-1 couldn't be kept \(.+\), so this call is blocked\.$/,
+      /^Nodrail: run limit solo can't count this call: its lease couldn't be kept \(.+\), so it is blocked\.$/,
     );
   });
 
@@ -633,7 +642,8 @@ function grouped(
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: ${missing} }
+  per: brief.customer_ref
+  missing: ${missing}
 ${mode}`,
     },
   ]);
@@ -663,7 +673,7 @@ ${mode}`,
     });
   const event = (hook_event_name: string, session_id: string, more = {}) =>
     JSON.stringify({ hook_event_name, session_id, cwd, ...more });
-  const leases = () => join(cwd, ".git", "nodrail", "dispatch-leases.json");
+  const leases = () => join(cwd, ".git", "nodrail", "leases.json");
   /** A dispatch's PostToolUse, as the hook settles it. */
   const outcome = (session_id: string, tool_use_id: string) =>
     runHook(
@@ -712,31 +722,31 @@ describe("grouped dispatch leases end with the turn that took them", () => {
     const { place, dispatch, event } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
     // Interrupted: no outcome and no Stop. The person types again.
-    runLimitGate(event("UserPromptSubmit", "s1"), place(30));
-    runLimitGate(call(place().env.HOME, { session_id: "s1" }), place(80));
+    runLimitGate(event("UserPromptSubmit", "s1"), place(6));
+    runLimitGate(call(place().env.HOME, { session_id: "s1" }), place(13));
     // Renewed by its session's signs of life, it hasn't expired.
-    expect(
-      runLimitGate(dispatch("s2", "call-2"), place(120)).refusal,
-    ).toContain("1 of 1");
-    runLimitGate(event("Stop", "s1"), place(121));
-    expect(runLimitGate(dispatch("s2", "call-2"), place(121)).refusal).toBe(
+    expect(runLimitGate(dispatch("s2", "call-2"), place(20)).refusal).toContain(
+      "1 of 1",
+    );
+    runLimitGate(event("Stop", "s1"), place(21));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(21)).refusal).toBe(
       undefined,
     );
   });
 
-  test("a crashed session's dispatch expires an hour after its last sign of life", () => {
+  test("a crashed session's dispatch expires a lease after its last sign of life", () => {
     const { place, dispatch, leases } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
-    expect(runLimitGate(dispatch("s2", "call-2"), place(59)).refusal).toContain(
+    expect(runLimitGate(dispatch("s2", "call-2"), place(9)).refusal).toContain(
       "1 of 1",
     );
-    expect(runLimitGate(dispatch("s2", "call-2"), place(60))).toMatchObject({
+    expect(runLimitGate(dispatch("s2", "call-2"), place(10))).toMatchObject({
       dispatchClaims: expect.any(Array),
     });
     // The expired lease is gone from the file, and only the new one stays.
     expect(
-      (JSON.parse(readFileSync(leases(), "utf8")) as { entries: unknown[] })
-        .entries,
+      (JSON.parse(readFileSync(leases(), "utf8")) as { leases: unknown[] })
+        .leases,
     ).toHaveLength(1);
   });
 
@@ -775,11 +785,8 @@ describe("grouped dispatch leases end with the turn that took them", () => {
     // A lock held by a live hook for longer than every try.
     writeFileSync(`${leases()}.lock`, "");
     const result = outcome("s1", "call-1");
-    const ref = createHash("sha256").update("s1").digest("hex").slice(0, 12);
-    expect(result.stderr).toContain(
-      `grouped run limit slot couldn't be given back`,
-    );
-    expect(result.stderr).toContain(`until session ${ref} stops or ends`);
+    expect(result.stderr).toContain("a run limit lease couldn't be given back");
+    expect(result.stderr).toContain("it stays counted until it runs out");
     rmSync(`${leases()}.lock`);
     runLimitGate(event("Stop", "s1"), place(1));
     expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toBe(
@@ -830,7 +837,7 @@ describe("agents whose brief doesn't declare the grouped field", () => {
       runLimitGate(dispatch("s1", "call-1", "helper", "topic: docs"), place())
         .refusal,
     ).toBe(
-      "Nodrail: run limit one-per-customer requires brief field customer_ref, which helper's brief doesn't declare",
+      "Nodrail: run limit one-per-customer can't count this call: helper's brief doesn't declare customer_ref, so it is blocked.",
     );
   });
 });

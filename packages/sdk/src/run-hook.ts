@@ -30,7 +30,7 @@ import { type RunEvent } from "./runs.ts";
 import {
   releaseDispatchOutcome,
   rollbackDeniedDispatch,
-} from "./dispatch-leases.ts";
+} from "./hook-run-limit.ts";
 import { keysBeforeCall, keysOfDispatch, reportedKeys } from "./hook-keys.ts";
 import {
   finishedBefore,
@@ -430,10 +430,7 @@ export function runOutcome(
   const event = parseEvent(stdin) as Event | null;
   if (!event) return quiet;
   // Before the run is placed: a run that can't be named still gives its slot back.
-  const unreleased = releaseDispatchOutcome(event, {
-    cwd: nonEmptyText(event.cwd) ?? process.cwd(),
-    env,
-  });
+  const unreleased = releaseDispatchOutcome(event, { env });
   let result: HookResult;
   try {
     result = settleCall(event, options, runPlacement(event, env));

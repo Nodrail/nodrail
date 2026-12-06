@@ -60,7 +60,7 @@ export type LocalHookOptions = Identity & {
   accessDenial?: HostDenial;
   pausedAgents?: string[];
   admission?: { id: string; call: string };
-  /** Local grouped-dispatch claims created before rule evaluation. */
+  /** Local dispatch leases taken before rule evaluation, rolled back if it throws. */
   dispatchClaims?: string[];
   pausedRun?: string | null;
   watch?: boolean;

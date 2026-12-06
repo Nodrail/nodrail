@@ -440,29 +440,25 @@ describe("compiling keys", () => {
     expect(said(result)).toContain("exactly 1 capture group");
   });
 
-  test("a limit across key.<name> names a declared key", () => {
-    const limit = (across: string, extra = "") =>
+  test("a limit per key.<name> names a declared key", () => {
+    const limit = (per: string, extra = "") =>
       compiled(`${RULES.replace("version: 4", "version: 6")}
 - run_limit: One session per issue
-  across: ${across}
+  per: ${per}
   max_active_runs: 1${extra}
 `);
-    const ok = limit("key.issue", "\n  require_key: true");
+    const ok = limit("key.issue", "\n  missing: deny");
     if (!ok.ok) throw new Error(JSON.stringify(ok.issues));
     // Version 5 keeps the keys its limits count by.
     expect(ok.document).toMatchObject({
       version: 5,
       keys: { issue: { share: "cloud" } },
-      run_limits: [{ across: "key.issue", require_key: true }],
+      run_limits: [{ per: "key.issue", missing: "deny" }],
     });
     const unknown = limit("key.ticket");
     expect(unknown.ok).toBe(false);
-    expect(said(unknown)).toContain("across: key.ticket names no declared key");
-    const misplaced = limit("project", "\n  require_key: true");
-    expect(said(misplaced)).toContain(
-      "require_key is for a limit across: key.<name>",
-    );
-    expect(limit("issue").ok).toBe(false);
+    expect(said(unknown)).toContain("per: key.ticket names no declared key");
+    expect(said(limit("issue"))).toContain("per is key.<name>");
   });
 });
 

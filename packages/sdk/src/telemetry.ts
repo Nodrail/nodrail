@@ -12,13 +12,16 @@ import {
   renameSync,
   rmSync,
   statSync,
-  unlinkSync,
-  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { encodeSpans, type SpanRecord } from "./otlp.ts";
 import { deliveryOf } from "./otlp-response.ts";
+import {
+  acquireLocalLock,
+  LocalLockBusy,
+  releaseHeldLock,
+} from "./local-lock.ts";
 import { openRegular } from "./regular-file.ts";
 import { secretValue } from "./secret-refs.ts";
 import { telemetryFile } from "./telemetry-schema.ts";
@@ -38,8 +41,6 @@ import { keyAttributes, type KeyValues } from "./keys.ts";
 /** The queue holds this much; anything more is dropped and counted. */
 const MAX_SPOOL = 512 * 1024;
 const MAX_BATCHES = 20;
-/** A sender that hasn't touched its lock for this long has stopped. */
-const STALE_LOCK = 30_000;
 /** After a failure, senders wait this long before trying again. */
 const BACKOFF = 30_000;
 /** A sender sends for at most this long, then leaves the rest. */
@@ -193,42 +194,34 @@ export const droppedCount = (folder: string) => {
 
 /**
  * Starts a sender unless one is at work or the last failure is too recent.
- * The lock is a file only one process can create; a stale one is taken over.
+ * The sender holds the folder's process lock: this process takes it, and
+ * hands it to the sender `start` returns the pid of, which gives it back
+ * when done. A sender that died is no holder, so the next wake starts one.
  */
 export function wakeSender(
   folder: string,
-  start: () => void,
+  start: () => number | undefined | void,
   now = Date.now(),
 ) {
   const status = readStatus(folder);
   if (status?.retryAfter && now < status.retryAfter) return false;
-  const lock = join(folder, LOCK);
-  if (!takeLock(lock, now)) return false;
+  let lock: ReturnType<typeof acquireLocalLock>;
   try {
-    start();
+    lock = acquireLocalLock(join(folder, LOCK), { leased: false });
   } catch (error) {
-    // A sender that never started holds nothing.
-    rmSync(lock, { force: true });
+    if (error instanceof LocalLockBusy) return false;
     throw error;
   }
+  let pid: number | undefined | void;
+  try {
+    pid = start();
+  } catch (error) {
+    // A sender that never started holds nothing.
+    lock.release();
+    throw error;
+  }
+  if (pid) lock.handOver(pid);
   return true;
-}
-
-/** Creates the lock, or takes over one left by a sender that stopped. */
-function takeLock(lock: string, now: number) {
-  for (let attempt = 0; attempt < 2; attempt++)
-    try {
-      writeFileSync(lock, String(process.pid), { flag: "wx" });
-      return true;
-    } catch {
-      try {
-        if (now - statSync(lock).mtimeMs < STALE_LOCK) return false;
-        unlinkSync(lock);
-      } catch {
-        return false;
-      }
-    }
-  return false;
 }
 
 /**
@@ -246,6 +239,7 @@ export function startSender(
     stdio: "ignore",
   });
   child.unref();
+  return child.pid;
 }
 
 function batchLines(path: string) {
@@ -334,7 +328,6 @@ export async function sendSpool(
         counts.rejected += delivery.rejected;
         counts.unknown += delivery.unknown;
         if (delivery.message) counts.lastRejection = delivery.message;
-        stillSending(folder);
       }
       waiting = batches(folder);
     }
@@ -342,16 +335,7 @@ export async function sendSpool(
     error = (failure as Error).message;
   } finally {
     writeStatus(folder, counts, error);
-    rmSync(join(folder, LOCK), { force: true });
-  }
-}
-
-/** Keeps the lock fresh, so no other sender takes over; never fails a send. */
-export function stillSending(folder: string) {
-  try {
-    utimesSync(join(folder, LOCK), new Date(), new Date());
-  } catch {
-    // Run without the lock (by hand, or a test): nothing to keep fresh.
+    releaseHeldLock(join(folder, LOCK));
   }
 }
 

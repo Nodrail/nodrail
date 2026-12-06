@@ -212,16 +212,61 @@ describe("a connected hook", () => {
     expect(JSON.stringify(touches.body)).not.toMatch(/migrations\/|private/);
   });
 
-  test("a call that starts a subagent is marked a dispatch for the access check", async () => {
-    const { run, sent } = setup({ mode: "on" });
-    await run({
-      hook_event_name: "PreToolUse",
+  test("a dispatch a limit counts is sent with its brief field's digest, and its end gives it back", async () => {
+    const { run, sent } = setup({
+      mode: "on",
+      extra: `- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One task per customer
+  id: per-customer
+  max_active_runs: 1
+  per: brief.customer_ref
+`,
+    });
+    const agent = {
       tool_use_id: "a1",
       tool_name: "Agent",
-      tool_input: { subagent_type: "worker", prompt: "Go." },
-    });
-    const access = sent.filter(({ path }) => path.endsWith("/runtime/access"));
-    expect(access.map(({ query }) => query.get("dispatch"))).toEqual(["1"]);
+      tool_input: {
+        subagent_type: "worker",
+        prompt: "Go.\n\n```nodrail-brief\ncustomer_ref: globex-7\n```",
+      },
+    };
+    await run({ hook_event_name: "PreToolUse", ...agent });
+    await run({ hook_event_name: "PreToolUse", tool_name: "Bash" });
+    await run({ hook_event_name: "PostToolUse", ...agent });
+    await run({ hook_event_name: "Stop", agent_id: "sub-1" });
+    const access = sent
+      .filter(({ path }) => path.endsWith("/runtime/access"))
+      .map(({ query }) => query);
+    // Only the dispatch is marked; the brief value never leaves, its digest does.
+    expect(access.map((query) => query.get("dispatch"))).toEqual([
+      "1",
+      null,
+      null,
+      null,
+      null,
+    ]);
+    expect(access[0]!.get("brief.customer_ref")).toBe(sha("globex-7"));
+    expect(access.some((query) => query.toString().includes("globex"))).toBe(
+      false,
+    );
+    // No rule here allows it, so the hook denies it and gives its place back
+    // at once, naming the same call; its outcome does too, and a subagent's
+    // Stop ends no turn.
+    expect(access.map((query) => query.get("event"))).toEqual([
+      "PreToolUse",
+      "PostToolUseFailure",
+      "PreToolUse",
+      "PostToolUse",
+      null,
+    ]);
+    expect(access[1]!.get("call")).toBe(access[0]!.get("call"));
+    expect(access[3]!.get("call")).toBe(access[0]!.get("call"));
   });
 
   test("a change that never ran gives back its touches and the lock it took", async () => {
@@ -527,7 +572,7 @@ const PER_ISSUE = (
 ) => `${ISSUE_KEY(share)}- run_limit: One session per issue
   id: solo
   max_active_runs: 1
-  across: key.issue
+  per: key.issue
 ${fields}`;
 
 /** Two sessions of the same run (the same branch) on issue ENG-1. */
@@ -541,7 +586,7 @@ describe("a run limit per key value without a control plane", () => {
     // The first session's next calls renew its lease, and go on.
     expect((await edit("src/app.ts", "t2", ENG_1)).stdout).toBe("");
     expect(reason((await edit("src/app.ts", "t3", second)).stdout)).toMatch(
-      /^Nodrail: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme\/app\/feat-a was last active less than a minute ago\. Stop that run \(nodrail stop acme\/app\/feat-a --reason <why>\) or end its session; else its lease runs out 10 min from now if it stays quiet\. Then retry\.$/,
+      /^Nodrail: run limit solo: 1 of 1 live sessions with key\.issue ENG-1 are active in project; the oldest is run acme\/app\/feat-a's, last active less than a minute ago\. Stop that run \(nodrail stop acme\/app\/feat-a --reason <why>\) or end its session; else its lease runs out 10 min from now if it stays quiet\. If that session has ended, `nodrail leases release [0-9a-f]{12} --confirm-ended` frees it now\. Then retry\.$/,
     );
     // Still the first session's: it goes on.
     expect((await edit("src/app.ts", "t4", ENG_1)).stdout).toBe("");
@@ -555,7 +600,7 @@ describe("a run limit per key value without a control plane", () => {
     const warned = await edit("src/app.ts", "t2", second);
     expect(warned.stdout).toBe("");
     expect(warned.stderr).toContain(
-      "Nodrail: warning: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme/app/feat-a",
+      "Nodrail: warning: run limit solo: 1 of 1 live sessions with key.issue ENG-1 are active in project; the oldest is run acme/app/feat-a's",
     );
     expect(warned.stderr).toContain(
       "This call goes ahead: the limit only warns.",
@@ -572,7 +617,7 @@ describe("a run limit per key value without a control plane", () => {
     ).toBe("");
     expect(
       reason((await edit("src/app.ts", "t3", { ...ENG_1, now: later })).stdout),
-    ).toContain("issue ENG-1 already has 1 of 1 live session");
+    ).toContain("1 of 1 live sessions with key.issue ENG-1");
   });
 
   test("other values, and runs with no value for the key, aren't limited", async () => {
@@ -599,10 +644,10 @@ describe("a run limit per key value without a control plane", () => {
       ).toBe("");
   });
 
-  test("with require_key a run with no value for the key is denied", async () => {
-    const { edit } = setup({ extra: PER_ISSUE("  require_key: true\n") });
+  test("with missing: deny a run with no value for the key is denied", async () => {
+    const { edit } = setup({ extra: PER_ISSUE("  missing: deny\n") });
     expect(reason((await edit("src/app.ts")).stdout)).toBe(
-      "Nodrail: run limit solo counts runs per issue, and this run has no value for key issue. Give it one from a source the key declares (see keys: in nodrail.yaml). Then retry.",
+      "Nodrail: run limit solo counts live sessions per key.issue, and this call has no value for it. Give it one from a source key issue declares (see keys: in nodrail.yaml).",
     );
     expect((await edit("src/app.ts", "t2", ENG_1)).stdout).toBe("");
   });
@@ -615,7 +660,7 @@ describe("a run limit per key value without a control plane", () => {
     await edit("src/app.ts");
     expect(
       reason((await edit("src/app.ts", "t2", { session: "session-2" })).stdout),
-    ).toContain("issue ENG-7 already has 1 of 1 live session");
+    ).toContain("1 of 1 live sessions with key.issue ENG-7");
   });
 
   test("SessionEnd gives the lease back at once; a start told the issue is taken", async () => {
@@ -628,7 +673,7 @@ describe("a run limit per key value without a control plane", () => {
     );
     expect(
       JSON.parse(told.stdout).hookSpecificOutput.additionalContext,
-    ).toContain("issue ENG-1 already has 1 of 1 live session");
+    ).toContain("1 of 1 live sessions with key.issue ENG-1");
     expect(reason((await edit("src/app.ts", "t1", second)).stdout)).toContain(
       "issue ENG-1",
     );
@@ -726,8 +771,9 @@ describe("a run limit per key value on a connected hook", () => {
                 id: "solo",
                 max: 1,
                 active: 1,
-                across: "key.issue",
-                key: "ENG-1",
+                across: "project",
+                per: "key.issue",
+                value: "ENG-1",
                 holder,
               },
             })
@@ -736,20 +782,21 @@ describe("a run limit per key value on a connected hook", () => {
                 id: "solo",
                 max: 1,
                 active: 1,
-                across: "key.issue",
-                key: "ENG-1",
+                across: "project",
+                per: "key.issue",
+                value: "ENG-1",
                 holder,
               },
             }),
       ),
     });
     expect(reason((await edit("src/app.ts", "t1", second)).stdout)).toBe(
-      "Nodrail: run limit solo: issue ENG-1 already has 1 of 1 live session: run acme/app/feat-a was last active 3 min ago. Stop that run in the console or end its session; else its lease runs out 8 min from now if it stays quiet. Then retry.",
+      "Nodrail: run limit solo: 1 of 1 live sessions with key.issue ENG-1 are active in project; the oldest is run acme/app/feat-a's, last active 3 min ago. Stop that run in the console or end its session; else its lease runs out 8 min from now if it stays quiet. Then retry.",
     );
     const warned = await edit("src/app.ts", "t2", ENG_1);
     expect(warned.stdout).toBe("");
     expect(warned.stderr).toContain(
-      "Nodrail: warning: run limit solo: issue ENG-1 already has 1 of 1 live session",
+      "Nodrail: warning: run limit solo: 1 of 1 live sessions with key.issue ENG-1",
     );
     expect(
       sent

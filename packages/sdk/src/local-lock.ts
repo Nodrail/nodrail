@@ -32,6 +32,11 @@ type LockIO = {
 
 const leaseMs = 30_000;
 /**
+ * A lock file an earlier nodrail left (one file, not a folder) is stale
+ * once untouched this long, as those were.
+ */
+const legacyStaleMs = 30_000;
+/**
  * The most an acquire, a commit or a release waits in all for paths being
  * deleted elsewhere, however many of its steps (the lock, its guard, their
  * entries) run into one. Each step's own filesystem calls come on top.
@@ -123,7 +128,15 @@ function observedStale(folder: string, leased: boolean, io: LockIO) {
     names = settle(io, () => io.fs.readdirSync(folder));
   } catch (error) {
     if (errno(error) === "ENOENT") return true;
-    throw error;
+    if (errno(error) !== "ENOTDIR") throw error;
+    // An earlier nodrail's lock file: held while it is fresh.
+    const state = settle(io, () =>
+      io.fs.statSync(folder, { throwIfNoEntry: false }),
+    );
+    if (!state) return true;
+    return Math.abs(Date.now() - state.mtimeMs) > legacyStaleMs
+      ? folder
+      : false;
   }
   if (names.length) {
     const [name] = names;
@@ -173,13 +186,35 @@ function reclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
 }
 
 export class LocalLockBusy extends Error {}
+/** The lock this process held is gone: never waited on, never retried. */
+class Expired extends LocalLockBusy {}
 
+/**
+ * Runs `work` holding the process lock at `folder`: held while this
+ * process lives, so one that dies holding it is taken back at once. With
+ * `wait`, a lock another process holds is waited for that many
+ * milliseconds; then `busy`, when given, says what was busy.
+ */
 export function withProcessLock<T>(
   folder: string,
   work: () => T,
   io: LockIO = native,
+  { wait = 0, busy }: { wait?: number; busy?: string } = {},
 ): T {
-  return guarded(folder, work, io, budget(settleMs));
+  const until = Date.now() + wait;
+  for (;;) {
+    try {
+      return guarded(folder, work, io, budget(settleMs));
+    } catch (error) {
+      if (!(error instanceof LocalLockBusy) || error instanceof Expired)
+        throw error;
+      if (Date.now() >= until)
+        throw busy
+          ? new LocalLockBusy(`${busy}: another nodrail holds ${folder}.`)
+          : error;
+      (io.pause ?? native.pause)(10 + Math.floor(Math.random() * 20));
+    }
+  }
 }
 
 /** Runs `work` under a process lock taken, and given back, within `time`. */
@@ -187,6 +222,11 @@ function guarded<T>(folder: string, work: () => T, io: LockIO, time: Budget) {
   const lock = acquire(folder, false, io, time);
   try {
     return work();
+  } catch (error) {
+    // Not the lock's own busy: `work` failed, and is never run again.
+    if (error instanceof LocalLockBusy && !(error instanceof Expired))
+      throw new Expired(error.message);
+    throw error;
   } finally {
     lock.release();
   }
@@ -194,7 +234,9 @@ function guarded<T>(folder: string, work: () => T, io: LockIO, time: Budget) {
 
 /** Whether a failed claim found the lock taken, rather than failing outright. */
 const taken = (error: unknown, io: LockIO) =>
-  ["EEXIST", "ENOTEMPTY", "EPERM", "EACCES"].includes(errno(error) ?? "") ||
+  ["EEXIST", "ENOTEMPTY", "ENOTDIR", "EPERM", "EACCES"].includes(
+    errno(error) ?? "",
+  ) ||
   (errno(error) === "EBUSY" && pending(error, io));
 
 /** Reclaims what's stale: "cleared", "held", or "pending" mid-deletion elsewhere. */
@@ -233,7 +275,7 @@ function claim(
 /** The holder's own marker: checked and touched, or let go. */
 function holding(marker: string, leased: boolean, io: LockIO) {
   const expired = () =>
-    new LocalLockBusy("The local write lock expired. Run the command again.");
+    new Expired("The local write lock expired. Run the command again.");
   return {
     renew: (time: Budget) => {
       let state: fs.Stats | undefined;
@@ -340,5 +382,30 @@ function acquire(folder: string, leased: boolean, io: LockIO, shared?: Budget) {
       clearInterval(heartbeat);
       if (marker.remove(shared ?? budget(settleMs))) removeEmpty(folder, io);
     },
+    /**
+     * Hands a process lock to another live process, such as one this one
+     * started to carry on its work: it holds it from now, and gives it
+     * back with `releaseHeldLock`.
+     */
+    handOver(pid: number) {
+      clearInterval(heartbeat);
+      io.fs.renameSync(
+        join(folder, name),
+        join(folder, `${pid}-${randomUUID()}`),
+      );
+    },
   };
+}
+
+/** Gives back what a lock handed to this process holds; nothing when it holds none. */
+export function releaseHeldLock(folder: string, io: LockIO = native) {
+  let names: string[];
+  try {
+    names = io.fs.readdirSync(folder);
+  } catch {
+    return;
+  }
+  const mine = names.filter((each) => each.startsWith(`${process.pid}-`));
+  for (const each of mine) io.fs.rmSync(join(folder, each), { force: true });
+  if (mine.length) removeEmpty(folder, io);
 }

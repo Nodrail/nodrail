@@ -2,13 +2,17 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nonEmptyText } from "./actions.ts";
 import {
+  limitCount,
+  runLimitCounts,
   runLimitReason,
   runLimitScope,
   SESSION_HEARTBEAT_EVENTS,
 } from "./coordination-rules.ts";
 import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
-import { isDispatchCall } from "./grouped-dispatch.ts";
+import { dispatchEnd } from "./host-dispatch.ts";
+import { dispatchValues } from "./hook-run-limit.ts";
+import { runLimitsOf, type PolicyDocument } from "./policies.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
@@ -26,7 +30,9 @@ const fullLimit = z.object({
   max: z.number().int().positive(),
   active: z.number().int().nonnegative(),
   across: runLimitScope,
-  key: z.string().optional(),
+  per: z.string().optional(),
+  count: z.enum(runLimitCounts).optional(),
+  value: z.string().optional(),
   holder: z
     .object({
       run: z.string().nullable(),
@@ -34,8 +40,7 @@ const fullLimit = z.object({
       expires_in_seconds: z.number().nonnegative(),
     })
     .optional(),
-  missing_key: z.boolean().optional(),
-  unsupported_group_by: z.string().optional(),
+  missing_value: z.boolean().optional(),
 });
 
 const accessReply = z.object({
@@ -71,6 +76,8 @@ export type AccessHost = {
   runLimited?: boolean;
   /** The policy's declared keys: how a run's values are read. */
   keys?: Readonly<KeyDeclarations>;
+  /** The policy, whose limits per brief field read a dispatch's brief. */
+  document?: PolicyDocument;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -97,7 +104,9 @@ type Place = {
   session?: string;
   event?: string;
   [key: `key.${string}`]: string;
-  /** "1" on a call that starts a subagent, the one call grouped limits count. */
+  /** Digests of a dispatch's brief fields that limits count by. */
+  [field: `brief.${string}`]: string;
+  /** "1" on a call that starts a dispatch a limit counts. */
   dispatch?: "1";
 };
 
@@ -110,6 +119,7 @@ export function accessChecks(
     env = process.env,
     runLimited = false,
     keys = {},
+    document,
   }: AccessHost = {},
 ) {
   return async (
@@ -132,6 +142,11 @@ export function accessChecks(
     let place: Place;
     try {
       place = runOf(event, env, keys);
+      if (document) {
+        const dispatch = dispatchValues(stdin, { document, host });
+        if (dispatch.dispatch)
+          place = { ...place, ...dispatch.brief, dispatch: "1" };
+      }
     } catch (error) {
       // The run couldn't be named (git timed out, say): asked without it,
       // the control plane couldn't say it is stopped, so the call is blocked.
@@ -154,12 +169,7 @@ export function accessChecks(
  * sent. Throws when the key can't be computed.
  */
 function runOf(
-  event: {
-    session_id?: unknown;
-    cwd?: unknown;
-    hook_event_name?: unknown;
-    tool_name?: unknown;
-  },
+  event: Record<string, unknown>,
   env: Environment,
   keys: Readonly<KeyDeclarations>,
 ): Place {
@@ -174,15 +184,15 @@ function runOf(
     named[`key.${name}`] = value;
   if (!session) return named;
   const name = event.hook_event_name;
+  // A subagent's Stop ends no turn; a dispatch's outcome gives its place back.
+  const beats =
+    typeof name === "string" &&
+    (HEARTBEATS.has(name) || dispatchEnd(event) !== null) &&
+    !(name === "Stop" && event.agent_id !== undefined);
   return {
     ...named,
     session: sessionRef(session),
-    ...(typeof name === "string" && HEARTBEATS.has(name)
-      ? { event: name }
-      : {}),
-    ...(name === "PreToolUse" && isDispatchCall(event)
-      ? { dispatch: "1" as const }
-      : {}),
+    ...(beats ? { event: name } : {}),
   };
 }
 
@@ -283,4 +293,38 @@ function accessResult(
     ...warningOf(access),
     ...refusalOf(access),
   };
+}
+
+/**
+ * Tells the control plane a dispatch it counted has ended, so its place is
+ * free now: at the dispatch's outcome, or, denied here after the control
+ * plane admitted it, as a call that failed. Only a policy that counts
+ * dispatches has any; never blocks the call.
+ */
+export async function endDispatch(
+  stdin: string,
+  input: {
+    document: PolicyDocument;
+    access: (stdin: string) => Promise<unknown>;
+    denied?: boolean;
+  },
+) {
+  if (
+    !runLimitsOf(input.document).some(
+      (limit) => limitCount(limit) === "dispatches",
+    )
+  )
+    return;
+  const event = parseEvent(stdin) as Record<string, unknown> | null;
+  if (!event) return;
+  const ended =
+    input.denied && event.hook_event_name === "PreToolUse"
+      ? { ...event, hook_event_name: "PostToolUseFailure" }
+      : event;
+  if (!dispatchEnd(ended)) return;
+  try {
+    await input.access(JSON.stringify(ended));
+  } catch {
+    // Not given back now, its place runs out with its session's lease.
+  }
 }

@@ -1,4 +1,4 @@
-import { accessChecks } from "./hook-access.ts";
+import { accessChecks, endDispatch } from "./hook-access.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { allowQuietly, type HookResult } from "./actions.ts";
 import type { HookIo, HookRun } from "./hook-command.ts";
@@ -17,14 +17,15 @@ import {
   telemetryRefusal,
   type StandingTarget,
 } from "./hook-budget-standing.ts";
-import { rollbackDeniedDispatch } from "./dispatch-leases.ts";
 import { nonEmptyText } from "./text.ts";
 import {
+  rollbackDeniedDispatch,
   runLimitGate,
   runLimitPlace,
   withRunLimits,
 } from "./hook-run-limit.ts";
 import {
+  deniesCall,
   touchSettling,
   touchTarget,
   type TouchTarget,
@@ -77,12 +78,8 @@ export async function evaluateHook(
     settings: HookConnection | null;
   },
 ) {
-  const {
-    env,
-    event: { copilot },
-    guards,
-    connected,
-  } = input;
+  const { env, guards, connected } = input;
+  const { copilot } = input.event;
   const { evidence, digest, watch = false } = connected ?? {};
   const sink = reportingSink(run, io, input.settings, evidence?.token);
   const base = {
@@ -144,6 +141,13 @@ export async function evaluateHook(
   await stops.tell((text) => io.writeError(text));
   // Denied after its touches were told: the change won't happen.
   await touches.settle(decided);
+  // Denied after the control plane counted its dispatch: it won't run.
+  if (target && !copilot && deniesCall(decided))
+    await endDispatch(input.event.stdin, {
+      document: run.document,
+      access,
+      denied: true,
+    });
   return answer(io, decided);
 }
 
@@ -163,6 +167,7 @@ function hookAccess(
     env: input.env,
     runLimited: runLimitsOf(run.document).length > 0,
     keys: keysOf(run.document),
+    document: run.document,
   });
 }
 

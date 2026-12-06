@@ -10,10 +10,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { withFileLock } from "../src/ledger.ts";
+import { withProcessLock } from "../src/local-lock.ts";
 
-// The lock file runs and issue leases are changed under: one holder at a
-// time, even while several take back one that a dead hook left behind.
+const withFileLock = <T>(lock: string, busy: string, work: () => T) =>
+  withProcessLock(lock, work, undefined, { wait: 5000, busy });
+
+// The lock runs and run limit leases are changed under, waited for while
+// another hook holds it: one holder at a time, even while several take back
+// a lock file an earlier nodrail left behind.
 
 function folder() {
   const root = mkdtempSync(join(tmpdir(), "nodrail-lock-"));
@@ -32,7 +36,7 @@ const take = (args: string[]) =>
     child.on("exit", done);
   });
 
-/** Leaves a lock as a hook that died holding it would: old, or from a clock ahead. */
+/** Leaves a lock file as an earlier hook that died holding it would: old, or from a clock ahead. */
 function abandoned(lock: string, ageMs: number) {
   writeFileSync(lock, "");
   const at = new Date(Date.now() - ageMs);
@@ -76,7 +80,11 @@ describe("a file lock", () => {
     const lock = join(folder(), "live.lock");
     writeFileSync(lock, "");
     expect(() => withFileLock(lock, "Busy", () => "never")).toThrow(
-      /^Busy: another hook holds /,
+      /^Busy: another nodrail holds /,
     );
+    const held = join(folder(), "held.lock");
+    expect(() =>
+      withFileLock(held, "Busy", () => withFileLock(held, "Inner", () => 1)),
+    ).toThrow(/^Inner: another nodrail holds /);
   }, 20_000);
 });

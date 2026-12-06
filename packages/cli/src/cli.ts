@@ -35,7 +35,7 @@ import { plugin } from "./commands/plugin.ts";
 import { workspace } from "./commands/workspace.ts";
 import { stop } from "./commands/stop.ts";
 import { resume } from "./commands/resume.ts";
-import { dispatchEntry } from "./commands/dispatch.ts";
+import { leasesEntry } from "./commands/leases.ts";
 import { commandFor, type Command, type Values } from "./context.ts";
 import { checkMcpCommand } from "./mcp/flags.ts";
 import { describeFailure, exitCodeOf, UsageError, type Io } from "./io.ts";
@@ -262,7 +262,7 @@ const commands: Record<string, Entry> = {
     options: ["run"],
     validate: arity(0, 1, "resume [<run>]"),
   },
-  dispatch: dispatchEntry,
+  leases: leasesEntry,
 };
 
 export const HELP = `nodrail — your Nodrail workspace from the terminal
@@ -327,8 +327,8 @@ Evidence and budgets (engine level 5; a person runs these, never an agent)
 Runs on this machine (a person runs these, never an agent)
   stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed
   resume [run]                   Resume a stopped local run
-  dispatch list                  List the grouped dispatch leases held in this Git clone
-  dispatch release <session>     Release a session's dispatch leases once it ended (--confirm-ended)
+  leases list                    List the run limit leases held in this Git clone
+  leases release <session>       Release a session's leases once it ended (--confirm-ended)
 
 Options
   --json                 Machine-readable output on stdout

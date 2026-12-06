@@ -98,7 +98,17 @@ async function removeOldSlots(manager: EntityManager) {
          WHERE r.workspace_id = l.workspace_id AND r.lease_id = l.id)
        LIMIT ${BATCH})`,
   );
-  return { slots, leases };
+  // Admission no longer makes windows: one no slot holds is removed.
+  const windows = await changed(
+    manager,
+    `DELETE FROM nodrail.budget_windows WHERE id IN (
+       SELECT w.id FROM nodrail.budget_windows w
+       WHERE w.window_key LIKE 'active-runs:%' AND NOT EXISTS (
+         SELECT 1 FROM nodrail.budget_reservations r
+         WHERE r.workspace_id = w.workspace_id AND r.window_id = w.id)
+       LIMIT ${BATCH})`,
+  );
+  return { slots, leases, windows };
 }
 
 const remove = (manager: EntityManager, table: string, where: string) =>
@@ -110,8 +120,8 @@ const remove = (manager: EntityManager, table: string, where: string) =>
 
 /**
  * The scheduled sweep: ends expired sessions and releases their slots,
- * flags idle sessions, and removes ended sessions, touches and expired
- * locks a month old. A session still spending tokens (measured by agent
+ * flags idle sessions, removes ended sessions, touches and expired locks a
+ * month old, and dispatches whose lease ran out. A session still spending tokens (measured by agent
  * telemetry) is not idle; `spendSince` replaces that test.
  */
 export async function sweepCoordination(spendSince?: SpendSince) {
@@ -126,7 +136,13 @@ export async function sweepCoordination(spendSince?: SpendSince) {
     );
     const touches = await remove(manager, "run_touches", older("last_at"));
     const locks = await remove(manager, "path_locks", older("expires_at"));
-    const { slots, leases } = await removeOldSlots(manager);
+    // A dispatch whose lease ran out already counts no more.
+    const dispatches = await remove(
+      manager,
+      "active_dispatches",
+      "lease_expires_at <= clock_timestamp()",
+    );
+    const { slots, leases, windows } = await removeOldSlots(manager);
     return {
       coordination: {
         ended,
@@ -135,8 +151,10 @@ export async function sweepCoordination(spendSince?: SpendSince) {
         sessions,
         touches,
         locks,
+        dispatches,
         slots,
         leases,
+        windows,
       },
     };
   });

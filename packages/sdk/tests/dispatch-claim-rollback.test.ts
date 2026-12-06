@@ -32,7 +32,8 @@ const POLICY = `- required_engine_version: 6
   id: one-per-customer
   max_active_runs: 1
   across: project
-  group_by: { brief: customer_ref, missing: deny }
+  per: brief.customer_ref
+  missing: deny
 `;
 
 test("an exception after the claim rolls it back", async () => {
@@ -66,7 +67,5 @@ test("an exception after the claim rolls it back", async () => {
       async () => ({ document: compiled.document, policyDigest: null }),
     ),
   ).rejects.toThrow("evidence store unreadable");
-  expect(
-    existsSync(join(root, ".git", "nodrail", "dispatch-leases.json")),
-  ).toBe(false);
+  expect(existsSync(join(root, ".git", "nodrail", "leases.json"))).toBe(false);
 });

@@ -1,5 +1,10 @@
 import { z } from "zod";
-import { ACTIVE_LEASE_SECONDS, runLimitScope } from "@nodrail/sdk";
+import {
+  ACTIVE_LEASE_SECONDS,
+  LIMIT_PER,
+  runLimitCounts,
+  runLimitScope,
+} from "@nodrail/sdk";
 
 // Coordinating parallel agents: which runs are active, what each touched
 // (path digests only), which overlap, and the order to merge them in.
@@ -22,14 +27,18 @@ export const IDLE_AFTER_MAX_SECONDS =
   ACTIVE_LEASE_SECONDS - IDLE_AFTER_MIN_SECONDS;
 
 /**
- * The hook events a heartbeat may name (the access check's `event`). Only
- * a PreToolUse is a tool call; the others keep a session active, and one
- * that only has those for long is idle.
+ * The hook events a heartbeat may name (the access check's `event`). A
+ * PreToolUse is a tool call, and a PostToolUse or PostToolUseFailure its
+ * outcome (sent only for a dispatch, whose place it gives back); the
+ * others keep a session active, and one that only has those for long is
+ * idle.
  */
 export const heartbeatEvents = [
   "SessionStart",
   "UserPromptSubmit",
   "PreToolUse",
+  "PostToolUse",
+  "PostToolUseFailure",
   "SubagentStart",
   "Notification",
   "Stop",
@@ -63,19 +72,31 @@ export type TouchesBody = z.infer<typeof touchesBody>;
 
 /**
  * A full run limit, as the access check answers it (`run_limit`, or
- * `run_limit_warning` for one with `mode: warn`). Across a key it names
- * the value, and the oldest live session with it: its run as other runs are
- * shown it, how long since it was last active and until its lease runs out.
+ * `run_limit_warning` for one with `mode: warn`). Per a key it names the
+ * value; per a key or a brief field, the oldest of what fills it: its run
+ * as other runs are shown it, how long since it was last active and until
+ * its lease runs out.
  */
 export const fullRunLimit = z.object({
   id: ruleKey,
   max: z.number().int(),
   active: z.number().int(),
   across: runLimitScope,
-  key: z
+  per: z
+    .string()
+    .regex(LIMIT_PER)
+    .optional()
+    .describe("What it counts per: key.<name> or brief.<field>"),
+  count: z
+    .enum(runLimitCounts)
+    .optional()
+    .describe("What it counts, when not what per implies"),
+  value: z
     .string()
     .optional()
-    .describe("Across key.<name>: the value whose live sessions fill it"),
+    .describe(
+      "Per key: the value whose holders fill it. A brief field's value never leaves the machine",
+    ),
   holder: z
     .object({
       run: runKeyText
@@ -87,17 +108,13 @@ export const fullRunLimit = z.object({
       expires_in_seconds: z.number().int().nonnegative(),
     })
     .optional()
-    .describe("Across key.<name>: the oldest live session with the value"),
-  missing_key: z
+    .describe("The oldest of what fills it"),
+  missing_value: z
     .literal(true)
     .optional()
     .describe(
-      "With require_key: the call's run has no value for the key, so it is refused",
+      "With missing: deny, the call has no value for per, so it is refused",
     ),
-  unsupported_group_by: z
-    .string()
-    .optional()
-    .describe("A declared brief-field grouping this runtime cannot enforce"),
 });
 export type FullRunLimitDto = z.infer<typeof fullRunLimit>;
 
