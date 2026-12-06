@@ -17,7 +17,7 @@ import {
   runRef,
 } from "../src/reporting-spans";
 import { sessionRef } from "../src/session-ref";
-import type { ResolvedShape } from "../src/shapes";
+import { compileContracts, type ResolvedShape } from "../src/shapes";
 import { runHook } from "../src/run-hook";
 import type { RunEvent } from "../src/runs";
 import { enqueue, readStatus, sendSpool, spoolFolder } from "../src/telemetry";
@@ -556,16 +556,39 @@ describe("what a run reports", () => {
   });
 
   test("a finished step's verdict, findings and usage leave only when its contract shares them", () => {
-    const role = (name: "verdict" | "findings" | "usage", share?: "local") => ({
-      type: "enum" as const,
-      values: ["pass", "fail"],
-      optional: false,
-      for: null,
-      report: null,
-      classification: null,
-      role: name,
-      ...(share ? { share } : {}),
-    });
+    const shapeOf = (share?: "local") => {
+      const local = share ? { share } : {};
+      const result = compileContracts({
+        manifest: {
+          shapes: {
+            qa: {
+              properties: {
+                verdict: {
+                  values: ["pass", "fail"],
+                  role: "verdict",
+                  ...local,
+                },
+                findings: {
+                  type: "list",
+                  of: { values: ["flaky", "slow"] },
+                  role: "findings",
+                  ...local,
+                },
+                usage: {
+                  role: "usage",
+                  ...local,
+                  properties: {
+                    tokens: { type: "integer", min: 0 },
+                    usd: { type: "number", min: 0 },
+                  },
+                },
+              },
+            },
+          },
+        },
+      });
+      return Object.values(result.contracts!.shapes)[0]!.shape;
+    };
     const event = {
       type: "step.finished" as const,
       step: "agent-1",
@@ -579,7 +602,11 @@ describe("what a run reports", () => {
         contract: `sha256:${"a".repeat(64)}`,
         state: "valid" as const,
         via: "stop" as const,
-        value: {},
+        value: {
+          verdict: "fail",
+          findings: ["flaky", "slow", "slow"],
+          usage: { tokens: 1200, usd: 0.04 },
+        },
         findings: 3,
         issues: [],
         reason: null,
@@ -593,27 +620,13 @@ describe("what a run reports", () => {
         event,
         shape,
       }).attributes;
-    const shared = span({
-      for: null,
-      properties: {
-        verdict: role("verdict"),
-        findings: role("findings"),
-        usage: role("usage"),
-      },
-    });
-    expect(shared).toMatchObject({
+    expect(span(shapeOf())).toMatchObject({
       "nodrail.verdict": "fail",
       "nodrail.findings": "3",
       "nodrail.usage.tokens": "1200",
+      "nodrail.usage.usd": "0.04",
     });
-    const local = span({
-      for: null,
-      properties: {
-        verdict: role("verdict", "local"),
-        findings: role("findings", "local"),
-        usage: role("usage", "local"),
-      },
-    });
+    const local = span(shapeOf("local"));
     for (const name of [
       "nodrail.verdict",
       "nodrail.findings",

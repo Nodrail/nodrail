@@ -184,11 +184,12 @@ async function sendDecisions(
     });
     const input = refused.find((each) => each.code === "INVALID_INPUT");
     if (input && (await renewed(sender.server, input.code))) {
+      // The refused go again, then the rest, each in the form it now reads.
       await sendDecisions(
         sender,
         refused.map((each) => each.decision),
       );
-      continue;
+      return sendDecisions(sender, decisions.slice(done));
     }
     for (const { code } of refused) {
       counts.rejected += 1;

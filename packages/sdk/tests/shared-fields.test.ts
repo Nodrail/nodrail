@@ -711,6 +711,90 @@ describe("roles a contract keeps local", () => {
     });
   });
 
+  test("a part of a role kept local stays too: on the step, its span and in Cloud", async () => {
+    const NESTED = {
+      properties: {
+        verdict: { values: ["ship", "fix-first"], role: "verdict" },
+        findings: {
+          role: "findings",
+          properties: {
+            blocker: { type: "integer", min: 0 },
+            minor: { type: "integer", min: 0, share: "local" },
+          },
+        },
+        usage: {
+          role: "usage",
+          optional: true,
+          properties: {
+            tokens: { type: "integer", min: 0, share: "local" },
+            usd: { type: "number", min: 0 },
+          },
+        },
+      },
+    };
+    const body =
+      "verdict: ship\nfindings: { blocker: 1, minor: 5 }\nusage: { tokens: 42, usd: 0.5 }";
+    const contract = reviewerContract(NESTED);
+    const local = readContractReceipt(
+      `\`\`\`nodrail-receipt\n${body}\n\`\`\``,
+      contract,
+      "reviewer",
+    );
+    expect(local).toMatchObject({ findings: 6, usage: { tokens: 42 } });
+    if (local.state !== "valid") throw new Error("valid");
+
+    // Cloud: read again from what was sent, or from a block as written.
+    const cloud = readCheckedReceipt(
+      checkedReceipt(
+        {
+          contract: contract.contract,
+          state: "valid",
+          value: local.value,
+          issues: [],
+        },
+        contract.shape,
+      ),
+      contract,
+    );
+    expect(cloud).toMatchObject({
+      state: "valid",
+      verdict: "ship",
+      findings: 1,
+      usage: { usd: 0.5 },
+    });
+    expect(cloud).not.toHaveProperty("usage.tokens");
+    expect(sharedReading(local, contract.shape)).toEqual(cloud);
+
+    // The step for a server from before checked receipts.
+    const at = sinkFor(
+      CONTRACT_RULES.replace(
+        /reviewer-result:\n(.|\n)*?    receipts:/,
+        `reviewer-result: ${JSON.stringify(NESTED)}\n    receipts:`,
+      ),
+    );
+    const event = at.finish(body);
+    const [step] = (await at.queued()).filter((entry) => entry.type === "step");
+    expect(step).toMatchObject({
+      reading: { verdict: "ship", findings: [], usage: { usd: 0.5 } },
+    });
+    expect(JSON.stringify(step)).not.toContain("42");
+
+    // The step's span.
+    const span = runEventSpan({
+      run: "r",
+      event,
+      host: "claude-code",
+      machine: "m",
+      shape: contract.shape,
+    }).attributes;
+    expect(span).toMatchObject({
+      "nodrail.verdict": "ship",
+      "nodrail.findings": "1",
+      "nodrail.usage.usd": "0.5",
+    });
+    expect(span["nodrail.usage.tokens"]).toBeUndefined();
+  });
+
   test("telemetry carries no text, even text the contract shares", () => {
     const contract = reviewerContract();
     expect(

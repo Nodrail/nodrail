@@ -523,6 +523,65 @@ describe("a verdict and usage the contract keeps local", () => {
   });
 });
 
+describe("a part of a role the contract keeps local", () => {
+  const NESTED_RULES = RULES.replace(
+    "verdict: { values: [ship, fix-first], role: verdict }",
+    "verdict: { values: [ship, fix-first], role: verdict }\n          findings: { role: findings, properties: { blocker: { type: integer, min: 0 }, minor: { type: integer, min: 0, share: local } } }\n          usage: { role: usage, optional: true, properties: { tokens: { type: integer, min: 0, share: local }, usd: { type: number, min: 0 } } }",
+  );
+
+  test("is left out of what Cloud keeps and counts, as written or checked", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, NESTED_RULES);
+    const compiled = compilePolicies([
+      { name: "rules.yaml", text: NESTED_RULES },
+    ]);
+    if (!compiled.ok || !("receipts" in compiled.document))
+      throw new Error("the test's rules don't compile");
+    const contract = compiled.document.receipts.reviewer!.contract;
+    const value = {
+      verdict: "ship",
+      summary: "done",
+      findings: { blocker: 1, minor: 5 },
+      usage: { tokens: 42, usd: 0.5 },
+    };
+    for (const receipt of [
+      {
+        text: block(
+          "verdict: ship\nsummary: done\nfindings: { blocker: 1, minor: 5 }\nusage: { tokens: 42, usd: 0.5 }",
+        ),
+      },
+      { checked: { contract, state: "valid", value, issues: [] } },
+    ])
+      expect(await finished(token, "feat/nested", receipt)).toMatchObject({
+        receipt: { state: "valid" },
+      });
+    const rows = (await admin.query(
+      `SELECT verdict, receipt FROM nodrail.run_steps
+       WHERE workspace_id = $1 AND finished_at IS NOT NULL`,
+      [w.id],
+    )) as {
+      verdict: string | null;
+      receipt: {
+        usage: object;
+        contract: { value: object; findings: number | null };
+      };
+    }[];
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.verdict).toBe("ship");
+      expect(row.receipt.usage).toEqual({ usd: 0.5 });
+      expect(row.receipt.contract.findings).toBe(1);
+      expect(row.receipt.contract.value).toEqual({
+        verdict: "ship",
+        summary: "done",
+        findings: { blocker: 1 },
+        usage: { usd: 0.5 },
+      });
+    }
+    expect(await kept(w)).not.toContain("42");
+  });
+});
+
 describe("a fixed receipt", () => {
   test("keeps its verdict and none of its other keys", async () => {
     const { w, token } = await rig();

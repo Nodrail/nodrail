@@ -6,20 +6,31 @@ import type { StepReport } from "./local-hook.ts";
 import { hasContracts, type PolicyDocument } from "./policies.ts";
 import { withKeys, type KeyValues } from "./keys.ts";
 import type { RunEvent } from "./runs.ts";
-import { checkedReceipt } from "./shapes/receipt.ts";
-import { roleShared } from "./shapes/share.ts";
+import { checkedReceipt, sharedRoles } from "./shapes/receipt.ts";
 import type { ResolvedShape } from "./shapes/types.ts";
 
 type Finished = Extract<RunEvent, { type: "step.finished" }>;
 
 /**
- * A finish as a fixed receipt is sent: verdict, findings and usage, each
- * only when the contract, if any, shares its role's property.
+ * A finish as a fixed receipt is sent: verdict, findings and usage. For a
+ * declared receipt, read from only what its contract shares (`sharedRoles`),
+ * as the control plane reads it.
  */
-const readingOf = (event: Finished, shape?: ResolvedShape) => ({
-  verdict: roleShared(shape, "verdict") ? event.verdict : null,
-  findings: roleShared(shape, "findings") ? event.findings : [],
-  usage: roleShared(shape, "usage") ? event.usage : {},
+function readingOf(event: Finished, shape?: ResolvedShape) {
+  if (!shape) return pick(event);
+  const value = event.receipt?.state === "valid" ? event.receipt.value : null;
+  const roles = value ? sharedRoles(shape, value) : null;
+  return {
+    verdict: roles?.verdict ?? null,
+    findings: [],
+    usage: roles?.usage ?? {},
+  };
+}
+
+const pick = (event: Finished) => ({
+  verdict: event.verdict,
+  findings: event.findings,
+  usage: event.usage,
 });
 
 /**

@@ -14,9 +14,8 @@ import {
   cloudValue,
   projectShape,
   projectValue,
-  roleShared,
+  sharedRoles,
   type ResolvedShape,
-  type Role,
 } from "./shapes/index.ts";
 import type { ReceiptContract } from "./shapes/receipt.ts";
 
@@ -40,32 +39,46 @@ const nanos = (iso: string) =>
 
 type Attributes = Record<string, string>;
 
+type Finished = Extract<RunEvent, { type: "step.finished" }>;
+
 /**
- * A finished step: its verdict and counts, each only when its contract
- * shares the role's property (`roleShared`); a receipt's state and digest.
+ * What a finished step's roles say as they may leave: a declared receipt's
+ * read from only what its contract shares (`sharedRoles`), as the control
+ * plane reads them; a fixed one's as read.
  */
+function rolesLeaving(event: Finished, shape: ResolvedShape | null) {
+  if (!shape || !event.receipt)
+    return {
+      verdict: event.verdict,
+      findings: event.receipt?.findings ?? event.findings.length,
+      usage: event.usage,
+    };
+  const { value, state } = event.receipt;
+  return state === "valid" && value
+    ? sharedRoles(shape, value)
+    : { verdict: null, findings: null, usage: {} };
+}
+
+/** A finished step: its verdict and counts; a receipt's state and digest. */
 function finishedAttributes(
-  event: Extract<RunEvent, { type: "step.finished" }>,
+  event: Finished,
   shape: ResolvedShape | null,
 ): Attributes {
   const attributes: Attributes = {};
-  const shared = (role: Role) => roleShared(shape, role);
-  if (event.verdict && shared("verdict"))
-    attributes["nodrail.verdict"] = event.verdict;
+  const { verdict, findings, usage } = rolesLeaving(event, shape);
+  if (verdict) attributes["nodrail.verdict"] = verdict;
   // A contract's count is the runtime's; past what Cloud takes, it is left out, not clamped.
-  const findings = event.receipt?.findings ?? event.findings.length;
-  if (findings !== null && findings <= 1000 && shared("findings"))
+  if (findings !== null && findings <= 1000)
     attributes["nodrail.findings"] = String(findings);
   // A contract receipt's state and digest; its values never leave here.
   if (event.receipt) {
     attributes["nodrail.receipt.state"] = event.receipt.state;
     attributes["nodrail.receipt.contract"] = event.receipt.contract;
   }
-  if (!shared("usage")) return attributes;
-  if (event.usage.tokens !== undefined)
-    attributes["nodrail.usage.tokens"] = String(event.usage.tokens);
-  if (event.usage.usd !== undefined)
-    attributes["nodrail.usage.usd"] = String(event.usage.usd);
+  if (usage.tokens !== undefined)
+    attributes["nodrail.usage.tokens"] = String(usage.tokens);
+  if (usage.usd !== undefined)
+    attributes["nodrail.usage.usd"] = String(usage.usd);
   return attributes;
 }
 

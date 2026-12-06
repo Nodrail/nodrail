@@ -61,6 +61,7 @@ export {
   readCheckedReceipt,
   readContractReceipt,
   sharedReading,
+  sharedRoles,
   receiptContracts,
   type CheckedReceipt,
   type HeaderOptions,
@@ -74,7 +75,6 @@ export {
   cloudValue,
   isDeclaredPath,
   isShared,
-  roleShared,
   isText,
 } from "./share.ts";
 export {

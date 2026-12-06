@@ -257,6 +257,16 @@ const rolesOf = (shape: ResolvedShape, value: Record<string, unknown>) => ({
 });
 
 /**
+ * What a value's roles read once only what the contract shares is left
+ * (`cloudValue`): a role, or any part of one, kept local counts for
+ * nothing. What the hook sends, and what the control plane keeps, alike.
+ */
+export const sharedRoles = (
+  shape: ResolvedShape,
+  value: Record<string, unknown>,
+) => rolesOf(shape, cloudValue(shape, value));
+
+/**
  * A reading as it may leave the machine: a valid value with only what the
  * contract shares (`cloudValue`), and its verdict, findings and usage read
  * from that value, so a role kept local is absent (null, or no usage).

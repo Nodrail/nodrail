@@ -10,7 +10,7 @@
 // browsers bundle this.
 import { redact } from "../redact.ts";
 import { characters } from "./limits.ts";
-import type { ResolvedProperty, ResolvedShape, Role } from "./types.ts";
+import type { ResolvedProperty, ResolvedShape } from "./types.ts";
 import type { ValueIssue } from "./validate.ts";
 
 export type Share = "local" | "cloud";
@@ -63,21 +63,6 @@ export function shareOf(
 export const isShared = (property: ResolvedProperty) =>
   property.classification === null &&
   (property.share ?? defaultShare(property)) === "cloud";
-
-/**
- * Whether what a role reads (a verdict, findings, usage) may leave the
- * machine: its property's own `share`, and true for a fixed receipt or a
- * shape without the role.
- */
-export function roleShared(
-  shape: ResolvedShape | null | undefined,
-  role: Role,
-): boolean {
-  const property =
-    shape &&
-    Object.values(shape.properties).find((found) => found.role === role);
-  return !property || isShared(property);
-}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);

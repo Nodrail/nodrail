@@ -89,6 +89,10 @@ function setup() {
       undefined,
       { issue: "ENG-7" },
     );
+    decide();
+  };
+  const decide = () => {
+    next += 1;
     sink.observe({
       judged: {
         result: { stdout: "", stderr: "", exitCode: 0 },
@@ -106,7 +110,7 @@ function setup() {
       keys: { issue: "ENG-7" },
     });
   };
-  return { file, folder, work };
+  return { file, folder, work, decide };
 }
 
 type Seen = { path: string; issue: unknown };
@@ -241,6 +245,26 @@ describe("the sender and what the control plane reads", () => {
       JSON.parse(readFileSync(join(folder, "capabilities.json"), "utf8"))
         .features,
     ).toEqual([]);
+  });
+
+  test("decisions refused one by one after a rollback go again, and so does every later chunk, in the form the server now reads", async () => {
+    const { file, folder, decide } = setup();
+    writeFileSync(
+      join(folder, "capabilities.json"),
+      JSON.stringify({
+        until: Date.now() + CAPABILITIES_TTL_MS / 2,
+        features: [...CONTROL_PLANE_FEATURES],
+      }),
+    );
+    // Over one request's 100 items: a later chunk was built with keys too.
+    for (let index = 0; index < 150; index += 1) decide();
+    const plane = controlPlane(null);
+    await sendDecisionQueue(folder, file, env, plane.send);
+    expect(plane.asked()).toBe(1);
+    const issues = plane.seen.map((s) => s.issue);
+    expect(issues.slice(0, 100).every((issue) => issue === "ENG-7")).toBe(true);
+    expect(issues.slice(100)).toEqual(Array(150).fill(undefined));
+    expect(readStatus(folder)).toMatchObject({ sent: 150, rejected: 0 });
   });
 
   test("a refusal for its input asks once more, and resends nothing when the answer is the same", async () => {
