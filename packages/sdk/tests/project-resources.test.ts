@@ -1083,4 +1083,17 @@ describe("a Team without an entry", () => {
       "Without an entry the session itself is main: rename the member main, or make it the entry",
     ]);
   });
+
+  test("any Agent named main would be the session itself, member or not", () => {
+    const named = project(`resources: ./r.yaml\n`, {
+      "r.yaml": docs(
+        agent("main"),
+        agent("editor"),
+        team("t", "{ members: [editor] }"),
+      ),
+    });
+    expect(messages(named)).toEqual([
+      "Without an entry the session itself is main: rename the Agent main",
+    ]);
+  });
 });

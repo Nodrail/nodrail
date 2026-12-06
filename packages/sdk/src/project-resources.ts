@@ -278,9 +278,13 @@ export function teamProblems(team: SetupTeam, agents: ReadonlySet<string>) {
     if (!agents.has(member)) problems.push(`No Agent named ${member}`);
   if (team.entry !== null && !members.has(team.entry))
     problems.push(`Its entry ${team.entry} isn't a member`);
-  if (team.entry === null && members.has(SESSION_AGENT))
+  // The session is named main without an entry: an Agent of that name, a
+  // member or not, would share the session's rules and its declaration.
+  if (team.entry === null && agents.has(SESSION_AGENT))
     problems.push(
-      `Without an entry the session itself is ${SESSION_AGENT}: rename the member ${SESSION_AGENT}, or make it the entry`,
+      members.has(SESSION_AGENT)
+        ? `Without an entry the session itself is ${SESSION_AGENT}: rename the member ${SESSION_AGENT}, or make it the entry`
+        : `Without an entry the session itself is ${SESSION_AGENT}: rename the Agent ${SESSION_AGENT}`,
     );
   const seen = new Set<string>();
   for (const { from, to } of team.handoffs) {

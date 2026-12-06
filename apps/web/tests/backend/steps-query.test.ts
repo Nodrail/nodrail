@@ -204,6 +204,51 @@ describe("the step query in Cloud", () => {
     expect(await rate()).toEqual({ gate_fail_rate: { held: 1, of: 2 } });
   });
 
+  test("a deny rule on a gated call isn't the gate's hold, and other denials aren't read", async () => {
+    const { w, token } = await rig();
+    const hidden = { resource: { kind: "agent", id: "redacted" }, params: {} };
+    await hostDecisions(token, [
+      // A host's denial on a tool no gate names: never read.
+      {
+        tool: "files",
+        operation: "file.write",
+        resource: { kind: "file", id: "redacted" },
+        params: {},
+        verdict: "deny",
+        rule: { id: "never-write" },
+      },
+      // A deny rule, not a gate, on a call the gate covers: covered, not held.
+      { ...hidden, verdict: "deny", rule: { id: "no-agents-today" } },
+    ]);
+    const saved = { ...CALL_BUDGET };
+    try {
+      // One batch of two: only the gate's call is read, so nothing is cut.
+      Object.assign(CALL_BUDGET, { batch: 2, batches: 1 });
+      expect(await query(w, { measures: ["gate_fail_rate"] })).toMatchObject({
+        rows: [{ values: { gate_fail_rate: { held: 0, of: 1 } } }],
+        truncated: false,
+      });
+    } finally {
+      Object.assign(CALL_BUDGET, saved);
+    }
+  });
+
+  test("a resource that is literally redacted, sent with its arguments, is matched as it is", async () => {
+    const { w, token } = await rig();
+    // An agent named "redacted": its call carries arguments, so the gate
+    // matches its resource as written, and a start of it isn't the gate's.
+    await hostDecisions(token, [
+      {
+        resource: { kind: "agent", id: "redacted" },
+        params: { subagent_type: "redacted" },
+        verdict: "allow",
+        rule: { id: "start-subagents" },
+      },
+    ]);
+    // No call the gate covers: no group at all.
+    expect(await rowsOf(w, { measures: ["gate_fail_rate"] })).toEqual([]);
+  });
+
   test("gate calls are read in pages, and a query past its budget says it stopped early", async () => {
     const { w, token } = await rig();
     for (const key of ["feat/1", "feat/2", "feat/3"])

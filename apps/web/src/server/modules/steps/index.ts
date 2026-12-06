@@ -117,7 +117,9 @@ export const GATE_CALLS_CUT =
 const callRow = actionRow.extend({
   g: z.union([z.string(), z.number(), z.boolean()]).nullable(),
   held: z.boolean(),
-  /** The rule or gate a host named when it denied the call, as the file names it. */
+  /** Whether the call was sent with no arguments at all, before any is picked. */
+  bare: z.boolean(),
+  /** The gate a host named when it denied the call, as the file names it. */
   host_denied_by: z.string().nullable(),
   /** created_at to the microsecond, which a Date can't hold: the cursor. */
   at_text: z.string(),
@@ -142,14 +144,17 @@ function bounded(groups: CallGroups) {
 /**
  * One batch of the calls in the window after a cursor, in the order the
  * `action_requests_recent` index (workspace, environment, created_at) keeps
- * them, narrowed to the gates' tools and operations or held, with the
+ * them, narrowed to the gates' tools and operations, or held by a gate
+ * (Cloud's hold, or a host's denial naming one of `hostGates`), with the
  * group and filters of the step each was made in. The cursor's
  * parameters: its time, then its id.
  */
 function callBatch(
   { params, query, agent }: Scope,
   gates: readonly PolicyGate[],
+  hostGates: readonly string[],
 ) {
+  const hosts = params.add(hostGates);
   const tools = params.add(gates.map((gate) => gate.toolKey));
   const operations = params.add(gates.map((gate) => gate.operationKey));
   const keys = params.add(paramKeys([...gates]));
@@ -166,6 +171,7 @@ function callBatch(
               COALESCE((SELECT jsonb_object_agg(p.key, p.value)
                         FROM jsonb_each(ar.params_safe) p
                         WHERE p.key = ANY(${keys}::text[])), '{}') AS params_safe,
+              coalesce(ar.params_safe, '{}') = '{}' AS bare,
               coalesce(s.agent, '${MAIN_AGENT}') AS agent, r.keys,
               CASE WHEN s.id IS NULL
                    THEN jsonb_build_object('agent', '${MAIN_AGENT}')
@@ -173,6 +179,7 @@ function callBatch(
               coalesce(ar.run_hold->>'kind' = 'gate', false) AS held,
               CASE WHEN ar.decided_by = 'host'
                     AND ar.initial_evaluation = 'denied'
+                    AND ar.host_rule_id = ANY(${hosts}::text[])
                    THEN ar.host_rule_id END AS host_denied_by,
               (ar.tool_key, ar.operation_key) IN (
                 SELECT * FROM unnest(${tools}::text[], ${operations}::text[])) AS gated
@@ -186,7 +193,7 @@ function callBatch(
          AND (ar.created_at, ar.id) > (${after}::timestamptz, ${afterId}::uuid))
      SELECT id, run_id, decided_by, created_at, step_agent AS agent, agent_id,
             installation_id, tool_key, operation_key, resource_kind,
-            resource_id, run_hold, params_safe, held, host_denied_by, ${group} AS g,
+            resource_id, run_hold, params_safe, bare, held, host_denied_by, ${group} AS g,
             created_at::text AS at_text
      FROM calls WHERE (gated OR held OR host_denied_by IS NOT NULL) AND ${where}
      ORDER BY created_at, id LIMIT ${CALL_BUDGET.batch}`,
@@ -202,13 +209,14 @@ const NO_CALL = "00000000-0000-0000-0000-000000000000";
  * resource or parameters, as far as what was sent says: everything but the
  * resource and conditions, as a local read counts it by tool and operation.
  */
-function gateCoversCall(gate: PolicyGate, action: ReportAction) {
+function gateCoversCall(gate: PolicyGate, action: ReportAction, bare: boolean) {
   if (covers(gate, action)) return true;
-  const { resourceId, params } = action.descriptor;
+  // A call sent with any argument named its resource as it is, even one
+  // literally named like the placeholder.
   if (
     action.decidedBy !== "host" ||
-    resourceId !== REDACTED_RESOURCE ||
-    Object.keys(params).length > 0
+    action.descriptor.resourceId !== REDACTED_RESOURCE ||
+    !bare
   )
     return false;
   const resource = { kind: gate.resource.kind, match: "any" as const };
@@ -229,11 +237,14 @@ async function gateRows(
   gates: readonly PolicyGate[],
   environmentId: string,
 ) {
-  const gateIds = new Set(gates.map((gate) => gate.id));
-  const heldByHost = (id: string | null) =>
-    id !== null && gateIds.has(logicalIdFor(environmentId, id));
   const { params } = scope;
-  const { text, cursor } = callBatch(scope, gates);
+  const hostGates = await gateIdsHostsNamed(
+    context,
+    params.values.slice(0, 3),
+    new Set(gates.map((gate) => gate.id)),
+    environmentId,
+  );
+  const { text, cursor } = callBatch(scope, gates, hostGates);
   const deadline = Date.now() + CALL_BUDGET.ms;
   const groups: CallGroups = new Map();
   let truncated = false;
@@ -244,8 +255,11 @@ async function gateRows(
     );
     for (const row of rows) {
       const action = toAction(row);
-      const held = row.held || heldByHost(row.host_denied_by);
-      if (!held && !gates.some((gate) => gateCoversCall(gate, action)))
+      const held = row.held || row.host_denied_by !== null;
+      if (
+        !held &&
+        !gates.some((gate) => gateCoversCall(gate, action, row.bare))
+      )
         continue;
       const id = JSON.stringify(row.g);
       const tally = groups.get(id) ?? { g: row.g, held: 0, of: 0 };
@@ -261,6 +275,32 @@ async function gateRows(
     params.values[cursor[0]!] = last.at_text;
     params.values[cursor[1]!] = last.id;
   }
+}
+
+/**
+ * The ids hosts named, as their files give them, for the gates that denied
+ * calls in the window: each id hosts named once, kept when it is one of
+ * these gates' stored ids made logical for the environment. A one-way
+ * mapping, so it is read from the ids, and the call batches then read only
+ * the denials it keeps.
+ */
+async function gateIdsHostsNamed(
+  { manager }: WorkspaceContext,
+  [workspace, environment, since]: unknown[],
+  gateIds: ReadonlySet<string>,
+  environmentId: string,
+) {
+  const named: { id: string }[] = await manager.query(
+    `SELECT DISTINCT ar.host_rule_id AS id
+     FROM nodrail.action_requests ar
+     WHERE ar.workspace_id = $1 AND ar.environment_id = $2
+       AND ar.created_at >= $3 AND ar.decided_by = 'host'
+       AND ar.initial_evaluation = 'denied' AND ar.host_rule_id IS NOT NULL`,
+    [workspace, environment, since],
+  );
+  return named
+    .map(({ id }) => id)
+    .filter((id) => gateIds.has(logicalIdFor(environmentId, id)));
 }
 
 function done(groups: CallGroups, truncated: boolean, cut: boolean) {

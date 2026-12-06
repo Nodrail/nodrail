@@ -254,15 +254,16 @@ function agentFile(agent: SetupAgent, team: string, body: string) {
 }
 
 /**
- * A model only Claude Code runs: one of its aliases, or a Claude model's
- * name, as Anthropic and the clouds that serve it write it. Codex can't
- * start an agent on one, so its files leave it out.
+ * A model only Claude Code runs: one of its aliases, or a name it gives a
+ * Claude model (`claude-…`). Codex can't start an agent on one, so its
+ * files leave it out; a provider's name for a model, such as
+ * `anthropic/claude-…`, is Codex's to resolve and is kept.
  */
 const CLAUDE_MODEL =
-  /^(?:default|inherit|sonnet|opus|haiku|opusplan)(?:\[1m\])?$|claude/i;
+  /^(?:(?:default|inherit|sonnet|opus|haiku|opusplan)(?:\[1m\])?$|claude-)/i;
 
 /** The agent's model as Codex can run it: none for Claude Code's. */
-const codexModel = (agent: SetupAgent) =>
+export const codexModel = (agent: Pick<SetupAgent, "model">) =>
   agent.model && !CLAUDE_MODEL.test(agent.model) ? agent.model : null;
 
 /**

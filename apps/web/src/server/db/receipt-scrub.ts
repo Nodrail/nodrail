@@ -20,7 +20,9 @@
 // tried again a few times when it can't get one; counts are taken only
 // once a batch has committed. Running it again with the same cut-off
 // changes nothing: a scrubbed step is marked `shared-only`, which the new
-// server writes too, and a row is written only when its value changes.
+// server writes too, and a row is written only when its value changes. A
+// step already marked has only its shared text redacted and capped: an
+// earlier scrub kept that text whole.
 import { parseArgs } from "node:util";
 import { sharedText, textBudget } from "@nodrail/sdk/shapes";
 import type { QueryRunner } from "typeorm";
@@ -59,40 +61,48 @@ const isShared = (property: Property) =>
 
 type Budget = ReturnType<typeof textBudget>;
 
-function keptValue(
-  property: Property,
-  value: unknown,
-  budget: Budget,
-): unknown {
-  if (!isShared(property)) return undefined;
+/**
+ * How a value is kept: `shared` keeps what its contract shares and drops
+ * the rest; `text` only redacts and caps the shared text of a value already
+ * kept that way, so what it can't read stays as it is.
+ */
+type Keep = { budget: Budget; only: "shared" | "text" };
+
+function keptValue(property: Property, value: unknown, keep: Keep): unknown {
+  if (!isShared(property)) return keep.only === "text" ? value : undefined;
   // Text an older server kept may never have been redacted or capped: it is
   // now, as the hook and the server do before keeping any (`cloudValue`).
   if (isText(property)) {
     const type = property.type === "string" ? "string" : "list";
-    return sharedText({ type }, value, budget);
+    return sharedText({ type }, value, keep.budget);
   }
+  const unread = keep.only === "text" ? value : undefined;
   if (property.type === "object")
     return isRecord(value)
-      ? keptObject(property.properties ?? {}, value, budget)
-      : undefined;
+      ? keptObject(property.properties ?? {}, value, keep)
+      : unread;
   if (property.type === "list" && property.of)
     return Array.isArray(value)
-      ? value.map((item) => keptValue(property.of!, item, budget))
-      : undefined;
+      ? value.map((item) => keptValue(property.of!, item, keep))
+      : unread;
   return value;
 }
 
 function keptObject(
   properties: Record<string, Property>,
   value: Record<string, unknown>,
-  budget: Budget,
+  keep: Keep,
 ) {
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, item]) => {
       const property = Object.hasOwn(properties, key)
         ? properties[key]
         : undefined;
-      const kept = property ? keptValue(property, item, budget) : undefined;
+      const kept = property
+        ? keptValue(property, item, keep)
+        : keep.only === "text"
+          ? item
+          : undefined;
       return kept === undefined ? [] : [[key, kept]];
     }),
   );
@@ -105,9 +115,16 @@ function keptObject(
 export function scrubbedValue(
   value: unknown,
   schema: { properties?: Record<string, Property> } | null,
+  only: Keep["only"] = "shared",
 ) {
   if (!isRecord(value)) return value;
-  return keptObject(schema?.properties ?? {}, value, textBudget());
+  // Without its contract, a value already kept as shared-only can't be read
+  // again: it stays as it is.
+  if (only === "text" && !schema) return value;
+  return keptObject(schema?.properties ?? {}, value, {
+    budget: textBudget(),
+    only,
+  });
 }
 
 /** The setup is out of date: what a receipt read with another contract says. */
@@ -151,6 +168,8 @@ function scrubbedRecord(record: Record<string, unknown>) {
 
 type Row = {
   id: string;
+  /** A step already marked shared-only: only its shared text is redacted and capped. */
+  marked?: boolean;
   value: unknown;
   schema: Property | null;
   record?: Record<string, unknown> | null;
@@ -230,18 +249,19 @@ function scrubSteps(runner: QueryRunner) {
   return inBatches(
     runner,
     `SELECT s.id, s.receipt->'contract'->'value' AS value,
-            s.receipt->'contract' AS record, r.schema
+            s.receipt->'contract' AS record, r.schema,
+            s.receipt->>'text' IS NOT DISTINCT FROM '${SHARED_ONLY}' AS marked
      FROM ${steps} s
      LEFT JOIN ${revisions} r
        ON r.workspace_id = s.workspace_id AND r.surface = 'receipt'
       AND r.digest = s.receipt->'contract'->>'contract'
      WHERE s.receipt ? 'contract'
-       AND s.receipt->>'text' IS DISTINCT FROM '${SHARED_ONLY}'
        AND ($1::uuid IS NULL OR s.id > $1)
      ORDER BY s.id LIMIT $2
      FOR UPDATE OF s`,
     [],
     async (row) => {
+      if (row.marked) return capSharedText(runner, row);
       const { issues, reason } = scrubbedRecord(row.record ?? {});
       const value = isRecord(row.value)
         ? scrubbedValue(row.value, row.schema)
@@ -264,6 +284,22 @@ function scrubSteps(runner: QueryRunner) {
       return changedRows(result) > 0;
     },
   );
+}
+
+/**
+ * A step marked shared-only by an earlier scrub, which kept shared text
+ * whole: its value's shared text redacted and capped, and nothing else
+ * changed. Written only when that changes it, so running again doesn't.
+ */
+async function capSharedText(runner: QueryRunner, row: Row) {
+  const value = scrubbedValue(row.value, row.schema, "text");
+  const result: unknown = await runner.query(
+    `UPDATE ${steps}
+     SET receipt = jsonb_set(receipt, '{contract,value}', $2::jsonb)
+     WHERE id = $1 AND receipt->'contract'->'value' IS DISTINCT FROM $2::jsonb`,
+    [row.id, JSON.stringify(value ?? null)],
+  );
+  return changedRows(result) > 0;
 }
 
 /** Receipt events kept before `before`, read with their revision, else their projection. */

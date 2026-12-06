@@ -47,10 +47,13 @@ export function dispatchStart(
   if (event.hook_event_name !== "PreToolUse" || !isDispatchCall(event))
     return null;
   const tool = nonEmptyText(event.tool_name)!;
-  if ((host && host !== "claude-code") || !SYNCHRONOUS.has(tool))
+  // Only another host can't count any dispatch, so only there the limit
+  // warns; on Claude Code a dispatch other than Agent is refused.
+  const foreign = host ? host !== "claude-code" : !SYNCHRONOUS.has(tool);
+  if (foreign || !SYNCHRONOUS.has(tool))
     return {
       unsupported: `${host ?? "this host"} doesn't report when a dispatch ends; use Claude Code`,
-      host: true,
+      ...(foreign ? { host: true as const } : {}),
     };
   return synchronousAgent(event, tool);
 }

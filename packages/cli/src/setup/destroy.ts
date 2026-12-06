@@ -9,7 +9,13 @@ import { holdProject, type Place } from "../project/store.ts";
 import { claudeUndoSteps, type UndoStep } from "./claude-settings.ts";
 import type { Step } from "./plan.ts";
 import { readBytes, removalStep, restoreThrough } from "./steps.ts";
-import { adoptedCopy, leadsOut, readAdopted, type Adopted } from "./adopted.ts";
+import {
+  adoptedCopy,
+  adoptionNotes,
+  leadsOut,
+  readAdopted,
+  type Adopted,
+} from "./adopted.ts";
 import { CODEX_MARKETPLACE } from "./plugins.ts";
 import {
   applyUserUsage,
@@ -191,6 +197,7 @@ function notesFor(
       data.set(name, paths);
   return [
     "Kept: nodrail.yaml, nodrail.lock.yaml and the files they name.",
+    ...adoptionNotes(input.root),
     ...[...data].map(
       ([name, paths]) =>
         `Kept: the data of connection ${name}, at ${paths.join(", ")}. Agents can reach it with file tools once the hook is gone.`,

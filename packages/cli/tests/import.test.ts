@@ -249,17 +249,28 @@ describe("nodrail import, from Claude Code", () => {
     }
   });
 
+  /** CLAUDE_SETUP without its connection, which apply would have to start. */
+  function unconnected() {
+    const files = { ...CLAUDE_SETUP };
+    delete files[".mcp.json"];
+    files[".claude/agents/writer.md"] = files[
+      ".claude/agents/writer.md"
+    ]!.replace("  - mcp__docs__search\n", "");
+    return project(files);
+  }
+
+  /** The plan's conflicts, by path. */
+  const conflicts = (p: ReturnType<typeof project>) =>
+    Object.fromEntries(
+      planFor(p, "claude-code")
+        .steps.filter((step) => step.action === "conflict")
+        .map((step) => [step.path, step.why]),
+    );
+
   test.skipIf(windows)(
     "apply takes over the imported files; destroy puts every one back as it was, and apply sets them up again",
     async () => {
-      const files = { ...CLAUDE_SETUP };
-      delete files[".mcp.json"];
-      const writer = files[".claude/agents/writer.md"]!.replace(
-        "  - mcp__docs__search\n",
-        "",
-      );
-      files[".claude/agents/writer.md"] = writer;
-      const p = project(files);
+      const p = unconnected();
       const before = filesUnder(p.cwd);
       expect((await p.run("import", "--yes")).code).toBe(0);
       expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
@@ -297,6 +308,69 @@ describe("nodrail import, from Claude Code", () => {
       }
     },
   );
+
+  test.skipIf(windows)(
+    "after destroy, an imported file the person removed stays removed until they say otherwise",
+    async () => {
+      const p = unconnected();
+      expect((await p.run("import", "--yes")).code).toBe(0);
+      expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+      expect((await p.run("apply", "--yes")).code).toBe(0);
+      const destroyed = await p.run("destroy", "--yes");
+      expect(destroyed.code).toBe(0);
+      expect(destroyed.out).toContain(
+        "Kept: .nodrail/adopted.json and the copies in .nodrail/adopted, what nodrail import took over (.claude/agents/planner.md, ",
+      );
+      expect(destroyed.out).toContain(
+        "Remove both to make those yours: apply then leaves them as they are.",
+      );
+      // The person's own choice after destroy.
+      const reviewer = ".claude/agents/reviewer.md";
+      rmSync(join(p.cwd, reviewer));
+      expect(conflicts(p)).toEqual({
+        [reviewer]: expect.stringContaining(
+          `${reviewer} was taken over by nodrail import and removed since, so apply doesn't put it back: take its entry out of .nodrail/adopted.json to have apply write it, or restore it`,
+        ),
+      });
+      expect((await p.run("apply", "--yes")).code).not.toBe(0);
+      expect(existsSync(join(p.cwd, reviewer))).toBe(false);
+      // Taken out of the record, it is nodrail's to write again.
+      const adopted = JSON.parse(p.read(".nodrail/adopted.json"));
+      delete adopted.files[reviewer];
+      writeFileSync(
+        join(p.cwd, ".nodrail/adopted.json"),
+        JSON.stringify(adopted),
+      );
+      expect(conflicts(p)).toEqual({});
+      const applied = await p.run("apply", "--yes");
+      expect(applied.err).toBe("");
+      expect(applied.code).toBe(0);
+      expect(existsSync(join(p.cwd, reviewer))).toBe(true);
+      // While nodrail holds a file, a removal is put right as before.
+      rmSync(join(p.cwd, reviewer));
+      expect(conflicts(p)).toEqual({});
+    },
+  );
+
+  test("an imported .mcp.json server the person removed isn't put back until they say otherwise", async () => {
+    const p = project(CLAUDE_SETUP);
+    expect((await p.run("import", "--yes")).code).toBe(0);
+    const mcp = JSON.parse(p.read(".mcp.json"));
+    delete mcp.mcpServers.docs;
+    writeFileSync(join(p.cwd, ".mcp.json"), JSON.stringify(mcp));
+    expect(conflicts(p)).toEqual({
+      ".mcp.json": expect.stringContaining(
+        "the server docs was taken over by nodrail import and removed since, so apply doesn't put it back",
+      ),
+    });
+    const adopted = JSON.parse(p.read(".nodrail/adopted.json"));
+    delete adopted.mcpServers.docs;
+    writeFileSync(
+      join(p.cwd, ".nodrail/adopted.json"),
+      JSON.stringify(adopted),
+    );
+    expect(conflicts(p)).toEqual({});
+  });
 
   test("--dry-run, and no terminal without --yes, write nothing", async () => {
     const p = project(CLAUDE_SETUP);

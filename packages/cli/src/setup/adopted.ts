@@ -105,6 +105,28 @@ function sortKeys(value: unknown): unknown {
   );
 }
 
+/**
+ * Why apply leaves out what import took over and the person removed while
+ * nodrail had none of it (before the first apply, or after destroy): the
+ * removal is theirs, so apply refuses to write it back on its own.
+ */
+export const removedSince = (what: string) =>
+  `${what} was taken over by nodrail import and removed since, so apply doesn't put it back: take its entry out of ${ADOPTED_FILE} to have apply write it, or restore it`;
+
+/** What destroy says it kept of an import, and how to drop it. */
+export function adoptionNotes(root: string) {
+  const { files, mcpServers } = readAdopted(root);
+  const kept = [
+    ...Object.keys(files),
+    ...Object.keys(mcpServers).map((name) => `the .mcp.json server ${name}`),
+  ];
+  return kept.length > 0
+    ? [
+        `Kept: ${ADOPTED_FILE} and the copies in ${ADOPTED_DIR}, what nodrail import took over (${kept.join(", ")}), so a later apply sets it up again. Remove both to make those yours: apply then leaves them as they are.`,
+      ]
+    : [];
+}
+
 /** The newest `.nodrail/adopted.json` this nodrail reads. */
 const ADOPTED_VERSION = 2;
 

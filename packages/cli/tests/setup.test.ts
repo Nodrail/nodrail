@@ -17,6 +17,7 @@ import { stageJournal, replayJournal } from "../src/project/journal.ts";
 import { applySetup } from "../src/setup/apply.ts";
 import {
   codexHookCommand,
+  codexModel,
   codexStepCommand,
   hookActivation,
 } from "../src/setup/codex.ts";
@@ -753,6 +754,18 @@ describe.skipIf(windows)("Codex", () => {
       "Agent publisher: model haiku is Claude Code's, so Codex isn't given it and starts the agent on its own default model.",
     );
     expect(plan.notes.join("\n")).not.toContain("gpt-5.3-codex is Claude");
+  });
+
+  test.each([
+    ["haiku", null],
+    ["opus[1m]", null],
+    ["claude-sonnet-4-5", null],
+    ["Claude-Opus-4-1", null],
+    ["anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
+    ["gpt-5.3-codex", "gpt-5.3-codex"],
+    ["my-haiku-tuned", "my-haiku-tuned"],
+  ])("Codex is given model %s as %s", (model, given) => {
+    expect(codexModel({ model })).toBe(given);
   });
 
   test("status counts none of the hooks apply wrote as another's, on any event", async () => {

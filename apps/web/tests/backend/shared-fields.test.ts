@@ -12,7 +12,11 @@ import { SHARED_TEXT } from "@nodrail/sdk/shapes";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import { DataSource, type QueryRunner } from "typeorm";
 import { ScrubReceiptText9999997200000 } from "@/server/db/migrations/9999997200000-ScrubReceiptText";
-import { cutoverOf, scrubReceiptText } from "@/server/db/receipt-scrub";
+import {
+  cutoverOf,
+  scrubbedValue,
+  scrubReceiptText,
+} from "@/server/db/receipt-scrub";
 import { backendTestDatabase, testDatabaseUrl } from "../support/local-stack";
 import { GET as stepsRoute } from "@/app/api/v1/runs/steps/route";
 import { GET as receiptContractRoute } from "@/app/api/v1/runtime/receipt-contract/route";
@@ -864,6 +868,70 @@ describe("the ScrubReceiptText migration", () => {
     });
     await asOwner((runner) => scrubReceiptText(runner, new Date()));
     expect(await kept(w)).toContain("shared");
+  });
+});
+
+describe("a step an earlier scrub marked shared-only", () => {
+  test("has its shared text redacted and capped, nothing else; twice changes nothing", async () => {
+    const { w, token, contract } = await rig();
+    await finished(token, "feat/marked", {
+      checked: {
+        contract,
+        state: "valid",
+        value: { verdict: "ship", summary: "kept", area: "ui" },
+        issues: [],
+      },
+    });
+    // As the earlier scrub left it: marked, its shared text whole.
+    const secret = `ghp_${"a".repeat(36)}`;
+    const summary = `Pushed with ${secret}. ${"word ".repeat(200)}`;
+    await admin.query(
+      `UPDATE nodrail.run_steps
+       SET receipt = jsonb_set(receipt, '{contract,value}', $2::jsonb)
+                     || '{"text":"shared-only"}'
+       WHERE workspace_id = $1`,
+      [w.id, JSON.stringify({ verdict: "ship", summary, area: "ui" })],
+    );
+    const scrub = () =>
+      asOwner((runner) => scrubReceiptText(runner, new Date(0)));
+    const read = async () =>
+      (
+        (await admin.query(
+          `SELECT receipt->'contract'->'value' AS value, receipt->>'text' AS mark
+           FROM nodrail.run_steps WHERE workspace_id = $1`,
+          [w.id],
+        )) as { value: { summary: string }; mark: string }[]
+      )[0]!;
+    expect((await scrub()).steps).toBe(1);
+    const after = await read();
+    expect(after).toMatchObject({
+      mark: "shared-only",
+      value: { verdict: "ship", area: "ui" },
+    });
+    expect(after.value.summary).not.toContain(secret);
+    expect(after.value.summary.startsWith("Pushed with [redacted]. word")).toBe(
+      true,
+    );
+    expect(Array.from(after.value.summary)).toHaveLength(SHARED_TEXT.field);
+    expect(await scrub()).toEqual({ steps: 0, events: 0, withoutRevision: 0 });
+    expect(await read()).toEqual(after);
+  });
+
+  test("without its contract, what it kept stays as it is", () => {
+    const value = { verdict: "ship", note: "x" };
+    expect(scrubbedValue(value, null, "text")).toEqual(value);
+    expect(
+      scrubbedValue(
+        { why: `a ${"b".repeat(600)}`, note: "local", n: 3 },
+        {
+          properties: {
+            why: { type: "string", share: "cloud" },
+            note: { type: "string" },
+          },
+        },
+        "text",
+      ),
+    ).toEqual({ why: expect.stringMatching(/…$/), note: "local", n: 3 });
   });
 });
 
