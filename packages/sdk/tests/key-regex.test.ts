@@ -39,6 +39,11 @@ describe("the expressions keys take", () => {
     [`${"a?".repeat(30)}(${"a".repeat(30)})`, /too many ways/],
     ["(.*[a-z]+-x)", /too many ways/],
     ["([a-z]+[a-z0-9]+-x)", /more than 1 repeat|too many ways/],
+    // An optional group is no boundary: what follows it can come next too.
+    ["(\\w+(?:-)?\\w+-)", /more than 1 repeat|too many ways/],
+    ["(\\w+(?:-)?\\w+)-", /more than 1 repeat|too many ways/],
+    ["([a-z]+(?:-)??[a-z]+X)", /more than 1 repeat|too many ways/],
+    ["([a-z]+(?:[0-9])?[a-z]+X)", /more than 1 repeat|too many ways/],
   ])("%s is refused", (source, reason) => {
     expect(branch(source) ?? pattern(source) ?? "").toMatch(reason);
   });
@@ -46,6 +51,7 @@ describe("the expressions keys take", () => {
   test.each([
     "([A-Z][A-Z0-9]+-\\d+)",
     "(gh-\\d+)",
+    "([A-Z]+(?:_v)?-\\d+)",
     "(?:feat|fix)/(\\w+)",
     "feat/([a-z]+)-",
     "^(?:feat|fix)/(\\d+)",

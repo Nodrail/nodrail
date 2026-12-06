@@ -333,16 +333,40 @@ class Reader {
  */
 function stops(tokens: Token[], index: number) {
   const repeated = tokens[index] as Extract<Token, { t: "atom" }>;
-  for (let at = index + 1; at < tokens.length; at += 1) {
+  return blocks(tokens, index + 1, repeated.set);
+}
+
+/** Where the group that opens at `open` closes. */
+function closing(tokens: Token[], open: number) {
+  let depth = 0;
+  for (let at = open; at < tokens.length; at += 1) {
+    if (tokens[at]!.t === "open") depth += 1;
+    else if (tokens[at]!.t === "close" && (depth -= 1) === 0) return at;
+  }
+  return tokens.length;
+}
+
+/**
+ * Whether what must match from `from` on can't start with a character of
+ * `set`: a required atom disjoint from it, the end, or `$`. An optional
+ * group is no boundary: what it starts with and what follows it must both
+ * be disjoint, since either can come next.
+ */
+function blocks(tokens: Token[], from: number, set: CharSet): boolean {
+  for (let at = from; at < tokens.length; at += 1) {
     const next = tokens[at]!;
     if (next.t === "close") continue;
     if (next.t === "open") {
       if (next.alternatives > 1) return false;
+      const close = closing(tokens, at);
+      const skipped = tokens[close];
+      if (skipped?.t === "close" && skipped.optional)
+        return blocks(tokens, at + 1, set) && blocks(tokens, close + 1, set);
       continue;
     }
     if (next.t === "anchor") return next.end;
     if (next.t === "alt") return false;
-    return next.min > 0 && disjoint(next.set, repeated.set);
+    return next.min > 0 && disjoint(next.set, set);
   }
   return true;
 }
