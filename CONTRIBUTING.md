@@ -6,6 +6,15 @@ repository. Keep pull requests focused, include the tests you ran, and use a Con
 `fix(server): validate a workspace setting`. See the
 [title convention](https://github.com/Nodrail/.github/blob/main/CONTRIBUTING.md#names-and-descriptions).
 
+## Design rule
+
+Nodrail is configured, not extended per team. Teams declare their data and
+rules in `nodrail.yaml`. The code provides a general engine and the adapters
+that connect agent hosts and tools. Don't reserve field names, special-case
+values or add feature-specific config keys, events, columns, endpoints or MCP
+tools; extend a primitive or write a recipe. See
+[Declare anything](docs/design/declare-anything.md).
+
 ## Developer Certificate of Origin
 
 Sign off each commit with `git commit -s` to certify the
