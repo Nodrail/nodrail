@@ -19,12 +19,10 @@ import nodePath from "node:path";
 import { checksDirectory } from "@nodrail/sdk/ledger";
 import { gitEnvironment, hardenedArgs } from "@nodrail/sdk/revision";
 
-/** What a tool climbing out of a copy would take as the project's. */
-const FOUND_BY_CLIMBING = ["node_modules", "package.json", ".git"];
-
 /**
  * The person's checks folder: theirs alone, not a link, and with no folder
- * above it holding node_modules, package.json or .git.
+ * above it holding a node_modules, which a resolver climbing out of a copy
+ * would load from. (Git in a check stops at the folder: its ceiling.)
  */
 export function checksRoot() {
   const base = checksDirectory();
@@ -43,12 +41,10 @@ export function checksRoot() {
     ;
     above = nodePath.dirname(above)
   ) {
-    const found = FOUND_BY_CLIMBING.find((name) =>
-      existsSync(nodePath.join(above, name)),
-    );
-    if (found)
+    const found = nodePath.join(above, "node_modules");
+    if (existsSync(found))
       throw new Error(
-        `checks run in copies under ${real}, but ${nodePath.join(above, found)} is above it, where a check's tools would find it by climbing out of the copy; move it away and restart`,
+        `checks run in copies under ${real}, but ${found} is above it, where a check's tools would find it by climbing out of the copy; move it away and restart`,
       );
     if (nodePath.dirname(above) === above) break;
   }

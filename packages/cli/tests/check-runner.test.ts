@@ -16,7 +16,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { basename, join, posix, win32 } from "node:path";
+import { basename, delimiter, join, posix, win32 } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import {
@@ -27,7 +27,7 @@ import {
   onTestFinished,
   test,
 } from "vitest";
-import { cleanRevision } from "@nodrail/sdk/revision";
+import { cleanRevision, filterProblem } from "@nodrail/sdk/revision";
 import {
   checksDirectory,
   ledgerDirectory,
@@ -38,6 +38,7 @@ import { insideTree, linkStaysInside } from "../src/mcp/check-copy.ts";
 import { OUTPUT_TAIL_BYTES, treeKill } from "../src/mcp/check-process.ts";
 import { serverFor } from "../src/mcp/main.ts";
 import { definitionOf } from "../src/project/check-result.ts";
+import { fakeGitLfs, GIT_LFS_CONFIG } from "../../sdk/tests/support/git-lfs.ts";
 import { projectFolder } from "./support/project-folder.ts";
 
 const node = JSON.stringify(process.execPath);
@@ -628,13 +629,18 @@ describe("nothing in the repository's config or index steers the copy", () => {
   );
 
   test.skipIf(process.platform === "win32")(
-    "a filter driver of the person's (as Git LFS) gives the copy the files as checked out",
+    "Git LFS gives the copy its files as checked out; any other driver of the person's is refused",
     async () => {
-      globalGitConfig(
-        '[filter "up"]\n\tclean = tr a-z A-Z\n\tsmudge = tr A-Z a-z\n\trequired = true\n',
-      );
+      const bin = fakeGitLfs();
+      const path = process.env.PATH;
+      process.env.PATH = `${bin}${delimiter}${path}`;
+      onTestFinished(() => {
+        process.env.PATH = path;
+        rmSync(bin, { recursive: true, force: true });
+      });
+      globalGitConfig(GIT_LFS_CONFIG);
       const project = await lockedProject({
-        ".gitattributes": "*.dat filter=up\n",
+        ".gitattributes": "*.dat filter=lfs\n",
         "big.dat": "large\n",
         "nodrail.yaml": manifest(
           `  exact:\n    command: [${node}, "-e", "process.exit(require('fs').readFileSync('big.dat', 'utf8').trim() === 'large' ? 0 : 9)"]\n`,
@@ -651,6 +657,28 @@ describe("nothing in the repository's config or index steers the copy", () => {
         revision: cleanRevision(head),
         observed: { exit_code: 0 },
       });
+      // `git config --global filter.lfs.clean …`, as an agent could run it.
+      globalGitConfig(GIT_LFS_CONFIG.replace("git-lfs clean -- %f", "cat"));
+      expect((await call("exact")).json()).toMatchObject({
+        recorded: false,
+        reason: expect.stringContaining(filterProblem("lfs")),
+      });
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "a filter driver covering nodrail.yaml is named as the reason it is refused",
+    async () => {
+      const project = await lockedProject({
+        "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
+        "policy.yaml": OBSERVED(["any"]),
+      });
+      project.write(".gitattributes", "*.yaml filter=x\n");
+      commit(project.cwd);
+      git(project.cwd, "config", "filter.x.clean", "cat");
+      await expect(checksServer(project)).rejects.toThrow(
+        `refuses nodrail.yaml: ${filterProblem("x")}`,
+      );
     },
   );
 
@@ -828,15 +856,19 @@ describe("nothing in the repository's config or index steers the copy", () => {
     }
   });
 
-  test("a checks folder below a node_modules, package.json or .git is refused", async () => {
+  test("a checks folder below a node_modules is refused", async () => {
     const project = await lockedProject({
       "nodrail.yaml": manifest(`  any:\n    command: [${node}, "-e", "0"]\n`),
       "policy.yaml": OBSERVED(["any"]),
     });
+    // A package.json or .git above is fine: git stops at its ceiling.
     writeFileSync(join(testHome, "package.json"), "{}\n");
     onTestFinished(() => rmSync(join(testHome, "package.json")));
+    await expect(checksServer(project)).resolves.toBeDefined();
+    mkdirSync(join(testHome, "node_modules"));
+    onTestFinished(() => rmSync(join(testHome, "node_modules"), { recursive: true }));
     await expect(checksServer(project)).rejects.toThrow(
-      /package\.json is above it, where a check's tools would find it/,
+      /node_modules is above it, where a check's tools would find it/,
     );
   });
 
