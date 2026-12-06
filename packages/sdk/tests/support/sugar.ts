@@ -3,7 +3,7 @@
 // test (rule files, contracts) and the CLI's (nodrail.yaml projects).
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import type {
   PolicyBudget,
   PolicyDocument,
@@ -35,10 +35,12 @@ export const filesUnder = (
 ): string[] => {
   const at = join(root, dir);
   if (!existsSync(at)) return [];
+  // Pin keys are posix paths from the repository root, on every platform.
   return readdirSync(at, { recursive: true, encoding: "utf8" })
+    .map((file) => file.split(sep).join("/"))
     .filter((file) => test.test(file))
     .sort()
-    .map((file) => join(dir, file));
+    .map((file) => `${dir}/${file}`);
 };
 
 /** Every digest a compiled value holds, by where it is. */

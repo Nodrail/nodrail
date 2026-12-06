@@ -9,7 +9,7 @@ import { parse } from "yaml";
 import { projectManifest, setupFields } from "../src/project-manifest";
 import { SETUP_KEYS } from "../src/shapes/grammar";
 import { resource } from "../src/project-resources";
-import { compilePolicies } from "../src/yaml";
+import { ENGINE_VERSION, compilePolicies } from "../src/yaml";
 import {
   CONSUMERS,
   SURFACES,
@@ -166,7 +166,10 @@ describe("older engines refuse contracts instead of ignoring them", () => {
 
   test("a rule file asking for a later engine level, or with a rule where", () => {
     const level = compilePolicies([
-      { name: "a.yaml", text: "- required_engine_version: 8\n" },
+      {
+        name: "a.yaml",
+        text: `- required_engine_version: ${ENGINE_VERSION + 1}\n`,
+      },
     ]);
     expect(level.ok).toBe(false);
     const where = compilePolicies([

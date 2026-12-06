@@ -1,4 +1,5 @@
 import { describe, expect, test } from "vitest";
+import { ENGINE_VERSION } from "@nodrail/sdk/yaml";
 import {
   lintPolicyYaml,
   problemRanges,
@@ -53,7 +54,7 @@ describe("checking YAML as you type", () => {
       }),
     ]);
     expect(lintPolicyYaml("- required_engine_version: 99\n")[0]?.message).toBe(
-      "This file needs engine version 99; this is 6.",
+      `This file needs engine version 99; this is ${ENGINE_VERSION}.`,
     );
   });
 

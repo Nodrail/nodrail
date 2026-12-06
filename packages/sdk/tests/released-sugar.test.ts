@@ -10,7 +10,7 @@
 // that is known to behave as released. NODRAIL_RELEASED_TREE=<dir> rewrites
 // the released sources from a `git archive @nodrail/sdk@0.12.0` tree.
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { parse } from "yaml";
 import { bindFile } from "../src/project-bind";
@@ -215,7 +215,7 @@ test("released sugar decides as it did, on every declaration in the repository a
   // A source added since is checked on its own; every pinned one must hold.
   expect(actual.receipts).toEqual(expected.receipts);
   for (const [name, pinned] of Object.entries(expected.sources))
-    expect(actual.sources[name], relative(repo, name)).toEqual(pinned);
+    expect(actual.sources[name], name).toEqual(pinned);
   // The pins are not empty: real gates, budgets and receipts were decided.
   const decided = Object.values(expected.sources).flatMap(
     (each) => ("decisions" in each ? each.decisions : []) ?? [],
