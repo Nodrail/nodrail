@@ -202,7 +202,7 @@ function explainBinding(
         const where = consumerName(c.at, items);
         const authority = c.detail.authority;
         const parts = [
-          ...(verdicts ? [`verdict ${verdicts.join(" or ")}`] : []),
+          ...(verdicts?.length ? [`verdict ${verdicts.join(" or ")}`] : []),
           ...(binding?.surface === "S05" && typeof authority === "string"
             ? [`authority ${authority}`]
             : []),
@@ -227,6 +227,40 @@ const text = (value: unknown) =>
 
 const asList = (value: unknown) =>
   Array.isArray(value) ? value.map(text) : [text(value)];
+
+/** A requirement on an agent's step, and the receipt it reads. */
+function receiptNeedLines(
+  contracts: CompiledContracts | null,
+  need: Item,
+  at: number,
+  index: number,
+) {
+  const lines: string[] = [];
+  const agent = text(need.agent);
+  const words = need.verdict === undefined ? [] : asList(need.verdict);
+  const since = need.since === undefined ? [] : asList(need.since);
+  const gives = words.length
+    ? `gives verdict ${words.join(" or ")}`
+    : "gives a valid receipt";
+  lines.push(
+    `    ${at + 1}. ${agent} ${gives}${since.length > 0 ? `, after the last step of ${since.join(", ")}` : ""}`,
+  );
+  const receipt = contracts?.agents[agent]?.receipt ?? null;
+  if (receipt === null) {
+    lines.push(
+      `       ${agent} has no declared receipt: a receipt whose verdict is ${words.join(" or ")} satisfies it.`,
+    );
+    return lines;
+  }
+  const ref = contracts!.consumers.find(
+    (c) => c.at === `policy.${index}.requires.${at}`,
+  );
+  lines.push(
+    `       Read from receipt:${receipt}: only a receipt valid against its contract counts${words.length ? `, and its verdict must be ${words.join(" or ")}` : ""}. Authority: agent-reported.`,
+    ...(ref?.conditions ?? []).map((c) => `       And ${conditionText(c)}.`),
+  );
+  return lines;
+}
 
 function explainGate(
   contracts: CompiledContracts | null,
@@ -256,26 +290,7 @@ function explainGate(
       );
       return;
     }
-    const agent = text(need.agent);
-    const words = asList(need.verdict);
-    const since = need.since === undefined ? [] : asList(need.since);
-    lines.push(
-      `    ${at + 1}. ${agent} gives verdict ${words.join(" or ")}${since.length > 0 ? `, after the last step of ${since.join(", ")}` : ""}`,
-    );
-    const receipt = contracts?.agents[agent]?.receipt ?? null;
-    if (receipt === null) {
-      lines.push(
-        `       ${agent} has no declared receipt: a receipt whose verdict is ${words.join(" or ")} satisfies it.`,
-      );
-      return;
-    }
-    const ref = contracts!.consumers.find(
-      (c) => c.at === `policy.${index}.requires.${at}`,
-    );
-    lines.push(
-      `       Read from receipt:${receipt}: only a receipt valid against its contract counts, and its verdict must be ${words.join(" or ")}. Authority: agent-reported.`,
-      ...(ref?.conditions ?? []).map((c) => `       And ${conditionText(c)}.`),
-    );
+    lines.push(...receiptNeedLines(contracts, need, at, index));
   });
   lines.push(
     "  A gate only holds an action back: meeting it never allows what no rule allows.",

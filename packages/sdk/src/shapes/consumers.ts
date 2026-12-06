@@ -99,6 +99,12 @@ function checkVerdicts(
   const verdict = Object.values(shape.properties).find(
     (p) => p.role === "verdict",
   );
+  if (words.length && !verdict)
+    registry.report(
+      "verdict-value",
+      at,
+      "This receipt has no verdict role: gate on its fields with where",
+    );
   for (const word of words)
     if (verdict?.type === "enum" && !verdict.values.includes(word))
       registry.report(
@@ -122,15 +128,29 @@ function receiptNeed(registry: Registry, raw: unknown, at: Path) {
       "A receipt is agent-reported; require evidence for more",
     );
   if (!found) {
-    if (need.where)
+    if (need.where || need.verdict === undefined)
       registry.report(
         "unknown-reference",
         [...at, "agent"],
-        `${need.agent} has no declared receipt to read where from`,
+        need.where
+          ? `${need.agent} has no declared receipt to read where from`
+          : `${need.agent} has no declared receipt: name the verdict it must give`,
       );
     return;
   }
-  const words = Array.isArray(need.verdict) ? need.verdict : [need.verdict];
+  if (need.verdict === undefined && !need.where)
+    registry.report(
+      "grammar",
+      at,
+      "A requirement on a receipt names its verdict, a where, or both",
+    );
+  // `verdict:` is sugar for a condition on the verdict role's word.
+  const words =
+    need.verdict === undefined
+      ? []
+      : Array.isArray(need.verdict)
+        ? need.verdict
+        : [need.verdict];
   checkVerdicts(registry, found.shape, words, [...at, "verdict"]);
   gateNeed(
     registry,

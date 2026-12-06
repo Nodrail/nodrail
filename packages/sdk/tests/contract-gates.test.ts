@@ -7,6 +7,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { compilePolicies, renderPolicies } from "../src/yaml";
+import { requirementWhere } from "../src/run-receipts";
 import { guardHook, hookIsStep } from "../src/hook-guard";
 import { cli } from "./run-cli.ts";
 import {
@@ -541,5 +542,129 @@ describe("the hook never fails open", () => {
     });
     expect(codes).toEqual([0]);
     expect(told.join("")).toContain("the step isn't recorded");
+  });
+});
+
+// A receipt with no verdict role, gated on the team's own field: `where`
+// is the general form, and `verdict:` only sugar for one of its conditions.
+const NO_VERDICT = `
+- required_engine_version: 4
+- contracts:
+    shapes:
+      task-result:
+        properties:
+          status: { values: [done, blocked] }
+          note: { type: string, max: 200, optional: true }
+    receipts:
+      builder: { shape: task-result }
+- rule: Start any subagent
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- gate: Built before the pull request
+  id: built
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: exact, value: github }
+  requires:
+    - { agent: builder, where: { status: done } }
+  otherwise: deny
+`;
+
+const builder = (status: string) =>
+  `Built.\n\n\`\`\`nodrail-receipt\nstatus: ${status}\n\`\`\`\n`;
+
+describe("a requirement with only where", { timeout: 60_000 }, () => {
+  test("compiles with no verdicts, a pinned contract, and renders back the same", () => {
+    const result = compilePolicies([{ name: "a.yaml", text: NO_VERDICT }]);
+    if (!result.ok || result.document.version !== 3)
+      throw new Error(`expected to compile: ${JSON.stringify(result)}`);
+    const [need] = result.document.gates[0]!.requires;
+    expect(need).toMatchObject({
+      agent: "builder",
+      verdicts: [],
+      contract: result.document.receipts.builder!.contract,
+      where: [{ path: ["status"], op: "eq", value: "done" }],
+    });
+    expect(requirementWhere(need!)).toEqual([
+      { path: ["value", "status"], op: "eq", value: "done" },
+    ]);
+    const again = compilePolicies([
+      { name: "b.yaml", text: renderPolicies(result.document) },
+    ]);
+    expect(again.ok && again.document).toEqual(result.document);
+  });
+
+  test.each([
+    [
+      "an agent with no declared receipt",
+      NO_VERDICT.replace("{ agent: builder,", "{ agent: other,"),
+      "other has no declared receipt",
+    ],
+    [
+      "a file below engine level 4",
+      `- required_engine_version: 3
+- gate: Built
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  requires: [{ agent: builder }]`,
+      "A requirement without verdict reads builder's declared receipt with where",
+    ],
+    [
+      "a verdict on a receipt with no verdict role",
+      NO_VERDICT.replace(
+        "{ agent: builder, where: { status: done } }",
+        "{ agent: builder, verdict: done }",
+      ),
+      "no verdict role",
+    ],
+  ])("refuses %s", (_, text, said) => {
+    const result = compilePolicies([{ name: "a.yaml", text }]);
+    expect(result.ok).toBe(false);
+    expect(JSON.stringify(!result.ok && result.issues)).toContain(said);
+  });
+
+  test("the gate opens only on a valid, current receipt meeting where, and never speaks of a verdict", async () => {
+    const { repo, file } = scratch(NO_VERDICT);
+    const s = session(repo, file);
+    const held = answer((await s.dispatch("github")).stdout);
+    expect(held.permissionDecision).toBe("deny");
+    expect(held.permissionDecisionReason).toContain(
+      "a valid builder receipt where status is done",
+    );
+
+    await finished(s, { id: "b1", type: "builder" }, builder("blocked"));
+    const blocked = answer((await s.dispatch("github")).stdout);
+    expect(blocked.permissionDecision).toBe("deny");
+    expect(blocked.permissionDecisionReason).toContain(
+      "its last receipt doesn't meet the where conditions",
+    );
+    expect(blocked.permissionDecisionReason).not.toMatch(/verdict/i);
+
+    await finished(s, { id: "b2", type: "builder" }, builder("done"));
+    expect(answer((await s.dispatch("github")).stdout).permissionDecision).toBe(
+      "allow",
+    );
+    expect(finishes(repo).at(-1)).toMatchObject({
+      verdict: null,
+      receipt: { state: "valid", value: { status: "done" } },
+    });
+
+    // Invalid, then missing: neither counts, however it reads.
+    await finished(s, { id: "b3", type: "builder" }, builder("finished"));
+    const invalid = answer((await s.dispatch("github")).stdout);
+    expect(invalid.permissionDecision).toBe("deny");
+    expect(invalid.permissionDecisionReason).toContain(
+      "its last receipt was invalid",
+    );
+    expect(invalid.permissionDecisionReason).not.toMatch(/verdict/i);
+    await finished(s, { id: "b4", type: "builder" }, "No receipt.");
+    const missing = answer((await s.dispatch("github")).stdout);
+    expect(missing.permissionDecision).toBe("deny");
+    expect(missing.permissionDecisionReason).toContain(
+      "ended without a builder receipt",
+    );
   });
 });

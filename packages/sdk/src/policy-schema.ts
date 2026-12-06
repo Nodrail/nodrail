@@ -157,13 +157,20 @@ export const requirement = z
  * with no declared receipt, whose receipt is read as before. A receipt is
  * agent-reported, the only authority a receipt requirement can ask for.
  */
-export const contractRequirement = requirement.safeExtend({
-  contract: contractDigestText.nullable(),
-  where: z.array(compiledCondition).max(20),
-  authority: z.literal("agent-reported"),
-  /** `revision`: the receipt must be about the revision the gate sees. */
-  subject: z.literal("revision").nullable(),
-});
+export const contractRequirement = requirement
+  .safeExtend({
+    /** Empty: only `where` on the declared receipt decides. */
+    verdicts: z.array(verdict).max(20),
+    contract: contractDigestText.nullable(),
+    where: z.array(compiledCondition).max(20),
+    authority: z.literal("agent-reported"),
+    /** `revision`: the receipt must be about the revision the gate sees. */
+    subject: z.literal("revision").nullable(),
+  })
+  .refine((need) => need.verdicts.length > 0 || need.contract !== null, {
+    path: ["verdicts"],
+    message: "A requirement without verdicts reads a declared receipt",
+  });
 export type ContractRequirement = z.infer<typeof contractRequirement>;
 type PlainRequirement = z.infer<typeof requirement>;
 /** A gate's requirement, in a document with contracts or without. */

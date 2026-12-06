@@ -368,7 +368,7 @@ export type ContractManifest = z.infer<typeof contractManifest>;
 // C01: what a gate requires, by receipt or by evidence.
 export const receiptRequirement = z.strictObject({
   agent: z.string().min(1).max(63),
-  verdict: z.union([z.string(), z.array(z.string()).min(1).max(20)]),
+  verdict: z.union([z.string(), z.array(z.string()).min(1).max(20)]).optional(),
   since: z.unknown().optional(),
   where: whereDecl.optional(),
   authority: gateAuthority.optional(),

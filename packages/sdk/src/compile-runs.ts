@@ -92,13 +92,14 @@ function requirements(
 ) {
   // Evidence requirements (engine version 5) are compiled with the contracts.
   return entries.flatMap((entry, index) =>
-    entry.evidence !== undefined || !entry.agent || !entry.verdict
+    entry.evidence !== undefined || !entry.agent
       ? []
       : [
           {
             ...added[index],
             agent: agentName(entry.agent),
-            verdicts: many(entry.verdict),
+            // None: only the declared receipt's `where` decides.
+            verdicts: entry.verdict === undefined ? [] : many(entry.verdict),
             since: since(entry.since, compiling, (field) =>
               pick(gate, [
                 ["requires", index, ...field],

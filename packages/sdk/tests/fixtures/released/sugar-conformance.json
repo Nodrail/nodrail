@@ -1022,13 +1022,6 @@
    "digests": [],
    "shapes": "74234e98afe7498f"
   },
-  "packages/sdk/tests/fixtures/contracts/S01/rejected-no-verdict.yaml": {
-   "issues": [
-    "role-required@nodrail.yaml.receipts.writer"
-   ],
-   "digests": [],
-   "shapes": "74234e98afe7498f"
-  },
   "packages/sdk/tests/fixtures/contracts/S01/rejected-property-count.yaml": {
    "issues": [
     "property-count@nodrail.yaml.shapes.wide.properties"

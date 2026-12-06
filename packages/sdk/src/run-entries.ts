@@ -8,7 +8,7 @@ const holdEffect = z.string();
 
 const requirementEntry = z
   .strictObject({
-    /** A receipt requirement names an agent and its verdicts. */
+    /** A receipt requirement names an agent, and its verdicts or a `where`. */
     agent: z.string().optional(),
     verdict: z
       .union([z.string(), z.array(z.string()).min(1).max(20)])
@@ -30,13 +30,13 @@ const requirementEntry = z
   .refine(
     (entry) =>
       entry.evidence === undefined
-        ? entry.agent !== undefined && entry.verdict !== undefined
+        ? entry.agent !== undefined
         : entry.agent === undefined &&
           entry.verdict === undefined &&
           entry.since === undefined,
     {
       message:
-        "A requirement names an agent and its verdict, or an evidence with its authority",
+        "A requirement names an agent (with its verdict, a where, or both), or an evidence with its authority",
     },
   );
 

@@ -61,8 +61,10 @@ export type ContractNeeds = {
 
 const CONTRACT_FIELDS = ["where", "authority", "subject"] as const;
 
+// Without `verdict`, a requirement reads only its agent's declared receipt.
 const usesContracts = (entry: RequirementEntry) =>
   entry.evidence !== undefined ||
+  entry.verdict === undefined ||
   CONTRACT_FIELDS.some((field) => entry[field] !== undefined);
 
 const levelOf = (compiling: Compiling, file: string) =>
@@ -167,7 +169,13 @@ function checkLevels(compiling: Compiling, items: Item[]) {
           );
         return;
       }
-      if (low) collector.error(at, tooLow);
+      if (low)
+        collector.error(
+          at,
+          need.verdict === undefined
+            ? `A requirement without verdict reads ${need.agent}'s declared receipt with where; it needs required_engine_version: ${CONTRACTS_ENGINE_LEVEL} in this file, or a verdict.`
+            : tooLow,
+        );
       if (!contracts)
         collector.error(
           at,

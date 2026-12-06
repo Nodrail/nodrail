@@ -43,7 +43,7 @@ const renderGate = (gate: PolicyGate) => ({
   ...identity(gate),
   requires: gate.requires.map((requirement: Requirement) => ({
     agent: requirement.agent,
-    verdict: requirement.verdicts,
+    ...(requirement.verdicts.length ? { verdict: requirement.verdicts } : {}),
     ...(requirement.since.length ? { since: requirement.since } : {}),
     ...renderRequirementContract(requirement),
   })),

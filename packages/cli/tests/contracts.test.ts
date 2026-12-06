@@ -533,6 +533,29 @@ describe("contracts in a project", () => {
     );
   });
 
+  test("explain shows a requirement with only where without a verdict", async () => {
+    const p = await locked({
+      ...FILES,
+      "policies/base.yaml": `- required_engine_version: 4\n${FILES[
+        "policies/base.yaml"
+      ].replace(
+        "{ agent: lead, verdict: [ship, ship-with-debt] }",
+        "{ agent: lead, where: { findings.blocker: 0 } }",
+      )}`,
+    });
+    const gate = (await p.run("contracts", "explain", "reviewed")).out;
+    const [lead] = gate.split("2. loner");
+    expect(lead).toContain("1. lead gives a valid receipt");
+    expect(lead).toContain(
+      "Read from receipt:reviewer: only a receipt valid against its contract counts. Authority: agent-reported.",
+    );
+    expect(lead).toContain("And findings.blocker");
+    expect(lead).not.toMatch(/verdict/i);
+    const binding = (await p.run("contracts", "explain", "receipt:reviewer"))
+      .out;
+    expect(binding).toContain('gate "Publish after review": findings.blocker');
+  });
+
   test("a gate waiting for a verdict the receipt can't give, and unknown keys, are refused", async () => {
     const wrong = project({
       ...FILES,

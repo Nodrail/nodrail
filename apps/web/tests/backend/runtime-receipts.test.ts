@@ -4,8 +4,11 @@
 // projection, and gates read it, with a path-level reason when they hold.
 import { randomUUID } from "node:crypto";
 import { describe, expect, test } from "vitest";
+import { stepQuery } from "@nodrail/sdk";
 import type { RunHoldDto } from "@/contracts/v1/runs";
-import { dispatch, publish, step, work } from "./runs-world";
+import { readWorkspace } from "@/server/db/context";
+import { querySteps } from "@/server/modules/steps";
+import { ENV, dispatch, publish, step, work } from "./runs-world";
 import {
   admin,
   useDatabase,
@@ -315,5 +318,89 @@ describe("agents without a declared receipt", () => {
       receipt: { text: block("verdict: pass") },
     });
     expect(answer).toEqual({ recorded: true });
+  });
+});
+
+// A receipt with no verdict role, gated on the team's own field: Cloud
+// evaluates the requirement's `where` alone, as the hook does.
+const WHERE_ONLY_RULES = `- required_engine_version: 4
+
+- contracts:
+    shapes:
+      task-result:
+        properties:
+          status: { values: [done, blocked] }
+    receipts:
+      builder: { shape: task-result }
+
+- rule: Start subagents
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+
+- gate: Built before the pull request
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: exact, value: github }
+  requires:
+    - { agent: builder, where: { status: done } }
+`;
+
+async function built(token: string, key: string, status: string) {
+  const id = `builder-${randomUUID().slice(0, 8)}`;
+  const at = { run: { key }, step: { id, agent: "builder" } };
+  await step(token, { ...at, event: "started" });
+  return step(token, {
+    ...at,
+    event: "finished",
+    receipt: { text: block(`status: ${status}`) },
+  });
+}
+
+describe("a requirement with only where, on a receipt with no verdict role", () => {
+  test("a valid receipt meeting where opens the gate; one that misses it holds, without a word of verdicts", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, WHERE_ONLY_RULES);
+    expect(await built(token, "feat/done", "done")).toEqual({
+      recorded: true,
+      receipt: { state: "valid", reason: null },
+    });
+    expect((await dispatch(token, "github", { key: "feat/done" })).code).toBe(
+      "READY",
+    );
+
+    await built(token, "feat/blocked", "blocked");
+    const held = await heldCheck(w, token, "feat/blocked");
+    expect(held).toMatchObject({
+      agent: "builder",
+      verdicts: [],
+      met: false,
+      reported: { verdict: null },
+      check: {
+        reason: "condition",
+        conditions: [{ path: "status", met: false }],
+      },
+    });
+    expect(JSON.stringify(held?.check)).not.toMatch(/verdict/i);
+
+    // An invalid receipt is no receipt for it, however it reads.
+    await built(token, "feat/invalid", "finished");
+    expect(await heldCheck(w, token, "feat/invalid")).toMatchObject({
+      met: false,
+      check: { reason: "invalid" },
+    });
+
+    // The step query's first_pass accepts as the gate does, in SQL.
+    const answer = await readWorkspace(w.owner, w.id, (context) =>
+      querySteps(
+        context,
+        ENV,
+        stepQuery.parse({ agent: "builder", measures: ["first_pass"] }),
+      ),
+    );
+    expect(answer.rows).toEqual([
+      { group: null, values: { first_pass: { count: 1, of: 3 } } },
+    ]);
   });
 });

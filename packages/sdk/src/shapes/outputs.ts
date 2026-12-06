@@ -124,12 +124,15 @@ function compileInsights(registry: Registry) {
     if (!found) continue;
     if (
       (insight.measure === "verdicts" || insight.measure === "rework") &&
-      found.kind !== "receipt"
+      (found.kind !== "receipt" ||
+        !Object.values(found.scope.roots[""]!.shape.properties).some(
+          (property) => property.role === "verdict",
+        ))
     )
       registry.report(
         "path-type",
         [...at, "measure"],
-        `${insight.measure} reads receipts`,
+        `${insight.measure} reads a receipt's verdict role`,
       );
     if (insight.path)
       sumPath(registry, found.scope, insight.path, [...at, "path"]);

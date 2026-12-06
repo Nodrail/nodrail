@@ -51,7 +51,7 @@ A gate matches exactly as a rule with the same fields would: `tool`, `operation`
 
 - `requires`: one or more requirements, all of which must be met.
   - `agent`: the step that must have finished.
-  - `verdict`: one verdict or a list. Any of them meets it.
+  - `verdict`: one verdict or a list. Any of them meets it. Optional with a declared receipt, whose `where:` can decide alone (see [Contracts](contracts.md#s01-receipts)).
   - `since` (optional): an agent, a list of agents, or `{ list: <name> }`. The step must have started and finished after the latest work: anything these agents did (started, acted or finished), and any [change](#what-counts-as-a-change) by another agent than the one required. Without `since`, any time in the run counts.
 - `otherwise` (optional): `deny`, the only value and the default, applied while a requirement is unmet.
 

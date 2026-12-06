@@ -41,8 +41,10 @@ export const stepRecord = (event: Finished): StepRecord => ({
 export const requirementWhere = ({
   verdicts,
   where = [],
-}: Requirement): [CompiledCondition, ...CompiledCondition[]] => [
-  { path: ["verdict"], op: "in", values: verdicts },
+}: Requirement): CompiledCondition[] => [
+  ...(verdicts.length
+    ? [{ path: ["verdict"], op: "in" as const, values: verdicts }]
+    : []),
   ...where.map((condition) => ({
     ...condition,
     path: ["value", ...condition.path],
@@ -97,15 +99,18 @@ function receiptShortfall(event: Finished, requirement: Requirement) {
   return null;
 }
 
+/** Why the record misses the first condition it misses, or null. */
 function valueShortfall(event: Finished, requirement: Requirement) {
   const record = stepRecord(event);
-  const [said, ...where] = requirementWhere(requirement);
-  if (record.verdict === null) return "its last step ended without a verdict";
-  if (!matchWhere([said], record))
-    return `its last verdict was ${record.verdict}`;
-  if (!matchWhere(where, record))
+  const missed = requirementWhere(requirement).find(
+    (condition) => !matchWhere([condition], record),
+  );
+  if (!missed) return null;
+  if (missed.path[0] === "value")
     return "its last receipt doesn't meet the where conditions";
-  return null;
+  return record.verdict === null
+    ? "its last step ended without a verdict"
+    : `its last verdict was ${record.verdict}`;
 }
 
 /** Freshness the runtime observed: the revision then equals the revision now. */
@@ -144,7 +149,11 @@ export function describeRequirement({
   where,
   subject,
 }: Requirement) {
-  const parts = [`${agent} with ${verdicts.join(" or ")}`];
+  const parts = [
+    verdicts.length
+      ? `${agent} with ${verdicts.join(" or ")}`
+      : `a valid ${agent} receipt`,
+  ];
   if (where?.length)
     parts.push(`where ${where.map(describeCondition).join(" and ")}`);
   if (since.length)

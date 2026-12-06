@@ -49,8 +49,8 @@ const RULES = `- required_engine_version: 4
   effect: allow
 `;
 
-function notes(connect: object | null, shapes: object = SHAPES) {
-  const items = parse(GATE) as unknown[];
+function notes(connect: object | null, shapes: object = SHAPES, gate = GATE) {
+  const items = parse(gate) as unknown[];
   const result = compileContracts({
     manifest: { shapes, receipts: { qa: { shape: "qa-result" } } },
     resources: [
@@ -104,6 +104,30 @@ describe("plan's note on gate conditions over receipt values", () => {
     expect(lines[0]).toContain("its verdict included");
     expect(lines[1]).toBe(
       '  gate "QA before the pull request": on receipt:qa, but the contract keeps its verdict local (verdict)',
+    );
+  });
+
+  test("a gate with only where doesn't read the verdict, so a local verdict isn't named", () => {
+    const local = {
+      "qa-result": {
+        properties: {
+          ...SHAPES["qa-result"].properties,
+          verdict: {
+            values: ["pass", "fail"],
+            role: "verdict",
+            share: "local",
+          },
+        },
+      },
+    };
+    const lines = notes(
+      { decide: "cloud" },
+      local,
+      GATE.replace("      verdict: pass\n", ""),
+    );
+    expect(lines.join("\n")).not.toContain("keeps its verdict local");
+    expect(lines).toContain(
+      '  gate "QA before the pull request": where notes on receipt:qa, but the contract keeps it local',
     );
   });
 
