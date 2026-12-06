@@ -319,7 +319,6 @@ function handback(
 function settleCall(event: Event, options: OutcomeOptions, place: Where) {
   const { run } = place;
   const key = callKey(event, options);
-  releaseDispatchOutcome(event, place);
   if (!run || !key || !existsSync(runFile(place.directory, run))) return quiet;
   const failed = event.hook_event_name === "PostToolUseFailure";
   try {
@@ -433,11 +432,20 @@ export function runOutcome(
 ): HookResult {
   const event = parseEvent(stdin) as Event | null;
   if (!event) return quiet;
+  // Before the run is placed: a run that can't be named still gives its slot back.
+  const unreleased = releaseDispatchOutcome(event, {
+    cwd: nonEmptyText(event.cwd) ?? process.cwd(),
+    env,
+  });
+  let result: HookResult;
   try {
-    return settleCall(event, options, runPlacement(event, env));
+    result = settleCall(event, options, runPlacement(event, env));
   } catch (error) {
-    return { ...quiet, stderr: `Nodrail: ${(error as Error).message}\n` };
+    result = { ...quiet, stderr: `Nodrail: ${(error as Error).message}\n` };
   }
+  return unreleased
+    ? { ...result, stderr: `${result.stderr}${unreleased}` }
+    : result;
 }
 
 /**

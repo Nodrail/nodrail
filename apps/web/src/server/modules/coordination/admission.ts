@@ -56,11 +56,17 @@ const unsupportedGroupBy = (limit: RunLimit): RunLimitRefusal => ({
   unsupported_group_by: limit.group_by!.brief,
 });
 
-/** Fail closed on grouped limits until admission receives brief attributes. */
+/**
+ * Grouped limits count subagent dispatches, never runs: they say nothing of
+ * any other call, nor of a heartbeat. A dispatch fails closed until
+ * admission receives brief attributes, or is warned of in `mode: warn`.
+ */
 function groupedRefusal(
   limits: RunLimit[],
   warned: RunLimitRefusal[],
+  dispatch: boolean,
 ): RunLimitRefusal | null {
+  if (!dispatch) return null;
   const grouped = limits.filter((item) => item.group_by);
   const blocked = grouped.find((limit) => limit.mode !== "warn");
   if (blocked) return unsupportedGroupBy(blocked);
@@ -339,7 +345,11 @@ export async function admitRun(
     warned.push(full);
     return false;
   };
-  const groupedBlock = groupedRefusal(sorted, warned);
+  const groupedBlock = groupedRefusal(
+    sorted,
+    warned,
+    beat.event === "PreToolUse" && beat.dispatch === true,
+  );
   if (groupedBlock) return { refused: groupedBlock, warned: null };
   const issueBlocked = await issueRefusal(context, beat, sorted, refuses);
   if (issueBlocked) return { refused: issueBlocked, warned: null };

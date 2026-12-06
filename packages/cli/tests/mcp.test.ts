@@ -24,10 +24,35 @@ type Setup = {
 
 const emptyHome = () => mkdtempSync(join(tmpdir(), "nodrail-mcp-"));
 
+/** A project with these files, its policy locked and committed, removed after the test. */
+async function lockedProject(files: Record<string, string>) {
+  const project = projectFolder(files);
+  onTestFinished(() => {
+    rmSync(project.cwd, { recursive: true, force: true });
+    rmSync(project.home, { recursive: true, force: true });
+  });
+  const git = (...args: string[]) =>
+    execFileSync("git", args, { cwd: project.cwd });
+  git("init", "--quiet");
+  const lock = await project.run("policy", "lock");
+  expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
+  git("add", "--all");
+  git(
+    "-c",
+    "user.name=Test",
+    "-c",
+    "user.email=user@example.com",
+    "commit",
+    "-qm",
+    "checks",
+  );
+  return project;
+}
+
 describe("declared project checks", () => {
   test("a different project can bind its own check name to its own gate", async () => {
     const node = JSON.stringify(process.execPath);
-    const project = projectFolder({
+    const project = await lockedProject({
       "nodrail.yaml": `kind: nodrail.project/v1
 imports: ["./rules/policy.yaml"]
 checks:
@@ -59,25 +84,6 @@ checks:
   otherwise: deny
 `,
     });
-    onTestFinished(() => {
-      rmSync(project.cwd, { recursive: true, force: true });
-      rmSync(project.home, { recursive: true, force: true });
-    });
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: project.cwd });
-    git("init", "--quiet");
-    const lock = await project.run("policy", "lock");
-    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
-    git("add", "nodrail.yaml", "rules/policy.yaml", "nodrail.lock.yaml");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=user@example.com",
-      "commit",
-      "-qm",
-      "project checks",
-    );
     const client = await clientOf(
       await serverFor(
         ["--allow-checks"],
@@ -95,10 +101,7 @@ checks:
       exit_code: 0,
     });
     expect(
-      readEvidence(
-        ledgerDirectory(project.cwd, {}),
-        "documentation-review",
-      )[0],
+      readEvidence(ledgerDirectory(project.cwd, {}), "documentation-review")[0],
     ).toMatchObject({
       subject: { kind: "revision" },
       value: { status: "passed", exit_code: 0 },
@@ -108,7 +111,7 @@ checks:
 
   test("records only the result of a named, operator-enabled command for its revision", async () => {
     const node = JSON.stringify(process.execPath);
-    const project = projectFolder({
+    const project = await lockedProject({
       "nodrail.yaml": `kind: nodrail.project/v1
 imports: ["./policy.yaml"]
 checks:
@@ -145,25 +148,6 @@ checks:
   otherwise: deny
 `,
     });
-    onTestFinished(() => {
-      rmSync(project.cwd, { recursive: true, force: true });
-      rmSync(project.home, { recursive: true, force: true });
-    });
-    const git = (...args: string[]) =>
-      execFileSync("git", args, { cwd: project.cwd });
-    git("init", "--quiet");
-    const lock = await project.run("policy", "lock");
-    expect(lock, lock.out + lock.err).toMatchObject({ code: 0 });
-    git("add", "nodrail.yaml", "nodrail.lock.yaml");
-    git(
-      "-c",
-      "user.name=Test",
-      "-c",
-      "user.email=user@example.com",
-      "commit",
-      "-qm",
-      "recipe",
-    );
     const options = { cwd: project.cwd, home: project.home };
     const found = await clientOf(await serverFor([], {}, options));
     expect(await found.names()).not.toContain("nodrail_run_check");
@@ -208,6 +192,99 @@ checks:
     expect((await call("typecheck")).isError).toBe(true);
     expect(readEvidence(ledger, "typecheck")).toHaveLength(1);
     await enabled.client.close();
+  });
+});
+
+describe("the team's contract decides what a check's result means", () => {
+  test("a passed-only contract or a where keeps a failure from opening a gate; a bare requirement on any status doesn't", async () => {
+    const node = JSON.stringify(process.execPath);
+    const project = await lockedProject({
+      "nodrail.yaml": `kind: nodrail.project/v1
+imports: ["./policy.yaml"]
+checks:
+  lint:
+    command: [${node}, "-e", "process.exit(1)"]
+  typecheck:
+    command: [${node}, "-e", "process.exit(1)"]
+  qa-tests:
+    command: [${node}, "-e", "process.exit(1)"]
+  smoke:
+    command: [${node}, "-e", "process.exit(0)"]
+`,
+      "policy.yaml": `- required_engine_version: 6
+- contracts:
+    shapes:
+      command-result:
+        properties:
+          status: { values: [passed, failed] }
+          exit_code: { type: integer, min: 0 }
+      passed-only:
+        properties:
+          status: { values: [passed] }
+      own-words:
+        properties:
+          status: { values: [success, failure] }
+    evidence:
+      lint:
+        shape: command-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      typecheck:
+        shape: command-result
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      qa-tests:
+        shape: passed-only
+        producers: [{ class: runtime-observed }]
+        subject: revision
+      smoke:
+        shape: own-words
+        producers: [{ class: runtime-observed }]
+        subject: revision
+- gate: Checked before deployment
+  command: { prefix: deploy }
+  requires:
+    - { evidence: lint, authority: runtime-observed, subject: revision }
+    - {
+        evidence: typecheck,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
+    - { evidence: qa-tests, authority: runtime-observed, subject: revision }
+    - { evidence: smoke, authority: runtime-observed, subject: revision }
+  otherwise: deny
+`,
+    });
+    // Every contract loads, even one that never accepts a check's words.
+    const client = await clientOf(
+      await serverFor(
+        ["--allow-checks"],
+        {},
+        { cwd: project.cwd, home: project.home },
+      ),
+    );
+    const run = async (name: string) =>
+      JSON.parse((await client.call("nodrail_run_check", { name })).text);
+    for (const name of ["lint", "typecheck", "qa-tests"])
+      expect(await run(name)).toMatchObject({ status: "failed" });
+    expect(await run("smoke")).toMatchObject({ status: "passed" });
+    const ledger = ledgerDirectory(project.cwd, {});
+    expect(readEvidence(ledger, "typecheck")).toMatchObject([
+      { validation: { state: "valid" }, value: { status: "failed" } },
+    ]);
+    // A result the contract refuses is recorded as invalid evidence.
+    for (const name of ["qa-tests", "smoke"])
+      expect(readEvidence(ledger, name)).toMatchObject([
+        { validation: { state: "invalid" }, value: null },
+      ]);
+    const shown = async (name: string) =>
+      (await project.run("evidence", "show", name)).out;
+    // Valid evidence exists: a bare requirement asks no more of it.
+    expect(await shown("lint")).toContain("met here");
+    for (const name of ["typecheck", "qa-tests", "smoke"])
+      expect(await shown(name)).toContain("not met");
+    await client.client.close();
   });
 });
 

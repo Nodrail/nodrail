@@ -417,7 +417,7 @@ export function compilePolicies(sources: PolicySource[]): CompileResult {
   const budgets = compileBudgets(compiling, ruleCompiler);
   const guards = compileGuards(compiling, slug);
   const sections = { rules: results, gates, budgets };
-  const coordinated = coordinationOf(state, { collector, slug }, sections);
+  const coordinated = coordinationOf(compiling, { collector, slug }, sections);
   warnUnused(compiling);
 
   const compiled = results.map((result) => result.compiled);

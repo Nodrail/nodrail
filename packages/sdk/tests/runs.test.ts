@@ -869,4 +869,40 @@ describe("local scorecards", () => {
       { key: 1234, agents: 1, executions: 1, steps: 1 },
     ]);
   });
+
+  test("a field scorecard says what it grouped by and how many executions had the field, as Cloud does", () => {
+    const valued = finished("qa", "pass", {}, "with");
+    const runs = [
+      {
+        run: "r1",
+        events: [
+          valued,
+          finished("qa", "pass", {}, "without"),
+          action("lead", null),
+        ],
+      },
+    ];
+    const result = localScorecard(runs, {
+      field: "team",
+      attributes: (event) => (event === valued ? { team: "core" } : {}),
+    });
+    expect(result).toMatchObject({
+      by: "field",
+      field: "team",
+      field_coverage: { executions: 2, attributed: 1 },
+      rows: [{ key: "core", agents: 1, executions: 1, steps: 1 }],
+    });
+    // The preset views say no field; an agent that only acted finished nothing.
+    const byAgent = localScorecard(runs);
+    expect(byAgent).toMatchObject({
+      by: "agent",
+      field: null,
+      field_coverage: null,
+    });
+    expect(byAgent.rows.find((row) => row.key === "lead")).toMatchObject({
+      agents: 0,
+      executions: 0,
+      actions: 1,
+    });
+  });
 });

@@ -20,7 +20,11 @@ export {
   type Environment,
 } from "./ledger.ts";
 export { git, issueKey, nodrailDirectory } from "./run-key.ts";
-export { releaseDispatchSession } from "./dispatch-leases.ts";
+export {
+  DISPATCH_REF,
+  listDispatches,
+  releaseDispatchSession,
+} from "./dispatch-leases.ts";
 export { currentIssue, sharedIssue, type IssueSettings } from "./hook-issue.ts";
 export { pinIssue, pinnedIssue, type RunIssue } from "./run-issue.ts";
 export { localScorecard } from "./local-scorecard.ts";

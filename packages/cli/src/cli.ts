@@ -327,7 +327,8 @@ Evidence and budgets (engine level 5; a person runs these, never an agent)
 Runs on this machine (a person runs these, never an agent)
   stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed
   resume [run]                   Resume a stopped local run
-  dispatch release <session-id>  Release unresolved dispatch leases after confirming the session ended
+  dispatch list                  List the grouped dispatch leases held in this Git clone
+  dispatch release <session>     Release a session's dispatch leases once it ended (--confirm-ended)
 
 Options
   --json                 Machine-readable output on stdout

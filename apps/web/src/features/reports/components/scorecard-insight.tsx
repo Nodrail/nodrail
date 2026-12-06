@@ -10,9 +10,11 @@ const usd = (cost: string | null | undefined) =>
 function ScorecardGrouping({
   field,
   days,
+  invalid,
 }: {
   field: string | null;
   days: ReportWindow;
+  invalid?: string;
 }) {
   return (
     <form method="get" className="mb-3 flex flex-wrap items-end gap-2">
@@ -21,7 +23,11 @@ function ScorecardGrouping({
         Reportable field path
         <input
           name="field"
-          defaultValue={field ?? ""}
+          defaultValue={invalid ?? field ?? ""}
+          aria-invalid={invalid !== undefined || undefined}
+          aria-describedby={
+            invalid !== undefined ? "scorecard-field-error" : undefined
+          }
           placeholder="team or ticket.id"
           className="h-9 min-w-56 rounded-md border border-border bg-background px-2"
         />
@@ -32,29 +38,59 @@ function ScorecardGrouping({
       >
         Group scorecard
       </button>
+      {invalid !== undefined && (
+        <p
+          id="scorecard-field-error"
+          role="alert"
+          className="basis-full text-sm text-destructive"
+        >
+          {`"${invalid}" isn't a field path. Use up to four names joined by dots, each starting with a letter, such as team or ticket.id. The scorecard below is grouped by agent.`}
+        </p>
+      )}
     </form>
+  );
+}
+
+const COUNTED =
+  "Executions and distinct agents are counted separately. First verdicts are compared with the current gate requirements.";
+const SPEND = "Spend includes measured and estimated usage.";
+const FIELD_SOURCE =
+  "Field values come from the receipts agents report about their own work.";
+
+function FieldCoverage({
+  coverage,
+}: {
+  coverage: { attributed: number; executions: number };
+}) {
+  return (
+    <p className="mb-3 text-sm text-muted-foreground">
+      {coverage.attributed} of {coverage.executions} executions have a value for
+      this field.
+    </p>
   );
 }
 
 export function ScorecardInsight({
   scorecard,
   days,
+  invalidField,
 }: {
   scorecard: Awaited<ReturnType<typeof getScorecard>>;
   days: ReportWindow;
+  invalidField?: string;
 }) {
   return (
     <InsightSection
       question="Agent scorecard"
-      description="Executions and distinct agents are counted separately. First verdicts are compared with the current gate requirements."
+      description={`${COUNTED} ${scorecard.field ? FIELD_SOURCE : SPEND}`}
     >
-      <ScorecardGrouping field={scorecard.field} days={days} />
+      <ScorecardGrouping
+        field={scorecard.field}
+        days={days}
+        invalid={invalidField}
+      />
       {scorecard.fieldCoverage && (
-        <p className="mb-3 text-sm text-muted-foreground">
-          {scorecard.fieldCoverage.attributed} of{" "}
-          {scorecard.fieldCoverage.executions} executions have a value for this
-          field.
-        </p>
+        <FieldCoverage coverage={scorecard.fieldCoverage} />
       )}
       <InsightTable
         label="Agent scorecard"

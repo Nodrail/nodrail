@@ -13,7 +13,9 @@ import {
   type PathLock,
   type RunLimit,
 } from "./coordination-rules.ts";
+import { groupFieldIn } from "./brief-group-field.ts";
 import { pick, type Place, type Where } from "./positions.ts";
+import type { BriefContract } from "./shapes/brief.ts";
 import type { Collector, CompiledRule, State } from "./rules-file.ts";
 
 const shared = {
@@ -74,6 +76,8 @@ type Compiling = {
   slug: (text: string) => string;
   /** Ids rules, gates and budgets already use: a decision names one entry. */
   taken: Set<string>;
+  /** Declared briefs by agent, which a grouped limit's field must be in. */
+  briefs: Readonly<Record<string, BriefContract>>;
 };
 
 type Compiled<T> = { output: T; compiled: CompiledRule };
@@ -141,11 +145,8 @@ function compileRunLimit(
       [["require_issue"]],
       "require_issue is for a limit across: issue, which counts runs per issue.",
     );
-  if (entry.group_by && across === "issue")
-    return fail(
-      [["group_by"]],
-      "group_by selects a brief field within a project or environment limit.",
-    );
+  const grouping = groupingProblem(entry, across, compiling.briefs);
+  if (grouping) return fail(...grouping);
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
   // Defaults are left out, so a limit without them compiles as before.
   const output = {
@@ -161,6 +162,49 @@ function compileRunLimit(
   if (!parsed.success)
     return fail([["id"]], "its id is lowercase letters, digits, _ and -.");
   return { output: parsed.data, compiled };
+}
+
+/** Where and why a limit's `group_by` can't compile, or null. */
+function groupingProblem(
+  entry: RunLimitEntry,
+  across: string,
+  briefs: Readonly<Record<string, BriefContract>>,
+): [(string | number)[][], string] | null {
+  if (!entry.group_by) return null;
+  if (across === "issue")
+    return [
+      [["group_by"]],
+      "group_by selects a brief field within a project or environment limit.",
+    ];
+  const problem = groupByProblem(entry.group_by, briefs);
+  return problem ? [[["group_by", "brief"], ["group_by"]], problem] : null;
+}
+
+/**
+ * Why a grouped limit's brief field can't be counted, or null: at least one
+ * brief must declare it as a reported, unclassified scalar. A brief without
+ * it is a dispatch `missing` decides. With `missing: skip`, a brief that
+ * declares the same name otherwise (classified, or not reported) is
+ * another agent's own field, and counts as not declaring it; with `deny`
+ * it is an error, as its dispatches could never be counted.
+ */
+function groupByProblem(
+  { brief: field, missing }: NonNullable<RunLimitEntry["group_by"]>,
+  briefs: Readonly<Record<string, BriefContract>>,
+) {
+  const declared = Object.entries(briefs).flatMap(([agent, contract]) => {
+    const found = groupFieldIn(contract, field);
+    return found === "undeclared" ||
+      (found === "unreportable" && missing === "skip")
+      ? []
+      : [{ agent, found }];
+  });
+  const unusable = declared.find((each) => each.found === "unreportable");
+  if (unusable)
+    return `group_by.brief ${field} must be a reported (report: true), unclassified scalar, and ${unusable.agent}'s brief declares it otherwise.`;
+  if (!declared.length)
+    return `group_by.brief ${field} is declared by no agent's brief; declare it in a contracts brief as a reported, unclassified scalar.`;
+  return null;
 }
 
 function compilePathLock(
@@ -248,7 +292,14 @@ export function compileCoordination(compiling: Compiling) {
 
 /** Run limits and path locks of what was read, with ids not yet used. */
 export const coordinationOf = (
-  state: Pick<State, "runLimits" | "pathLocks" | "levels">,
+  {
+    state,
+    contracts,
+  }: {
+    state: Pick<State, "runLimits" | "pathLocks" | "levels">;
+    /** Compiled contracts: the briefs a grouped limit's field must be in. */
+    contracts?: { briefs: Readonly<Record<string, BriefContract>> } | null;
+  },
   shared: { collector: Collector; slug: (text: string) => string },
   used: Record<string, { compiled: { id: string } }[]>,
 ) =>
@@ -257,6 +308,7 @@ export const coordinationOf = (
     pathLocks: state.pathLocks ?? new Map(),
     levels: state.levels,
     ...shared,
+    briefs: contracts?.briefs ?? {},
     taken: new Set(
       Object.values(used).flatMap((items) =>
         items.map((item) => item.compiled.id),

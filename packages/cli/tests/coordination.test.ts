@@ -3,6 +3,7 @@
 // grouped project dispatches and those that only warn); apply installs their
 // session and outcome hooks.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -10,7 +11,9 @@ import { afterEach, describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
 import { nodrailDirectory } from "@nodrail/sdk/ledger";
 import { claimDispatch } from "../../sdk/src/dispatch-leases.ts";
+import { accountablePlan } from "../src/setup/accountable.ts";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
+import type { Runtime } from "../src/setup/state.ts";
 import { missingHooks } from "../src/setup/hook-drift.ts";
 import { locked, RESOURCES } from "./support/setup-project.ts";
 import { projectFolder } from "./support/project-folder.ts";
@@ -71,7 +74,22 @@ describe("run limits and path locks", () => {
     };
     expect(await release("one")).toEqual({ released: 1 });
     expect(await release("one")).toEqual({ released: 0 });
-    expect(await release("two")).toEqual({ released: 1 });
+    // The short ref a refusal and `dispatch list` show releases it too.
+    const listed = await p.run("dispatch", "list", "--json");
+    expect(listed.code, listed.err).toBe(0);
+    const { dispatches } = JSON.parse(listed.out) as {
+      dispatches: { session: string; limit: string; expired: boolean }[];
+    };
+    const ref = createHash("sha256").update("two").digest("hex").slice(0, 12);
+    expect(dispatches).toMatchObject([
+      { session: ref, limit: "parallel", expired: false },
+    ]);
+    const shown = await p.run("dispatch", "list");
+    expect(shown.out).toContain(`${ref} `);
+    expect(await release(ref)).toEqual({ released: 1 });
+    expect((await p.run("dispatch", "list")).out).toContain(
+      "No grouped dispatch leases are held in this clone.",
+    );
   });
 
   test("plan refuses them locally, and apply writes nothing", async () => {
@@ -194,6 +212,53 @@ describe("run limits and path locks", () => {
         ),
         event,
       ).toBe(true);
+  });
+
+  test("plan names a grouped limit that would deny where it can't be counted", () => {
+    const grouped = (fields = "") => `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
+- run_limit: One dispatch per customer
+  id: one-per-customer
+  max_active_runs: 1
+  group_by: { brief: customer_ref, missing: deny }
+${fields}`;
+    const problems = (
+      effective: string,
+      where: { connected?: "cloud" | "local"; host?: Runtime } = {},
+    ) =>
+      accountablePlan({
+        effective,
+        guard: { active: true, detail: "" },
+        cloud: false,
+        ...where,
+      }).problems;
+    const denies = (reason: string) =>
+      `Run limit one-per-customer groups by brief field customer_ref: ${reason}; the hook would deny every dispatch. Use mode: warn, or remove group_by.`;
+    expect(problems(grouped(), { host: "claude-code" })).toEqual([]);
+    expect(problems(grouped(), { connected: "local" })).toEqual([]);
+    expect(problems(grouped(), { connected: "cloud" })).toEqual([
+      denies("the control plane can't count dispatches by brief field yet"),
+    ]);
+    expect(problems(grouped(), { host: "codex" })).toEqual([
+      denies(
+        "codex can't report a dispatch's outcome, so only local Claude Code counts them",
+      ),
+    ]);
+    expect(problems(grouped("  across: environment\n"))).toEqual([
+      denies("only a project's dispatches are counted, on this machine"),
+    ]);
+    // A limit that only warns denies nothing, wherever it is.
+    for (const where of [
+      { connected: "cloud" as const },
+      { host: "copilot" as const },
+    ])
+      expect(problems(grouped("  mode: warn\n"), where)).toEqual([]);
   });
 
   test("the session hook sits next to the observation at start, and both are ours to take out", () => {

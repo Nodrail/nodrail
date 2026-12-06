@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- The agent scorecard counts a report-only agent once per project, as field grouping does, instead of once per run. Filtering a field scorecard by agent matches names in any case.
+- Insights says when the scorecard's field path isn't one, keeping what was typed, instead of silently showing the agent view. The preset views say again that spend includes measured and estimated usage, and a field view says its values come from the receipts agents report.
+- A run limit grouped by a brief field no longer refuses every call of a connected run. The access check answers it only for a call the hook marks `dispatch=1`, a subagent dispatch, which it still refuses (or warns of in `mode: warn`) because it can't count dispatches by brief field yet.
+
 - Moved public source and releases to [Nodrail/nodrail](https://github.com/Nodrail/nodrail). Public CI starts Mailpit for the real SMTP notification test.
 - Isolated the pinned Cloud build, database migration and Vercel upload so each runs with only the inputs and credentials it needs.
 

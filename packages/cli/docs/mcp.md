@@ -30,14 +30,18 @@ Report-only projects can contribute disclosed fields when they opt into receipt
 telemetry and the control plane has the matching projection. The scorecard
 uses the receipt for the exact reported finish. When the same enrolled
 execution has an authoritative finish, that finish takes precedence.
+Attribution comes from receipts the agents report about their own work:
+Nodrail checks each one against its contract, not that it is true. Read a
+field scorecard as the agents' account of their work, not as an audit.
 
 Without a token, or with `source: local`, it reads the local ledger. A custom
 field is grouped only when the receipt is valid and its digest matches that
 agent's receipt contract in the project's locked policy. The local reader
 applies that contract's report projection before grouping, so private and
 unreported properties are omitted. Missing, invalid, or stale-contract
-values are left out. Field-grouped local rows count finished executions and
-distinct agents; action counts and usage remain on the preset views.
+values are left out. As in Cloud, the answer says `by: "field"`, the
+`field`, and `field_coverage`, and rows count distinct agents and executions
+from finished steps only; action counts and usage remain on the preset views.
 Those preset rows include intercepted action counts and usage agents reported
 in receipts.
 `get_run_report` and `get_outcome_insights` expose the corresponding Cloud

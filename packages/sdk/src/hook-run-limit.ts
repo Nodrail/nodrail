@@ -20,6 +20,7 @@ import {
 } from "./issue-leases.ts";
 import {
   releaseDispatchSession,
+  renewDispatchSession,
   rollbackDispatchAttempt,
 } from "./dispatch-leases.ts";
 import { groupedDispatchLimit } from "./grouped-dispatch.ts";
@@ -248,7 +249,38 @@ function endGroupedDispatches(
     const cwd = nonEmptyText(event.cwd) ?? process.cwd();
     releaseDispatchSession(nodrailDirectory(cwd, env), sessionId);
   } catch {
-    // A lost completion still holds its slot; never free it on a timer.
+    // Kept until the session's next stop or end, or its lease's expiry.
+  }
+}
+
+/**
+ * A sign of life of a session, for its grouped dispatch leases. Its Stop
+ * ends the turn, and a synchronous dispatch never outlives its turn: what
+ * it still holds was never run (refused at the permission prompt, denied
+ * by another hook, interrupted), so it is given back, as path locks' are.
+ * A resumed session's earlier process is gone, and so are its dispatches.
+ * A Stop that carries `agent_id` is a subagent's, not the parent turn's:
+ * it ends nothing, and only renews. Any other sign of life renews too, and
+ * leases expire only once the session stays quiet. A dispatch the person
+ * moves to the background mid-flight outlives its turn, and loses its slot
+ * at that turn's Stop.
+ */
+function groupedSignOfLife(
+  event: Record<string, unknown>,
+  env: Environment,
+  now: Date,
+) {
+  const name = event.hook_event_name;
+  const turnStop = name === "Stop" && event.agent_id === undefined;
+  if (turnStop || (name === "SessionStart" && event.source === "resume"))
+    return endGroupedDispatches(event, env);
+  const sessionId = nonEmptyText(event.session_id);
+  if (!sessionId) return;
+  try {
+    const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+    renewDispatchSession(nodrailDirectory(cwd, env), sessionId, now);
+  } catch {
+    // One renewal missed: the lease runs out only after a long silence.
   }
 }
 
@@ -301,41 +333,53 @@ export function runLimitGate(
     return {};
   }
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
-  // Those it can't count say so to calls only, as they always have.
-  const answers =
+  const now = place.now ?? new Date();
+  if (limits.some((limit) => limit.group_by))
+    groupedSignOfLife(event, env, now);
+  const call =
     name === "PreToolUse"
-      ? limits
-          .filter((limit) => limit.across !== "issue" && !limit.group_by)
-          .map(uncounted)
-      : [];
-  const attemptId = name === "PreToolUse" ? randomUUID() : null;
-  if (name === "PreToolUse")
-    answers.push(
-      ...limits.flatMap((limit) =>
-        limit.group_by
-          ? [
-              groupedDispatchLimit(event, place.document, limit, {
-                env,
-                host: place.host,
-                now: place.now ?? new Date(),
-                attemptId: attemptId!,
-              }),
-            ]
-          : [],
-      ),
-    );
+      ? callLimits(event, limits, { ...place, env, now })
+      : null;
+  const answers = call ? [...call.answers] : [];
   if (perIssue.length)
     answers.push(
-      issueLimits(event, perIssue, {
-        env,
-        issues: place.issues ?? {},
-        now: place.now ?? new Date(),
-      }),
+      issueLimits(event, perIssue, { env, issues: place.issues ?? {}, now }),
     );
   const answer = combined(answers);
-  return name === "PreToolUse"
-    ? rollBackRefusedDispatch(event!, answer, env, attemptId!)
+  return call
+    ? rollBackRefusedDispatch(event, answer, env, call.attemptId)
     : answer;
+}
+
+/**
+ * What a call is told by limits across a project or environment: those it
+ * can't count say so, as they always have, and grouped ones claim a
+ * dispatch under this attempt.
+ */
+function callLimits(
+  event: Record<string, unknown>,
+  limits: RunLimit[],
+  place: RunLimitPlace & { env: Environment; now: Date },
+) {
+  const attemptId = randomUUID();
+  const answers = [
+    ...limits
+      .filter((limit) => limit.across !== "issue" && !limit.group_by)
+      .map(uncounted),
+    ...limits.flatMap((limit) =>
+      limit.group_by
+        ? [
+            groupedDispatchLimit(event, place.document, limit, {
+              env: place.env,
+              host: place.host,
+              now: place.now,
+              attemptId,
+            }),
+          ]
+        : [],
+    ),
+  ];
+  return { answers, attemptId };
 }
 
 /** Where a hook's run limits are asked: its policy, clock and issue settings. */

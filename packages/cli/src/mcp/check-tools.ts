@@ -17,6 +17,7 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { contractOf } from "../commands/evidence-shared.ts";
 import { policyHere } from "../commands/policy-here.ts";
+import { checkResult } from "../project/check-result.ts";
 import { readProject } from "../project/project.ts";
 import { spawn } from "../spawn.js";
 import { answer, refused, type LocalOptions } from "./results.ts";
@@ -24,31 +25,32 @@ import { answer, refused, type LocalOptions } from "./results.ts";
 const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 type Config = z.infer<typeof declaredChecks>[string];
 
-function prepareChecks(project: ReturnType<typeof readProject>, cwd: string, home: string) {
+function prepareChecks(
+  project: ReturnType<typeof readProject>,
+  cwd: string,
+  home: string,
+) {
   if (!project.manifest || !project.lock)
-    throw new Error("--allow-checks needs a locked Nodrail project in the server's working directory.");
+    throw new Error(
+      "--allow-checks needs a locked Nodrail project in the server's working directory.",
+    );
   const checks = declaredChecks.parse(parse(project.manifest)?.checks ?? {});
   const policy = policyHere({ cwd, home });
-  return new Map(Object.entries(checks).map(([name, check]) => {
-    const contract = contractOf(policy, name, "runtime-observed");
-    for (const status of ["passed", "failed"] as const) {
-      const result = checkValue(
-        contract.shape,
-        { status, exit_code: status === "passed" ? 0 : 1 },
-        PAYLOAD_BYTES.evidence,
-      );
-      if (result.state !== "valid")
-        throw new Error(
-          `The evidence contract for ${name} must accept { status: passed|failed, exit_code: integer }.`,
-        );
-    }
-    return [name, { check, contract }] as const;
-  }));
+  return new Map(
+    Object.entries(checks).map(([name, check]) => {
+      // Validated against the team's contract when it runs: one that refuses
+      // a result records it as invalid evidence, which meets no gate.
+      const contract = contractOf(policy, name, "runtime-observed");
+      return [name, { check, contract }] as const;
+    }),
+  );
 }
 
 async function executeCheck(input: {
   name: string;
-  selected: ReturnType<typeof prepareChecks> extends Map<string, infer V> ? V : never;
+  selected: ReturnType<typeof prepareChecks> extends Map<string, infer V>
+    ? V
+    : never;
   local: LocalOptions;
   unchanged: () => boolean;
   ledger: string;
@@ -59,19 +61,30 @@ async function executeCheck(input: {
   const code = await runCommand(selected.check, local);
   const finishedAt = new Date().toISOString();
   const after = workRevision(local.cwd);
-  const subject = before !== null && before === after && unchanged() ? { kind: "revision" as const, digest: before } : null;
+  const subject =
+    before !== null && before === after && unchanged()
+      ? { kind: "revision" as const, digest: before }
+      : null;
   const status = code === 0 ? "passed" : "failed";
   const result = checkValue(
     selected.contract.shape,
-    { status, exit_code: code },
+    checkResult(selected.contract, code),
     PAYLOAD_BYTES.evidence,
   );
   const valid = result.state === "valid";
   const event: EvidenceEvent = {
-    type: "evidence.recorded", event: randomUUID(), evidence: name,
-    contract: selected.contract.contract, projection: projectShape(selected.contract.shape).digest,
-    producer: { class: "runtime-observed", id: "runtime:check" }, subject,
-    observed: { exit_code: code, started_at: startedAt, finished_at: finishedAt },
+    type: "evidence.recorded",
+    event: randomUUID(),
+    evidence: name,
+    contract: selected.contract.contract,
+    projection: projectShape(selected.contract.shape).digest,
+    producer: { class: "runtime-observed", id: "runtime:check" },
+    subject,
+    observed: {
+      exit_code: code,
+      started_at: startedAt,
+      finished_at: finishedAt,
+    },
     validation: valid
       ? { state: "valid", issues: [] }
       : { state: "invalid", issues: result.issues },
@@ -160,7 +173,13 @@ export function registerCheckTools(
       return answer(async () => {
         running = true;
         try {
-          return await executeCheck({ name, selected, local, unchanged, ledger });
+          return await executeCheck({
+            name,
+            selected,
+            local,
+            unchanged,
+            ledger,
+          });
         } finally {
           running = false;
         }

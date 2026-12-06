@@ -85,6 +85,7 @@ type Access = {
   status: number;
   json: {
     run_limit?: { id: string; max: number; active: number; across: string };
+    run_limit_warning?: { id: string; unsupported_group_by?: string };
     paused: boolean;
   };
 };
@@ -625,12 +626,14 @@ const onIssue = (
 ) => access(token, { ...place, event }, issue ? { issue } : {});
 
 describe("grouped run-limit capability diagnostics", () => {
-  test("a project-defined brief grouping fails closed until admission can observe it", async () => {
-    const w = await createWorkspace();
-    const bot = await createAgent(w, "bot");
-    await publish(
-      w,
-      `- required_engine_version: 6
+  const grouped = (mode = "") => `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      worker: { brief: work-brief }
 - rule: Anything
   tool: files
   operation: file.write
@@ -641,31 +644,83 @@ describe("grouped run-limit capability diagnostics", () => {
   max_active_runs: 1
   across: project
   group_by: { brief: customer_ref, missing: deny }
-`,
+${mode}`;
+  /** A workspace with the policy published, and a token of its agent. */
+  const published = async (policy: string) => {
+    const w = await createWorkspace();
+    const bot = await createAgent(w, "bot");
+    await publish(w, policy);
+    return { w, token: await issueToken(w, bot) };
+  };
+  const activeSessions = async (w: { id: string }, run: string) =>
+    admin.query(
+      `SELECT count(*)::int AS n FROM nodrail.active_sessions
+       WHERE workspace_id = $1 AND run_ref = $2`,
+      [w.id, ref(run)],
     );
-    const token = await issueToken(w, bot);
-    const answer = await access(token, {
+
+  test("a grouped limit leaves every call but a dispatch alone, and fails a dispatch closed", async () => {
+    const { w, token } = await published(grouped());
+    const place = {
       run: "feat/customer-work",
       session: session(),
       event: "PreToolUse",
-    });
-    expect(answer.json.run_limit).toEqual({
+    };
+    // Reads, edits and heartbeats go on, and keep the session active.
+    for (const beat of [
+      place,
+      { ...place, event: "UserPromptSubmit" },
+      { ...place, event: "SessionStart" },
+    ]) {
+      const answer = await access(token, beat);
+      expect(answer.status).toBe(200);
+      expect(answer.json.run_limit).toBeNull();
+      expect(answer.json.run_limit_warning).toBeUndefined();
+    }
+    expect(await activeSessions(w, "feat/customer-work")).toEqual([{ n: 1 }]);
+    // A dispatch can't be counted by brief field yet: it is refused.
+    const dispatch = await access(token, place, { dispatch: "1" });
+    expect(dispatch.json.run_limit).toEqual({
       id: "one-per-customer",
       max: 1,
       active: 0,
       across: "project",
       unsupported_group_by: "customer_ref",
     });
-    // The unsupported selector refuses before its parent dispatch session is
-    // heartbeated. Counting that parent as the future child worker would make
-    // the advertised counter unit wrong.
-    expect(
-      await admin.query(
-        `SELECT count(*)::int AS n FROM nodrail.active_sessions
-         WHERE workspace_id = $1 AND run_ref = $2`,
-        [w.id, ref("feat/customer-work")],
-      ),
-    ).toEqual([{ n: 0 }]);
+    // A refused dispatch never counts its parent session as the child worker.
+    const other = "feat/other-customer";
+    await access(
+      token,
+      { run: other, session: session(), event: "PreToolUse" },
+      { dispatch: "1" },
+    );
+    expect(await activeSessions(w, other)).toEqual([{ n: 0 }]);
+  });
+
+  test("a grouped limit that only warns warns of dispatches alone", async () => {
+    const { token } = await published(grouped("  mode: warn\n"));
+    const place = {
+      run: "feat/warned",
+      session: session(),
+      event: "PreToolUse",
+    };
+    expect((await access(token, place)).json.run_limit_warning).toBeUndefined();
+    const dispatch = await access(token, place, { dispatch: "1" });
+    expect(dispatch.json.run_limit).toBeNull();
+    expect(dispatch.json.run_limit_warning).toMatchObject({
+      id: "one-per-customer",
+      unsupported_group_by: "customer_ref",
+    });
+  });
+
+  test("dispatch is only ever 1", async () => {
+    const { token } = await published(grouped());
+    const answer = await access(
+      token,
+      { run: "feat/x", session: session(), event: "PreToolUse" },
+      { dispatch: "yes" },
+    );
+    expect(answer.status).toBe(422);
   });
 });
 

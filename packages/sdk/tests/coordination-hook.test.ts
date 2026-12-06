@@ -197,6 +197,8 @@ describe("a connected hook", () => {
     expect(access.query.get("run")).toBe("acme/app/feat-a");
     expect(access.query.get("session")).toBe(sha("session-1").slice(0, 32));
     expect(access.query.get("event")).toBe("PreToolUse");
+    // Only a call that starts a subagent says so: grouped limits count no other.
+    expect(access.query.has("dispatch")).toBe(false);
     const touches = sent.find(({ path }) => path.endsWith("/runtime/touches"))!;
     expect(touches.body).toEqual({
       run: "acme/app/feat-a",
@@ -208,6 +210,18 @@ describe("a connected hook", () => {
     });
     // Only digests and ids leave: no path and no content.
     expect(JSON.stringify(touches.body)).not.toMatch(/migrations\/|private/);
+  });
+
+  test("a call that starts a subagent is marked a dispatch for the access check", async () => {
+    const { run, sent } = setup({ mode: "on" });
+    await run({
+      hook_event_name: "PreToolUse",
+      tool_use_id: "a1",
+      tool_name: "Agent",
+      tool_input: { subagent_type: "worker", prompt: "Go." },
+    });
+    const access = sent.filter(({ path }) => path.endsWith("/runtime/access"));
+    expect(access.map(({ query }) => query.get("dispatch"))).toEqual(["1"]);
   });
 
   test("a change that never ran gives back its touches and the lock it took", async () => {

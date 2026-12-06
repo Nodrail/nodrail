@@ -242,23 +242,39 @@ export const evidenceText = (line: EvidenceLine) =>
  * Run limits and path locks (engine level 6) count runs on every machine,
  * so only a control-plane-managed connection enforces them; anywhere else
  * the hook would deny what they cover, so plan refuses to activate them.
- * Local project-group limits also work for synchronous Claude Agent
- * dispatches; their local unit and host limits are documented with `group_by`.
- * A limit that only warns says it isn't counted and denies nothing.
+ * A limit per issue works without one: this machine keeps its leases. A
+ * limit grouped by a brief field counts synchronous dispatches, which only
+ * the local Claude Code hook can do: connected, or on another host, or
+ * across the environment, it would deny every dispatch. A limit that only
+ * warns says it isn't counted and denies nothing.
  */
 function coordinationProblems(
   document: PolicyDocument | null,
   connected: boolean,
+  host?: Runtime,
 ) {
-  if (!document || connected) return [];
+  if (!document) return [];
+  const limits = runLimitsOf(document).filter(({ mode }) => mode !== "warn");
+  const grouped = limits.flatMap(({ id, across, group_by }) => {
+    if (!group_by) return [];
+    const where = connected
+      ? "the control plane can't count dispatches by brief field yet"
+      : across !== "project"
+        ? "only a project's dispatches are counted, on this machine"
+        : host && host !== "claude-code"
+          ? `${host} can't report a dispatch's outcome, so only local Claude Code counts them`
+          : null;
+    return where
+      ? [
+          `Run limit ${id} groups by brief field ${group_by.brief}: ${where}; the hook would deny every dispatch. Use mode: warn, or remove group_by.`,
+        ]
+      : [];
+  });
+  if (connected) return grouped;
   return [
-    ...runLimitsOf(document)
-      .filter(
-        ({ across, mode, group_by }) =>
-          across !== "issue" &&
-          mode !== "warn" &&
-          !(across === "project" && group_by),
-      )
+    ...grouped,
+    ...limits
+      .filter(({ across, group_by }) => across !== "issue" && !group_by)
       .map(
         ({ id }) =>
           `Run limit ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every call.`,
@@ -326,6 +342,8 @@ export function accountablePlan(input: {
   /** Whether the hook gets `--evidence`, so Cloud can be asked. */
   cloud: boolean;
   connected?: "cloud" | "local";
+  /** The host whose hook enforces it: grouped limits count only Claude Code's dispatches. */
+  host?: Runtime;
 }) {
   const document = effectiveDocument(input.effective);
   const budgets = [
@@ -377,7 +395,7 @@ export function accountablePlan(input: {
     },
   );
   const problems = [
-    ...coordinationProblems(document, input.connected === "cloud"),
+    ...coordinationProblems(document, input.connected === "cloud", input.host),
     ...budgets.flatMap((b) =>
       b.failure
         ? [
@@ -462,5 +480,6 @@ export function accountableHere(
     guard: setupGuard(input, runtime, files),
     connected: input.decide,
     cloud: files.some((file) => file.path === EVIDENCE_FILE),
+    host: runtime,
   });
 }
