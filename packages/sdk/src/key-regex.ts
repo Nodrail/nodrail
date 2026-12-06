@@ -36,7 +36,13 @@ export const MAX_WORK = 200_000;
 
 /** What reading an expression found: its capture groups, or what to change. */
 export type KeyRegexShape =
-  { ok: true; groups: number } | { ok: false; problem: string };
+  | {
+      ok: true;
+      groups: number;
+      /** The most steps a failing match over the longest text can take. */
+      work: number;
+    }
+  | { ok: false; problem: string };
 
 class Refused extends Error {}
 
@@ -371,8 +377,11 @@ function blocks(tokens: Token[], from: number, set: CharSet): boolean {
   return true;
 }
 
-/** The ways to try a match at one place, and the repeats' kinds; or why not. */
-function weigh(tokens: Token[]) {
+/**
+ * The most steps a failing match over a text of `length` can take, or why
+ * the expression is refused (only ever judged at the longest text).
+ */
+function weigh(tokens: Token[], length = MAX_TEXT) {
   let choices = 1;
   let unbounded = 0;
   let stopping = 0;
@@ -383,10 +392,10 @@ function weigh(tokens: Token[]) {
       if (stops(tokens, index)) stopping += 1;
       else {
         unbounded += 1;
-        choices *= MAX_TEXT + 1;
+        choices *= length + 1;
       }
     } else if (token.t === "atom")
-      choices *= Math.min(token.max - token.min + 1, MAX_TEXT + 1);
+      choices *= Math.min(token.max - token.min + 1, length + 1);
     choices = Math.min(choices, Number.MAX_SAFE_INTEGER);
   });
   // The top level's alternatives, which no group token counts.
@@ -404,11 +413,12 @@ function weigh(tokens: Token[]) {
     );
   // Each place in the text, each way to try there, and in each way every
   // repeat that stops giving its characters back one by one, in vain.
-  const work = choices * (MAX_TEXT + 1) * (1 + stopping * MAX_TEXT);
-  if (work > MAX_WORK)
+  const work = choices * (length + 1) * (1 + stopping * length);
+  if (length === MAX_TEXT && work > MAX_WORK)
     throw new Refused(
       "too many ways to match it at once, from optional parts (?), ranges ({n,m}), alternatives (|) and repeats together: make some exact, such as \\d{4} for \\d{1,4}, or drop an optional part",
     );
+  return work;
 }
 
 /** How many groups are open at a token. */
@@ -430,10 +440,19 @@ export function keyRegexShape(source: string): KeyRegexShape {
   const reader = new Reader(source);
   try {
     reader.read();
-    weigh(reader.tokens);
+    return { ok: true, groups: reader.groups, work: weigh(reader.tokens) };
   } catch (error) {
     if (error instanceof Refused) return { ok: false, problem: error.message };
     throw error;
   }
-  return { ok: true, groups: reader.groups };
+}
+
+/**
+ * The most steps a failing match of an expression the grammar takes can
+ * take over a text of `length`: how its cost grows with the text.
+ */
+export function keyRegexWork(source: string, length: number) {
+  const reader = new Reader(source);
+  reader.read();
+  return weigh(reader.tokens, length);
 }
