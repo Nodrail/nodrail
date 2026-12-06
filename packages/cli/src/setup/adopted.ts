@@ -15,7 +15,8 @@ import { CliError } from "../io.ts";
  * host file nodrail.yaml now describes, with the hash it had and a copy of
  * it, and each `.mcp.json` server entry as it was. `apply` may replace a
  * file or entry only while it is still exactly that; `destroy` puts the
- * copy back. Everything else the person had stays theirs.
+ * copy back and keeps the record, so a later `apply` sets it up again.
+ * Everything else the person had stays theirs.
  */
 export const ADOPTED_FILE = ".nodrail/adopted.json";
 /** Where the copies are kept, by the path each came from. */

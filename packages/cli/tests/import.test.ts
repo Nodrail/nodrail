@@ -250,7 +250,7 @@ describe("nodrail import, from Claude Code", () => {
   });
 
   test.skipIf(windows)(
-    "apply takes over the imported files; destroy puts every one back as it was",
+    "apply takes over the imported files; destroy puts every one back as it was, and apply sets them up again",
     async () => {
       const files = { ...CLAUDE_SETUP };
       delete files[".mcp.json"];
@@ -275,14 +275,26 @@ describe("nodrail import, from Claude Code", () => {
       });
       const settings = JSON.parse(p.read(".claude/settings.json"));
       expect(settings).not.toHaveProperty("agent");
-      expect((await p.run("destroy", "--yes")).code).toBe(0);
-      for (const [path, content] of Object.entries(before))
-        expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(
-          true,
+      const imported = nodrailFiles(p.cwd);
+      for (const round of [1, 2]) {
+        expect((await p.run("destroy", "--yes")).code, `round ${round}`).toBe(
+          0,
         );
-      expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
-      expect(existsSync(join(p.cwd, ".nodrail/adopted"))).toBe(false);
-      expect(existsSync(join(p.cwd, ".claude/settings.json"))).toBe(false);
+        for (const [path, content] of Object.entries(before))
+          expect(readFileSync(join(p.cwd, path)).equals(content), path).toBe(
+            true,
+          );
+        // As import left it: its record and copies stay for the next apply.
+        expect(nodrailFiles(p.cwd)).toEqual(imported);
+        expect(existsSync(join(p.cwd, ".claude/settings.json"))).toBe(false);
+        if (round === 2) break;
+        const again = await p.run("apply", "--yes");
+        expect(again.err).toBe("");
+        expect(again.code).toBe(0);
+        expect(readAgent(p.read(".claude/agents/reviewer.md")).front).toEqual(
+          reviewer.front,
+        );
+      }
     },
   );
 
@@ -907,6 +919,14 @@ function siblingProject() {
   return { p, shared, links, sharedNow, linksNow };
 }
 
+/** The import's record and its copies, as they are now. */
+const nodrailFiles = (root: string) =>
+  Object.fromEntries(
+    Object.entries(filesUnder(root))
+      .filter(([path]) => path.startsWith(".nodrail/adopted"))
+      .map(([path, content]) => [path, content.toString("utf8")]),
+  );
+
 /** Imports the sibling project, following links, and adds a policy. */
 async function adopted(writeThrough: boolean) {
   const sibling = siblingProject();
@@ -1093,27 +1113,31 @@ description: Translates content.`,
       expect(linksNow()).toEqual(links);
     });
 
-    test("by default apply replaces each link, and destroy puts the link back", async () => {
+    test("by default apply replaces each link, destroy puts the link back, and apply replaces it again", async () => {
       const { p, links, sharedNow, linksNow } = await adopted(false);
       const lead = p.read(".claude/agents/lead.md");
-      const applied = await p.run("apply", "--yes");
-      expect(applied.err).toBe("");
-      expect(applied.code).toBe(0);
-      for (const name of LINKED) {
-        const path = join(p.cwd, `.claude/agents/${name}.md`);
-        expect(() => readlinkSync(path)).toThrow();
-        expect(opened(path).text).toContain(`name: ${name}\n`);
+      const imported = nodrailFiles(p.cwd);
+      for (const round of [1, 2]) {
+        const applied = await p.run("apply", "--yes");
+        expect(applied.err, `round ${round}`).toBe("");
+        expect(applied.code).toBe(0);
+        for (const name of LINKED) {
+          const path = join(p.cwd, `.claude/agents/${name}.md`);
+          expect(() => readlinkSync(path)).toThrow();
+          expect(opened(path).text).toContain(`name: ${name}\n`);
+        }
+        expect(sharedNow()).toEqual(SHARED);
+        expect((await p.run("destroy", "--yes")).code).toBe(0);
+        expect(linksNow()).toEqual(links);
+        expect(sharedNow()).toEqual(SHARED);
+        expect(p.read(".claude/agents/lead.md")).toBe(lead);
+        expect(nodrailFiles(p.cwd)).toEqual(imported);
       }
-      expect(sharedNow()).toEqual(SHARED);
-      expect((await p.run("destroy", "--yes")).code).toBe(0);
-      expect(linksNow()).toEqual(links);
-      expect(sharedNow()).toEqual(SHARED);
-      expect(p.read(".claude/agents/lead.md")).toBe(lead);
-      expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
     });
 
     test("links: write-through writes through each link to its file; destroy puts that file's content back and keeps the links", async () => {
       const { p, links, shared, sharedNow, linksNow } = await adopted(true);
+      const imported = nodrailFiles(p.cwd);
       const plan = planFor(p, "claude-code");
       for (const name of LINKED) {
         const step = plan.steps.find(
@@ -1167,8 +1191,15 @@ description: Translates content.`,
       expect(destroyed.out).toContain("put back; your link stays");
       expect(sharedNow()).toEqual(SHARED);
       expect(linksNow()).toEqual(links);
-      expect(existsSync(join(p.cwd, ".nodrail/adopted.json"))).toBe(false);
-      expect(existsSync(join(p.cwd, ".nodrail/adopted"))).toBe(false);
+      expect(nodrailFiles(p.cwd)).toEqual(imported);
+      // Set up again: written through once more, then put back once more.
+      const reapplied = await p.run("apply", "--yes");
+      expect(reapplied.err).toBe("");
+      expect(reapplied.code).toBe(0);
+      expect(sharedNow()).toEqual(written);
+      expect((await p.run("destroy", "--yes")).code).toBe(0);
+      expect(sharedNow()).toEqual(SHARED);
+      expect(nodrailFiles(p.cwd)).toEqual(imported);
     });
 
     test("an agent that leaves the team gets its file's content back, and its link stays", async () => {
