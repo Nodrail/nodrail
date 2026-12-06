@@ -82,7 +82,7 @@ export type CompileResult =
 
 const appendable = new Set(["condition", "tags", "requires"]);
 
-const ruleItem = z.strictObject({
+export const ruleItem = z.strictObject({
   rule: z.string().min(1).max(200),
   ...ruleFields,
   override: z

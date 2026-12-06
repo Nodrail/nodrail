@@ -16,6 +16,7 @@
     "test": "pnpm --filter @nodrail/web test",
     "test:backend": "pnpm --filter @nodrail/web test:backend",
     "verify:packages": "pnpm -r --workspace-concurrency=1 verify",
+    "surface:update": "pnpm --filter @nodrail/sdk surface:update",
     "changeset": "changeset",
     "version-packages": "changeset version && pnpm install --lockfile-only",
     "release": "pnpm --filter @nodrail/cli... --filter @nodrail/sdk... -r build && node scripts/stage-release.mjs",

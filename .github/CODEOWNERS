@@ -3,3 +3,5 @@
 /.github/                 @Nodrail/maintainers
 /scripts/marketplace/     @Nodrail/maintainers
 /scripts/stage-release.mjs @Nodrail/maintainers
+# The public surface inventory: each change is reviewed against docs/design/declare-anything.md.
+/docs/design/surface.json @Nodrail/maintainers

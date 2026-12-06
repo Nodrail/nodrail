@@ -21,6 +21,7 @@ Guide: https://github.com/Nodrail/.github/blob/main/CONTRIBUTING.md
 
 <!-- What could go wrong, and how to undo it. "None" is a fine answer. -->
 
+- [ ] Follows [Declare anything](https://github.com/Nodrail/nodrail/blob/main/docs/design/declare-anything.md): no reserved names or values; new surface extends a primitive or adds an adapter
 - [ ] Tests cover the change; a way around a rule is replayed exactly
 - [ ] Docs, changelog or changeset updated if users would notice
 - [ ] No secrets, personal details or internal links
