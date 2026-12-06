@@ -1,6 +1,7 @@
 import "server-only";
 import {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   type HeartbeatEvent,
 } from "@/contracts/v1/coordination";
 import type { RuntimeContext } from "@/server/db/context";
@@ -21,6 +22,8 @@ export type Beat = {
   brief?: Record<string, string>;
   /** The call starts a dispatch a limit counts. */
   dispatch?: boolean;
+  /** A SessionStart that resumes the session in a new process. */
+  resume?: boolean;
 };
 
 /**
@@ -90,7 +93,7 @@ export async function heartbeat(context: RuntimeContext, beat: Beat) {
   await extendLocks(context, runRef);
   await manager.query(
     `UPDATE nodrail.active_dispatches
-     SET lease_expires_at = ${leaseEnd(ACTIVE_LEASE_SECONDS)}
+     SET lease_expires_at = ${leaseEnd(DISPATCH_LEASE_SECONDS)}
      WHERE workspace_id = $1 AND installation_id = $2 AND session_ref = $3
        AND lease_expires_at > clock_timestamp()`,
     [workspaceId, installationId, beat.session],
@@ -135,15 +138,26 @@ async function releaseIfDone(context: RuntimeContext, runRef: string) {
 }
 
 /**
+ * Whether a beat ends what its session dispatched, as the hook's host
+ * adapter says (host-dispatch.ts turnEnd): a parent turn's Stop (a
+ * subagent's is sent as no event), the next prompt (an interrupted turn
+ * fires no Stop), its end, or its resume in a new process.
+ */
+const endsTurn = (beat: Beat) =>
+  beat.event === "Stop" ||
+  beat.event === "UserPromptSubmit" ||
+  beat.event === "SessionEnd" ||
+  (beat.event === "SessionStart" && beat.resume === true);
+
+/**
  * What the host says has ended gives its dispatches' places back: one
- * dispatch at its outcome, and every one a session made as its turn stops
- * or it ends (one it never saw end never ran). The hook sends a subagent's
- * Stop as no event, so only a parent turn's ends anything.
+ * dispatch at its outcome, and every one a session made as its turn ends
+ * (endsTurn): one still held then never ran, or was cut short.
  */
 export async function endDispatches(context: RuntimeContext, beat: Beat) {
   const outcome =
     beat.event === "PostToolUse" || beat.event === "PostToolUseFailure";
-  if (!outcome && beat.event !== "Stop" && beat.event !== "SessionEnd") return;
+  if (!outcome && !endsTurn(beat)) return;
   if (outcome && !beat.call) return;
   await context.manager.query(
     `DELETE FROM nodrail.active_dispatches

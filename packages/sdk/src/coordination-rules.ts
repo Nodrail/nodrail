@@ -74,11 +74,19 @@ export type RunLimitMode = (typeof runLimitModes)[number];
 export const MAX_ACTIVE_RUNS = 1000;
 
 /**
- * How long what a limit counts holds its place after its session's last
- * sign of life, locally and in the control plane alike: a session, and
- * each dispatch it made.
+ * How long a session holds its place after its last sign of life, locally
+ * and in the control plane alike.
  */
 export const ACTIVE_LEASE_SECONDS = 600;
+
+/**
+ * How long a dispatch holds its place after its session's last sign of
+ * life, locally and in the control plane alike. A dispatch ends at its
+ * outcome or its session's turn, end or resume, so this only frees what a
+ * crash left; it is long, as one tool call or permission prompt inside a
+ * live dispatch can be silent for well over a session's lease.
+ */
+export const DISPATCH_LEASE_SECONDS = 3600;
 
 export const runLimit = z
   .object({

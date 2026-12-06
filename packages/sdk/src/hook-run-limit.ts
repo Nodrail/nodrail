@@ -20,6 +20,7 @@ import {
 import type { HostDenial } from "./host-denial.ts";
 import { dispatchEnd, dispatchStart, turnEnd } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
+import { legacyGroup, type KeyLimitOf } from "./lease-carry.ts";
 import {
   admitLeases,
   leaseExpiry,
@@ -66,6 +67,13 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
       ? `Nodrail: warning: run limit ${limit.id} isn't counted here: ${COORDINATION_NEEDS_CONNECTION}.`
       : `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
   );
+
+/** The limits counted here per key: whose an earlier nodrail's key leases are. */
+const keyLimitsOf = (document: PolicyDocument): KeyLimitOf[] =>
+  runLimitsOf(document).flatMap((limit) => {
+    const key = countedLocally(limit) ? limitPer(limit)?.key : undefined;
+    return key === undefined ? [] : [{ id: limit.id, key }];
+  });
 
 /** A run named by a session id is never shown, as the control plane doesn't. */
 const shown = (run: string) => (run.startsWith("session:") ? null : run);
@@ -161,11 +169,15 @@ function claimsOf(
     const valued = valueOf(limit, { ...input, start: counted });
     if ("answer" in valued) answers.push(valued.answer);
     if (!("value" in valued)) continue;
+    const field = limitPer(limit)?.brief;
     claims.push({
       of: limit,
       limit: { id: limit.id, max: limit.max, mode: limit.mode, count },
       value: valued.value,
       ...(count === "dispatches" && counted ? { call: counted.call } : {}),
+      ...(field !== undefined && valued.raw !== undefined
+        ? { legacy: legacyGroup(limit.id, field, valued.raw) }
+        : {}),
     });
   }
   return { answers, claims };
@@ -177,7 +189,12 @@ function renew(event: Record<string, unknown>, place: Here) {
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   try {
     if (session)
-      renewLeases(nodrailDirectory(cwd, place.env), session, place.now);
+      renewLeases(
+        nodrailDirectory(cwd, place.env),
+        session,
+        place.now,
+        keyLimitsOf(place.document),
+      );
   } catch {
     // One renewal missed: a lease runs out only after a long silence.
   }
@@ -225,6 +242,7 @@ function countHere(
         .map((limit) => limit.id),
       attempt: place.attemptId,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
+      keyLimits: keyLimitsOf(place.document),
     });
   } catch (error) {
     const why = `its lease couldn't be kept (${(error as Error).message})`;
@@ -247,7 +265,11 @@ function countHere(
  * session's dispatches as its turn ends, and all it holds as it ends.
  * Never blocks: what isn't given back now still runs out on its own.
  */
-function giveBack(event: Record<string, unknown>, env: Environment) {
+function giveBack(
+  event: Record<string, unknown>,
+  env: Environment,
+  keyLimits?: readonly KeyLimitOf[],
+) {
   const ended = dispatchEnd(event);
   const turn = turnEnd(event);
   if (!ended && !turn) return null;
@@ -260,6 +282,7 @@ function giveBack(event: Record<string, unknown>, env: Environment) {
       ended
         ? { session, call: ended.call }
         : { session, dispatches: event.hook_event_name !== "SessionEnd" },
+      keyLimits,
     );
     return null;
   } catch (error) {
@@ -270,9 +293,11 @@ function giveBack(event: Record<string, unknown>, env: Environment) {
 /** A dispatch's outcome gives its lease back; what can't be given back is said. */
 export function releaseDispatchOutcome(
   event: Record<string, unknown>,
-  place: { env: Environment },
+  place: { env: Environment; document?: PolicyDocument },
 ) {
-  return dispatchEnd(event) ? giveBack(event, place.env) : null;
+  return dispatchEnd(event)
+    ? giveBack(event, place.env, place.document && keyLimitsOf(place.document))
+    : null;
 }
 
 /** Gives back the leases one admission took, once its call is denied after all. */
@@ -327,7 +352,7 @@ export function runLimitGate(
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
   const env = place.env ?? process.env;
   const here = limits.filter(countedLocally);
-  if (here.length) giveBack(event, env);
+  if (here.length) giveBack(event, env, keyLimitsOf(place.document));
   if (name === "SessionEnd") return {};
   const answers = notCountedHere(event, limits, place.host);
   const attemptId = randomUUID();

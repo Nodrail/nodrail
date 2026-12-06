@@ -197,7 +197,7 @@ describe("run limits at a hook without a control plane", () => {
     });
     const ref = createHash("sha256").update("s1").digest("hex").slice(0, 12);
     expect(quiet.refusal).toBe(
-      `Nodrail: run limit one-per-customer: 1 of 1 subagent dispatches with brief.customer_ref acme are active in project; the oldest is session ${ref}'s, last active 9 min ago. It is given back when that dispatch finishes or its session stops or ends; else its lease runs out 1 min from now if it stays quiet. If that session has ended, \`nodrail leases release ${ref} --confirm-ended\` frees it now. Then retry.`,
+      `Nodrail: run limit one-per-customer: 1 of 1 subagent dispatches with brief.customer_ref acme are active in project; the oldest is session ${ref}'s, last active 9 min ago. It is given back when that dispatch finishes or its session stops or ends; else its lease runs out 51 min from now if it stays quiet. If that session has ended, \`nodrail leases release ${ref} --confirm-ended\` frees it now. Then retry.`,
     );
     expect(
       runLimitGate(
@@ -310,7 +310,7 @@ describe("run limits at a hook without a control plane", () => {
     ).toContain("1 of 1");
   });
 
-  test("one dispatch can claim multiple grouped limits atomically", () => {
+  test("one dispatch can claim several limits per brief field atomically", () => {
     const cwd = gitHome();
     const compiled = compilePolicies([
       {
@@ -684,7 +684,7 @@ ${mode}`,
   return { place, dispatch, event, leases, outcome };
 }
 
-describe("grouped dispatch leases end with the turn that took them", () => {
+describe("dispatch leases end with the turn that took them", () => {
   test("a dispatch rejected at the permission prompt is given back at its session's Stop", () => {
     const { place, dispatch, event } = grouped();
     // PreToolUse claims; the person rejects the call, so no PostToolUse comes.
@@ -718,29 +718,32 @@ describe("grouped dispatch leases end with the turn that took them", () => {
     );
   });
 
-  test("an interrupted dispatch stays counted while its session lives, and its next Stop gives it back", () => {
+  test("a dispatch silent for one long tool call keeps its place; an interrupted one is given back at the next prompt", () => {
     const { place, dispatch, event } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
-    // Interrupted: no outcome and no Stop. The person types again.
-    runLimitGate(event("UserPromptSubmit", "s1"), place(6));
-    runLimitGate(call(place().env.HOME, { session_id: "s1" }), place(13));
-    // Renewed by its session's signs of life, it hasn't expired.
-    expect(runLimitGate(dispatch("s2", "call-2"), place(20)).refusal).toContain(
+    // No sign of life for 45 minutes: one long tool call in the subagent.
+    expect(runLimitGate(dispatch("s2", "call-2"), place(45)).refusal).toContain(
       "1 of 1",
     );
-    runLimitGate(event("Stop", "s1"), place(21));
-    expect(runLimitGate(dispatch("s2", "call-2"), place(21)).refusal).toBe(
+    // Interrupted with Esc: no outcome and no Stop. The person types again.
+    runLimitGate(event("UserPromptSubmit", "s1"), place(46));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(46)).refusal).toBe(
+      undefined,
+    );
+    // The session's own next dispatch isn't refused by the one it lost.
+    runLimitGate(event("UserPromptSubmit", "s2"), place(47));
+    expect(runLimitGate(dispatch("s2", "call-3"), place(47)).refusal).toBe(
       undefined,
     );
   });
 
-  test("a crashed session's dispatch expires a lease after its last sign of life", () => {
+  test("a crashed session's dispatch expires an hour after its last sign of life", () => {
     const { place, dispatch, leases } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
-    expect(runLimitGate(dispatch("s2", "call-2"), place(9)).refusal).toContain(
+    expect(runLimitGate(dispatch("s2", "call-2"), place(59)).refusal).toContain(
       "1 of 1",
     );
-    expect(runLimitGate(dispatch("s2", "call-2"), place(10))).toMatchObject({
+    expect(runLimitGate(dispatch("s2", "call-2"), place(60))).toMatchObject({
       dispatchClaims: expect.any(Array),
     });
     // The expired lease is gone from the file, and only the new one stays.

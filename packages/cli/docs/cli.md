@@ -500,7 +500,7 @@ lists the runs on one issue, and `GET /api/v1/insights/spend?by=key.issue`, `/in
 
 ## Run limit leases
 
-Without a control plane, a [run limit](../../sdk/docs/rules.md#run-limits-and-path-locks) that counts sessions or dispatches across the project keeps its leases in this Git clone. A session's lease is given back at its end, a dispatch's at its outcome or at its session's `Stop` or `SessionEnd`, and any lease runs out 10 minutes after its session's last sign of life. A live session or dispatch silent for that long loses its place too: a permission prompt left waiting, a long MCP call or shell command, or a laptop asleep. To free a place sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
+Without a control plane, a [run limit](../../sdk/docs/rules.md#run-limits-and-path-locks) that counts sessions or dispatches across the project keeps its leases in this Git clone. A session's lease is given back at its end, a dispatch's at its outcome or at the end of its session's turn (`Stop`, the next prompt, `SessionEnd`, or a resume). A session's lease runs out 10 minutes after its last sign of life, a dispatch's an hour after its session's, so a live session silent for 10 minutes loses its place too: a permission prompt left waiting, a long shell command, or a laptop asleep. To free a place sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
 
 ```sh
 nodrail leases list

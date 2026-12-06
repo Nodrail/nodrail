@@ -1,10 +1,18 @@
 import { randomUUID } from "node:crypto";
 import * as fs from "node:fs";
 import { dirname, join } from "node:path";
+import {
+  holderLives,
+  MARKER,
+  markerName,
+  ownStart,
+  startOf,
+} from "./lock-holder.ts";
 
 const native = {
   fs,
   kill: process.kill.bind(process),
+  startOf,
   platform: process.platform,
   pause: (ms: number) =>
     Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms),
@@ -16,6 +24,7 @@ type LockIO = {
     | "mkdirSync"
     | "mkdtempSync"
     | "readdirSync"
+    | "linkSync"
     | "renameSync"
     | "rmdirSync"
     | "rmSync"
@@ -25,6 +34,8 @@ type LockIO = {
     | "writeFileSync"
   >;
   kill: typeof process.kill;
+  /** When a process started, in ms; null when it can't be told. */
+  startOf?: (pid: number) => number | null;
   platform?: NodeJS.Platform;
   pause?: (ms: number) => void;
   warn?: (message: string) => void;
@@ -44,6 +55,12 @@ const legacyStaleMs = 30_000;
 const settleMs = 1_500;
 /** A heartbeat blocks the event loop, so it waits far less. */
 const heartbeatSettleMs = 50;
+/**
+ * A lock `withProcessLock` takes is held for one short step (a ledger or
+ * lease file read and written), so a marker this old is a holder that
+ * hangs or is gone, whatever its process id says.
+ */
+export const PROCESS_LOCK_STALE_MS = 15_000;
 
 /** Time left to wait, shared by every step of one operation. */
 type Budget = { left: number; next: number };
@@ -121,8 +138,31 @@ function removeEmpty(folder: string, io: LockIO) {
   }
 }
 
+/** How a lock counts as given up: a lease, a short step's cap, or neither. */
+type Holding = { leased: boolean; stale?: number };
+
+/**
+ * Whether a marker's holder still holds it: its process lives (as its id,
+ * and once the marker is old enough its start time, say), and the marker
+ * is younger than the lock's lease or cap.
+ */
+function holds(
+  owner: RegExpExecArray,
+  age: number,
+  { leased, stale }: Holding,
+  io: LockIO,
+) {
+  if (leased && age >= leaseMs) return false;
+  if (stale !== undefined && age >= stale) return false;
+  return holderLives(owner, age, io);
+}
+
+/** An earlier nodrail's lock file, as observed: which one, and when touched. */
+const legacyOf = (state: fs.Stats) =>
+  `legacy:${state.ino}:${state.mtimeMs}` as const;
+
 /** Reclaim only the marker observed. A replacement always arrives nonempty. */
-function observedStale(folder: string, leased: boolean, io: LockIO) {
+function observedStale(folder: string, holding: Holding, io: LockIO) {
   let names: string[];
   try {
     names = settle(io, () => io.fs.readdirSync(folder));
@@ -135,37 +175,69 @@ function observedStale(folder: string, leased: boolean, io: LockIO) {
     );
     if (!state) return true;
     return Math.abs(Date.now() - state.mtimeMs) > legacyStaleMs
-      ? folder
+      ? legacyOf(state)
       : false;
   }
   if (names.length) {
     const [name] = names;
-    const owner = /^([1-9][0-9]*)-[a-f0-9-]+$/.exec(name ?? "");
+    const owner = MARKER.exec(name ?? "");
     if (names.length !== 1 || !owner) return false;
     const marker = join(folder, name!);
     const state = settle(io, () =>
       io.fs.statSync(marker, { throwIfNoEntry: false }),
     );
     if (!state) return true;
-    if (
-      processAlive(Number(owner[1]), io.kill) &&
-      (!leased || Date.now() - state.mtimeMs < leaseMs)
-    )
-      return false;
-    return marker;
+    return holds(owner, Date.now() - state.mtimeMs, holding, io)
+      ? false
+      : marker;
   }
   return true;
 }
 
-function reclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
-  const stale = observedStale(folder, leased, io);
+/**
+ * Removes an earlier nodrail's stale lock file, only the one observed, under
+ * the lock's guard: it is moved aside first, and put back if what moved was
+ * another one, which an earlier nodrail took meanwhile.
+ */
+function removeLegacy(folder: string, observed: string, io: LockIO) {
+  const aside = `${folder}.stale-${randomUUID()}`;
+  try {
+    settle(io, () => io.fs.renameSync(folder, aside));
+  } catch (error) {
+    if (errno(error) === "ENOENT") return true;
+    throw error;
+  }
+  const moved = settle(io, () =>
+    io.fs.statSync(aside, { throwIfNoEntry: false }),
+  );
+  if (!moved || legacyOf(moved) === observed) {
+    io.fs.rmSync(aside, { force: true });
+    return true;
+  }
+  // Not the one observed: back in place unless another lock is there now.
+  try {
+    if (moved.isDirectory()) io.fs.renameSync(aside, folder);
+    else io.fs.linkSync(aside, folder);
+  } catch (error) {
+    if (!["EEXIST", "ENOTEMPTY", "ENOTDIR"].includes(errno(error) ?? ""))
+      throw error;
+  }
+  io.fs.rmSync(aside, { force: true, recursive: true });
+  return false;
+}
+
+function reclaim(folder: string, holding: Holding, io: LockIO, time: Budget) {
+  const { leased } = holding;
+  const stale = observedStale(folder, holding, io);
   if (!stale) return false;
   // Recheck under the same guard used for committing a staged write. The
   // first observation keeps contenders off the guard while the lease is live.
   const clear = () => {
-    const current = observedStale(folder, leased, io);
+    const current = observedStale(folder, holding, io);
     if (!current || (typeof current === "string" && current !== stale))
       return false;
+    if (typeof current === "string" && current.startsWith("legacy:"))
+      return removeLegacy(folder, current, io);
     if (typeof current === "string") {
       try {
         settle(io, () => io.fs.unlinkSync(current));
@@ -176,9 +248,13 @@ function reclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
     removeEmpty(folder, io);
     return true;
   };
-  if (!leased) return clear();
+  // An earlier nodrail's file is removed under the guard too: new nodrails
+  // take turns there, and none can claim the folder while the file is in
+  // its place, so only an earlier nodrail can replace it meanwhile.
+  const legacy = typeof stale === "string" && stale.startsWith("legacy:");
+  if (!leased && !legacy) return clear();
   try {
-    return guarded(`${folder}.commit`, clear, io, time);
+    return guarded(`${folder}.commit`, clear, io, { time });
   } catch (error) {
     if (error instanceof LocalLockBusy) return false;
     throw error;
@@ -204,7 +280,10 @@ export function withProcessLock<T>(
   const until = Date.now() + wait;
   for (;;) {
     try {
-      return guarded(folder, work, io, budget(settleMs));
+      return guarded(folder, work, io, {
+        time: budget(settleMs),
+        stale: PROCESS_LOCK_STALE_MS,
+      });
     } catch (error) {
       if (!(error instanceof LocalLockBusy) || error instanceof Expired)
         throw error;
@@ -218,8 +297,13 @@ export function withProcessLock<T>(
 }
 
 /** Runs `work` under a process lock taken, and given back, within `time`. */
-function guarded<T>(folder: string, work: () => T, io: LockIO, time: Budget) {
-  const lock = acquire(folder, false, io, time);
+function guarded<T>(
+  folder: string,
+  work: () => T,
+  io: LockIO,
+  { time, stale }: { time: Budget; stale?: number },
+) {
+  const lock = acquire(folder, { leased: false, stale }, io, time);
   try {
     return work();
   } catch (error) {
@@ -240,9 +324,14 @@ const taken = (error: unknown, io: LockIO) =>
   (errno(error) === "EBUSY" && pending(error, io));
 
 /** Reclaims what's stale: "cleared", "held", or "pending" mid-deletion elsewhere. */
-function tryReclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
+function tryReclaim(
+  folder: string,
+  holding: Holding,
+  io: LockIO,
+  time: Budget,
+) {
   try {
-    return reclaim(folder, leased, io, time) ? "cleared" : "held";
+    return reclaim(folder, holding, io, time) ? "cleared" : "held";
   } catch (error) {
     if (error instanceof Pending) return "pending";
     throw error;
@@ -253,7 +342,7 @@ function tryReclaim(folder: string, leased: boolean, io: LockIO, time: Budget) {
 function claim(
   prepared: string,
   folder: string,
-  { leased, io, time }: { leased: boolean; io: LockIO; time: Budget },
+  { holding, io, time }: { holding: Holding; io: LockIO; time: Budget },
 ) {
   for (let attempt = 0; attempt < 4;) {
     try {
@@ -262,7 +351,7 @@ function claim(
     } catch (error) {
       if (!taken(error, io)) throw error;
     }
-    const outcome = tryReclaim(folder, leased, io, time);
+    const outcome = tryReclaim(folder, holding, io, time);
     if (outcome === "held") return false;
     if (outcome === "cleared") attempt++;
     // Another contender is deleting part of the lock: look again once it
@@ -273,7 +362,7 @@ function claim(
 }
 
 /** The holder's own marker: checked and touched, or let go. */
-function holding(marker: string, leased: boolean, io: LockIO) {
+function markerOf(marker: string, leased: boolean, io: LockIO) {
   const expired = () =>
     new Expired("The local write lock expired. Run the command again.");
   return {
@@ -324,22 +413,28 @@ export function acquireLocalLock(
   folder: string,
   { leased = true, io = native }: { leased?: boolean; io?: LockIO } = {},
 ) {
-  return acquire(folder, leased, io);
+  return acquire(folder, { leased }, io);
 }
 
 /**
  * Takes the lock. A process lock taken as one step of a larger operation
  * shares its `time`, for the claim and for the release.
  */
-function acquire(folder: string, leased: boolean, io: LockIO, shared?: Budget) {
+function acquire(
+  folder: string,
+  holding: Holding,
+  io: LockIO,
+  shared?: Budget,
+) {
+  const { leased } = holding;
   io.fs.mkdirSync(dirname(folder), { recursive: true, mode: 0o700 });
   const prepared = io.fs.mkdtempSync(`${folder}.claim-`);
-  const name = `${process.pid}-${randomUUID()}`;
+  const name = markerName(process.pid, ownStart());
   io.fs.writeFileSync(join(prepared, name), "", { flag: "wx", mode: 0o600 });
   let acquired = false;
   try {
     acquired = claim(prepared, folder, {
-      leased,
+      holding,
       io,
       time: shared ?? budget(settleMs),
     });
@@ -351,7 +446,7 @@ function acquire(folder: string, leased: boolean, io: LockIO, shared?: Budget) {
     if (!acquired)
       io.fs.rmSync(prepared, { recursive: true, force: true, maxRetries: 5 });
   }
-  const marker = holding(join(folder, name), leased, io);
+  const marker = markerOf(join(folder, name), leased, io);
   const renew = () => marker.renew(budget(settleMs));
 
   const heartbeat = leased
@@ -375,7 +470,7 @@ function acquire(folder: string, leased: boolean, io: LockIO, shared?: Budget) {
           return write();
         },
         io,
-        time,
+        { time },
       );
     },
     release() {
@@ -389,9 +484,10 @@ function acquire(folder: string, leased: boolean, io: LockIO, shared?: Budget) {
      */
     handOver(pid: number) {
       clearInterval(heartbeat);
+      // It was started just now: its start is about now.
       io.fs.renameSync(
         join(folder, name),
-        join(folder, `${pid}-${randomUUID()}`),
+        join(folder, markerName(pid, Date.now())),
       );
     },
   };

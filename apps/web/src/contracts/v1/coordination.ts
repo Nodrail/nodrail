@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   LIMIT_PER,
   runLimitCounts,
   runLimitScope,
@@ -14,6 +15,9 @@ import {
  * lease a hook without a control plane keeps for a run limit per key.
  */
 export { ACTIVE_LEASE_SECONDS };
+
+/** A dispatch's crash backstop: the hook's own, after its session's last sign of life. */
+export { DISPATCH_LEASE_SECONDS };
 
 /**
  * The default and the bounds of an environment's idle threshold. A session

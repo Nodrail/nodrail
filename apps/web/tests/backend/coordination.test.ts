@@ -11,10 +11,12 @@ import {
   PATCH as environmentPatch,
 } from "@/app/api/v1/environments/[slug]/route";
 import { readWorkspace, withWorkspace } from "@/server/db/context";
+import { withRuntime } from "@/server/db/runtime-context";
 import { pauseAgent } from "@/server/modules/agents";
 import { createApiToken } from "@/server/modules/api-tokens";
 import {
   environmentSettings,
+  admitRun,
   listActiveRuns,
   updateEnvironmentSettings,
 } from "@/server/modules/coordination";
@@ -29,6 +31,7 @@ import {
 import { asMaintenance } from "@/server/db/context";
 import {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   IDLE_AFTER_DEFAULT_SECONDS,
   IDLE_AFTER_MAX_SECONDS,
 } from "@/contracts/v1/coordination";
@@ -513,6 +516,57 @@ describe("max_active_runs", () => {
     ).toEqual([]);
   });
 
+  test("a session whose run key changed keeps its place, never behind its own old run", async () => {
+    const { w, token } = await coordinated(1);
+    const a = { run: "feat/a", session: session() };
+    expect(
+      (await access(token, { ...a, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    // Its branch moved: the same session, now in another run.
+    const moved = { ...a, run: "feat/a-renamed" };
+    expect(
+      (await access(token, { ...moved, event: "PreToolUse" })).json.run_limit,
+    ).toBeNull();
+    expect(
+      await admin.query(
+        `SELECT run_ref, ended_at IS NULL AS live FROM nodrail.active_sessions
+         WHERE workspace_id = $1`,
+        [w.id],
+      ),
+    ).toEqual([{ run_ref: ref(moved.run), live: true }]);
+    // Another run still finds the limit full.
+    expect(
+      (
+        await access(token, {
+          run: "feat/b",
+          session: session(),
+          event: "PreToolUse",
+        })
+      ).json.run_limit,
+    ).toMatchObject({ active: 1, holder: { run: ref(moved.run) } });
+  });
+
+  test("admission waits on a lock briefly, and leaves the request's own lock timeout as it was", async () => {
+    const { token } = await coordinated(1);
+    const settings = await withRuntime(
+      token,
+      "policy:read",
+      async (context) => {
+        await context.manager.query("SET LOCAL lock_timeout = '7s'");
+        await admitRun(
+          context,
+          { run: "feat/a", session: session(), event: "PreToolUse" },
+          { digest: null },
+        );
+        const [row] = await context.manager.query(
+          "SELECT current_setting('lock_timeout') AS lock_timeout",
+        );
+        return row.lock_timeout;
+      },
+    );
+    expect(settings).toBe("7s");
+  });
+
   test("a newly published run limit counts the runs already active, at once", async () => {
     const w = await createWorkspace();
     const bot = await createAgent(w, "bot");
@@ -755,10 +809,10 @@ ${mode}`;
       [w.id],
     );
     expect(digests).toEqual(
-      // The digest of what the hook sent, itself the value's digest.
+      // Salted by workspace: the digest of its id and of what the hook sent.
       [
-        { value_digest: sha(sha("acme")) },
-        { value_digest: sha(sha("globex")) },
+        { value_digest: sha(`${w.id}\n${sha("acme")}`) },
+        { value_digest: sha(`${w.id}\n${sha("globex")}`) },
       ].sort((x, y) => (x.value_digest < y.value_digest ? -1 : 1)),
     );
   });
@@ -791,6 +845,50 @@ ${mode}`;
       (await sweepCoordination()).coordination.dispatches,
     ).toBeGreaterThanOrEqual(1);
     expect(await held(w)).toBe(1);
+  });
+
+  test("a dispatch's lease is the long one, and lasts through its session's silence", async () => {
+    const { w, token } = await published(grouped());
+    const a = { run: "feat/a", session: session() };
+    await dispatched(token, a, "claude-code:d1", "acme");
+    const [lease] = await admin.query(
+      `SELECT EXTRACT(EPOCH FROM lease_expires_at - clock_timestamp())::float8 AS left
+       FROM nodrail.active_dispatches WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(DISPATCH_LEASE_SECONDS).toBe(3600);
+    expect(lease.left).toBeGreaterThan(DISPATCH_LEASE_SECONDS - 60);
+    expect(lease.left).toBeLessThanOrEqual(DISPATCH_LEASE_SECONDS);
+    // 45 silent minutes: the session's own lease ran out, the dispatch holds.
+    await elapse(w, 45);
+    await admin.query(
+      `UPDATE nodrail.active_dispatches
+       SET started_at = started_at - interval '45 minutes',
+           lease_expires_at = lease_expires_at - interval '45 minutes'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
+    const b = { run: "feat/b", session: session() };
+    expect(
+      (await dispatched(token, b, "claude-code:d2", "acme")).json.run_limit,
+    ).toMatchObject({ id: "one-per-customer", active: 1 });
+  });
+
+  test("the next prompt and a resume end a session's dispatches; a compaction doesn't", async () => {
+    const { w, token } = await published(grouped());
+    const a = { run: "feat/a", session: session() };
+    await dispatched(token, a, "claude-code:d1", "acme");
+    // Interrupted with Esc: no Stop; the person types again.
+    await access(token, { ...a, event: "UserPromptSubmit" });
+    expect(await held(w)).toBe(0);
+    // The session isn't refused by what it held before.
+    expect(
+      (await dispatched(token, a, "claude-code:d2", "acme")).json.run_limit,
+    ).toBeNull();
+    await access(token, { ...a, event: "SessionStart" });
+    expect(await held(w)).toBe(1);
+    await access(token, { ...a, event: "SessionStart" }, { resume: "1" });
+    expect(await held(w)).toBe(0);
   });
 
   test("a dispatch with no value is refused with missing: deny, else not counted", async () => {

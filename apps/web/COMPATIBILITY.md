@@ -146,8 +146,19 @@ Every run limit is one shape, counted one way: by (limit, value).
   out. Admissions on one (limit, value) queue on a transaction advisory
   lock (`lock_timeout` 250 ms; a busy one is refused, and retried by the
   agent) instead of an `active-runs:*` budget window and run slot
-  reservations. Every lease, a dispatch's included, lasts 10 minutes past
-  its session's last sign of life.
+  reservations. A session's lease lasts 10 minutes past its last sign of
+  life, a dispatch's an hour (`DISPATCH_LEASE_SECONDS`, the hook's too). A
+  dispatch also ends at its session's `UserPromptSubmit`, and at a
+  `SessionStart` the hook marks `resume=1`; a hook from before this
+  revision sends no `resume`, so a resumed session's dispatches last until
+  its next prompt or their lease.
+- A dispatch's value is kept as the sha256 of the workspace id and the
+  digest the hook sent, so digests can't be matched across workspaces.
+- A session whose run key changed is counted in its new run at once, never
+  behind its own old row.
+- Deploy the server in one step, not rolling: a server from before this
+  revision counts runs by reserved windows, this one by the registry, and
+  both running at once can each admit up to the limit.
 - A session refused by a limit that counts runs or sessions holds nothing:
   its `active_sessions` row is ended, so a value it held before is free at
   once. A session whose keys change replaces them, so a dropped key frees
@@ -161,9 +172,9 @@ Every run limit is one shape, counted one way: by (limit, value).
   removed stay removed, and a server from before this revision makes them
   again as it needs them.
 - On the machine one lease store, `leases.json` in the clone's Nodrail
-  folder, replaces `leases/key-*.json` and `dispatch-leases.json`. Leases in
-  the old files are not carried over: they run out on their own, and the
-  first count after the update starts afresh. `nodrail dispatch` is now
+  folder, replaces `leases/key-*.json` and `dispatch-leases.json`, which
+  are carried into it once, then deleted. A hook from before this revision
+  can't see the new store: update every hook of a clone together. `nodrail dispatch` is now
   `nodrail leases list | release <ref> --confirm-ended`.
 
 ## Receipt telemetry (schema 3)

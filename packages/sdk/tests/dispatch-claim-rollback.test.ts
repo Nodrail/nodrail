@@ -6,7 +6,7 @@ import { expect, onTestFinished, test, vi } from "vitest";
 import { hookCommand } from "../src/hook-command.ts";
 import { compilePolicies } from "../src/yaml.ts";
 
-// A grouped dispatch claim is taken before the rules decide. An exception
+// A dispatch lease is taken before the rules decide. An exception
 // on the way to the decision gives it back rather than leaking the slot.
 
 vi.mock("../src/hook-evidence.ts", () => ({

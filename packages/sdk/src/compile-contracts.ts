@@ -410,8 +410,8 @@ export function compileGateContracts(
 
 /**
  * The declared keys, already checked by the contracts compiler, with each
- * `brief:` source read against the declared briefs as a grouped limit's
- * field is: some brief declares it as a reported, unclassified scalar, and
+ * `brief:` source read against the declared briefs as a limit per brief
+ * field's is: some brief declares it as a reported, unclassified scalar, and
  * none declares it otherwise, so no classified value is ever a key's.
  * Null, with each problem said, when one isn't.
  */

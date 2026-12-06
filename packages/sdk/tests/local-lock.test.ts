@@ -13,6 +13,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import {
   acquireLocalLock,
   LocalLockBusy,
+  PROCESS_LOCK_STALE_MS,
   processAlive,
   withProcessLock,
 } from "../src/local-lock.ts";
@@ -20,6 +21,7 @@ import {
 let io: {
   fs: typeof fs;
   kill: typeof process.kill;
+  startOf?: (pid: number) => number | null;
   platform?: NodeJS.Platform;
   pause?: (ms: number) => void;
   warn?: (message: string) => void;
@@ -446,5 +448,104 @@ describe("on Windows, a lock path another process is deleting", () => {
     deleting("renameSync", (path) => path === lockAt(), "EBUSY");
     expect(() => acquireLocalLock(lockAt(), { io })).toThrow("EBUSY");
     expect(readdirSync(folder)).toEqual([]);
+  });
+});
+
+describe("a holder's liveness", () => {
+  const marker = (directory: string, name: string, ageMs: number) => {
+    mkdirSync(directory, { recursive: true });
+    const path = join(directory, name);
+    writeFileSync(path, "");
+    const at = new Date(Date.now() - ageMs);
+    utimesSync(path, at, at);
+    return path;
+  };
+  const uuid = "0123abcd-0123-4abc-8abc-0123456789ab";
+  const signalled = () => vi.spyOn(io, "kill").mockImplementation(() => true);
+
+  test("a short step's lock is taken back once past its cap, even from a live or unsignallable id", () => {
+    const directory = join(folder, "step");
+    for (const kill of [
+      () => true,
+      () => {
+        throw errno("EPERM");
+      },
+    ]) {
+      vi.spyOn(io, "kill").mockImplementation(kill as typeof process.kill);
+      marker(directory, `42-${uuid}`, PROCESS_LOCK_STALE_MS - 5_000);
+      expect(() => withProcessLock(directory, () => "never", io)).toThrow(
+        LocalLockBusy,
+      );
+      rmSync(directory, { recursive: true });
+      marker(directory, `42-${uuid}`, PROCESS_LOCK_STALE_MS + 1_000);
+      expect(withProcessLock(directory, () => "taken", io)).toBe("taken");
+    }
+  });
+
+  test("a long-held lock whose id another process reuses is taken back by its start time", () => {
+    const directory = join(folder, "long");
+    const started = Date.now() - 3_600_000;
+    const name = `42-${started.toString(16)}-${uuid}`;
+    signalled();
+    // The same process, by its start time: still held, however long.
+    io.startOf = () => started + 1_000;
+    marker(directory, name, 600_000);
+    expect(() => acquireLocalLock(directory, { leased: false, io })).toThrow(
+      LocalLockBusy,
+    );
+    // Another process with that id: given up.
+    io.startOf = () => started + 600_000;
+    const lock = acquireLocalLock(directory, { leased: false, io });
+    lock.release();
+    // Young markers are judged by the id alone: no process is asked.
+    io.startOf = vi.fn(() => null);
+    marker(directory, name, 1_000);
+    expect(() => acquireLocalLock(directory, { leased: false, io })).toThrow(
+      LocalLockBusy,
+    );
+    expect(io.startOf).not.toHaveBeenCalled();
+  });
+
+  test("an unsignallable holder whose start can't be told holds an hour at most", () => {
+    const directory = join(folder, "unknown");
+    vi.spyOn(io, "kill").mockImplementation(() => {
+      throw errno("EPERM");
+    });
+    io.startOf = () => null;
+    marker(directory, `42-${uuid}`, 1_800_000);
+    expect(() => acquireLocalLock(directory, { leased: false, io })).toThrow(
+      LocalLockBusy,
+    );
+    rmSync(directory, { recursive: true });
+    marker(directory, `42-${uuid}`, 3_700_000);
+    acquireLocalLock(directory, { leased: false, io }).release();
+  });
+
+  test("an earlier nodrail's stale lock file is removed, and one that replaced it meanwhile is kept", () => {
+    const file = join(folder, "legacy.lock");
+    writeFileSync(file, "1");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(file, old, old);
+    expect(withProcessLock(file, () => "taken", io)).toBe("taken");
+    // Replaced between the look and the removal: the new one stays.
+    writeFileSync(file, "1");
+    utimesSync(file, old, old);
+    const rename = io.fs.renameSync;
+    let swapped = false;
+    vi.spyOn(io.fs, "renameSync").mockImplementation((from, to) => {
+      if (!swapped && from === file) {
+        swapped = true;
+        rmSync(file);
+        writeFileSync(file, "fresh");
+      }
+      return rename(from, to);
+    });
+    expect(() => withProcessLock(file, () => "never", io)).toThrow(
+      LocalLockBusy,
+    );
+    expect(fs.readFileSync(file, "utf8")).toBe("fresh");
+    expect(
+      readdirSync(folder).filter((name) => name.includes("stale")),
+    ).toEqual([]);
   });
 });

@@ -108,6 +108,8 @@ type Place = {
   [field: `brief.${string}`]: string;
   /** "1" on a call that starts a dispatch a limit counts. */
   dispatch?: "1";
+  /** "1" on a SessionStart that resumes the session in a new process. */
+  resume?: "1";
 };
 
 export function accessChecks(
@@ -193,6 +195,10 @@ function runOf(
     ...named,
     session: sessionRef(session),
     ...(beats ? { event: name } : {}),
+    // Resumed in a new process: what the earlier one dispatched is over.
+    ...(name === "SessionStart" && event.source === "resume"
+      ? { resume: "1" as const }
+      : {}),
   };
 }
 

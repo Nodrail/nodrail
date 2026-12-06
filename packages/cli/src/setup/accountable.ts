@@ -342,7 +342,7 @@ export function accountablePlan(input: {
   /** Whether the hook gets `--evidence`, so Cloud can be asked. */
   cloud: boolean;
   connected?: "cloud" | "local";
-  /** The host whose hook enforces it: grouped limits count only Claude Code's dispatches. */
+  /** The host whose hook enforces it: limits that count dispatches count only Claude Code's. */
   host?: Runtime;
 }) {
   const document = effectiveDocument(input.effective);

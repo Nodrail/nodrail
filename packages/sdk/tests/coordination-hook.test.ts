@@ -197,7 +197,7 @@ describe("a connected hook", () => {
     expect(access.query.get("run")).toBe("acme/app/feat-a");
     expect(access.query.get("session")).toBe(sha("session-1").slice(0, 32));
     expect(access.query.get("event")).toBe("PreToolUse");
-    // Only a call that starts a subagent says so: grouped limits count no other.
+    // Only a call that starts a subagent says so: limits that count dispatches count no other.
     expect(access.query.has("dispatch")).toBe(false);
     const touches = sent.find(({ path }) => path.endsWith("/runtime/touches"))!;
     expect(touches.body).toEqual({
@@ -267,6 +267,21 @@ describe("a connected hook", () => {
     ]);
     expect(access[1]!.get("call")).toBe(access[0]!.get("call"));
     expect(access[3]!.get("call")).toBe(access[0]!.get("call"));
+  });
+
+  test("a resumed session and the next prompt tell the control plane its dispatches are over", async () => {
+    const { run, sent } = setup({ mode: "on" });
+    await run({ hook_event_name: "SessionStart", source: "resume" });
+    await run({ hook_event_name: "SessionStart", source: "compact" });
+    await run({ hook_event_name: "UserPromptSubmit", prompt: "go on" });
+    const access = sent
+      .filter(({ path }) => path.endsWith("/runtime/access"))
+      .map(({ query }) => [query.get("event"), query.get("resume")]);
+    expect(access).toEqual([
+      ["SessionStart", "1"],
+      ["SessionStart", null],
+      ["UserPromptSubmit", null],
+    ]);
   });
 
   test("a change that never ran gives back its touches and the lock it took", async () => {

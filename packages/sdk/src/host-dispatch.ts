@@ -88,16 +88,25 @@ export function dispatchEnd(event: Event) {
 }
 
 /**
- * The session whose turn this event ends, so what it dispatched and never
- * saw end never ran (refused at the permission prompt, denied by another
- * hook, interrupted): a parent turn's Stop (a Stop that carries `agent_id`
- * is a subagent's), its SessionEnd, or a resumed session, whose earlier
- * process is gone.
+ * The session whose synchronous dispatches this event ends: a dispatch
+ * still held then never ran, or was cut short without an outcome.
+ *
+ * - A parent turn's Stop: a dispatch refused at the permission prompt or
+ *   denied by another hook gets no outcome. A Stop that carries `agent_id`
+ *   is a subagent's, and ends nothing.
+ * - UserPromptSubmit: a turn interrupted with Esc fires no Stop, so the next
+ *   prompt is the first sign that its dispatches are over. A prompt typed
+ *   while a turn runs is queued, and its UserPromptSubmit runs only when
+ *   the turn takes it in between model requests, once every tool call of
+ *   the batch, a synchronous Agent call included, has returned.
+ * - SessionEnd, and SessionStart with `source: resume`: the process that
+ *   made them is gone.
  */
 export function turnEnd(event: Event) {
   const name = event.hook_event_name;
   const ends =
     (name === "Stop" && event.agent_id === undefined) ||
+    name === "UserPromptSubmit" ||
     name === "SessionEnd" ||
     (name === "SessionStart" && event.source === "resume");
   return ends ? nonEmptyText(event.session_id) : null;

@@ -96,8 +96,10 @@ function readKeys(query: URLSearchParams) {
 
 /**
  * A dispatch's brief fields that limits count by, sent as
- * `brief.<path>=<sha256 hex>`: each path once, as a limit names it, and
- * only a digest, so no brief value reaches the control plane.
+ * `brief.<path>=<sha256 hex>`: each path once, as a limit names it. Only a
+ * field the team already reports (`report: true`, unclassified) can be one,
+ * and it is sent as the sha256 of its value rather than the value: a
+ * digest, not a secret, as a short value's digest can be guessed.
  */
 function readBrief(query: URLSearchParams) {
   const brief: Record<string, string> = {};
@@ -132,6 +134,12 @@ function readPlace(query: URLSearchParams) {
     ),
     keys: readKeys(query),
     brief: readBrief(query),
+    /** `resume=1`: a SessionStart that resumes the session in a new process. */
+    resume:
+      parseInput(
+        z.literal("1").optional(),
+        query.get("resume") ?? undefined,
+      ) === "1",
     /** `dispatch=1`: the call starts a dispatch a limit counts. */
     dispatch:
       parseInput(
@@ -151,6 +159,7 @@ async function runAnswer(
     keys: sent,
     brief,
     dispatch,
+    resume,
   }: ReturnType<typeof readPlace>,
   pinned: {
     call: string | undefined;
@@ -167,7 +176,7 @@ async function runAnswer(
   const coordinated = await coordinateRun(
     context,
     run && session
-      ? { run, session, event, call, keys, brief, dispatch }
+      ? { run, session, event, call, keys, brief, dispatch, resume }
       : null,
     { ...admission, refused: admission.refused || !!stopped },
   );

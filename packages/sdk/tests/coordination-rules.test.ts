@@ -47,7 +47,7 @@ const RULE = `- rule: Edit
 `;
 const LEVEL = "- required_engine_version: 6\n";
 
-/** A brief with one field of each kind a grouped limit may or may not read. */
+/** A brief with one field of each kind a limit per brief field may or may not read. */
 const briefs = (shapes = "", agents = "") => `- contracts:
     shapes:
       work-brief:
@@ -251,7 +251,7 @@ describe("run limits and path locks in rule files", () => {
       "tags",
       "per brief field tags must be a reported (report: true), unclassified scalar",
     ],
-  ])("a grouped limit on %s doesn't compile", (_, field, message) => {
+  ])("a limit per brief field on %s doesn't compile", (_, field, message) => {
     const text = `${LEVEL}${BRIEFS}- run_limit: Grouped
   max_active_runs: 1
   per: brief.${field}
@@ -260,7 +260,7 @@ describe("run limits and path locks in rule files", () => {
     expect(issues(text).join("\n")).toContain(message);
   });
 
-  test("a grouped limit needs a declared brief, and every brief that declares its field to report it", () => {
+  test("a limit per brief field needs a declared brief, and every brief that declares its field to report it", () => {
     expect(
       issues(`${LEVEL}- run_limit: Grouped
   max_active_runs: 1

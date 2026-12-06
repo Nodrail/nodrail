@@ -6,7 +6,7 @@ import {
   type RunLimit,
   type RunLimitCount,
 } from "@nodrail/sdk";
-import { ACTIVE_LEASE_SECONDS } from "@/contracts/v1/coordination";
+import { DISPATCH_LEASE_SECONDS } from "@/contracts/v1/coordination";
 import type { RuntimeContext } from "@/server/db/context";
 import { liveRunPolicy } from "@/server/modules/runs/history";
 import {
@@ -67,8 +67,15 @@ async function runLimitsFor(
   return policy?.run_limits ?? [];
 }
 
-const digest = (value: string) =>
-  createHash("sha256").update(value, "utf8").digest("hex");
+/**
+ * A value as kept: the sha256 of the workspace's id and the value (for a
+ * brief field, the digest the hook sent), so one workspace's digests can't
+ * be matched against a table made for another's.
+ */
+const digest = (context: RuntimeContext, value: string) =>
+  createHash("sha256")
+    .update(`${context.workspaceId}\n${value}`, "utf8")
+    .digest("hex");
 
 /** A limit's value for this call: none to count by, or missing. */
 function valueOf(limit: RunLimit, beat: Beat): string | null {
@@ -102,6 +109,7 @@ async function holders(
   context: RuntimeContext,
   limit: RunLimit,
   value: string,
+  beat: Beat,
 ): Promise<Holder[]> {
   const { manager, workspaceId, environmentId } = context;
   const count = limitCount(limit);
@@ -129,14 +137,17 @@ async function holders(
         workspaceId,
         environmentId,
         limit.id,
-        digest(value),
+        digest(context, value),
         ...scoped(limit, context),
       ],
     );
   const key = limitPer(limit)?.key;
+  // The call's own session is matched by its session first: in its run as
+  // the call names it now, so one whose run key changed keeps its place.
   const unit =
     count === "runs"
-      ? "s.run_ref"
+      ? `CASE WHEN s.installation_id = $6::uuid AND s.session_ref = $7::text
+              THEN $8::text ELSE s.run_ref END`
       : "s.installation_id || ':' || s.session_ref";
   return manager.query(
     `SELECT ${unit} AS unit,
@@ -159,6 +170,9 @@ async function holders(
       environmentId,
       ...scoped(limit, context),
       key === undefined ? null : { [key]: value },
+      ...(count === "runs"
+        ? [context.installationId, beat.session, runRefOf(beat.run)]
+        : []),
     ],
   );
 }
@@ -169,7 +183,7 @@ async function queue(context: RuntimeContext, limit: RunLimit, value: string) {
   await context.manager.query(
     "SELECT pg_advisory_xact_lock(hashtextextended($1, 0))",
     [
-      `run-limit:${context.workspaceId}:${context.environmentId}:${limit.id}:${scope ?? ""}:${digest(value)}`,
+      `run-limit:${context.workspaceId}:${context.environmentId}:${limit.id}:${scope ?? ""}:${digest(context, value)}`,
     ],
   );
 }
@@ -181,11 +195,11 @@ async function queue(context: RuntimeContext, limit: RunLimit, value: string) {
  */
 async function standing(
   context: RuntimeContext,
-  input: { limit: RunLimit; value: string; mine: string },
+  input: { limit: RunLimit; value: string; mine: string; beat: Beat },
 ): Promise<RunLimitRefusal | null> {
-  const { limit, value, mine } = input;
+  const { limit, value, mine, beat } = input;
   const ahead = async () => {
-    const live = await holders(context, limit, value);
+    const live = await holders(context, limit, value, beat);
     const at = live.findIndex((holder) => holder.unit === mine);
     return { held: at >= 0, ahead: at < 0 ? live : live.slice(0, at) };
   };
@@ -241,7 +255,7 @@ async function holdDispatches(
           limit_id, value_digest, call_key, session_ref, run_ref, run_id,
           lease_expires_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11,
-               ${leaseEnd(ACTIVE_LEASE_SECONDS)})
+               ${leaseEnd(DISPATCH_LEASE_SECONDS)})
        ON CONFLICT (workspace_id, installation_id, call_key, limit_id)
        DO UPDATE SET lease_expires_at = EXCLUDED.lease_expires_at`,
       [
@@ -251,7 +265,7 @@ async function holdDispatches(
         context.agentId,
         context.enrollmentProjectId ?? null,
         limit.id,
-        digest(value),
+        digest(context, value),
         beat.call,
         beat.session,
         runRefOf(beat.run),
@@ -293,7 +307,10 @@ async function check(context: RuntimeContext, beat: Beat, limit: RunLimit) {
           : null,
     };
   const mine = unitOf(context, beat, limitCount(limit));
-  return { value, full: await standing(context, { limit, value, mine }) };
+  return {
+    value,
+    full: await standing(context, { limit, value, mine, beat }),
+  };
 }
 
 /** Whether the call starts a dispatch a limit can count. */
@@ -318,7 +335,26 @@ export async function admitRun(
   if (ENDS.has(beat.event ?? "")) return { refused: null, warned: null };
   const limits = await runLimitsFor(context, pinned);
   if (!limits.length) return { refused: null, warned: null };
+  // Queueing on a (limit, value) waits briefly; the rest of the request
+  // keeps its own lock timeout. A busy lock aborts the transaction, which
+  // ends the setting with it.
+  const [{ lock_timeout: before }] = await context.manager.query(
+    "SELECT current_setting('lock_timeout') AS lock_timeout",
+  );
   await context.manager.query("SET LOCAL lock_timeout = '250ms'");
+  const admission = await admitUnder(context, beat, limits);
+  await context.manager.query("SELECT set_config('lock_timeout', $1, true)", [
+    before,
+  ]);
+  return admission;
+}
+
+/** The admission under each limit, in id order: the first that refuses wins. */
+async function admitUnder(
+  context: RuntimeContext,
+  beat: Beat,
+  limits: RunLimit[],
+): Promise<Admission> {
   const dispatch = startsDispatch(beat);
   const sorted = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
   const warned: RunLimitRefusal[] = [];

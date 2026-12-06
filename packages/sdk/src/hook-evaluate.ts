@@ -295,7 +295,7 @@ function prepareCalls(input: {
   const { run, base, env, access } = input;
   const limited = runLimitPlace(run, base, !!input.target, env);
   return async (event) => {
-    // Grouped dispatch claims are taken before the rules: until the call is
+    // Dispatch leases are taken before the rules: until the call is
     // decided, an exception gives them back, so none leaks a slot.
     let claims: string[] | undefined;
     let decided = false;

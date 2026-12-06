@@ -2,10 +2,11 @@
 // Git clone (the shared git folder, so every worktree sees it; never
 // committed), keyed by limit and value. A lease is held by a session (a
 // limit that counts sessions or runs) or by one of its dispatches (one that
-// counts dispatches). One policy for all: a lease holds until
-// ACTIVE_LEASE_SECONDS after its session's last sign of life, and each sign
-// of life renews the session's leases, rewriting them at most once a
-// RENEW_SECONDS. What ends sooner gives its lease back: a dispatch's
+// counts dispatches). One renewal policy for all: each sign of life renews
+// the session's leases, rewriting them at most once a RENEW_SECONDS. A
+// session's lease holds until ACTIVE_LEASE_SECONDS after its last sign of
+// life; a dispatch's, which ends explicitly, until DISPATCH_LEASE_SECONDS,
+// only as a backstop for a crash. What ends sooner gives its lease back: a dispatch's
 // outcome, its session's turn or end, a session refused or moved to
 // another value, a run stopped (`nodrail stop`). Changed under one lock and
 // written whole (temporary file, then rename), so a reader never sees half
@@ -22,8 +23,10 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   type RunLimitCount,
 } from "./coordination-rules.ts";
+import { carryOver, leasesToCarry, type KeyLimitOf } from "./lease-carry.ts";
 import { LOCK_WAIT_MS } from "./ledger.ts";
 import { withProcessLock } from "./local-lock.ts";
 import { sessionRef } from "./session-ref.ts";
@@ -35,40 +38,42 @@ const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
 /** A session as a person names it to `nodrail leases release`. */
 export const LEASE_REF = /^[0-9a-f]{12}$/;
 
-const entryShape = z
-  .object({
-    limit: z.string().min(1).max(63),
-    /** The value's digest. */
-    value: hex64,
-    /** The session's ref (sessionRef). */
-    session: z.string().regex(/^[0-9a-f]{32}$/),
-    run: z.string().min(1).max(200),
-    /** A dispatch's tool call, by digest; none for a session's own lease. */
-    call: hex64.optional(),
-    /** The admission that took it, by digest, to roll it back. */
-    attempt: hex64.optional(),
-    started_at: z.iso.datetime(),
-    seen_at: z.iso.datetime(),
-  })
-  .strict();
+const entryShape = z.object({
+  limit: z.string().min(1).max(63),
+  /** The value's digest. */
+  value: hex64,
+  /** The session's ref (sessionRef). */
+  session: z.string().regex(/^[0-9a-f]{32}$/),
+  run: z.string().min(1).max(200),
+  /** A dispatch's tool call, by digest; none for a session's own lease. */
+  call: hex64.optional(),
+  /** The admission that took it, by digest, to roll it back. */
+  attempt: hex64.optional(),
+  started_at: z.iso.datetime(),
+  seen_at: z.iso.datetime(),
+});
+// Fields a later nodrail adds are read past, and dropped when rewritten.
 export type Lease = z.infer<typeof entryShape>;
 const MAX_LEASES = 10000;
-const storeShape = z
-  .object({ leases: z.array(entryShape).max(MAX_LEASES) })
-  .strict();
+const storeShape = z.object({
+  leases: z.array(entryShape).max(MAX_LEASES),
+});
 
 const digest = (value: string) =>
   createHash("sha256").update(value, "utf8").digest("hex");
 const fileOf = (directory: string) => join(directory, "leases.json");
 const BUSY = "The run limit leases are busy";
-const LEASE_MS = ACTIVE_LEASE_SECONDS * 1000;
+/** How long a lease holds after its session's last sign of life. */
+const windowOf = (lease: Lease) =>
+  (lease.call === undefined ? ACTIVE_LEASE_SECONDS : DISPATCH_LEASE_SECONDS) *
+  1000;
 
 /** The short ref of a session, as refusals and `nodrail leases list` show it. */
 export const leaseRef = (sessionId: string) =>
   sessionRef(sessionId).slice(0, 12);
 
 const seenOf = (lease: Lease) => Date.parse(lease.seen_at);
-export const leaseExpiry = (lease: Lease) => seenOf(lease) + LEASE_MS;
+export const leaseExpiry = (lease: Lease) => seenOf(lease) + windowOf(lease);
 
 /**
  * Whether a lease still holds: its session was seen within a lease, and no
@@ -77,7 +82,7 @@ export const leaseExpiry = (lease: Lease) => seenOf(lease) + LEASE_MS;
  */
 const current = (lease: Lease, now: Date) => {
   const left = leaseExpiry(lease) - now.getTime();
-  return left > 0 && left <= 2 * LEASE_MS;
+  return left > 0 && left <= 2 * windowOf(lease);
 };
 
 function read(file: string): Lease[] {
@@ -89,7 +94,17 @@ function read(file: string): Lease[] {
     throw error;
   }
   // A store that can't be read is never taken for an empty one.
-  return storeShape.parse(JSON.parse(text)).leases;
+  try {
+    return storeShape.parse(JSON.parse(text)).leases;
+  } catch (error) {
+    const why =
+      error instanceof z.ZodError
+        ? (error.issues[0]?.message ?? "unexpected content")
+        : (error as Error).message;
+    throw new Error(
+      `The run limit leases in ${file} can't be read (${why}). Delete that file to start afresh: what it held is then free at once.`,
+    );
+  }
 }
 
 function write(file: string, leases: Lease[]) {
@@ -109,18 +124,30 @@ function write(file: string, leases: Lease[]) {
   }
 }
 
-/** Changes the store under its lock: `change` returns the leases to keep, or null for none changed. */
+/**
+ * Changes the store under its lock: `change` returns the leases to keep, or
+ * null for none changed. What an earlier nodrail kept is carried in first.
+ */
 function changing<T>(
   directory: string,
   change: (leases: Lease[]) => { leases: Lease[] | null; result: T },
+  keyLimits?: readonly KeyLimitOf[],
 ) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const file = fileOf(directory);
   return withProcessLock(
     `${file}.lock`,
     () => {
-      const { leases, result } = change(read(file));
+      const carried = leasesToCarry(directory)
+        ? carryOver(directory, keyLimits).flatMap((lease) => {
+            const valid = entryShape.safeParse(lease);
+            return valid.success ? [valid.data] : [];
+          })
+        : [];
+      const stored = [...read(file), ...carried];
+      const { leases, result } = change(stored);
       if (leases) write(file, leases);
+      else if (carried.length) write(file, stored);
       return result;
     },
     undefined,
@@ -136,8 +163,16 @@ export type LeaseLimit = {
   count: RunLimitCount;
 };
 
-/** One limit a call is counted under: its value, and for a dispatch its tool call. */
-export type LeaseClaim = { limit: LeaseLimit; value: string; call?: string };
+/**
+ * One limit a call is counted under: its value, and for a dispatch its tool
+ * call and the digest an earlier nodrail grouped it by (lease-carry.ts).
+ */
+export type LeaseClaim = {
+  limit: LeaseLimit;
+  value: string;
+  call?: string;
+  legacy?: string;
+};
 
 /** A limit full for this call, with the oldest lease that fills it. */
 export type FullLease = { limit: LeaseLimit; active: number; holder: Lease };
@@ -156,6 +191,8 @@ type Admitting = {
   attempt?: string;
   /** Whether a lease's run was stopped: it has let go. */
   stopped?: (run: string) => boolean;
+  /** The limits counted per key here, to carry an earlier nodrail's leases. */
+  keyLimits?: readonly KeyLimitOf[];
 };
 
 /** What fills one claim's (limit, value) ahead of this call. */
@@ -166,7 +203,7 @@ function standing(leases: Lease[], claim: LeaseClaim, mine: Mine) {
     .filter(
       (lease) =>
         lease.limit === claim.limit.id &&
-        lease.value === value &&
+        (lease.value === value || lease.value === claim.legacy) &&
         (lease.call !== undefined) === dispatches,
     )
     .sort((a, b) => a.started_at.localeCompare(b.started_at));
@@ -181,11 +218,24 @@ function standing(leases: Lease[], claim: LeaseClaim, mine: Mine) {
     : claim.limit.count === "runs"
       ? mine.run
       : mine.session;
-  const units: { unit: string; lease: Lease }[] = [];
-  for (const lease of held)
+  // A session's own lease is matched by its session first: one whose run
+  // key changed keeps its place, and is never ahead of itself.
+  const mineHeld = dispatches
+    ? undefined
+    : held.find((lease) => lease.session === mine.session);
+  const units: { unit: string; lease: Lease; index: number }[] = [];
+  held.forEach((lease, index) => {
+    if (lease === mineHeld) return;
     if (!units.some((each) => each.unit === unitOf(lease)))
-      units.push({ unit: unitOf(lease), lease });
-  const at = units.findIndex((each) => each.unit === own);
+      units.push({ unit: unitOf(lease), lease, index });
+  });
+  let at = units.findIndex((each) => each.unit === own);
+  if (mineHeld) {
+    const place = held.indexOf(mineHeld);
+    const later = units.findIndex((each) => each.index > place);
+    const byOrder = later < 0 ? units.length : later;
+    at = at < 0 ? byOrder : Math.min(at, byOrder);
+  }
   const ahead = at < 0 ? units : units.slice(0, at);
   const ownLease = held.find(
     (lease) =>
@@ -285,16 +335,21 @@ function admitted(stored: Lease[], input: Admitting) {
 export function admitLeases(directory: string, input: Admitting) {
   let unlocked: ReturnType<typeof admitted> | null = null;
   try {
-    unlocked = admitted(read(fileOf(directory)), input);
+    if (!leasesToCarry(directory))
+      unlocked = admitted(read(fileOf(directory)), input);
   } catch {
     // Unreadable without the lock: the locked read below says why.
   }
   if (unlocked && !unlocked.leases)
     return { full: unlocked.full, created: false };
-  return changing(directory, (stored) => {
-    const { leases, full, created } = admitted(stored, input);
-    return { leases, result: { full, created } };
-  });
+  return changing(
+    directory,
+    (stored) => {
+      const { leases, full, created } = admitted(stored, input);
+      return { leases, result: { full, created } };
+    },
+    input.keyLimits,
+  );
 }
 
 /**
@@ -306,6 +361,7 @@ export function renewLeases(
   directory: string,
   sessionId: string,
   now: Date,
+  keyLimits?: readonly KeyLimitOf[],
 ): number {
   const session = sessionRef(sessionId);
   const due = (leases: Lease[]) =>
@@ -315,21 +371,25 @@ export function renewLeases(
         seenOf(lease) + RENEW_SECONDS * 1000 <= now.getTime(),
     );
   try {
-    if (!due(read(fileOf(directory)))) return 0;
+    if (!leasesToCarry(directory) && !due(read(fileOf(directory)))) return 0;
   } catch {
     // Unreadable without the lock: the locked read below says why.
   }
-  return changing(directory, (leases) => {
-    if (!due(leases)) return { leases: null, result: 0 };
-    const at = now.toISOString();
-    const mine = leases.filter((lease) => lease.session === session).length;
-    return {
-      leases: leases.map((lease) =>
-        lease.session === session ? { ...lease, seen_at: at } : lease,
-      ),
-      result: mine,
-    };
-  });
+  return changing(
+    directory,
+    (leases) => {
+      if (!due(leases)) return { leases: null, result: 0 };
+      const at = now.toISOString();
+      const mine = leases.filter((lease) => lease.session === session).length;
+      return {
+        leases: leases.map((lease) =>
+          lease.session === session ? { ...lease, seen_at: at } : lease,
+        ),
+        result: mine,
+      };
+    },
+    keyLimits,
+  );
 }
 
 /** Busy on every try: a hook that holds the lock this long is stuck. */
@@ -363,22 +423,31 @@ function matcher(release: LeaseRelease) {
  * that finds the store busy tries again, as a missed one keeps its place
  * counted until it expires.
  */
-export function releaseLeases(directory: string, release: LeaseRelease) {
+export function releaseLeases(
+  directory: string,
+  release: LeaseRelease,
+  keyLimits?: readonly KeyLimitOf[],
+) {
   const drop = matcher(release);
   try {
-    if (!read(fileOf(directory)).some(drop)) return 0;
+    if (!leasesToCarry(directory) && !read(fileOf(directory)).some(drop))
+      return 0;
   } catch {
     // Unreadable without the lock: the locked read below says why.
   }
   for (let attempt = 1; ; attempt++) {
     try {
-      return changing(directory, (leases) => {
-        const kept = leases.filter((lease) => !drop(lease));
-        return {
-          leases: kept.length === leases.length ? null : kept,
-          result: leases.length - kept.length,
-        };
-      });
+      return changing(
+        directory,
+        (leases) => {
+          const kept = leases.filter((lease) => !drop(lease));
+          return {
+            leases: kept.length === leases.length ? null : kept,
+            result: leases.length - kept.length,
+          };
+        },
+        keyLimits,
+      );
     } catch (error) {
       if (
         attempt >= RELEASE_TRIES ||

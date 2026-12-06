@@ -56,6 +56,7 @@ export {
 // Engine level 6: run limits and path locks (document version 5).
 export {
   ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
   COORDINATION_ENGINE_LEVEL,
   COORDINATION_NEEDS_CONNECTION,
   countedLocally,

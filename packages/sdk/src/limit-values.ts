@@ -66,7 +66,9 @@ export function combined(answers: RunLimitAnswer[]): RunLimitAnswer {
 
 /** A value a limit counts by, none to count, or why the call is refused. */
 export type Valued =
-  { value: string } | { skip: true } | { answer: RunLimitAnswer };
+  | { value: string; raw?: string | number | boolean }
+  | { skip: true }
+  | { answer: RunLimitAnswer };
 
 /** No value for a limit's `per`: refused with `missing: deny`, else not counted. */
 const missing = (limit: RunLimit, why?: string): Valued =>
@@ -112,9 +114,9 @@ function briefValue(
   const value = briefValueAt(reading.value, field.split("."));
   if (value === undefined) return missing(limit);
   if (typeof value === "number" && Number.isFinite(value))
-    return { value: String(value) };
+    return { value: String(value), raw: value };
   if (typeof value === "string" || typeof value === "boolean")
-    return { value: String(value) };
+    return { value: String(value), raw: value };
   return { answer: cannot(limit, `${field} isn't a scalar in this brief`) };
 }
 

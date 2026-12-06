@@ -57,7 +57,7 @@ export type DesiredSettings = {
   steps: HookGroup | null;
   /**
    * The same policy hook on PostToolUse and PostToolUseFailure, which settle
-   * a call's numeric budget reservations or local grouped dispatch claims.
+   * a call's numeric budget reservations or local dispatch leases.
    */
   settle: HookGroup | null;
   /**

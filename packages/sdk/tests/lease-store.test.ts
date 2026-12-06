@@ -1,5 +1,7 @@
 import { execFile } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -14,6 +16,10 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { describe, expect, onTestFinished, test } from "vitest";
 import {
+  ACTIVE_LEASE_SECONDS,
+  DISPATCH_LEASE_SECONDS,
+} from "../src/coordination-rules.ts";
+import {
   RENEW_SECONDS,
   admitLeases,
   listLeases,
@@ -21,6 +27,7 @@ import {
   renewLeases,
   type LeaseLimit,
 } from "../src/lease-store.ts";
+import { legacyGroup } from "../src/lease-carry.ts";
 import { sessionRef } from "../src/session-ref.ts";
 
 // The one local store a run limit counts in without a control plane: by
@@ -200,10 +207,49 @@ describe("session leases", () => {
     expect(releaseLeases(folder(), { session: "a" })).toBe(0);
   });
 
-  test("a store that can't be read is never taken for an empty one", () => {
+  test("a store that can't be read is never taken for an empty one, and says which file to delete", () => {
     const root = folder();
-    writeFileSync(join(root, "leases.json"), "{not json");
-    expect(() => take(root, "a")).toThrow();
+    const file = join(root, "leases.json");
+    writeFileSync(file, "{not json");
+    expect(() => take(root, "a")).toThrow(
+      `The run limit leases in ${file} can't be read`,
+    );
+    expect(() => take(root, "a")).toThrow("Delete that file to start afresh");
+    writeFileSync(file, JSON.stringify({ leases: [{ limit: "solo" }] }));
+    expect(() => take(root, "a")).toThrow(file);
+  });
+
+  test("fields a later nodrail adds are read past", () => {
+    const root = folder();
+    take(root, "a");
+    const file = join(root, "leases.json");
+    const { leases } = JSON.parse(readFileSync(file, "utf8"));
+    writeFileSync(
+      file,
+      JSON.stringify({ leases: [{ ...leases[0], later: 1 }], also: true }),
+    );
+    expect(holders(take(root, "b"))).toEqual([["solo", 1, "acme/app/a"]]);
+  });
+
+  test("a session whose run key changed keeps its place under a limit that counts runs", () => {
+    const root = folder();
+    const perRun: LeaseLimit = { id: "per-run", max: 1, count: "runs" };
+    const claims = [{ limit: perRun, value: "" }];
+    expect(take(root, "a", { claims, run: "feat/x" })).toEqual([]);
+    // Its branch moved: still its own place, not one it waits behind.
+    expect(take(root, "a", { claims, run: "feat/y", now: at(2) })).toEqual([]);
+    expect(holders(take(root, "b", { claims, run: "feat/z" }))).toEqual([
+      ["per-run", 1, "feat/y"],
+    ]);
+    // Two sessions of one run, one moving away: the other's run is ahead.
+    const two: LeaseLimit = { id: "per-run", max: 2, count: "runs" };
+    const both = [{ limit: two, value: "" }];
+    const other = folder();
+    take(other, "c", { claims: both, run: "feat/c" });
+    take(other, "d", { claims: both, run: "feat/c", now: at(1) });
+    expect(
+      take(other, "d", { claims: both, run: "feat/d", now: at(2) }),
+    ).toEqual([]);
   });
 });
 
@@ -280,12 +326,27 @@ describe("dispatch leases", () => {
     expect(take(root, "c", { now: at(1) })).toHaveLength(1);
   });
 
-  test("a session quiet for a lease loses its dispatches; signs of life renew them", () => {
+  test("a dispatch holds for DISPATCH_LEASE_SECONDS past its session's last sign of life, a session for ACTIVE_LEASE_SECONDS", () => {
+    expect(DISPATCH_LEASE_SECONDS).toBe(3600);
+    expect(ACTIVE_LEASE_SECONDS).toBe(600);
     const root = folder();
     dispatch(root, "a", "call-1");
-    expect(renewLeases(root, "a", at(9))).toBe(1);
-    expect(dispatch(root, "b", "call-2", "acme", at(15)).full).toHaveLength(1);
-    expect(dispatch(root, "b", "call-2", "acme", at(20)).full).toEqual([]);
+    take(root, "a");
+    // One long silent tool call: the session's own lease ran out, the
+    // dispatch's holds.
+    const silent = at(45);
+    expect(take(root, "b", { now: silent })).toEqual([]);
+    expect(
+      dispatch(root, "b", "call-2", "acme", silent).full.map(
+        ({ holder }) => holder.run,
+      ),
+    ).toEqual(["acme/app/a"]);
+    // Signs of life renew it; only a crash's silence frees it.
+    expect(renewLeases(root, "a", at(50))).toBe(1);
+    const renewed = new Date(at(50).getTime() + 3_599_000);
+    expect(dispatch(root, "b", "call-2", "acme", renewed).full).toHaveLength(1);
+    const lapsed = new Date(at(50).getTime() + 3_600_000);
+    expect(dispatch(root, "b", "call-2", "acme", lapsed).full).toEqual([]);
   });
 });
 
@@ -362,4 +423,102 @@ console.log(renewLeases(directory, "s1", new Date(Number(now))));
     expect(await renewAll(140)).toBe(0);
     expect(readFileSync(file, "utf8")).toBe(before);
   }, 60_000);
+});
+
+describe("leases an earlier nodrail kept", () => {
+  const legacyRoot = () => {
+    const root = folder();
+    mkdirSync(join(root, "leases"));
+    return root;
+  };
+  const ref = (id: string) => sessionRef(id);
+  const sha = (text: string) =>
+    createHash("sha256").update(text, "utf8").digest("hex");
+  const keyLimits = [{ id: "solo", key: "issue" }];
+
+  test("are carried into the store once, in their order, then deleted", () => {
+    const root = legacyRoot();
+    const keyFile = join(root, "leases", "key-0123456789abcdef.json");
+    writeFileSync(
+      keyFile,
+      JSON.stringify({
+        key: "issue=ENG-1",
+        holders: [
+          {
+            session: ref("a"),
+            run: "acme/app/a",
+            seen: at(0).toISOString(),
+            expires: at(10).toISOString(),
+          },
+        ],
+      }),
+    );
+    writeFileSync(`${keyFile}.lock`, "");
+    const group = legacyGroup("per-customer", "customer_ref", "acme");
+    writeFileSync(
+      join(root, "dispatch-leases.json"),
+      JSON.stringify({
+        entries: [
+          {
+            group,
+            call: sha("x"),
+            tool_call: sha("call-1"),
+            session: sha("a"),
+            attempt: sha("attempt-1"),
+            started_at: at(0).toISOString(),
+            unknown_after: at(60).toISOString(),
+            ref: ref("a").slice(0, 12),
+            limit: "per-customer",
+            seen_at: at(0).toISOString(),
+          },
+        ],
+      }),
+    );
+    // The value a session held before the update is still held.
+    expect(holders(take(root, "b", { now: at(1), keyLimits }))).toEqual([
+      ["solo", 1, "acme/app/a"],
+    ]);
+    expect(readdirSync(root).sort()).toEqual(["leases.json"]);
+    // So is the dispatch, matched by the digest it was grouped by.
+    const perCustomer: LeaseLimit = {
+      id: "per-customer",
+      max: 1,
+      count: "dispatches",
+    };
+    const full = admitLeases(root, {
+      session: "b",
+      run: "acme/app/b",
+      now: at(2),
+      claims: [
+        { limit: perCustomer, value: "acme", call: "call-2", legacy: group },
+      ],
+      counted: [],
+    }).full;
+    expect(full.map(({ holder }) => holder.session)).toEqual([ref("a")]);
+    // Its outcome gives it back as any other.
+    expect(releaseLeases(root, { session: "a", call: "call-1" })).toBe(1);
+  });
+
+  test("a release before any count still finds them", () => {
+    const root = legacyRoot();
+    writeFileSync(
+      join(root, "dispatch-leases.json"),
+      JSON.stringify({
+        entries: [
+          {
+            group: sha("g"),
+            call: sha("x"),
+            tool_call: sha("call-1"),
+            session: sha("a"),
+            attempt: sha("t"),
+            started_at: at(0).toISOString(),
+            unknown_after: at(60).toISOString(),
+            limit: "per-customer",
+          },
+        ],
+      }),
+    );
+    expect(releaseLeases(root, { session: "a" })).toBe(1);
+    expect(readdirSync(root)).toEqual(["leases"]);
+  });
 });
