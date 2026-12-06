@@ -1,5 +1,4 @@
 import { hooksIn, json, object, textOf, type Json } from "./hook-settings.ts";
-import { launcherTail } from "./launcher.ts";
 import { readdirSync, readFileSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import type { Env } from "../config.ts";
@@ -12,7 +11,7 @@ import {
   SETTINGS_FILE,
 } from "./claude-code.ts";
 import { missingHooks } from "./hook-drift.ts";
-import type { HookInfo } from "./codex.ts";
+import { nodrailCodexHooks, type HookInfo } from "./codex.ts";
 import { readBytes } from "./steps.ts";
 import type { HostState, Runtime } from "./state.ts";
 
@@ -347,7 +346,6 @@ export function codexUnmanaged(input: {
   env: Env;
   entry: HostState | null;
   hooks: HookInfo[] | null;
-  ourHook: string | null;
 }): Unmanaged[] {
   const { root, entry } = input;
   const owned = (path: string) => entry?.files[path] !== undefined;
@@ -394,18 +392,23 @@ export function codexUnmanaged(input: {
         where: `${shownUser}/config.toml`,
       });
   }
-  found.push(...otherCodexHooks(input.hooks, input.ourHook));
+  const ours = new Set(nodrailCodexHooks(root).map(({ command }) => command));
+  found.push(...otherCodexHooks(input.hooks, ours));
   return found;
 }
 
-/** The hooks Codex listed that aren't nodrail's: its policy hook, or an observation. */
+/**
+ * The hooks Codex listed that aren't nodrail's: none apply wrote in
+ * `.codex/hooks.json`, on any event, and no observation.
+ */
 function otherCodexHooks(
   hooks: HookInfo[] | null,
-  ours: string | null,
+  ours: ReadonlySet<string>,
 ): Unmanaged[] {
   return (hooks ?? [])
     .filter(
-      (hook) => hook.command !== ours && !isObserveHook(hook.command ?? ""),
+      (hook) =>
+        !ours.has(hook.command ?? "") && !isObserveHook(hook.command ?? ""),
     )
     .map((hook) => ({
       kind: "hook",
@@ -417,19 +420,11 @@ function otherCodexHooks(
 
 /** The hook command apply wrote for Codex, as it is on disk now. */
 export function appliedCodexHook(root: string) {
-  const hooks = json(join(root, ".codex/hooks.json"));
-  const groups =
-    (object(hooks?.hooks)?.PreToolUse as unknown[] | undefined) ?? [];
-  for (const group of groups)
-    for (const hook of (object(group)?.hooks as unknown[] | undefined) ?? []) {
-      const command = object(hook)?.command;
-      if (
-        typeof command === "string" &&
-        launcherTail(command).startsWith("policy hook ")
-      )
-        return command;
-    }
-  return null;
+  return (
+    nodrailCodexHooks(root).find(
+      ({ event, command }) => event === "PreToolUse" && !isObserveHook(command),
+    )?.command ?? null
+  );
 }
 
 /** The agent a Codex hook command names, which is the entry agent. */

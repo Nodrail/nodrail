@@ -43,7 +43,8 @@ import { reserveSharedBudgets } from "@/server/modules/budgets/host";
 import { runtimeEvidenceStatus } from "@/server/modules/evidence/status";
 import { createVerifier } from "@/server/modules/evidence/verifiers";
 import { evidencePins } from "@nodrail/sdk/command-line";
-import { compilePolicies } from "@nodrail/sdk/yaml";
+import { compilePolicies, SESSION_AGENT, teamRules } from "@nodrail/sdk/yaml";
+import { simulate } from "@nodrail/sdk/simulator";
 import { getIntendedRevision } from "@/server/modules/inventory/revisions";
 import {
   readLiveVersion,
@@ -378,6 +379,87 @@ describe("declarative project publication and machine enrollment", () => {
     expect(identity.status).toBe(403);
     expect(await identity.json()).toMatchObject({
       error: { code: "FORBIDDEN" },
+    });
+  });
+
+  test("a Team without an entry: the session agent's Cloud decision is the Team's session rule", async () => {
+    const w = await createWorkspace();
+    // The rules a Team without an entry writes, as apply publishes them,
+    // and the agents it declares: its members and the session agent.
+    const team = {
+      name: "crew",
+      file: "team.yaml",
+      entry: null,
+      members: ["inspector", "courier"],
+      handoffs: [],
+    };
+    const teamYaml = teamRules(team);
+    const base = project();
+    const input = await reviewed(
+      w,
+      w.owner,
+      project({
+        yaml: teamYaml,
+        declarations: {
+          project_id: base.declarations.project_id,
+          agents: [
+            { key: "courier", description: null },
+            { key: "inspector", description: null },
+            { key: SESSION_AGENT, description: "The session itself." },
+          ],
+        },
+        intended: {
+          ...base.intended,
+          policy_revision: createHash("sha256").update(teamYaml).digest("hex"),
+        },
+      }),
+    );
+    const { enrollment } = await apply(w, w.owner, input);
+    // A connected hook asks the control plane who calls, then decides the
+    // published rules for that caller.
+    const decide = async (agent?: string) => {
+      const response = await accessRoute(
+        new NextRequest(
+          `${origin}/api/v1/runtime/access?${new URLSearchParams({
+            workspace_revision: input.intended.revision,
+            policy_digest: input.intended.policy_revision!,
+            ...(agent ? { agent } : {}),
+          })}`,
+          { headers: { authorization: `Bearer ${enrollment!.credential!}` } },
+        ),
+        { params: Promise.resolve({}) },
+      );
+      expect(response.status).toBe(200);
+      const caller = ((await response.json()) as { agent: string }).agent;
+      const compiled = compilePolicies([{ name: "team.yaml", text: teamYaml }]);
+      if (!compiled.ok) throw new Error("the Team's rules compile");
+      const { document } = compiled;
+      const { outcome, matchedRuleId } = simulate({
+        document,
+        caller,
+        now: new Date(),
+        descriptor: {
+          agentId: caller,
+          installationId: enrollment!.installationId,
+          toolKey: "claude-code",
+          operationKey: "agent",
+          resourceKind: "agent",
+          resourceId: "courier",
+          params: {},
+        },
+      });
+      return { caller, outcome, matchedRuleId };
+    };
+    // The hook names the root session as the local hook does.
+    expect(await decide(SESSION_AGENT)).toEqual({
+      caller: SESSION_AGENT,
+      outcome: "allow",
+      matchedRuleId: "team-crew-the-session-may-start-courier",
+    });
+    // Unnamed, the call is the machine's own agent: no Team rule names it.
+    expect(await decide()).toMatchObject({
+      outcome: "none",
+      matchedRuleId: null,
     });
   });
 

@@ -46,7 +46,11 @@ a step sent through connected mode and also reported counts once: the same
 run, step and agent, from the project's enrolled installation, or, from an
 installation without an enrollment, finished within five minutes of the
 report. A gate covers a call the way it matches one when deciding: its
-agent, installation, tool, operation, resource, conditions and expiry.
+agent, installation, tool, operation, resource, conditions and expiry. A
+call a connected hook decided and sent without its arguments has no
+resource or parameters to match, so there everything but those decides,
+as a local read counts it; a call a hook denied is held by the gate it
+names.
 `per_merged` attributes each step to the first merge from its run's branch
 at or after it finished, as PR outcomes attribute cost; a base branch's
 runs merge none. Cloud reads the calls `gate_fail_rate` needs oldest first,

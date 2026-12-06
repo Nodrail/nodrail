@@ -11,11 +11,15 @@ import { afterEach, describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
 import { nodrailDirectory } from "@nodrail/sdk/ledger";
 import { admitLeases } from "../../sdk/src/lease-store.ts";
-import { accountablePlan } from "../src/setup/accountable.ts";
+import {
+  accountablePlan,
+  effectiveDocument,
+} from "../src/setup/accountable.ts";
+import { uncountedDispatches } from "../src/setup/host-losses.ts";
 import { claudeSteps } from "../src/setup/claude-settings.ts";
 import type { Runtime } from "../src/setup/state.ts";
 import { missingHooks } from "../src/setup/hook-drift.ts";
-import { locked, RESOURCES } from "./support/setup-project.ts";
+import { codexTools, locked, RESOURCES } from "./support/setup-project.ts";
 import { projectFolder } from "./support/project-folder.ts";
 
 const COORDINATED = `- required_engine_version: 6
@@ -254,9 +258,36 @@ ${fields}`;
     expect(
       problems(grouped("  across: environment\n"), { connected: "cloud" }),
     ).toEqual([]);
-    expect(problems(grouped(), { host: "codex" })).toEqual([
-      "Run limit one-per-customer counts dispatches, and codex doesn't report when a dispatch ends; the hook would deny every dispatch. Use mode: warn, or Claude Code.",
-    ]);
+    // Codex can't count dispatches: there the limit only warns, and the
+    // same policy keeps denying on Claude Code.
+    expect(problems(grouped(), { host: "codex" })).toEqual([]);
+    const mixed: Runtime[] = ["claude-code", "codex"];
+    const said = (host: Runtime, runtimes = mixed, fields = "") =>
+      uncountedDispatches(effectiveDocument(grouped(fields)), host, runtimes);
+    expect(said("codex")).toEqual({
+      notes: [
+        "Run limit one-per-customer counts dispatches, and Codex doesn't report when a dispatch ends: here it only warns at each dispatch and counts none. Claude Code enforces it.",
+      ],
+      problems: [],
+    });
+    expect(said("claude-code")).toEqual({ notes: [], problems: [] });
+    expect(said("codex", mixed, "  mode: warn\n")).toEqual({
+      notes: [],
+      problems: [],
+    });
+    // With no runtime that counts dispatches, the deny would deny nothing.
+    for (const [only, named] of [
+      [["codex"], "Codex"],
+      [["copilot"], "Copilot"],
+      [["codex", "copilot"], "Codex and Copilot"],
+    ] as const)
+      expect(said(only[0], [...only])).toEqual({
+        notes: [],
+        problems: [
+          `Run limit one-per-customer counts dispatches, and no runtime of this project reports when a dispatch ends: on ${named} it would only warn. Set mode: warn, count sessions, or add a runtime that counts dispatches (Claude Code).`,
+        ],
+      });
+    expect(said("codex", ["codex"], "  mode: warn\n").problems).toEqual([]);
     // On this machine only a project's dispatches are counted.
     expect(problems(grouped("  across: environment\n"))).toEqual([
       `Run limit one-per-customer: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every dispatch.`,
@@ -267,6 +298,51 @@ ${fields}`;
       { host: "copilot" as const },
     ])
       expect(problems(grouped("  mode: warn\n"), where)).toEqual([]);
+  });
+
+  test("plan refuses a dispatch limit no runtime counts, and names who enforces it", async () => {
+    const policy = `- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          customer_ref: { type: string, max: 80, report: true }
+    agents:
+      publisher: { brief: work-brief }
+- run_limit: One dispatch per customer
+  id: one-per-customer
+  max_active_runs: 1
+  per: brief.customer_ref
+  missing: deny
+`;
+    const planned = async (runtimes: string) => {
+      const p = await locked(
+        {
+          ...RESOURCES,
+          "policies/base.yaml": policy,
+          "nodrail.yaml": RESOURCES["nodrail.yaml"].replace(
+            "runtime: claude-code",
+            `runtimes: [${runtimes}]`,
+          ),
+        },
+        codexTools(),
+      );
+      cleanup.push(() => {
+        rmSync(p.cwd, { recursive: true, force: true });
+        rmSync(p.home, { recursive: true, force: true });
+      });
+      return p.run("plan", "--runtime", "codex");
+    };
+    const only = await planned("codex");
+    expect(only.code).toBe(1);
+    expect(only.out).toContain(
+      "Run limit one-per-customer counts dispatches, and no runtime of this project reports when a dispatch ends: on Codex it would only warn.",
+    );
+    const mixed = await planned("claude-code, codex");
+    expect(mixed.out).toContain(
+      "Run limit one-per-customer counts dispatches, and Codex doesn't report when a dispatch ends: here it only warns at each dispatch and counts none. Claude Code enforces it.",
+    );
+    expect(mixed.out).not.toContain("no runtime of this project");
   });
 
   test("a connected project's limit per key needs the key shared with the control plane", () => {

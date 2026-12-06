@@ -15,7 +15,8 @@ import { CliError } from "../io.ts";
  * host file nodrail.yaml now describes, with the hash it had and a copy of
  * it, and each `.mcp.json` server entry as it was. `apply` may replace a
  * file or entry only while it is still exactly that; `destroy` puts the
- * copy back. Everything else the person had stays theirs.
+ * copy back and keeps the record, so a later `apply` sets it up again.
+ * Everything else the person had stays theirs.
  */
 export const ADOPTED_FILE = ".nodrail/adopted.json";
 /** Where the copies are kept, by the path each came from. */
@@ -102,6 +103,28 @@ function sortKeys(value: unknown): unknown {
       .sort()
       .map((key) => [key, sortKeys((value as Record<string, unknown>)[key])]),
   );
+}
+
+/**
+ * Why apply leaves out what import took over and the person removed while
+ * nodrail had none of it (before the first apply, or after destroy): the
+ * removal is theirs, so apply refuses to write it back on its own.
+ */
+export const removedSince = (what: string) =>
+  `${what} was taken over by nodrail import and removed since, so apply doesn't put it back: take its entry out of ${ADOPTED_FILE} to have apply write it, or restore it`;
+
+/** What destroy says it kept of an import, and how to drop it. */
+export function adoptionNotes(root: string) {
+  const { files, mcpServers } = readAdopted(root);
+  const kept = [
+    ...Object.keys(files),
+    ...Object.keys(mcpServers).map((name) => `the .mcp.json server ${name}`),
+  ];
+  return kept.length > 0
+    ? [
+        `Kept: ${ADOPTED_FILE} and the copies in ${ADOPTED_DIR}, what nodrail import took over (${kept.join(", ")}), so a later apply sets it up again. Remove both to make those yours: apply then leaves them as they are.`,
+      ]
+    : [];
 }
 
 /** The newest `.nodrail/adopted.json` this nodrail reads. */

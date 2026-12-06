@@ -5,6 +5,7 @@ import type { Runtime, Tested } from "./project-manifest.ts";
 import type { Connect } from "./connect-schema.ts";
 import type { Telemetry } from "./telemetry-schema.ts";
 import { localRef, resourceName } from "./project-manifest.ts";
+import { MAIN_AGENT } from "./runs.ts";
 
 /**
  * The setup's typed resources, Kubernetes style: each document says its
@@ -139,8 +140,11 @@ export const RESOURCE_KINDS: readonly ResourceKind[] = [
   "PolicyBinding",
 ];
 
-/** Who the policy hook says a session is when the team names no entry. */
-export const SESSION_AGENT = "main";
+/**
+ * Who the policy hook says a session is when the team names no entry: the
+ * agent a run's events name outside any step, so rules and runs agree.
+ */
+export const SESSION_AGENT = MAIN_AGENT;
 
 /** Where a resource was declared, for messages and for its relative paths. */
 type Declared = { name: string; file: string };
@@ -274,9 +278,13 @@ export function teamProblems(team: SetupTeam, agents: ReadonlySet<string>) {
     if (!agents.has(member)) problems.push(`No Agent named ${member}`);
   if (team.entry !== null && !members.has(team.entry))
     problems.push(`Its entry ${team.entry} isn't a member`);
-  if (team.entry === null && members.has(SESSION_AGENT))
+  // The session is named main without an entry: an Agent of that name, a
+  // member or not, would share the session's rules and its declaration.
+  if (team.entry === null && agents.has(SESSION_AGENT))
     problems.push(
-      `Without an entry the session itself is ${SESSION_AGENT}: rename the member ${SESSION_AGENT}, or make it the entry`,
+      members.has(SESSION_AGENT)
+        ? `Without an entry the session itself is ${SESSION_AGENT}: rename the member ${SESSION_AGENT}, or make it the entry`
+        : `Without an entry the session itself is ${SESSION_AGENT}: rename the Agent ${SESSION_AGENT}`,
     );
   const seen = new Set<string>();
   for (const { from, to } of team.handoffs) {

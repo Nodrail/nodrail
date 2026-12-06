@@ -37,6 +37,12 @@ export type ActionDescriptor = {
   params: Record<string, JsonValue>;
 };
 
+/**
+ * The resource id a call is described with when its arguments aren't sent:
+ * its kind stays, its value doesn't.
+ */
+export const REDACTED_RESOURCE = "redacted";
+
 /** The descriptor visible in a pause denial. */
 export function redactPausedAction(
   descriptor: ActionDescriptor,
@@ -44,7 +50,7 @@ export function redactPausedAction(
   return {
     tool: descriptor.tool,
     operation: descriptor.operation,
-    resource: { kind: descriptor.resource.kind, id: "redacted" },
+    resource: { kind: descriptor.resource.kind, id: REDACTED_RESOURCE },
     params: {},
   };
 }

@@ -6,7 +6,12 @@ import {
 } from "./launcher.ts";
 import { connectRead } from "./connect.ts";
 import { evidenceRead } from "./accountable.ts";
-import { observeCommand, usesLimits, usesRuns } from "./claude-code.ts";
+import {
+  isObserveHook,
+  observeCommand,
+  usesLimits,
+  usesRuns,
+} from "./claude-code.ts";
 import { realpathSync } from "node:fs";
 import { codexMarketplace, codexPluginLines } from "./plugins.ts";
 import { join } from "node:path";
@@ -249,12 +254,26 @@ function agentFile(agent: SetupAgent, team: string, body: string) {
 }
 
 /**
+ * A model only Claude Code runs: one of its aliases, or a name it gives a
+ * Claude model (`claude-…`). Codex can't start an agent on one, so its
+ * files leave it out; a provider's name for a model, such as
+ * `anthropic/claude-…`, is Codex's to resolve and is kept.
+ */
+const CLAUDE_MODEL =
+  /^(?:(?:default|inherit|sonnet|opus|haiku|opusplan)(?:\[1m\])?$|claude-)/i;
+
+/** The agent's model as Codex can run it: none for Claude Code's. */
+export const codexModel = (agent: Pick<SetupAgent, "model">) =>
+  agent.model && !CLAUDE_MODEL.test(agent.model) ? agent.model : null;
+
+/**
  * The agent's model and effort, as Codex config keys. Codex names the same
  * effort levels (`model_reasoning_effort`); the model decides which it takes.
  */
 function hostLimits(agent: SetupAgent) {
   const lines: string[] = [];
-  if (agent.model) lines.push(`model = ${tomlString(agent.model)}`);
+  const model = codexModel(agent);
+  if (model) lines.push(`model = ${tomlString(model)}`);
   if (agent.effort)
     lines.push(`model_reasoning_effort = ${tomlString(agent.effort)}`);
   return lines;
@@ -262,17 +281,23 @@ function hostLimits(agent: SetupAgent) {
 
 /**
  * What an agent asks of the host that Codex can't do, for the plan: Codex
- * has no per-agent tool list, so its tools come from the session.
+ * has no per-agent tool list, so its tools come from the session, and it
+ * can't run a Claude Code model.
  */
 export function codexLosses(agents: readonly SetupAgent[]) {
-  return agents.flatMap((agent) =>
-    (["tools", "disallowedTools"] as const)
+  return agents.flatMap((agent) => [
+    ...(["tools", "disallowedTools"] as const)
       .filter((field) => agent[field] !== null)
       .map(
         (field) =>
           `Agent ${agent.name}: Codex can't limit an agent's tools, so ${field} isn't set there; the policy hook still judges every call.`,
       ),
-  );
+    ...(agent.model && !codexModel(agent)
+      ? [
+          `Agent ${agent.name}: model ${agent.model} is Claude Code's, so Codex isn't given it and starts the agent on its own default model.`,
+        ]
+      : []),
+  ]);
 }
 
 /** Whether Codex runs nodrail's hook here, and if not, what to do. */
@@ -329,11 +354,24 @@ const STEP_EVENTS = {
   SubagentStop: "subagentStop",
 };
 
+/**
+ * Every hook in `.codex/hooks.json` that is nodrail's, by event as the file
+ * names it: the policy hook, on each event apply writes it for, and the
+ * session-start observation. Status, activation and the step checks all
+ * read nodrail's hooks from here.
+ */
+export function nodrailCodexHooks(root: string) {
+  return hooksIn(json(join(root, CODEX_HOOKS))).filter(
+    ({ command }) =>
+      launcherTail(command).startsWith("policy hook ") ||
+      isObserveHook(command),
+  );
+}
+
 /** The step hooks `.codex/hooks.json` holds: each event and its command. */
 export function codexStepHooks(root: string): StepHook[] {
-  return hooksIn(json(join(root, CODEX_HOOKS))).flatMap(({ event, command }) =>
-    Object.hasOwn(STEP_EVENTS, event) &&
-    launcherTail(command).startsWith("policy hook ")
+  return nodrailCodexHooks(root).flatMap(({ event, command }) =>
+    Object.hasOwn(STEP_EVENTS, event) && !isObserveHook(command)
       ? [{ eventName: STEP_EVENTS[event as keyof typeof STEP_EVENTS], command }]
       : [],
   );

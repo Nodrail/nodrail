@@ -5,6 +5,7 @@
 // it appends the item to a bounded queue in ~/.nodrail and wakes a detached
 // sender (decision-sender.ts), exactly as telemetry does. Keys are
 // deterministic per call, so a retry is the same row.
+import { REDACTED_RESOURCE } from "./protocol.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { homedir } from "node:os";
 import {
@@ -172,7 +173,7 @@ function decisionDescriptor(
     operation: action.operation,
     resource: includeArguments
       ? action.resource
-      : { kind: action.resource.kind, id: "redacted" },
+      : { kind: action.resource.kind, id: REDACTED_RESOURCE },
     params: includeArguments ? action.params : {},
     ...(includeArguments && reason
       ? { reason: reason.slice(0, MAX_REASON) }

@@ -17,10 +17,13 @@ import { stageJournal, replayJournal } from "../src/project/journal.ts";
 import { applySetup } from "../src/setup/apply.ts";
 import {
   codexHookCommand,
+  codexModel,
   codexStepCommand,
   hookActivation,
 } from "../src/setup/codex.ts";
+import { codexUnmanaged } from "../src/setup/inventory.ts";
 import { planSetup } from "../src/setup/plan.ts";
+import { readState } from "../src/setup/state.ts";
 import { heldByAnother, killed } from "./support/writers.ts";
 import {
   codexTools,
@@ -724,6 +727,95 @@ describe.skipIf(windows)("Codex", () => {
     const call = codexHookCommand(p.cwd, "lead", p.plan());
     expect(hooks.PreToolUse![0]!.hooks[0]!.command).toBe(call);
     expect(call.startsWith(`${step} || printf `)).toBe(true);
+  });
+
+  test("a Claude Code model stays out of Codex's agent files; another is kept", async () => {
+    const agents = CODEX["resources/agents.yaml"]
+      .replace(
+        "  description: Plans the release and hands work on.\n",
+        "  description: Plans the release and hands work on.\n  model: gpt-5.3-codex\n",
+      )
+      .replace(
+        "metadata: { name: publisher }",
+        "metadata: { name: publisher }\nspec: { model: haiku, effort: low }",
+      );
+    const p = await codexProject(false, {
+      ...CODEX,
+      "resources/agents.yaml": agents,
+    });
+    const plan = p.plan();
+    const file = (path: string) =>
+      plan.files.find((each) => each.path === path)!.content.toString("utf8");
+    expect(file(".codex/config.toml")).toContain('model = "gpt-5.3-codex"');
+    const publisher = file(".codex/agents/publisher.toml");
+    expect(publisher).not.toContain("model =");
+    expect(publisher).toContain('model_reasoning_effort = "low"');
+    expect(plan.notes).toContain(
+      "Agent publisher: model haiku is Claude Code's, so Codex isn't given it and starts the agent on its own default model.",
+    );
+    expect(plan.notes.join("\n")).not.toContain("gpt-5.3-codex is Claude");
+  });
+
+  test.each([
+    ["haiku", null],
+    ["opus[1m]", null],
+    ["claude-sonnet-4-5", null],
+    ["Claude-Opus-4-1", null],
+    ["anthropic/claude-sonnet-4-5", "anthropic/claude-sonnet-4-5"],
+    ["gpt-5.3-codex", "gpt-5.3-codex"],
+    ["my-haiku-tuned", "my-haiku-tuned"],
+  ])("Codex is given model %s as %s", (model, given) => {
+    expect(codexModel({ model })).toBe(given);
+  });
+
+  test("status counts none of the hooks apply wrote as another's, on any event", async () => {
+    const p = await codexProject(false, GATED);
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    const written = JSON.parse(p.read(".codex/hooks.json")) as {
+      hooks: Record<string, { hooks: { command: string }[] }[]>;
+    };
+    // As Codex lists them: every hook in the project's file, and one of the
+    // person's own beside them.
+    const listed = Object.entries(written.hooks).flatMap(([event, groups]) =>
+      groups.flatMap((group) =>
+        group.hooks.map(({ command }) => ({
+          source: "project",
+          eventName: event[0]!.toLowerCase() + event.slice(1),
+          command,
+          trustStatus: "trusted",
+        })),
+      ),
+    );
+    expect(listed.map((hook) => hook.eventName).sort()).toEqual([
+      "preToolUse",
+      "sessionStart",
+      "subagentStart",
+      "subagentStop",
+      "userPromptSubmit",
+    ]);
+    const unmanaged = codexUnmanaged({
+      root: p.cwd,
+      home: p.home,
+      env: p.env,
+      entry: readState(p.cwd)?.hosts.codex ?? null,
+      hooks: [
+        ...listed,
+        {
+          source: "user",
+          eventName: "userPromptSubmit",
+          command: "echo mine",
+          trustStatus: "trusted",
+        },
+      ],
+    });
+    expect(unmanaged.filter((item) => item.kind === "hook")).toEqual([
+      {
+        kind: "hook",
+        name: "userPromptSubmit: echo mine",
+        scope: "user",
+        where: "user",
+      },
+    ]);
   });
 
   test.each([

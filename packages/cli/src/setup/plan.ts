@@ -34,7 +34,6 @@ import {
 } from "./claude-code.ts";
 import { claudeSteps } from "./claude-settings.ts";
 import type { UsageOwned } from "./claude-usage-settings.ts";
-import { agentUsage, CODEX_USAGE_NOTE } from "./agent-usage.ts";
 import { claudeUsageSettings, type UserUsagePlan } from "./user-usage.ts";
 import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
@@ -208,17 +207,17 @@ export function planSetup(input: SetupInput): SetupPlan {
   const owner = { ...base, links: setup.links };
   const reviewed = reviewFiles(root, owner, files, settings);
   const sources = agentSources(root, setup, base.state, input.strict === true);
+  const losses = hostLosses(runtime, setup, policy.text ?? "");
   return {
     ...base,
     sources: sources.sources,
     steps: sourceSteps(reviewed.steps, sources.sources, runtime),
-    problems: [...sources.problems, ...host.problems, ...level5.problems],
+    problems: [sources, host, level5, losses].flatMap((each) => each.problems),
     notes: [
       ...sources.notes,
       ...notesFor(input, setup, host.skipped),
-      ...hostLosses(runtime, setup),
+      ...losses.notes,
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
-      ...codexUsageNote(runtime, setup),
       ...stateNotes({ ...base, runtime }, reviewed.steps),
       ...goneDataNotes(hostState(base.state, runtime)?.data, setup),
       ...policy.contractNotes,
@@ -332,10 +331,6 @@ function hostChecks(
     ...originChecks(setup),
   ];
 }
-
-/** Codex's usage telemetry isn't set up: said where it would be on. */
-const codexUsageNote = (runtime: Runtime, setup: ProjectSetup) =>
-  runtime === "codex" && agentUsage(setup) ? [CODEX_USAGE_NOTE] : [];
 
 /** Claude Code's marketplaces and plugins its settings switch on. */
 const pluginNames = (settings: DesiredSettings | null) => ({

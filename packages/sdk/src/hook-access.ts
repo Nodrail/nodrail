@@ -10,6 +10,7 @@ import {
 } from "./coordination-rules.ts";
 import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
+import { MAIN_AGENT as SESSION_AGENT } from "./runs.ts";
 import { dispatchEnd } from "./host-dispatch.ts";
 import { dispatchValues } from "./hook-run-limit.ts";
 import { runLimitsOf, type PolicyDocument } from "./policies.ts";
@@ -137,9 +138,13 @@ export function accessChecks(
   }> => {
     if (!config || settings?.decide !== "cloud") return {};
     const event = parseEvent(stdin) ?? {};
-    // The configured entry names the root session. An unnamed delegate has no declared identity.
+    // The configured entry names the root session; without one it is the
+    // session agent, as the local hook names it, which a Team without an
+    // entry declares and lets start any member. An unnamed delegate has no
+    // declared identity.
     const agent =
-      callerCandidate(event) ?? (event.agent_id ? undefined : entry);
+      callerCandidate(event) ??
+      (event.agent_id ? undefined : (entry ?? SESSION_AGENT));
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
     let place: Place;
     try {

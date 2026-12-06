@@ -10,7 +10,11 @@ import { afterEach, describe, expect, test } from "vitest";
 import { readEvidence } from "@nodrail/sdk/ledger";
 import { cleanRevision } from "@nodrail/sdk/revision";
 import { SUBMIT_EXIT } from "../src/commands/evidence.ts";
-import { CONTRACTS_FILE, EVIDENCE_FILE } from "../src/setup/accountable.ts";
+import {
+  accountablePlan,
+  CONTRACTS_FILE,
+  EVIDENCE_FILE,
+} from "../src/setup/accountable.ts";
 import { codexHookCommand } from "../src/setup/codex.ts";
 import { ACTIONS_ENV, actionsFetch } from "./support/actions-job.ts";
 import { fakeIo } from "./support/fake-io.ts";
@@ -976,4 +980,37 @@ describe("usage and edges", () => {
       (await q.run("budgets", "status", "--run", "missing")).err,
     ).toContain('No run called "missing"');
   });
+});
+
+test("plan names who records local evidence: the check tool for a check's, else nodrail evidence run", () => {
+  const effective = (pin: string) => `- required_engine_version: 6
+- contracts:
+    shapes:
+      check-run:
+        properties:
+          exit_code: { type: integer }
+    evidence:
+      unit:
+        shape: check-run
+        producers: [{ class: runtime-observed }]
+        subject: revision
+${pin}- gate: Checked before deploying
+  command: { prefix: deploy }
+  requires:
+    - { evidence: unit, authority: runtime-observed, subject: revision, where: { exit_code: 0 } }
+  otherwise: deny
+`;
+  const read = (pin: string) =>
+    accountablePlan({
+      effective: effective(pin),
+      guard: { active: true, detail: "" },
+      cloud: false,
+    }).evidence[0]?.read;
+  // As nodrail.yaml's checks: pins a check's evidence to the check runner.
+  expect(read("- sources:\n    evidence:\n      unit: runtime:check\n")).toBe(
+    "read from local evidence that check unit records, which an agent runs with the MCP tool `nodrail_run_check` (`nodrail mcp --allow-checks`)",
+  );
+  expect(read("")).toBe(
+    "read from local evidence from `nodrail evidence run unit`",
+  );
 });

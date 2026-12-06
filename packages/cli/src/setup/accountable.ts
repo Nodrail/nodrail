@@ -25,6 +25,11 @@ import {
   type TelemetryBudget,
 } from "@nodrail/sdk";
 import { ledgerDirectory, nodrailDirectory } from "@nodrail/sdk/hook-runs";
+import {
+  CHECK_PRODUCER,
+  EVIDENCE_RUN_PRODUCER,
+  pinnedProducer,
+} from "@nodrail/sdk/ledger";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import type { Env } from "../config.ts";
 import { resolveUrl } from "../config.ts";
@@ -245,30 +250,18 @@ export const evidenceText = (line: EvidenceLine) =>
  * them. A limit across the project that counts sessions or dispatches is
  * the exception: this machine keeps its leases. Connected, a limit per key
  * counts only a key shared with the control plane (`share: cloud`), the
- * only values it ever sees. Dispatches are counted only on Claude Code,
- * whose synchronous Agent calls end in an outcome the hook sees. A limit
- * that only warns says it isn't counted and denies nothing.
+ * only values it ever sees. A limit that only warns says it isn't counted
+ * and denies nothing.
  */
 function coordinationProblems(
   document: PolicyDocument | null,
   connected: boolean,
-  host?: Runtime,
 ) {
   if (!document) return [];
   const limits = runLimitsOf(document).filter(({ mode }) => mode !== "warn");
   const dispatching = (limit: RunLimit) => limitCount(limit) === "dispatches";
-  const elsewhere =
-    host && host !== "claude-code"
-      ? limits
-          .filter(dispatching)
-          .map(
-            ({ id }) =>
-              `Run limit ${id} counts dispatches, and ${host} doesn't report when a dispatch ends; the hook would deny every dispatch. Use mode: warn, or Claude Code.`,
-          )
-      : [];
-  if (connected) return [...elsewhere, ...unsharedKeyLimits(document, limits)];
+  if (connected) return unsharedKeyLimits(document, limits);
   return [
-    ...elsewhere,
     ...limits
       .filter((limit) => !countedLocally(limit))
       .map(
@@ -280,6 +273,24 @@ function coordinationProblems(
         `Path lock ${id}: ${COORDINATION_NEEDS_CONNECTION}; the hook would deny every change to its paths.`,
     ),
   ];
+}
+
+/**
+ * Who records local evidence for a requirement: the check runner, when the
+ * policy pins the evidence to it (a check of the same name), which an agent
+ * runs with the MCP check tool; else the one local producer pinned, else a
+ * person with `nodrail evidence run`.
+ */
+function localProducer(
+  name: string,
+  producers: NonNullable<Parameters<typeof pinnedProducer>[0]>["producers"],
+) {
+  const pinned = pinnedProducer({ producers });
+  if (pinned === CHECK_PRODUCER)
+    return `local evidence that check ${name} records, which an agent runs with the MCP tool \`nodrail_run_check\` (\`nodrail mcp --allow-checks\`)`;
+  if (pinned !== null && pinned !== EVIDENCE_RUN_PRODUCER)
+    return `local evidence ${pinned} records`;
+  return `local evidence from \`nodrail evidence run ${name}\``;
 }
 
 /** What plan shows of numeric budgets and evidence requirements. */
@@ -355,9 +366,7 @@ export function accountablePlan(input: {
       const local = readsLocal(need, producers);
       const cloud = asksCloud(producers);
       const read = [
-        ...(local
-          ? [`local evidence from \`nodrail evidence run ${need.evidence}\``]
-          : []),
+        ...(local ? [localProducer(need.evidence, producers)] : []),
         ...(cloud
           ? [
               input.connected === "cloud"
@@ -391,7 +400,7 @@ export function accountablePlan(input: {
     },
   );
   const problems = [
-    ...coordinationProblems(document, input.connected === "cloud", input.host),
+    ...coordinationProblems(document, input.connected === "cloud"),
     ...budgets.flatMap((b) =>
       b.failure
         ? [

@@ -11,7 +11,11 @@ import {
 } from "./coordination-rules.ts";
 import { briefValueAt, groupFieldIn } from "./brief-group-field.ts";
 import type { HostDenial } from "./host-denial.ts";
-import { dispatchStart, type DispatchStart } from "./host-dispatch.ts";
+import {
+  dispatchStart,
+  type DispatchStart,
+  type Uncounted,
+} from "./host-dispatch.ts";
 import { parseEvent } from "./local-hook.ts";
 import { hasContracts, runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { readBrief } from "./shapes/brief.ts";
@@ -46,6 +50,20 @@ export const cannot = (limit: RunLimit, why: string) =>
       ? `Nodrail: warning: run limit ${limit.id} can't count this call: ${why}. This call goes ahead: the limit only warns.`
       : `Nodrail: run limit ${limit.id} can't count this call: ${why}, so it is blocked.`,
   );
+
+/**
+ * A dispatch a limit can't count: blocked, unless it only warns, as
+ * `cannot` says; on a host that never reports a dispatch's end, warned
+ * whatever its mode, so a limit a team keeps on another host for every
+ * dispatch it counts there still lets this host work.
+ */
+export const cannotDispatch = (limit: RunLimit, start: Uncounted) =>
+  start.host && limit.mode !== "warn"
+    ? said(
+        { ...limit, mode: "warn" },
+        `Nodrail: warning: run limit ${limit.id} can't count this call: ${start.unsupported}. This call goes ahead: on this host the limit only warns.`,
+      )
+    : cannot(limit, start.unsupported);
 
 /** The first refusal, else every warning, one per line. */
 export function combined(answers: RunLimitAnswer[]): RunLimitAnswer {
@@ -161,7 +179,7 @@ export function dispatchValues(
     return {
       dispatch: false,
       brief,
-      answer: combined(limits.map((limit) => cannot(limit, start.unsupported))),
+      answer: combined(limits.map((limit) => cannotDispatch(limit, start))),
     };
   const answers: RunLimitAnswer[] = [];
   for (const limit of limits) {
