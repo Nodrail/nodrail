@@ -32,6 +32,22 @@ run or a full run limit, so neither holds until the server is upgraded, and
 usage telemetry exports are refused, so runs show no measured cost. Upgrade
 the server, and run its migrations, before applying a policy that uses level 6.
 
+## Evidence pinned to a local producer
+
+A project that declares `checks:` in nodrail.yaml locks a policy with a
+`sources` entry, which pins each check's evidence to the check runner
+(`runtime:check`). A rule file can declare one too. The entry needs engine
+level 5, and the compiled evidence contract carries the pin as its
+runtime-observed producer's `id`.
+
+- A server built before this revision compiles published rule files with an
+  engine that doesn't know `sources`, so it refuses to publish such a
+  policy. Upgrade the server before publishing a project that declares
+  checks. No migration is needed: the pin isn't part of the evidence
+  bindings the server stores, and Cloud never reads local evidence.
+- An older hook refuses the whole policy instead of ignoring the entry,
+  so update the CLI and the hook together.
+
 ## Issue keys
 
 A connected hook from this revision sends the run's issue key (`ENG-123`),
