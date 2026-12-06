@@ -65,6 +65,7 @@
     "test": "vitest run --coverage",
     "verify": "pnpm check && pnpm lint && pnpm test && pnpm test:pack",
     "test:pack": "node scripts/verify-pack.mjs",
+    "surface:update": "vitest run tests/surface.test.ts --mode surface-update",
     "rules": "tsx src/cli.ts"
   },
   "dependencies": {
