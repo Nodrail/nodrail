@@ -8,10 +8,12 @@
 // Events after the cut-off are the new server's: never touched.
 //
 // It reads resolved shapes as stored, never through the engine, so a later
-// engine can't change what it does: a value keeps what its contract shares
+// engine can't change what it keeps: a value keeps what its contract shares
 // (the engine's rule: `share` as resolved; free text local and any other
 // value shared when it says nothing), and nothing classified or
-// undeclared. Without its contract revision, an event is read with its
+// undeclared. Shared text is redacted and capped with the SDK's own
+// `sharedText`, as `cloudValue` does, since an older server may have kept
+// it whole. Without its contract revision, an event is read with its
 // registered projection; with neither, nothing is declared, so the value
 // keeps nothing. Rows go 500 at a time,
 // each batch in a transaction that waits at most 3 s for a lock and is
@@ -20,6 +22,7 @@
 // changes nothing: a scrubbed step is marked `shared-only`, which the new
 // server writes too, and a row is written only when its value changes.
 import { parseArgs } from "node:util";
+import { sharedText, textBudget } from "@nodrail/sdk/shapes";
 import type { QueryRunner } from "typeorm";
 import { safeCode } from "../../contracts/v1/issue-codes";
 
@@ -54,17 +57,27 @@ const isShared = (property: Property) =>
   !property.classification &&
   (property.share ?? (isText(property) ? "local" : "cloud")) === "cloud";
 
-function keptValue(property: Property, value: unknown): unknown {
+type Budget = ReturnType<typeof textBudget>;
+
+function keptValue(
+  property: Property,
+  value: unknown,
+  budget: Budget,
+): unknown {
   if (!isShared(property)) return undefined;
-  // Text the contract shares was redacted and capped as it came in.
-  if (isText(property)) return value;
+  // Text an older server kept may never have been redacted or capped: it is
+  // now, as the hook and the server do before keeping any (`cloudValue`).
+  if (isText(property)) {
+    const type = property.type === "string" ? "string" : "list";
+    return sharedText({ type }, value, budget);
+  }
   if (property.type === "object")
     return isRecord(value)
-      ? keptObject(property.properties ?? {}, value)
+      ? keptObject(property.properties ?? {}, value, budget)
       : undefined;
   if (property.type === "list" && property.of)
     return Array.isArray(value)
-      ? value.map((item) => keptValue(property.of!, item))
+      ? value.map((item) => keptValue(property.of!, item, budget))
       : undefined;
   return value;
 }
@@ -72,25 +85,29 @@ function keptValue(property: Property, value: unknown): unknown {
 function keptObject(
   properties: Record<string, Property>,
   value: Record<string, unknown>,
+  budget: Budget,
 ) {
   return Object.fromEntries(
     Object.entries(value).flatMap(([key, item]) => {
       const property = Object.hasOwn(properties, key)
         ? properties[key]
         : undefined;
-      const kept = property ? keptValue(property, item) : undefined;
+      const kept = property ? keptValue(property, item, budget) : undefined;
       return kept === undefined ? [] : [[key, kept]];
     }),
   );
 }
 
-/** What a stored value keeps: what its contract shares; without one, nothing. */
+/**
+ * What a stored value keeps: what its contract shares, its text redacted
+ * and capped; without one, nothing.
+ */
 export function scrubbedValue(
   value: unknown,
   schema: { properties?: Record<string, Property> } | null,
 ) {
   if (!isRecord(value)) return value;
-  return keptObject(schema?.properties ?? {}, value);
+  return keptObject(schema?.properties ?? {}, value, textBudget());
 }
 
 /** The setup is out of date: what a receipt read with another contract says. */

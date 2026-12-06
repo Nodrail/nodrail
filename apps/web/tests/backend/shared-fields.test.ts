@@ -8,6 +8,7 @@
 // may send.
 import { NextRequest } from "next/server";
 import { describe, expect, test } from "vitest";
+import { SHARED_TEXT } from "@nodrail/sdk/shapes";
 import { compilePolicies } from "@nodrail/sdk/yaml";
 import { DataSource, type QueryRunner } from "typeorm";
 import { ScrubReceiptText9999997200000 } from "@/server/db/migrations/9999997200000-ScrubReceiptText";
@@ -822,6 +823,33 @@ describe("the ScrubReceiptText migration", () => {
         },
       ),
     ).toEqual({ verdict: "ship", why: "y", n: 3 });
+  });
+
+  test("shared text kept whole before is redacted and capped, as the hook sends it", () => {
+    const schema = {
+      properties: {
+        why: { type: "string", share: "cloud" },
+        notes: { type: "list", share: "cloud", of: { type: "string" } },
+      },
+    };
+    const token = `ghp_${"a".repeat(36)}`;
+    const value = {
+      why: `Pushed with ${token}. ${"word ".repeat(200)}`,
+      notes: ["Authorization: Bearer abc.def", "The basic idea holds."],
+    };
+    const kept = ScrubReceiptText9999997200000.scrubbed(value, schema) as {
+      why: string;
+      notes: string[];
+    };
+    expect(kept.notes).toEqual([
+      "Authorization: [redacted]",
+      "The basic idea holds.",
+    ]);
+    expect(kept.why.startsWith("Pushed with [redacted]. word")).toBe(true);
+    expect([...kept.why]).toHaveLength(SHARED_TEXT.field);
+    expect(kept.why.endsWith("…")).toBe(true);
+    // Scrubbed again, it changes nothing.
+    expect(ScrubReceiptText9999997200000.scrubbed(kept, schema)).toEqual(kept);
   });
 
   test("a step the new server writes while it runs is never scrubbed again", async () => {
