@@ -1,7 +1,6 @@
 // Receipt text is local first: a contract marks free text `share: cloud`,
 // the project opts in, and only then does that text leave, redacted and
 // capped. Fixed receipts keep `reason` and `lesson` in the local ledger only.
-// The listing reads the ledger with no connection.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +10,8 @@ import {
   decisionDestination,
   decisionFolder,
 } from "../src/decision-destination";
-import { record } from "../src/ledger";
 import { parseReceipt } from "../src/receipts";
-import { listReceipts, parseSince, readRuns } from "../src/run-ledger";
 import { finishedEvent } from "../src/run-steps";
-import type { RunEvent } from "../src/runs";
 import { characters } from "../src/shapes/limits";
 import { runEventSpan } from "../src/reporting-spans";
 import {
@@ -484,108 +480,6 @@ describe("the connected hook's step report", () => {
       item: { receipt: { checked: { state: "invalid", value: null } } },
     });
     expect(JSON.stringify(entry)).not.toMatch(/Acme|acme/);
-  });
-});
-
-describe("listing the ledger's receipts", () => {
-  const at = (minutes: number) =>
-    new Date(
-      Date.parse("2026-12-01T12:00:00Z") - minutes * 60_000,
-    ).toISOString();
-  const finished = (
-    agent: string,
-    minutes: number,
-    verdict: string | null,
-    extra: object = {},
-  ): RunEvent => ({
-    type: "step.finished",
-    step: `${agent}-${minutes}`,
-    agent,
-    at: at(minutes),
-    verdict,
-    findings: [],
-    usage: {},
-    ...extra,
-  });
-
-  function ledger() {
-    const directory = mkdtempSync(join(tmpdir(), "nodrail-receipt-list-"));
-    record(
-      directory,
-      "repo/feat-a",
-      finished("qa", 30, "pass", { reason: "all green" }),
-    );
-    record(directory, "repo/feat-a", {
-      type: "step.started",
-      step: "x",
-      agent: "qa",
-      at: at(29),
-    });
-    record(
-      directory,
-      "repo/feat-a",
-      finished("reviewer", 10, "fail", { lesson: "read the diff" }),
-    );
-    record(directory, "repo/feat-b", finished("qa", 3 * 24 * 60, null));
-    record(directory, "repo/feat-b", finished("qa", 20 * 24 * 60, "pass"));
-    return readRuns(directory);
-  }
-
-  test("newest first, with each receipt's notes", () => {
-    const listed = listReceipts(ledger());
-    expect(listed.map((item) => `${item.agent} ${item.verdict}`)).toEqual([
-      "reviewer fail",
-      "qa pass",
-      "qa null",
-      "qa pass",
-    ]);
-    expect(listed[0]).toMatchObject({
-      run: "repo/feat-a",
-      lesson: "read the diff",
-      reason: null,
-      state: null,
-      value: null,
-    });
-    expect(listed[1]).toMatchObject({ reason: "all green" });
-  });
-
-  test("by agent, verdict (none: no verdict), time and count", () => {
-    const runs = ledger();
-    const now = new Date("2026-12-01T12:00:00Z");
-    const steps = (filters: Parameters<typeof listReceipts>[1]) =>
-      listReceipts(runs, filters).map((item) => item.step);
-    expect(steps({ agent: "QA" })).toEqual(["qa-30", "qa-4320", "qa-28800"]);
-    expect(steps({ verdict: "none" })).toEqual(["qa-4320"]);
-    expect(steps({ verdict: "pass", since: parseSince("7d", now) })).toEqual([
-      "qa-30",
-    ]);
-    expect(steps({ since: parseSince("2026-11-25", now) })).toHaveLength(3);
-    expect(steps({ limit: 1 })).toEqual(["reviewer-10"]);
-  });
-
-  test("a time it can't read is an error, as on the control plane", () => {
-    expect(() => parseSince("last week")).toThrow("isn't a time");
-    expect(() => parseSince("7w")).toThrow();
-    expect(() => parseSince("1000d")).toThrow();
-    expect(() => parseSince("367d")).toThrow("more than 366 days");
-    expect(() => parseSince("366d")).not.toThrow();
-  });
-
-  test("newest first whatever order the ledger holds them in", () => {
-    const listed = listReceipts(
-      [
-        {
-          run: "r",
-          events: [
-            finished("qa", 1, "pass"),
-            finished("qa", 30, "fail"),
-            finished("qa", 10, "pass"),
-          ],
-        },
-      ],
-      { limit: 2 },
-    );
-    expect(listed.map((item) => item.step)).toEqual(["qa-1", "qa-10"]);
   });
 });
 

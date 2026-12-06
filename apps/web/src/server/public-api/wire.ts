@@ -9,6 +9,9 @@ const passedThrough = new Set([
   "params_safe",
   "details_safe",
   "payload_safe",
+  // A step query's measures, by the measure as written, and a step's record.
+  "values",
+  "record",
 ]);
 
 /** Screen hints about this person's other options, not part of the API. */

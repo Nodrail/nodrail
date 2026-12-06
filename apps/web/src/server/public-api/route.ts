@@ -39,14 +39,21 @@ export type ApiCall<Params, Query> = {
 };
 
 /**
- * Each name once: a repeated parameter is a mistake, not a choice.
- * `key.<name>=<value>` filters are read as `keys`, which only a read that
- * filters by key takes.
+ * Each name once: a repeated parameter is a mistake, not a choice, except
+ * a `where.<path>` filter, which repeats for each value it keeps (read as
+ * a list). `key.<name>=<value>` filters are read as `keys`, which only a
+ * read that filters by key takes.
  */
 function readQuery(searchParams: URLSearchParams, schema: QuerySchema) {
-  const names = [...searchParams.keys()];
-  if (new Set(names).size !== names.length) throw new AppError("INVALID_INPUT");
-  return parseInput(schema, gatherKeyFilters(Object.fromEntries(searchParams)));
+  const params: Record<string, string | string[]> = {};
+  for (const [name, value] of searchParams) {
+    const listed = params[name];
+    if (!name.startsWith("where.")) {
+      if (listed !== undefined) throw new AppError("INVALID_INPUT");
+      params[name] = value;
+    } else params[name] = [...(Array.isArray(listed) ? listed : []), value];
+  }
+  return parseInput(schema, gatherKeyFilters(params));
 }
 
 /** The workspace's default environment, for a call that names none. */

@@ -94,6 +94,11 @@ export function actionEntry(
     tool: action.tool,
     operation: action.operation,
     outcome: decision.outcome,
+    ...(decision.outcome === "deny" &&
+    decision.reason === "gate" &&
+    decision.matchedRuleId
+      ? { gate: decision.matchedRuleId }
+      : {}),
     change: isChange(action) && ahead,
     ...(measureTokens ? { measure_tokens: true } : {}),
     ...(key ? { key } : {}),

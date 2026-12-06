@@ -6,46 +6,60 @@ says. It reads your Nodrail control plane, self-hosted or Nodrail Cloud,
 through the management API. It runs over stdio with a personal API token, and
 it is read-only unless you opt in.
 
-## Agent scorecards
+## Querying steps
 
-`get_agent_scorecard` groups finished steps and verdicts by agent or by a
-[declared key](../../sdk/docs/runs.md#keys) (`by: "key.issue"`) for 7, 30 or
-90 days. Set `agent` to filter by name, and `key` (`{ "issue": "ENG-123" }`)
-to keep the runs with those values. With a token it reads
-`GET /api/v1/insights/scorecard`, which also reports first-verdict acceptance
-against the current gate rules, recorded gate holds, measured spend, and
-cost per merged and surviving PR. A key's costs group its value's spend
-across runs. A Cloud scorecard filtered by agent and grouped by a key omits
-PR outcomes because those outcomes describe the value's whole work.
+`query_steps` is one read over finished steps, the same on this machine and
+in Cloud. It filters by `agent`, by any field of a step's record (`where`), by
+[declared keys](../../sdk/docs/runs.md#keys) (`key: { "issue": "ENG-123" }`)
+and by a window back from now (`since`: `30m`, `24h`, `7d`, at most `90d`). It
+groups by a field path or `key.<name>` (`group_by`), and measures:
 
-Cloud also accepts `field`, a dot-separated path to a scalar in a valid
-receipt's checked reporting projection. For example, call
-`get_agent_scorecard` with `{ "days": 30, "field": "issue" }`, or request
-`/api/v1/insights/scorecard?days=30&field=metadata.case`. Values retain their
-type, so the string `"1234"` and number `1234` are separate groups. Each row
-reports distinct agents and executions. `field_coverage` reports how many
-finished executions had that field. Missing or invalid values are left out.
-Custom-field results omit spend and PR outcomes until those sources can be
-joined reliably to the selected field. The Console's Insights scorecard has
-a field-path selector; the API and MCP accept the same `field` path.
-Report-only projects can contribute disclosed fields when they opt into receipt
-telemetry and the control plane has the matching projection. The scorecard
-uses the receipt for the exact reported finish. When the same enrolled
-execution has an authoritative finish, that finish takes precedence.
-Attribution comes from receipts the agents report about their own work:
-Nodrail checks each one against its contract, not that it is true. Read a
-field scorecard as the agents' account of their work, not as an audit.
+| Measure              | Answers                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `count`              | Finished steps                                                                                                                       |
+| `first_pass`         | Of each run's first step of an agent a gate checks, how many the gate accepts (`count`, `of`)                                        |
+| `gate_fail_rate`     | The calls a gate covers or held, and how many a gate held (`held`, `of`), whoever decided them                                       |
+| `sum(<path>)`        | The sum of a numeric field, such as `sum(usage.usd)`                                                                                 |
+| `per_merged(<path>)` | The sum over the steps each merged pull request's run did before it merged, and how many pull requests (`sum`, `merged`); Cloud only |
 
-Without a token, or with `source: local`, it reads the local ledger. A custom
-field is grouped only when the receipt is valid and its digest matches that
-agent's receipt contract in the project's locked policy. The local reader
-applies that contract's report projection before grouping, so private and
-unreported properties are omitted. Missing, invalid, or stale-contract
-values are left out. As in Cloud, the answer says `by: "field"`, the
-`field`, and `field_coverage`, and rows count distinct agents and executions
-from finished steps only; action counts and usage remain on the preset views.
-Those preset rows include intercepted action counts and usage agents reported
-in receipts.
+A step's record is `agent`, `verdict`, `findings`, `usage` (`tokens`, `usd`),
+`state`, `contract` (the declared receipt's name) and `value` (a declared
+receipt's value), so `group_by: "value.team"` groups by a receipt's own
+field. Only scalar values group; a list, such as a fixed receipt's
+`findings`, groups as no value. `where` compares values as text, so `3` and
+`"3"` match. `list` (1 to 100) also returns the newest matching steps with
+their records. `query` names a saved query (`queries:` in nodrail.yaml, see
+[saved queries](cli.md#querying-steps)); the other inputs add to it. Rows
+come in one order everywhere (booleans, numbers, then text by code point, no
+value last), at most 500 of them; `truncated` says when there were more.
+
+With a token the default is `source: cloud`, which reads
+`GET /api/v1/runs/steps` (`where.<path>` repeats once per value; one value
+is taken literally). The control plane keeps only a declared receipt's reporting
+projection and the text its contract marks `share: cloud`, so a field it
+doesn't keep groups as no value. It counts a report-only project's steps
+only when the report names its project and machine (schema 2 or later), and
+a step sent through connected mode and also reported counts once: the same
+run, step and agent, from the project's enrolled installation, or, from an
+installation without an enrollment, finished within five minutes of the
+report. A gate covers a call the way it matches one when deciding: its
+agent, installation, tool, operation, resource, conditions and expiry.
+`per_merged` attributes each step to the first merge from its run's branch
+at or after it finished, as PR outcomes attribute cost; a base branch's
+runs merge none. Cloud reads the calls `gate_fail_rate` needs oldest first,
+for at most about 3 seconds; past that the answer is `truncated` and its
+`notes` say so.
+
+Without a token, or with `source: local`, it reads this machine's run
+ledger: whole receipts, a fixed receipt's `reason` and `lesson`, and, for
+`first_pass` and `gate_fail_rate`, the gates of the locked policy in the
+folder it started in. The ledger keeps no call's resource or parameters, so
+there a gate in force covers every call of its tool and operation, and a
+call is held when the hook recorded the gate that denied it (hooks from
+this release). The ledger knows no pull requests: `per_merged` is null, and
+the answer's `notes` say so. Values come from receipts agents report about
+their own work: Nodrail checks their shape, not that they are true.
+
 `get_run_report` and `get_outcome_insights` expose the corresponding Cloud
 reports when more detail is needed.
 
@@ -116,7 +130,7 @@ Most clients take the same `mcpServers` entry:
 
 Without `NODRAIL_TOKEN`, the server uses the token saved by
 `nodrail login`. With neither, it starts anyway with only the tools that
-read this machine (`list_receipts`, from the run ledger of the folder it
+read this machine (`query_steps`, from the run ledger of the folder it
 starts in) and says so on stderr: nothing is sent anywhere. `--allow-publish`
 still needs a token. Set
 `NODRAIL_URL` for a self-hosted Nodrail: `NODRAIL_TOKEN` is only sent to that
@@ -159,7 +173,7 @@ Always available:
 | `list_active_runs`     | Runs with a live session now, idle or not, conflicts and a merge order                 |
 | `list_pr_outcomes`     | Merged PRs over a `range`: unmodified, reverted, churn, survived, cost                 |
 | `get_dashboard`        | The overview's figures (see below)                                                     |
-| `list_receipts`        | Finished steps' receipts, newest first (see below); also without a token               |
+| `query_steps`          | Finished steps, filtered, grouped and measured (see above); also without a token       |
 
 `get_run_overview` takes the run's `id` (a UUID, as `list_runs` and
 `get_dashboard` give it) and answers the run's summary with its measured `usage` by
@@ -175,20 +189,6 @@ and tokens are what the agents' own telemetry measured, about a minute
 behind; USD is a decimal string. These tools only read: a stop shows as the
 `stop` field, and stopping, resuming or pausing stays with a person in the
 console.
-
-`list_receipts` takes `agent`, `verdict` (`none` for steps that ended without
-one), `since` (`30m`, `24h`, `7d`), `limit` (1 to 100), `source` and, for
-Cloud, `cursor` (`next_cursor` of the previous page).
-`source: local` reads this machine's run ledger: each receipt's verdict,
-findings and usage, a fixed receipt's `reason` and `lesson`, and a declared
-receipt's whole value, none of which is sent to Nodrail (the MCP client you
-start reads them, as it reads anything this tool answers). `source: cloud` reads
-`GET /api/v1/runs/receipts`: the control plane keeps no free text but what a
-contract marks `share: cloud`, redacted and capped (a connected project
-sends it only with `connect.receipt_text: cloud`) (see
-[receipt text](../../sdk/docs/contracts.md#free-text-local-first-share)). With
-a token the default is `cloud`; without one only `local` answers. An agent
-scorecard tool is to join it, local and Cloud alike.
 
 Only when the token can publish rules:
 

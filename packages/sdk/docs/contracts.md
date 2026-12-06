@@ -664,7 +664,7 @@ The same projection applies to run events, schema descriptions, examples, errors
 
 ### Free text: local first (`share`)
 
-A receipt's free text, a `string` property or a `list` of strings, is the agent's own words, and it stays on the machine. The local ledger keeps the whole value; `nodrail runs receipts` and the MCP `list_receipts` tool read it there. Text leaves only when both say so:
+A receipt's free text, a `string` property or a `list` of strings, is the agent's own words, and it stays on the machine. The local ledger keeps the whole value; `nodrail runs query` and the MCP `query_steps` tool read it there. Text leaves only when both say so:
 
 - the contract marks the property `share: cloud` (`share: local` is the default, and writing it changes nothing, digest included), and
 - the project opts in with `connect.receipt_text: cloud` in `nodrail.yaml` (`local` is the default).

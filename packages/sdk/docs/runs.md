@@ -146,7 +146,7 @@ reason: two tests time out on CI but pass locally
 lesson: run the slow suite before handing back
 ```
 
-`reason` and `lesson` are text (at most 2,000 characters each; anything else is ignored and never costs the verdict). The local run ledger keeps them with the step, and `nodrail runs receipts` and the MCP `list_receipts` tool (`source: local`) list them, so an MCP client you start can read them. A hook from this release never sends them to Nodrail; a hook older than this release sends the block as written, and the control plane keeps neither.
+`reason` and `lesson` are text (at most 2,000 characters each; anything else is ignored and never costs the verdict). The local run ledger keeps them with the step, and `nodrail runs query --list` and the MCP `query_steps` tool (`source: local`, with `list`) list them, so an MCP client you start can read them. A hook from this release never sends them to Nodrail; a hook older than this release sends the block as written, and the control plane keeps neither.
 
 ### What leaves the machine
 
@@ -271,7 +271,7 @@ What the hook does with each event:
 
 | Event                              | Recorded                                                                                                                                                                                                                               | Decided                                                                                  |
 | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `PreToolUse`                       | An action: tool, operation, outcome, and the step that took it (`agent_id`, `agent_type`), or `main`                                                                                                                                   | Rules, gates and budgets, with the run's history                                         |
+| `PreToolUse`                       | An action: tool, operation, outcome, the gate that denied it (`gate`), and the step that took it (`agent_id`, `agent_type`), or `main`                                                                                                 | Rules, gates and budgets, with the run's history                                         |
 | `SubagentStart`                    | The step starts                                                                                                                                                                                                                        | Nothing                                                                                  |
 | `SubagentStop`                     | The step finishes, with the receipt read from its last message                                                                                                                                                                         | Nothing; a step that sent no receipt finishes with no verdict                            |
 | `PreToolUse` on `SubagentHandback` | A subagent in `auto` permission mode hands back its report: the step finishes with the receipt it carries once the call goes ahead (it does when no rule covers it), and the stop that follows, which carries no message, adds nothing | With a receipt contract, an invalid or missing receipt is denied so the subagent resends |
@@ -385,7 +385,7 @@ keys:
     share: cloud
 ```
 
-Then `nodrail runs --key issue=ENG-123` lists its runs, `nodrail mcp`'s `list_runs` takes `key: { issue: "ENG-123" }`, and spend, scorecards and PR outcomes group `by: key.issue`. See the [CLI recipe](../../cli/docs/cli.md#recipe-group-work-by-issue-key).
+Then `nodrail runs --key issue=ENG-123` lists its runs, `nodrail mcp`'s `list_runs` takes `key: { issue: "ENG-123" }`, spend and PR outcomes group `by: key.issue`, and the step query `group_by: key.issue`. See the [CLI recipe](../../cli/docs/cli.md#recipe-group-work-by-issue-key).
 
 ### Reading the ledger
 

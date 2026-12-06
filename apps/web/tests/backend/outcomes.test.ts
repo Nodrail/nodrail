@@ -27,7 +27,6 @@ import {
   outcomeRunKey,
 } from "@/server/modules/outcomes/ingest";
 import { listOutcomes, outcomeInsights } from "@/server/modules/outcomes/reads";
-import { getScorecard } from "@/server/modules/reports/scorecard";
 import { listLocalRuns } from "@/server/modules/reporting/list";
 import { getRunSummary, listRuns } from "@/server/modules/runs";
 import { runRefOf } from "@/server/modules/usage/sessions";
@@ -664,13 +663,6 @@ describe("cost per merged and surviving PR", () => {
       ["No Nodrail agent", 1],
       ["No measured usage", 1],
     ]);
-    const scorecard = await asOwner((context) =>
-      getScorecard(context, "development", { days: 30, by: "agent" }),
-    );
-    expect(scorecard.rows.find((row) => row.key === "reviewer")).toMatchObject({
-      measuredUsage: { costUsd: "0.25" },
-      outcomes: { merged: 1, costPerMergedUsd: "0.25" },
-    });
     const project = await asOwner((context) =>
       outcomeInsights(context, "development", "30d", "project"),
     );

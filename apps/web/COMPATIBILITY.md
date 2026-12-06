@@ -177,22 +177,31 @@ Every run limit is one shape, counted one way: by (limit, value).
   can't see the new store: update every hook of a clone together. `nodrail dispatch` is now
   `nodrail leases list | release <ref> --confirm-ended`.
 
+## The step query
+
+`nodrail runs query --source cloud`, MCP `query_steps` with a token and the
+console's Insights read `GET /api/v1/runs/steps`, which replaces
+`GET /api/v1/runs/receipts` and `GET /api/v1/insights/scorecard`. A server
+without it answers 404; local queries need no server. It needs no migration:
+it reads the tables and indexes `ScrubReceiptText` and receipt telemetry
+already keep.
+
 ## Receipt telemetry (schema 3)
 
 `telemetry.traces.receipts: true` turns a report-only project's OTLP export
 into schema 3 and adds a `nodrail.contract.event` span for each declared
-receipt, with only its projected fields. The Insights scorecard can then
-group those finishes by a receipt field. A server from before this revision
-keeps the receipt events but has no `field` grouping, so the events count
-toward a field scorecard once the server is upgraded. A receipt whose
+receipt, with only its projected fields. The step query (`GET /api/v1/runs/steps`,
+Insights) can then group those finishes by a receipt field. A server from
+before the step query keeps the receipt events, so they count once the
+server is upgraded. A receipt whose
 projection digest isn't registered is rejected either way. A CLI or SDK from before this
 revision rejects a telemetry file with `receipts`, as the file's schema is
 strict: the hook warns and turns telemetry off, and decisions are
 unaffected. Update the CLI and hook before setting it.
 
-Scorecard attribution in both report-only and connected projects comes
-from receipts the agents report about their own work. Treat a field
-scorecard as the agents' account, checked for shape, not as an audit.
+Grouping by a receipt field, in report-only and connected projects alike,
+reads receipts the agents report about their own work. Treat it as the
+agents' account, checked for shape, not as an audit.
 
 ## Receipt text (`@nodrail/sdk` 0.14, `@nodrail/cli` 0.12)
 
@@ -201,7 +210,7 @@ From this release a hook sends a declared receipt as it read it
 written, and a contract may mark text `share: cloud`. The server that
 accepts both is the one built from this release, with its migrations
 (`ScrubReceiptText` takes unshared text out of rows kept before, and indexes
-finished steps for `GET /api/v1/runs/receipts`). Against an older server:
+finished steps for `GET /api/v1/runs/steps`). Against an older server:
 
 | Who                                   | What happens                                                                                                                                                                                                                                           |
 | ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

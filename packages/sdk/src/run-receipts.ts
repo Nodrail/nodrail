@@ -35,6 +35,14 @@ export function shortfall(
   );
 }
 
+/**
+ * Whether the requirement accepts the step's receipt as it was written:
+ * its contract and value, without the revision it must be current for.
+ */
+export const accepts = (event: Finished, requirement: Requirement) =>
+  (receiptShortfall(event, requirement) ??
+    valueShortfall(event, requirement)) === null;
+
 /** With a contract: only a valid receipt, read with the pinned contract, counts. */
 function receiptShortfall(event: Finished, requirement: Requirement) {
   if (!requirement.contract) return null;

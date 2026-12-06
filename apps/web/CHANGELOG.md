@@ -2,8 +2,7 @@
 
 ## Unreleased
 
-- The agent scorecard counts a report-only agent once per project, as field grouping does, instead of once per run. Filtering a field scorecard by agent matches names in any case.
-- Insights says when the scorecard's field path isn't one, keeping what was typed, instead of silently showing the agent view. The preset views say again that spend includes measured and estimated usage, and a field view says its values come from the receipts agents report.
+- Insights' agent scorecard is now the step query (`GET /api/v1/runs/steps`): finished steps grouped by any field of a step's record or a declared key, with count, first pass, gate holds, reported spend and spend per merged PR. It says when a grouping isn't a field path or key, keeping what was typed, and an old `?field=` link groups by `value.<field>`. `GET /api/v1/insights/scorecard` and `GET /api/v1/runs/receipts`, never released, are gone.
 - A run limit grouped by a brief field no longer refuses every call of a connected run. The access check answers it only for a call the hook marks `dispatch=1`, a subagent dispatch, which it still refuses (or warns of in `mode: warn`) because it can't count dispatches by brief field yet.
 
 - Moved public source and releases to [Nodrail/nodrail](https://github.com/Nodrail/nodrail). Public CI starts Mailpit for the real SMTP notification test.

@@ -22,49 +22,48 @@ const read = { management: "read" } as const;
 const write = { management: "rules:write" } as const;
 const reporting = { management: "inventory:write", bearerOnly: true } as const;
 
-/** The API answers in snake_case (wire.ts). */
-const receiptList = z.object({
-  items: z.array(
+const scalar = z.union([z.string(), z.number(), z.boolean()]);
+const measured = z.union([
+  z.number(),
+  z.null(),
+  z.object({ count: z.number().int(), of: z.number().int() }),
+  z.object({ held: z.number().int(), of: z.number().int() }),
+  z.object({ sum: z.number().nullable(), merged: z.number().int() }),
+]);
+
+/** The step query's answer; `values` and `record` keep their own keys. */
+const stepAnswer = z.object({
+  source: z.literal("cloud"),
+  since: z.string(),
+  group_by: z.string().nullable(),
+  measures: z.array(z.string()),
+  rows: z.array(
     z.object({
-      run_id: z.uuid(),
-      run: z.string(),
-      step: z.string(),
-      agent: z.string(),
-      finished_at: z.iso.datetime(),
-      verdict: z.string().nullable(),
-      findings: z
-        .union([z.array(z.string()), z.number().int()])
-        .nullable()
+      group: scalar.nullable(),
+      values: z
+        .record(z.string(), measured)
         .describe(
-          "A fixed receipt's categories; a declared receipt's count, or null",
-        ),
-      usage: z.object({
-        tokens: z.number().optional(),
-        usd: z.number().optional(),
-      }),
-      state: z
-        .enum(["valid", "invalid", "missing"])
-        .nullable()
-        .describe("A declared receipt's reading; null for a fixed receipt"),
-      contract: z.string().nullable(),
-      issues: z.array(z.string()).describe("Path and code, never a value"),
-      stale: z
-        .boolean()
-        .describe(
-          "Contract out of date: the hook read it with another revision, so it has no verdict and counts for nothing",
-        ),
-      value: z
-        .record(z.string(), z.unknown())
-        .nullable()
-        .describe(
-          "A valid declared receipt's value without classified values, and with no free text but what the contract marks share: cloud, redacted and capped (a connected project's hook sends it only with connect.receipt_text: cloud). Null for steps kept before Cloud dropped unshared text and not yet scrubbed",
+          "By measure as written: count and sum(<path>) are numbers; first_pass { count, of }; gate_fail_rate { held, of }; per_merged(<path>) { sum, merged }",
         ),
     }),
   ),
-  next_cursor: z
-    .string()
-    .nullable()
-    .describe("Pass back as cursor for the next, older page"),
+  truncated: z
+    .boolean()
+    .describe("More groups than the 500 answered: narrow the query"),
+  steps: z
+    .array(
+      z.object({
+        run: z.string(),
+        step: z.string(),
+        at: z.iso.datetime(),
+        record: z
+          .record(z.string(), z.unknown())
+          .describe(
+            "agent, verdict, findings, usage, state, contract, and value: a declared receipt's value as Cloud keeps it, with no free text but what its contract marks share: cloud",
+          ),
+      }),
+    )
+    .optional(),
 });
 
 export const existingOperations = [
@@ -97,9 +96,9 @@ export const existingOperations = [
   }),
   operation(
     "get",
-    "/runs/receipts",
-    "List finished steps' receipts, newest first",
-    { auth: read, query: input.receiptsApiQuery, result: receiptList },
+    "/runs/steps",
+    "Count, sum and rate finished steps, grouped by a field or a declared key",
+    { auth: read, query: input.stepsApiQuery, result: stepAnswer },
   ),
   operation("get", "/runs/{id}", "Read a run timeline", { auth: read, query }),
   operation("get", "/insights", "Read decision and rule metrics", {

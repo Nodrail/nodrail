@@ -30,7 +30,7 @@ import {
   requirePolicyOwnership,
 } from "@/server/modules/runtime/policy-revision";
 import { touch } from "@/server/modules/runtime/touch";
-import { SHARED_ONLY } from "./receipts";
+import { SHARED_ONLY } from "@/server/db/receipt-scrub";
 import {
   liveRunPolicy,
   liveRunPolicyIn,
