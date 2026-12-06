@@ -142,8 +142,9 @@ export const queriesField = z
   });
 
 /**
- * The query as URL parameters: `key.<name>` and `where.<path>` each once,
- * lists joined with commas.
+ * The query as URL parameters: `key.<name>` and `where.<path>` each once.
+ * A `where` field's values go as a JSON array of strings, so a value may
+ * hold a comma; `measures` (whose grammar has none) are joined with commas.
  */
 export function stepQueryParams(query: StepQuery): Record<string, string> {
   const params: Record<string, string> = {
@@ -156,8 +157,19 @@ export function stepQueryParams(query: StepQuery): Record<string, string> {
   for (const [name, value] of Object.entries(query.keys ?? {}))
     params[`key.${name}`] = value;
   for (const [path, values] of Object.entries(query.where ?? {}))
-    params[`where.${path}`] = values.join(",");
+    params[`where.${path}`] = JSON.stringify(values);
   return params;
+}
+
+/** A `where.<path>` parameter: a JSON array of values, or one value. */
+function whereValues(value: unknown) {
+  if (typeof value !== "string" || !value.startsWith("[")) return value;
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return Array.isArray(parsed) ? parsed : value;
+  } catch {
+    return value;
+  }
 }
 
 /** URL parameters, gathered into a query for `stepQuery` to check. */
@@ -170,8 +182,7 @@ export function stepQueryFromParams(
   for (const [name, value] of Object.entries(params)) {
     if (name.startsWith("key.")) keys[name.slice(4)] = value;
     else if (name.startsWith("where."))
-      where[name.slice(6)] =
-        typeof value === "string" ? value.split(",") : value;
+      where[name.slice(6)] = whereValues(value);
     else if (name === "measures" && typeof value === "string")
       query.measures = value.split(",");
     else query[name] = value;
@@ -242,18 +253,21 @@ export function requirementsByAgent(gates: readonly PolicyGate[]) {
 }
 
 /**
- * Whether a gate is about this tool and operation, as the read counts it
- * locally: the run ledger keeps no call's resource, so a local
- * gate_fail_rate counts every call of a gated tool and operation. Cloud
- * also matches the gate's resource.
+ * Whether a gate in force at the call is about its tool and operation, as
+ * the read counts it locally: the run ledger keeps no call's resource or
+ * parameters, so a local gate_fail_rate counts every call of a gated tool
+ * and operation. Cloud matches a call the way the gate does when deciding.
  */
 export const gateCovers = (
   gates: readonly PolicyGate[],
-  tool: string,
-  operation: string,
+  call: { tool: string; operation: string; at: string },
 ) =>
   gates.some(
-    (gate) => gate.toolKey === tool && gate.operationKey === operation,
+    (gate) =>
+      gate.toolKey === call.tool &&
+      gate.operationKey === call.operation &&
+      (gate.expiresAt === null ||
+        Date.parse(gate.expiresAt) > Date.parse(call.at)),
   );
 
 export type FirstPass = { count: number; of: number };
@@ -278,6 +292,8 @@ export type QueryAnswer = {
   truncated: boolean;
   /** With `list`: the newest matching steps. */
   steps?: ListedStep[];
+  /** Why a measure is null or narrower here, when it is. */
+  notes?: string[];
 };
 
 /** One finished step, as a list shows it. */
@@ -298,15 +314,37 @@ export const newestSteps = (steps: ListedStep[], limit: number) =>
 export const tidy = (value: number | null) =>
   value === null ? null : Number(value.toFixed(9));
 
-/** Rows in a stable order: by value, steps without one last. */
+const TYPE_ORDER = { boolean: 0, number: 1, string: 2 } as const;
+
+/** Two group values in the answer's order (Cloud's SQL orders the same). */
+export function compareGroups(a: Scalar | null, b: Scalar | null) {
+  if (a === null || b === null) return a === b ? 0 : a === null ? 1 : -1;
+  const types =
+    TYPE_ORDER[typeof a as keyof typeof TYPE_ORDER] -
+    TYPE_ORDER[typeof b as keyof typeof TYPE_ORDER];
+  if (types !== 0) return types;
+  if (typeof a === "number") return a - (b as number);
+  return byCodePoint(String(a), String(b));
+}
+
+/** Text by Unicode code point, as SQL's "C" collation orders UTF-8. */
+function byCodePoint(a: string, b: string) {
+  let left = 0;
+  let right = 0;
+  while (left < a.length && right < b.length) {
+    const one = a.codePointAt(left)!;
+    const other = b.codePointAt(right)!;
+    if (one !== other) return one - other;
+    left += one > 0xffff ? 2 : 1;
+    right += other > 0xffff ? 2 : 1;
+  }
+  return a.length - left - (b.length - right);
+}
+
+/**
+ * Rows in a stable order, the same locally and in Cloud: booleans, then
+ * numbers, then text by code point, steps without a value last.
+ */
 export function sortRows<T extends { group: Scalar | null }>(rows: T[]) {
-  return [...rows].sort((a, b) =>
-    a.group === null
-      ? 1
-      : b.group === null
-        ? -1
-        : typeof a.group === "number" && typeof b.group === "number"
-          ? a.group - b.group
-          : String(a.group).localeCompare(String(b.group)),
-  );
+  return [...rows].sort((a, b) => compareGroups(a.group, b.group));
 }

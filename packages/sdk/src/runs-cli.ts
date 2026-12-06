@@ -5,10 +5,8 @@ import {
   readRuns,
   type Environment,
 } from "./ledger.ts";
-import type { RunEvent } from "./runs.ts";
-import type { StepQuery } from "./step-query.ts";
-import { queryRuns } from "./step-reducer.ts";
 import { pinnedKeys } from "./run-keys.ts";
+import { isAgentEvent, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
 
@@ -81,44 +79,38 @@ function show(run: string, events: RunEvent[], out: Out) {
   flush();
 }
 
-/** The whole ledger: the report reads every run it keeps, however old. */
-const WHOLE_LEDGER = "9999d";
+type Tally = { steps: number; verdicts: Map<string, number>; held: number };
 
-/**
- * Per agent: steps and verdicts (the step query, by verdict), and how many
- * of its actions were held.
- */
+/** Per agent: steps, verdicts, and how many of its actions were held. */
 function report(runs: { run: string; events: RunEvent[] }[], out: Out) {
-  out.log(`${runs.length} runs`);
-  const held = new Map<string, number>();
+  const agents = new Map<string, Tally>();
+  const of = (agent: string) => {
+    const tally = agents.get(agent) ?? {
+      steps: 0,
+      verdicts: new Map(),
+      held: 0,
+    };
+    agents.set(agent, tally);
+    return tally;
+  };
   for (const { events } of runs)
-    for (const event of events)
-      if (event.type === "action")
-        held.set(
-          event.agent,
-          (held.get(event.agent) ?? 0) + (event.outcome === "allow" ? 0 : 1),
-        );
-  const byVerdict = (agent: string) =>
-    queryRuns(runs, {
-      agent,
-      since: WHOLE_LEDGER,
-      group_by: "verdict",
-      measures: ["count"],
-    } satisfies StepQuery).rows;
-  const agents = queryRuns(runs, {
-    since: WHOLE_LEDGER,
-    group_by: "agent",
-    measures: ["count"],
-  }).rows.map((row) => String(row.group));
-  for (const agent of [...new Set([...agents, ...held.keys()])].sort()) {
-    const verdicts = byVerdict(agent);
-    const count = (row: (typeof verdicts)[number]) => Number(row.values.count);
-    const steps = verdicts.reduce((sum, row) => sum + count(row), 0);
-    const said = verdicts.map(
-      (row) => `${row.group ?? "no receipt"} ${count(row)}`,
-    );
+    for (const event of events) {
+      if (!isAgentEvent(event)) continue;
+      const tally = of(event.agent);
+      if (event.type === "step.finished") {
+        tally.steps += 1;
+        const verdict = event.verdict ?? "no receipt";
+        tally.verdicts.set(verdict, (tally.verdicts.get(verdict) ?? 0) + 1);
+      }
+      if (event.type === "action" && event.outcome !== "allow") tally.held += 1;
+    }
+  out.log(`${runs.length} runs`);
+  for (const [agent, { steps, verdicts, held }] of [...agents].sort(
+    ([a], [b]) => a.localeCompare(b),
+  )) {
+    const said = [...verdicts].map(([verdict, count]) => `${verdict} ${count}`);
     out.log(
-      `  ${agent}: ${steps} steps${said.length ? ` (${said.join(", ")})` : ""}, ${held.get(agent) ?? 0} actions held`,
+      `  ${agent}: ${steps} steps${said.length ? ` (${said.join(", ")})` : ""}, ${held} actions held`,
     );
   }
 }

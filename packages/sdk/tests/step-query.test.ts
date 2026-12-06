@@ -10,9 +10,10 @@ import {
   stepQuery,
   stepQueryFromParams,
   stepQueryParams,
+  sortRows,
   type StepQueryInput,
 } from "../src/step-query";
-import { queryRuns } from "../src/step-reducer";
+import { PER_MERGED_NEEDS_CLOUD, queryRuns } from "../src/step-reducer";
 
 const NOW = new Date("2026-12-01T12:00:00Z");
 const ago = (minutes: number) =>
@@ -39,6 +40,7 @@ const action = (
   step: string | null,
   outcome: "allow" | "deny",
   operation = "git.push",
+  gate?: string,
 ): RunEvent => ({
   type: "action",
   step,
@@ -47,6 +49,7 @@ const action = (
   tool: "shell",
   operation,
   outcome,
+  ...(gate ? { gate } : {}),
 });
 
 const pinned = (value: string): RunEvent => ({
@@ -179,7 +182,7 @@ describe("the query", () => {
     ]);
   });
 
-  test("gate_fail_rate counts every call a gate is about, held or not", () => {
+  test("gate_fail_rate counts the calls a gate is about, and those a gate denied", () => {
     const step = finished("dev", "done");
     const runs = [
       {
@@ -189,8 +192,13 @@ describe("the query", () => {
             "dev",
             step.type === "step.finished" ? step.step : null,
             "deny",
+            "git.push",
+            gate.id,
           ),
           action("dev", null, "allow"),
+          // Denied by a rule, not a gate: covered, not held.
+          action("dev", null, "deny"),
+          // Not a gated call, and a rule denied it: not counted.
           action("dev", null, "deny", "git.status"),
           step,
         ],
@@ -205,29 +213,37 @@ describe("the query", () => {
         },
       ).rows,
     ).toEqual([
-      { group: "dev", values: { gate_fail_rate: { held: 1, of: 2 } } },
+      { group: "dev", values: { gate_fail_rate: { held: 1, of: 3 } } },
+    ]);
+    // A gate that expired before the calls covers none of them.
+    const expired = { ...gate, expiresAt: ago(60 * 24) };
+    expect(
+      ask(runs, { measures: ["gate_fail_rate"] }, { gates: [expired] }).rows,
+    ).toEqual([
+      { group: null, values: { gate_fail_rate: { held: 1, of: 1 } } },
     ]);
   });
 
-  test("per_merged sums the steps of runs that merged, per merged run", () => {
+  test("per_merged is unknown locally, and says why", () => {
     const runs = [
       { run: "a", events: [finished("dev", "done", { usage: { usd: 2 } })] },
-      { run: "b", events: [finished("dev", "done", { usage: { usd: 3 } })] },
-      { run: "c", events: [finished("dev", "done", { usage: { usd: 4 } })] },
     ];
-    const measures = ["per_merged(usage.usd)"];
-    expect(
-      ask(runs, { measures }, { merged: (run) => run !== "b" }).rows,
-    ).toEqual([
-      {
-        group: null,
-        values: { "per_merged(usage.usd)": { sum: 6, merged: 2 } },
-      },
-    ]);
+    const answer = ask(runs, { measures: ["count", "per_merged(usage.usd)"] });
     // The local ledger knows no pull requests: unknown, not zero.
-    expect(ask(runs, { measures }).rows[0]?.values).toEqual({
+    expect(answer.rows[0]?.values).toEqual({
+      count: 1,
       "per_merged(usage.usd)": null,
     });
+    expect(answer.notes).toEqual([PER_MERGED_NEEDS_CLOUD]);
+    expect(ask(runs, {}).notes).toBeUndefined();
+  });
+
+  test("groups come in one order: booleans, numbers, text by code point, none last", () => {
+    expect(
+      sortRows(
+        [null, "b", 10, "B", true, 2, "é", false].map((group) => ({ group })),
+      ).map(({ group }) => group),
+    ).toEqual([false, true, 2, 10, "B", "b", "é", null]);
   });
 
   test("list gives the newest matching steps with their records and notes", () => {
@@ -274,7 +290,11 @@ describe("the query's grammar", () => {
   test("a query goes over the wire and back unchanged", () => {
     const sent = query({
       agent: "qa",
-      where: { verdict: ["pass", "ship"], "value.score": 3 },
+      where: {
+        verdict: ["pass", "ship"],
+        "value.score": 3,
+        "value.note": "a,b",
+      },
       keys: { issue: "ENG-1" },
       since: "7d",
       group_by: "key.issue",
@@ -283,12 +303,17 @@ describe("the query's grammar", () => {
     });
     const params = stepQueryParams(sent);
     expect(params).toMatchObject({
-      "where.verdict": "pass,ship",
+      "where.verdict": '["pass","ship"]',
+      "where.value.note": '["a,b"]',
       "key.issue": "ENG-1",
       measures: "count,first_pass",
       list: "5",
     });
     expect(stepQuery.parse(stepQueryFromParams(params))).toEqual(sent);
+    // A person writes one value plainly, commas and all.
+    expect(
+      stepQuery.parse(stepQueryFromParams({ "where.verdict": "a,b" })).where,
+    ).toEqual({ verdict: ["a,b"] });
   });
 
   test("saved queries are named reads", () => {

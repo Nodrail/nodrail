@@ -36,7 +36,7 @@ const usage = (metric: "usd" | "tokens") => `
   CASE WHEN jsonb_typeof(receipt->'usage'->'${metric}') = 'number'
        THEN (receipt->'usage'->>'${metric}')::float8 END AS ${metric}`;
 
-const actionRow = z.object({
+export const actionRow = z.object({
   id: z.uuid(),
   run_id: z.uuid(),
   decided_by: z.enum(["server", "host"]),
@@ -54,7 +54,7 @@ const actionRow = z.object({
     .nullable(),
 });
 
-const toAction = (row: z.infer<typeof actionRow>): ReportAction => ({
+export const toAction = (row: z.infer<typeof actionRow>): ReportAction => ({
   id: row.id,
   runId: row.run_id,
   decidedBy: row.decided_by,
@@ -74,7 +74,7 @@ const toAction = (row: z.infer<typeof actionRow>): ReportAction => ({
  * The parameters gates read when they match: their conditions' fields and a
  * compound command's parts. Nothing else of what an agent sent is loaded.
  */
-const paramKeys = (gates: PolicyGate[]) => [
+export const paramKeys = (gates: PolicyGate[]) => [
   ...new Set([
     "parts",
     ...gates.flatMap((gate) =>

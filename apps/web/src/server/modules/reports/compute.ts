@@ -104,7 +104,7 @@ const isAccepted = (
 ) => verdict !== null && (rules.accepted.get(agent)?.has(verdict) ?? false);
 
 /** A gate covers an action the way it matches one when deciding. */
-function covers(gate: PolicyGate, action: ReportAction) {
+export function covers(gate: PolicyGate, action: ReportAction) {
   if (action.hold?.kind === "gate" && action.hold.id === gate.id) return true;
   const rule = {
     logicalRuleId: gate.id,

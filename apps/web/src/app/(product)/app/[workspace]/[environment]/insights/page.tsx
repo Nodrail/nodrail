@@ -27,8 +27,12 @@ export default async function InsightsPage({
   const { workspace, environment } = await params;
   const days = reportWindow(firstParam((await searchParams).days));
   const query = await searchParams;
-  // An empty box groups by agent; a grouping that isn't one is said, not dropped.
-  const groupBy = firstParam(query.group_by)?.trim() || undefined;
+  // An empty box groups by agent; a grouping that isn't one is said, not
+  // dropped. A link from before the step query names a receipt `field`.
+  const field = firstParam(query.field)?.trim();
+  const groupBy =
+    firstParam(query.group_by)?.trim() ||
+    (field ? `value.${field}` : undefined);
   const selected = stepQuery.safeParse({ group_by: groupBy });
   const view = await loadWorkspaceView(workspace);
   const base = appPath(workspace, environment);

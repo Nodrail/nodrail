@@ -336,7 +336,14 @@ describe("two runs with the same value add up", () => {
     expect(none.runs).toEqual([]);
   });
 
-  test("the step query groups a value's steps and the runs of it that merged", async () => {
+  test("the step query groups a value's steps and the pull requests they went into", async () => {
+    // The steps were done before their PRs merged (ten days ago).
+    await admin.query(
+      `UPDATE nodrail.run_steps
+       SET finished_at = finished_at - interval '12 days'
+       WHERE workspace_id = $1`,
+      [w.id],
+    );
     const reader = await readerToken(w);
     const measures = "count,per_merged(usage.usd)";
     const result = await getJson(

@@ -34,7 +34,7 @@ export class Params {
  * step keeps nothing but shared text; a fixed receipt's notes never reach
  * Cloud.
  */
-const connectedRecord = (s: string) => `jsonb_build_object(
+export const connectedRecord = (s: string) => `jsonb_build_object(
   'agent', ${s}.agent, 'verdict', ${s}.verdict,
   'findings', coalesce(${s}.receipt->'contract'->'findings', ${s}.receipt->'findings'),
   'usage', coalesce(${s}.receipt->'usage', '{}'::jsonb),
@@ -43,10 +43,17 @@ const connectedRecord = (s: string) => `jsonb_build_object(
   'value', CASE WHEN ${s}.receipt->>'text' = '${SHARED_ONLY}'
                 THEN ${s}.receipt->'contract'->'value' END)`;
 
+/** How far apart a step's two copies may finish and still be one step. */
+const SAME_FINISH = "interval '5 minutes'";
+
 /**
- * The finished steps in the window, connected and reported. A step a local
- * hook reported that its project's enrolled installation also sent through
- * connected mode is counted once, as the connected step.
+ * The finished steps in the window, connected and reported. Only reports
+ * bound to a project and machine count (a schema-1 or unbound report can't
+ * be told apart from the connected step it may repeat). A reported step
+ * that connected mode also sent counts once, as the connected step: the
+ * same run, step and agent, from the project's enrolled installation, or,
+ * when that installation has no enrollment to compare, finished within
+ * SAME_FINISH of the report.
  * $1 workspace, $2 environment, $3 window start, $4 sees the whole
  * workspace, $5 the person.
  */
@@ -61,22 +68,20 @@ connected AS (
   WHERE s.workspace_id = $1 AND r.environment_id = $2
     AND s.finished_at >= $3),
 finishes AS (
-  SELECT DISTINCT ON (e.user_id, coalesce(e.project_id::text, 'unbound:' || e.project),
-                      coalesce(e.machine, '-'), e.run, e.step)
-         e.user_id, e.project_id, e.project, e.machine, e.run, e.step,
+  SELECT DISTINCT ON (e.user_id, e.project_id, e.machine, e.run, e.step)
+         e.user_id, e.project_id, e.machine, e.run, e.step,
          e.agent, e.occurred_at, e.keys, e.details
   FROM nodrail.reported_events e
   WHERE e.workspace_id = $1 AND e.environment_id = $2 AND e.occurred_at >= $3
     AND e.kind = 'run.event' AND e.source = 'local' AND e.run_event = 'step.finished'
+    AND e.project_id IS NOT NULL AND e.machine IS NOT NULL
     AND e.run IS NOT NULL AND e.step IS NOT NULL AND e.agent IS NOT NULL
     AND ($4 OR e.user_id = $5)
-  ORDER BY e.user_id, coalesce(e.project_id::text, 'unbound:' || e.project),
-           coalesce(e.machine, '-'), e.run, e.step,
+  ORDER BY e.user_id, e.project_id, e.machine, e.run, e.step,
            e.occurred_at DESC, e.received_at DESC, e.id DESC),
 reported AS (
   SELECT f.run AS run_ref,
-         concat_ws('/', 'reported', f.user_id, coalesce(f.project_id::text, 'unbound:' || f.project),
-                   coalesce(f.machine, '-'), f.run) AS run_id,
+         concat_ws('/', 'reported', f.user_id, f.project_id, f.machine, f.run) AS run_id,
          f.run AS run_name, f.step, lower(f.agent) AS agent,
          f.occurred_at AS at, f.keys,
          jsonb_build_object(
@@ -107,11 +112,17 @@ reported AS (
     JOIN nodrail.run_steps s
       ON s.workspace_id = r.workspace_id AND s.run_id = r.id
     WHERE r.workspace_id = $1 AND r.environment_id = $2 AND r.key_ref = f.run
-      AND i.enrollment_project_id = f.project_id
-      AND i.enrollment_owner_id = f.user_id
-      AND replace(i.enrollment_machine_id::text, '-', '') = f.machine
       AND s.step_key = f.step AND s.agent = lower(f.agent)
-      AND s.finished_at IS NOT NULL)),
+      AND s.finished_at IS NOT NULL
+      AND CASE WHEN i.enrollment_project_id IS NULL
+                 OR i.enrollment_owner_id IS NULL
+                 OR i.enrollment_machine_id IS NULL
+            THEN s.finished_at BETWEEN f.occurred_at - ${SAME_FINISH}
+                                   AND f.occurred_at + ${SAME_FINISH}
+            ELSE i.enrollment_project_id = f.project_id
+             AND i.enrollment_owner_id = f.user_id
+             AND replace(i.enrollment_machine_id::text, '-', '') = f.machine
+          END)),
 steps AS (
   SELECT *, row_number() OVER (
               PARTITION BY run_id, agent ORDER BY at, step) = 1 AS first
@@ -219,8 +230,8 @@ export function measureColumns(
       return [`sum(${numberAt(params, measure.path)})::float8 AS ${name}`];
     if (measure.kind === "per_merged")
       return [
-        `sum(${numberAt(params, measure.path)}) FILTER (WHERE merged)::float8 AS ${name}`,
-        `count(DISTINCT run_id) FILTER (WHERE merged)::int AS ${name}_of`,
+        `sum(${numberAt(params, measure.path)}) FILTER (WHERE pr IS NOT NULL)::float8 AS ${name}`,
+        `count(DISTINCT pr)::int AS ${name}_of`,
       ];
     if (measure.kind === "first_pass") {
       const first = `first AND agent = ANY(${params.add(checked)}::text[])`;
@@ -232,6 +243,33 @@ export function measureColumns(
     return [];
   });
 }
+
+/**
+ * Grouped rows (a `g` column) in the SDK's `sortRows` order, so both sides
+ * keep the same groups when they cut the answer: booleans, numbers, then
+ * text by code point (the "C" collation of UTF-8), no value last.
+ */
+export const ordered = (grouped: string, limit: number) => `
+  SELECT * FROM (${grouped}) grouped
+  ORDER BY (g IS NULL), jsonb_typeof(g),
+    CASE WHEN jsonb_typeof(g) = 'boolean' THEN (g #>> '{}')::boolean END,
+    CASE WHEN jsonb_typeof(g) = 'number' THEN (g #>> '{}')::numeric END,
+    (g #>> '{}') COLLATE "C"
+  LIMIT ${limit}`;
+
+/**
+ * The pull request each step's work went into: the first merge, from its
+ * run's branch, at or after the step finished (as outcomes attribute a
+ * run's cost to each merge). A base branch's runs merge none. Its $
+ * parameter: the base branches' run refs.
+ */
+export const mergeOf = (bases: string) => `LEFT JOIN LATERAL (
+    SELECT o.repository || '#' || o.pr_number AS pr
+    FROM nodrail.pr_outcomes o
+    WHERE o.workspace_id = $1 AND o.environment_id = $2
+      AND o.run_ref = steps.run_ref AND o.merged_at >= steps.at
+      AND NOT (steps.run_ref = ANY(${bases}::text[]))
+    ORDER BY o.merged_at, o.id LIMIT 1) merge ON true`;
 
 export const measuresOf = (query: StepQuery) =>
   query.measures.map((text) => parseMeasure(text)!);

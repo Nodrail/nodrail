@@ -104,12 +104,26 @@ describe("nodrail runs query", () => {
     expect(
       (await answer("--where", "state=invalid", "--group-by", "agent")).rows,
     ).toEqual([{ group: "reviewer", values: { count: 1 } }]);
+    // Repeat a path for more values; a value is taken whole, commas and all.
+    expect(
+      (await answer("--where", "verdict=fail", "--where", "verdict=pass")).rows,
+    ).toEqual([{ group: null, values: { count: 2 } }]);
+    expect((await answer("--where", "verdict=fail,pass")).rows).toEqual([]);
     expect(
       (await answer("--measure", "count", "--measure", "sum(usage.tokens)"))
         .rows,
     ).toEqual([
       { group: null, values: { count: 3, "sum(usage.tokens)": 1200 } },
     ]);
+  });
+
+  test("per_merged is null on this machine, and the answer says why", async () => {
+    const { cwd, env } = ledger();
+    const io = fakeIo({ cwd, env });
+    expect(
+      await io.run("runs", "query", "--measure", "per_merged(usage.usd)"),
+    ).toBe(0);
+    expect(io.stdout()).toContain("the run ledger knows no pull requests");
   });
 
   test("a saved query runs by name, with flags added over it", async () => {

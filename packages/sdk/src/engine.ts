@@ -212,6 +212,7 @@ export {
   MAX_QUERY_GROUPS,
   STEP_PATH,
   STEP_SINCE,
+  compareGroups,
   fieldOf,
   gateCovers,
   newestSteps,
@@ -237,4 +238,8 @@ export {
   type StepQueryInput,
   type StepRecord,
 } from "./step-query.ts";
-export { queryRuns, type QueryContext } from "./step-reducer.ts";
+export {
+  PER_MERGED_NEEDS_CLOUD,
+  queryRuns,
+  type QueryContext,
+} from "./step-reducer.ts";

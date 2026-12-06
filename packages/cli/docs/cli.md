@@ -518,21 +518,23 @@ nodrail dispatch release 3f9a0c2e7b41 --confirm-ended   # the short session ref 
 
 ```sh
 nodrail runs query --group-by agent --measure count --measure first_pass --since 7d
-nodrail runs query --group-by value.team --where verdict=fail,blocked --key issue=ENG-123
+nodrail runs query --group-by value.team --where verdict=fail --where verdict=blocked --key issue=ENG-123
 nodrail runs query --agent qa --list 20 --json
 ```
 
-| Option                        | Meaning                                                                                        |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- |
-| `--group-by <path\|key.name>` | One row per value: `agent`, `verdict`, `state`, `value.<field>`, `usage.<field>`, `key.<name>` |
-| `--measure <m>`               | Repeat for more; `count` when none                                                             |
-| `--where <path>=<a>[,<b>]`    | Only steps whose field is one of these values, compared as text; repeat for more fields        |
-| `--agent <name>`              | One agent's steps, by any spelling of its name                                                 |
-| `--key <name>=<value>`        | Only runs with this value of a declared key                                                    |
-| `--since <span>`              | `30m`, `24h`, `7d`, up to `90d`; `30d` by default                                              |
-| `--list <n>`                  | Also the newest `n` matching steps (1 to 100), with their records, `reason` and `lesson`       |
-| `--source local\|cloud`       | This machine's ledger (default) or the control plane                                           |
-| `--json`                      | The answer as `query_steps` gives it                                                           |
+| Option                        | Meaning                                                                                                                  |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `--group-by <path\|key.name>` | One row per value: `agent`, `verdict`, `state`, `value.<field>`, `usage.<field>`, `key.<name>`                           |
+| `--measure <m>`               | Repeat for more; `count` when none                                                                                       |
+| `--where <path>=<value>`      | Only steps whose field has this value, compared as text; repeat the path for more values, another path for another field |
+| `--agent <name>`              | One agent's steps, by any spelling of its name                                                                           |
+| `--key <name>=<value>`        | Only runs with this value of a declared key                                                                              |
+| `--since <span>`              | `30m`, `24h`, `7d`, up to `90d`; `30d` by default                                                                        |
+| `--list <n>`                  | Also the newest `n` matching steps (1 to 100), with their records, `reason` and `lesson`                                 |
+| `--source local\|cloud`       | This machine's ledger (default) or the control plane                                                                     |
+| `--json`                      | The answer as `query_steps` gives it                                                                                     |
+
+`per_merged` needs Cloud: the run ledger knows no pull requests, so locally it is null and the answer says why. Locally a gate covers every call of its tool and operation; Cloud matches a call as the gate does (see [`query_steps`](mcp.md#querying-steps)).
 
 A team saves the queries it reads often in `nodrail.yaml`, by name, and runs them with `nodrail runs query <name>` or `query_steps` with `query: "<name>"`; flags add to a saved query. A scorecard is one:
 

@@ -1,6 +1,8 @@
 import "server-only";
 import {
+  MAIN_AGENT,
   MAX_QUERY_GROUPS,
+  compareGroups,
   sinceMs,
   sortRows,
   tidy,
@@ -12,22 +14,30 @@ import {
   type StepRecord,
 } from "@nodrail/sdk";
 import { agentName } from "@nodrail/sdk/hook-runs";
+import { z } from "zod";
 import { seesWholeWorkspace } from "@/contracts/v1/access";
-import type { WorkspaceContext } from "@/server/db/context";
+import { parseRows, type WorkspaceContext } from "@/server/db/context";
+import { baseRunRefs } from "@/server/modules/outcomes/reads";
+import { covers } from "@/server/modules/reports/compute";
+import { actionRow, paramKeys, toAction } from "@/server/modules/reports/index";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
 import { findEnvironment } from "@/server/modules/workspaces";
 import {
   Params,
   STEPS,
+  connectedRecord,
   filtersOf,
   groupOf,
   measureColumns,
   measuresOf,
+  mergeOf,
+  ordered,
 } from "./sql";
 
 // The step query (`GET /runs/steps`, MCP `query_steps` with a token, and the
-// console's Insights), aggregated in SQL: at most 90 days of steps, at most
-// MAX_QUERY_GROUPS + 1 groups and 100 listed steps come back.
+// console's Insights): steps aggregated in SQL, at most 90 days of them, at
+// most MAX_QUERY_GROUPS + 1 groups and 100 listed steps come back; calls a
+// gate covers are matched by the gates themselves, in batches.
 
 type Row = { g: string | number | boolean | null } & Record<string, unknown>;
 type Scope = { params: Params; query: StepQuery; agent: string | null };
@@ -65,86 +75,132 @@ function scopeFor(
 async function stepRows(
   context: WorkspaceContext,
   { params, query, agent }: Scope,
-  measures: Measure[],
-  gates: readonly PolicyGate[],
+  {
+    measures,
+    gates,
+    bases,
+  }: { measures: Measure[]; gates: readonly PolicyGate[]; bases: string[] },
 ) {
   const requirements = gates.flatMap((gate) => gate.requires);
   const group = groupOf(params, query);
   const columns = measureColumns(params, measures, requirements);
   const merged = measures.some((measure) => measure.kind === "per_merged")
-    ? `EXISTS (SELECT 1 FROM nodrail.pr_outcomes o
-               WHERE o.workspace_id = $1 AND o.environment_id = $2
-                 AND o.run_ref = steps.run_ref AND o.merged_at >= $3)`
-    : "false";
+    ? mergeOf(params.add(bases))
+    : "LEFT JOIN LATERAL (SELECT NULL::text AS pr) merge ON true";
   const where = filtersOf(params, query, agent);
   const rows: Row[] = await context.manager.query(
     `WITH ${STEPS},
-     kept AS (SELECT *, ${merged} AS merged FROM steps WHERE ${where})
-     SELECT ${group} AS g${columns.length ? `, ${columns.join(", ")}` : ""}
-     FROM kept GROUP BY 1 ORDER BY 1 LIMIT ${MAX_QUERY_GROUPS + 1}`,
+     kept AS (SELECT steps.*, merge.pr FROM steps ${merged} WHERE ${where})
+     ${ordered(
+       `SELECT ${group} AS g${columns.length ? `, ${columns.join(", ")}` : ""}
+        FROM kept GROUP BY 1`,
+       MAX_QUERY_GROUPS + 1,
+     )}`,
     params.values,
   );
   return rows;
 }
 
+/** Calls read a batch at a time, so no window's calls are all held at once. */
+const CALL_BATCH = 2000;
+const NO_CALL = "00000000-0000-0000-0000-000000000000";
+
+const callRow = actionRow.extend({
+  g: z.union([z.string(), z.number(), z.boolean()]).nullable(),
+  held: z.boolean(),
+});
+
+type CallGroups = Map<string, { g: Row["g"]; held: number; of: number }>;
+
 /**
- * gate_fail_rate, per group: the calls a gate is about (its tool, operation
- * and resource; not its parameter conditions) or held, whoever decided
+ * Keep the first MAX_QUERY_GROUPS + 1 groups in the answer's order: a group
+ * dropped here sorts after that many others, so it never comes back.
+ */
+function bounded(groups: CallGroups) {
+  if (groups.size <= 2 * (MAX_QUERY_GROUPS + 1)) return false;
+  const kept = [...groups.entries()]
+    .sort(([, a], [, b]) => compareGroups(a.g, b.g))
+    .slice(0, MAX_QUERY_GROUPS + 1);
+  groups.clear();
+  for (const [id, tally] of kept) groups.set(id, tally);
+  return true;
+}
+
+/**
+ * gate_fail_rate, per group: the calls a gate covers, as it matches a call
+ * when deciding (`covers`: its agent, installation, tool, operation,
+ * resource, conditions and expiry), and those a gate held, whoever decided
  * them. Cloud holds a call with `run_hold`; a host that decided names the
- * gate that denied it.
+ * gate that denied it. SQL narrows to the gates' tools and operations and
+ * groups each call by the step it was made in; the gates' own matching
+ * runs here, a batch at a time.
  */
 async function gateRows(
   context: WorkspaceContext,
   { params, query, agent }: Scope,
   gates: readonly PolicyGate[],
 ) {
-  const scopes = params.add(
-    JSON.stringify(
-      gates.map((gate) => ({
-        tool: gate.toolKey,
-        operation: gate.operationKey,
-        kind: gate.resource.kind,
-        match: gate.resource.match,
-        value: gate.resource.value ?? null,
-      })),
-    ),
-  );
+  const tools = params.add(gates.map((gate) => gate.toolKey));
+  const operations = params.add(gates.map((gate) => gate.operationKey));
   const gateIds = params.add(gates.map((gate) => gate.id));
+  const keys = params.add(paramKeys([...gates]));
   const group = groupOf(params, query);
   const where = filtersOf(params, query, agent);
-  const rows: Row[] = await context.manager.query(
-    `WITH calls AS (
-       SELECT coalesce(s.agent, 'main') AS agent, r.keys,
-              CASE WHEN s.id IS NULL THEN jsonb_build_object('agent', 'main')
-                   ELSE jsonb_build_object(
-                     'agent', s.agent, 'verdict', s.verdict,
-                     'usage', coalesce(s.receipt->'usage', '{}'::jsonb)) END AS rec,
-              (ar.run_hold->>'kind' = 'gate'
-               OR (ar.decided_by = 'host' AND ar.initial_evaluation = 'denied'
-                   AND ar.host_rule_id = ANY(${gateIds}::text[]))) AS held,
-              EXISTS (
-                SELECT 1 FROM jsonb_to_recordset(${scopes}::jsonb)
-                  AS g(tool text, operation text, kind text, match text, value text)
-                WHERE g.tool = ar.tool_key AND g.operation = ar.operation_key
-                  AND g.kind = ar.resource_kind
-                  AND (g.match = 'any'
-                       OR (g.match = 'exact' AND ar.resource_id = g.value)
-                       OR (g.match = 'prefix' AND starts_with(ar.resource_id, g.value)))
-              ) AS covered
-       FROM nodrail.action_requests ar
-       JOIN nodrail.runs r ON r.workspace_id = ar.workspace_id AND r.id = ar.run_id
-       LEFT JOIN nodrail.run_steps s
-         ON s.workspace_id = ar.workspace_id AND s.run_id = ar.run_id
-        AND s.step_key = ar.step_key
-       WHERE ar.workspace_id = $1 AND ar.environment_id = $2
-         AND ar.created_at >= $3)
-     SELECT ${group} AS g, count(*) FILTER (WHERE held)::int AS held,
-            count(*)::int AS of
-     FROM calls WHERE (covered OR held) AND ${where}
-     GROUP BY 1 ORDER BY 1 LIMIT ${MAX_QUERY_GROUPS + 1}`,
-    params.values,
-  );
-  return rows;
+  const cursor = params.add(NO_CALL);
+  const at = Number(cursor.slice(1)) - 1;
+  const groups: CallGroups = new Map();
+  let truncated = false;
+  for (;;) {
+    const rows = parseRows(
+      callRow,
+      await context.manager.query(
+        `WITH calls AS (
+           SELECT ar.id, ar.run_id, ar.decided_by, ar.created_at, s.agent AS step_agent,
+                  ar.agent_id, ar.installation_id, ar.tool_key, ar.operation_key,
+                  ar.resource_kind, ar.resource_id, ar.run_hold,
+                  COALESCE((SELECT jsonb_object_agg(p.key, p.value)
+                            FROM jsonb_each(ar.params_safe) p
+                            WHERE p.key = ANY(${keys}::text[])), '{}') AS params_safe,
+                  coalesce(s.agent, '${MAIN_AGENT}') AS agent, r.keys,
+                  CASE WHEN s.id IS NULL
+                       THEN jsonb_build_object('agent', '${MAIN_AGENT}')
+                       ELSE ${connectedRecord("s")} END AS rec,
+                  coalesce(ar.run_hold->>'kind' = 'gate', false)
+                   OR coalesce(ar.decided_by = 'host'
+                       AND ar.initial_evaluation = 'denied'
+                       AND ar.host_rule_id = ANY(${gateIds}::text[]), false) AS held,
+                  (ar.tool_key, ar.operation_key) IN (
+                    SELECT * FROM unnest(${tools}::text[], ${operations}::text[])) AS gated
+           FROM nodrail.action_requests ar
+           JOIN nodrail.runs r ON r.workspace_id = ar.workspace_id AND r.id = ar.run_id
+           LEFT JOIN nodrail.run_steps s
+             ON s.workspace_id = ar.workspace_id AND s.run_id = ar.run_id
+            AND s.step_key = ar.step_key
+           WHERE ar.workspace_id = $1 AND ar.environment_id = $2
+             AND ar.created_at >= $3 AND ar.id > ${cursor}::uuid)
+         SELECT id, run_id, decided_by, created_at, step_agent AS agent, agent_id,
+                installation_id, tool_key, operation_key, resource_kind,
+                resource_id, run_hold, params_safe, held, ${group} AS g
+         FROM calls WHERE (gated OR held) AND ${where}
+         ORDER BY id LIMIT ${CALL_BATCH}`,
+        params.values,
+      ),
+    );
+    for (const row of rows) {
+      const action = toAction(row);
+      if (!row.held && !gates.some((gate) => covers(gate, action))) continue;
+      const id = JSON.stringify(row.g);
+      const tally = groups.get(id) ?? { g: row.g, held: 0, of: 0 };
+      tally.of += 1;
+      if (row.held) tally.held += 1;
+      groups.set(id, tally);
+    }
+    truncated = bounded(groups) || truncated;
+    if (rows.length < CALL_BATCH) break;
+    params.values[at] = rows.at(-1)!.id;
+  }
+  const rows = [...groups.values()].sort((a, b) => compareGroups(a.g, b.g));
+  return { rows: rows as Row[], truncated };
 }
 
 /** The newest matching steps, with what Cloud keeps of each. */
@@ -219,37 +275,42 @@ export async function querySteps(
 ): Promise<QueryAnswer> {
   const environment = await findEnvironment(context, environmentSlug);
   const measures = measuresOf(query);
-  const gated = measures.some(
-    (measure) =>
-      measure.kind === "first_pass" || measure.kind === "gate_fail_rate",
-  );
-  const gates = gated
-    ? (await storedRunPolicy(context, environment.id)).gates
-    : [];
+  const uses = (kind: Measure["kind"]) =>
+    measures.some((measure) => measure.kind === kind);
+  const gates =
+    uses("first_pass") || uses("gate_fail_rate")
+      ? (await storedRunPolicy(context, environment.id)).gates
+      : [];
   const steps = await stepRows(
     context,
     scopeFor(context, environment.id, query),
-    measures,
-    gates,
+    {
+      measures,
+      gates,
+      bases: uses("per_merged")
+        ? await baseRunRefs(context, environment.id)
+        : [],
+    },
   );
-  const calls = measures.some((measure) => measure.kind === "gate_fail_rate")
+  const calls = uses("gate_fail_rate")
     ? await gateRows(
         context,
         scopeFor(context, environment.id, query, false),
         gates,
       )
     : null;
-  const rows = joined(measures, steps, calls);
+  const rows = joined(measures, steps, calls?.rows ?? null);
+  const truncated =
+    rows.length > MAX_QUERY_GROUPS ||
+    steps.length > MAX_QUERY_GROUPS ||
+    Boolean(calls && (calls.truncated || calls.rows.length > MAX_QUERY_GROUPS));
   return {
     source: "cloud",
     since: query.since,
     group_by: query.group_by ?? null,
     measures: query.measures,
     rows: rows.slice(0, MAX_QUERY_GROUPS),
-    truncated:
-      rows.length > MAX_QUERY_GROUPS ||
-      steps.length > MAX_QUERY_GROUPS ||
-      (calls?.length ?? 0) > MAX_QUERY_GROUPS,
+    truncated,
     ...(query.list
       ? {
           steps: await listed(

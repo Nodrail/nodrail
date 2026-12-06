@@ -14,33 +14,49 @@ in Cloud. It filters by `agent`, by any field of a step's record (`where`), by
 and by a window back from now (`since`: `30m`, `24h`, `7d`, at most `90d`). It
 groups by a field path or `key.<name>` (`group_by`), and measures:
 
-| Measure              | Answers                                                                                       |
-| -------------------- | --------------------------------------------------------------------------------------------- |
-| `count`              | Finished steps                                                                                |
-| `first_pass`         | Of each run's first step of an agent a gate checks, how many the gate accepts (`count`, `of`) |
-| `gate_fail_rate`     | Of the calls a gate is about, how many were held (`held`, `of`), whoever decided them         |
-| `sum(<path>)`        | The sum of a numeric field, such as `sum(usage.usd)`                                          |
-| `per_merged(<path>)` | The sum over runs that merged a pull request, and how many merged (`sum`, `merged`)           |
+| Measure              | Answers                                                                                                                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `count`              | Finished steps                                                                                                                       |
+| `first_pass`         | Of each run's first step of an agent a gate checks, how many the gate accepts (`count`, `of`)                                        |
+| `gate_fail_rate`     | The calls a gate covers or held, and how many a gate held (`held`, `of`), whoever decided them                                       |
+| `sum(<path>)`        | The sum of a numeric field, such as `sum(usage.usd)`                                                                                 |
+| `per_merged(<path>)` | The sum over the steps each merged pull request's run did before it merged, and how many pull requests (`sum`, `merged`); Cloud only |
 
 A step's record is `agent`, `verdict`, `findings`, `usage` (`tokens`, `usd`),
 `state`, `contract` (the declared receipt's name) and `value` (a declared
 receipt's value), so `group_by: "value.team"` groups by a receipt's own
-field. `list` (1 to 100) also returns the newest matching steps with their
-records. `query` names a saved query (`queries:` in nodrail.yaml, see
-[saved queries](cli.md#querying-steps)); the other inputs add to it.
+field. Only scalar values group; a list, such as a fixed receipt's
+`findings`, groups as no value. `where` compares values as text, so `3` and
+`"3"` match. `list` (1 to 100) also returns the newest matching steps with
+their records. `query` names a saved query (`queries:` in nodrail.yaml, see
+[saved queries](cli.md#querying-steps)); the other inputs add to it. Rows
+come in one order everywhere (booleans, numbers, then text by code point, no
+value last), at most 500 of them; `truncated` says when there were more.
 
 With a token the default is `source: cloud`, which reads
-`GET /api/v1/runs/steps`: the control plane keeps only a declared receipt's
-reporting projection and the text its contract marks `share: cloud`, so a
-field it doesn't keep groups as no value. A step reported both by a
-report-only project and through connected mode counts once. Without a
-token, or with `source: local`, it reads this machine's run ledger: whole
-receipts, a fixed receipt's `reason` and `lesson`, and, for `first_pass` and
-`gate_fail_rate`, the gates of the locked policy in the folder it started in.
-The ledger knows no pull requests, so `per_merged` is null there. Locally a
-gate covers every call of its tool and operation; Cloud also matches its
-resource. Values come from receipts agents report about their own work:
-Nodrail checks their shape, not that they are true.
+`GET /api/v1/runs/steps` (`where.<path>` takes one value, or a JSON array of
+them). The control plane keeps only a declared receipt's reporting
+projection and the text its contract marks `share: cloud`, so a field it
+doesn't keep groups as no value. It counts a report-only project's steps
+only when the report names its project and machine (schema 2 or later), and
+a step sent through connected mode and also reported counts once: the same
+run, step and agent, from the project's enrolled installation, or, from an
+installation without an enrollment, finished within five minutes of the
+report. A gate covers a call the way it matches one when deciding: its
+agent, installation, tool, operation, resource, conditions and expiry.
+`per_merged` attributes each step to the first merge from its run's branch
+at or after it finished, as PR outcomes attribute cost; a base branch's
+runs merge none.
+
+Without a token, or with `source: local`, it reads this machine's run
+ledger: whole receipts, a fixed receipt's `reason` and `lesson`, and, for
+`first_pass` and `gate_fail_rate`, the gates of the locked policy in the
+folder it started in. The ledger keeps no call's resource or parameters, so
+there a gate in force covers every call of its tool and operation, and a
+call is held when the hook recorded the gate that denied it (hooks from
+this release). The ledger knows no pull requests: `per_merged` is null, and
+the answer's `notes` say so. Values come from receipts agents report about
+their own work: Nodrail checks their shape, not that they are true.
 
 `get_run_report` and `get_outcome_insights` expose the corresponding Cloud
 reports when more detail is needed.

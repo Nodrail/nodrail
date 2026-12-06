@@ -547,6 +547,7 @@
       "agent",
       "at",
       "change",
+      "gate",
       "input_sha256",
       "key",
       "measure_tokens",

@@ -49,7 +49,7 @@ const queryInput = {
     .string()
     .optional()
     .describe(
-      "A field path (agent, verdict, value.<field>) or key.<name> for a declared key",
+      "A field path (agent, verdict, state, value.<field>) or key.<name> for a declared key",
     ),
   measures: z
     .array(z.string())
@@ -73,7 +73,7 @@ export function registerQueryTools(
     "query_steps",
     {
       description:
-        "Count, sum and rate agents' finished steps, grouped by any field of a step's record (agent, verdict, findings, usage.usd, state, value.<field> of a declared receipt) or a declared key (key.<name>), filtered by agent, field values, key values and a window of up to 90 days. Measures: count; first_pass (each run's first step of an agent a gate names, and how many the gate accepted); gate_fail_rate (calls a gate is about, and how many it held); sum(<path>); per_merged(<path>) (summed over runs that merged a pull request, per merged run: Cloud only). `list` also gives the newest matching steps. `source: local` reads this machine's run ledger, all of each receipt; `source: cloud` reads what the control plane keeps (never unshared text). The default is cloud with a token, else local." +
+        "Count, sum and rate agents' finished steps, grouped by any scalar field of a step's record (agent, verdict, state, contract, usage.usd, value.<field> of a declared receipt) or a declared key (key.<name>), filtered by agent, field values, key values and a window of up to 90 days. Measures: count; first_pass (each run's first step of an agent a gate names, and how many the gate accepted); gate_fail_rate (calls a gate is about, and how many a gate denied); sum(<path>); per_merged(<path>) (summed over the steps each merged pull request's run did before it merged, and how many pull requests: Cloud only, null locally). `list` also gives the newest matching steps. `source: local` reads this machine's run ledger, all of each receipt; `source: cloud` reads what the control plane keeps (never unshared text). The default is cloud with a token, else local." +
         (saved.length ? ` Saved queries: ${saved.join(", ")}.` : "") +
         UNTRUSTED,
       inputSchema: queryInput,

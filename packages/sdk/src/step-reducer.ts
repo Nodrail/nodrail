@@ -36,10 +36,12 @@ type Scalar = string | number | boolean;
 export type QueryContext = {
   /** The gates first_pass and gate_fail_rate read. */
   gates?: readonly PolicyGate[];
-  /** Whether a run merged a pull request: per_merged is null without it. */
-  merged?: (run: string) => boolean;
   now?: Date;
 };
+
+/** The ledger knows no pull requests: per_merged reads them in Cloud. */
+export const PER_MERGED_NEEDS_CLOUD =
+  "per_merged is null here: the run ledger knows no pull requests; ask Cloud (--source cloud) for it.";
 
 type Run = { run: string; events: readonly RunEvent[] };
 
@@ -47,7 +49,6 @@ type Tally = {
   group: Scalar | null;
   count: number;
   sums: Map<string, number | null>;
-  merged: Map<string, { sum: number | null; runs: Set<string> }>;
   firstPass: FirstPass;
   gateFails: GateFails;
 };
@@ -65,8 +66,9 @@ const emptyRecord: StepRecord = {
   value: null,
 };
 
-/** Denied: what a gate does to a call it holds. */
-const isHeld = (event: Action) => event.outcome === "deny";
+/** Denied by a gate, as the hook recorded it. */
+const heldByGate = (event: Action) =>
+  event.outcome === "deny" && event.gate !== undefined;
 
 /** What one query reads, worked out once for every run. */
 class Reduction {
@@ -112,7 +114,6 @@ class Reduction {
         group,
         count: 0,
         sums: new Map(),
-        merged: new Map(),
         firstPass: { count: 0, of: 0 },
         gateFails: { held: 0, of: 0 },
       };
@@ -121,10 +122,10 @@ class Reduction {
     return tally;
   }
 
-  /** count, sum and per_merged of one kept step. */
-  measure(tally: Tally, record: StepRecord, run: string, merged: boolean) {
+  /** count and sum of one kept step. */
+  measure(tally: Tally, record: StepRecord) {
     tally.count += 1;
-    for (const measure of this.measures) {
+    for (const measure of this.measures)
       if (measure.kind === "sum")
         tally.sums.set(
           measure.path,
@@ -133,15 +134,6 @@ class Reduction {
             numberAt(record, measure.path),
           ),
         );
-      if (measure.kind !== "per_merged" || !merged) continue;
-      const held = tally.merged.get(measure.path) ?? {
-        sum: null,
-        runs: new Set<string>(),
-      };
-      held.sum = add(held.sum, numberAt(record, measure.path));
-      held.runs.add(run);
-      tally.merged.set(measure.path, held);
-    }
   }
 
   /** first_pass: the run's first step of an agent a gate names. */
@@ -154,7 +146,6 @@ class Reduction {
   }
 
   steps({ run, events }: Run, keys: Record<string, string>) {
-    const merged = this.context.merged?.(run) ?? false;
     const records = new Map<string, StepRecord>();
     const seen = new Set<string>();
     for (const event of events) {
@@ -167,13 +158,16 @@ class Reduction {
       if (this.query.list)
         this.listed.push({ run, step: event.step, at: event.at, record });
       const tally = this.tallyOf(record, keys);
-      this.measure(tally, record, run, merged);
+      this.measure(tally, record);
       if (first) this.firstPass(tally, event);
     }
     return records;
   }
 
-  /** gate_fail_rate: calls a gate is about, held or not, whoever decided. */
+  /**
+   * gate_fail_rate: calls a gate in force is about, and those a gate
+   * denied (`held`), whoever decided them.
+   */
   actions(
     events: readonly RunEvent[],
     keys: Record<string, string>,
@@ -182,7 +176,8 @@ class Reduction {
     const gates = this.context.gates ?? [];
     for (const event of events) {
       if (event.type !== "action" || !this.inWindow(event.at)) continue;
-      if (!gateCovers(gates, event.tool, event.operation)) continue;
+      const held = heldByGate(event);
+      if (!held && !gateCovers(gates, event)) continue;
       const record = (event.step && records.get(event.step)) || {
         ...emptyRecord,
         agent: event.agent,
@@ -190,12 +185,12 @@ class Reduction {
       if (!this.kept(record)) continue;
       const tally = this.tallyOf(record, keys);
       tally.gateFails.of += 1;
-      if (isHeld(event)) tally.gateFails.held += 1;
+      if (held) tally.gateFails.held += 1;
     }
   }
 }
 
-function rowOf(tally: Tally, measures: Measure[], knowsMerges: boolean) {
+function rowOf(tally: Tally, measures: Measure[]) {
   const values: QueryRow["values"] = {};
   for (const measure of measures) {
     if (measure.kind === "count") values[measure.text] = tally.count;
@@ -205,12 +200,7 @@ function rowOf(tally: Tally, measures: Measure[], knowsMerges: boolean) {
       values[measure.text] = tally.gateFails;
     else if (measure.kind === "sum")
       values[measure.text] = tidy(tally.sums.get(measure.path) ?? null);
-    else if (measure.kind === "per_merged") {
-      const held = tally.merged.get(measure.path);
-      values[measure.text] = knowsMerges
-        ? { sum: tidy(held?.sum ?? null), merged: held?.runs.size ?? 0 }
-        : null;
-    }
+    else values[measure.text] = null;
   }
   return { group: tally.group, values };
 }
@@ -219,7 +209,7 @@ function rowOf(tally: Tally, measures: Measure[], knowsMerges: boolean) {
  * The query over the local run ledger's runs. A step counts once, at its
  * finish in the window; first_pass reads each run's first step in the
  * window of an agent a gate names; gate_fail_rate reads the calls a gate is
- * about (by tool and operation), held or not, whoever decided them.
+ * about (by tool and operation) and those a gate denied; per_merged is null.
  */
 export function queryRuns(
   runs: readonly Run[],
@@ -242,7 +232,10 @@ export function queryRuns(
     if (gateFails) reduction.actions(run.events, keys, records);
   }
   const rows = sortRows([...reduction.groups.values()]).map((tally) =>
-    rowOf(tally, reduction.measures, context.merged !== undefined),
+    rowOf(tally, reduction.measures),
+  );
+  const perMerged = reduction.measures.some(
+    (measure) => measure.kind === "per_merged",
   );
   return {
     source: "local",
@@ -252,5 +245,6 @@ export function queryRuns(
     rows: rows.slice(0, MAX_QUERY_GROUPS),
     truncated: rows.length > MAX_QUERY_GROUPS,
     ...(query.list ? { steps: newestSteps(reduction.listed, query.list) } : {}),
+    ...(perMerged ? { notes: [PER_MERGED_NEEDS_CLOUD] } : {}),
   };
 }

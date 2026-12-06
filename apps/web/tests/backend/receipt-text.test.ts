@@ -543,7 +543,8 @@ describe("GET /runs/steps", () => {
       "ship 1",
       "null 1",
     ]);
-    expect(await groups("&where.verdict=fail,ship&since=1h")).toEqual([
+    const either = encodeURIComponent('["fail","ship"]');
+    expect(await groups(`&where.verdict=${either}&since=1h`)).toEqual([
       "null 2",
     ]);
     await admin.query(

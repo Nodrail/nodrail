@@ -81,7 +81,7 @@ function Grouping({
 }
 
 const ABOUT =
-  "First pass compares each run's first step of a checked agent with the current gates. Gate holds count every call a gate is about, whoever decided it. Field values and spend come from the receipts agents report about their own work.";
+  "First pass compares each run's first step of a checked agent with the current gates. Gate holds count the calls a gate covers and those it held, whoever decided them. Per merged PR divides the reported spend of the steps before each merge by the pull requests merged. Field values and spend come from the receipts agents report about their own work.";
 
 export function StepsInsight({
   answer,
@@ -99,6 +99,11 @@ export function StepsInsight({
         days={days}
         invalid={invalidGroup}
       />
+      {answer.truncated && (
+        <p role="status" className="mb-2 text-sm text-muted-foreground">
+          {`More than ${answer.rows.length} groups: the first ${answer.rows.length} are shown. Narrow the window or group by a field with fewer values.`}
+        </p>
+      )}
       <InsightTable
         label="Agent steps"
         empty={answer.rows.length ? null : "No finished steps in this window."}

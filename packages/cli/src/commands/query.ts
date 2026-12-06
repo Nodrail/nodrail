@@ -27,7 +27,7 @@ import { policyHere } from "./policy-here.ts";
 import { runs } from "./read.ts";
 
 export const QUERY_USAGE =
-  "Usage: nodrail runs query [<saved query>] [--group-by <path|key.name>] [--measure <m>]... [--where <path>=<value>]... [--agent <name>] [--key <name>=<value>]... [--since <24h|7d|30d>] [--list <1-100>] [--source local|cloud] [--json]";
+  "Usage: nodrail runs query [<saved query>] [--group-by <path|key.name>] [--measure <m>]... [--where <path>=<value>]... (repeat a path for more values) [--agent <name>] [--key <name>=<value>]... [--since <24h|7d|30d>] [--list <1-100>] [--source local|cloud] [--json]";
 
 /** The queries nodrail.yaml in this folder saves, by name. */
 export function savedQueries(cwd: string): Record<string, StepQueryInput> {
@@ -114,22 +114,28 @@ export function localAnswer(
 export const cloudAnswer = (api: NodrailApi, query: StepQuery) =>
   api.steps(stepQueryParams(query));
 
-/** `name=value` pairs, each once. */
+/** `name=value` pairs, every value of each name in order. */
 function pairs(flag: string, given: string[] | undefined) {
-  const found: Record<string, string> = {};
+  const found: Record<string, string[]> = {};
   for (const pair of given ?? []) {
     const at = pair.indexOf("=");
     if (at < 1)
       throw new UsageError(
         `--${flag} takes name=value, not ${JSON.stringify(pair)}.`,
       );
-    found[pair.slice(0, at)] = pair.slice(at + 1);
+    const name = pair.slice(0, at);
+    found[name] = [...(found[name] ?? []), pair.slice(at + 1)];
   }
   return found;
 }
 
 function keysOf(values: Values) {
-  const keys = pairs("key", values.key);
+  const keys = Object.fromEntries(
+    Object.entries(pairs("key", values.key)).map(([name, given]) => [
+      name,
+      given.at(-1) ?? "",
+    ]),
+  );
   for (const [name, value] of Object.entries(keys))
     if (!KEY_NAME.test(name) || !KEY_VALUE.test(value))
       throw new UsageError(
@@ -143,12 +149,8 @@ export function queryFlags(
   cwd: string,
   { args, values }: { args: string[]; values: Values },
 ) {
-  const where = Object.fromEntries(
-    Object.entries(pairs("where", values.where)).map(([path, value]) => [
-      path,
-      value.split(","),
-    ]),
-  );
+  // A value is taken whole, commas and all: repeat --where for more.
+  const where = pairs("where", values.where);
   return stepQueryOf(cwd, args[1], {
     agent: values.agent,
     group_by: values["group-by"],
@@ -223,6 +225,7 @@ export function answerText(answer: QueryAnswer) {
     rows.length ? table([heading, ...rows]) : "No finished steps match.",
   ];
   if (answer.truncated) lines.push("More groups than shown: narrow the query.");
+  lines.push(...(answer.notes ?? []));
   for (const { run, step, at, record } of answer.steps ?? [])
     lines.push(
       `${at.slice(0, 16).replace("T", " ")}  ${record.agent}  ${record.verdict ?? "no verdict"}  ${run} · ${step}`,

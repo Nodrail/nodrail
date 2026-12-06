@@ -175,6 +175,11 @@ export const runEvent = z.discriminatedUnion("type", [
       tool: z.string().min(1).max(64),
       operation: z.string().min(1).max(128),
       outcome: z.enum([...effects, "none"]),
+      /**
+       * The gate that denied it, by id, when a gate did: the step query's
+       * `gate_fail_rate` counts these, as Cloud counts its gate holds.
+       */
+      gate: z.string().min(1).max(128).optional(),
       /** It changed things and went ahead: see `isChange`. Missing means no. */
       change: z.boolean().optional(),
       /** The admission policy measured tokens for this subagent call. */

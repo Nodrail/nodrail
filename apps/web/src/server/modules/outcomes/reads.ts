@@ -213,6 +213,24 @@ const runsRow = z.object({
 });
 
 /**
+ * The run refs of the base branches PRs merged into, as their outcomes
+ * name them: runs there merge no PR of their own.
+ */
+export async function baseRunRefs(
+  context: WorkspaceContext,
+  environmentId: string,
+) {
+  return parseRows(
+    z.object({ repository: z.string(), base_branch: z.string() }),
+    await context.manager.query(
+      `SELECT DISTINCT o.repository, o.base_branch FROM nodrail.pr_outcomes o
+       WHERE o.workspace_id = $1 AND o.environment_id = $2`,
+      [context.workspaceId, environmentId],
+    ),
+  ).map((row) => runRefOf(outcomeRunKey(row.repository, row.base_branch)));
+}
+
+/**
  * Per `key` (an expression on `p`, the usage row): the runs its measured
  * usage worked on in the window, by their key's hash, and how many of them
  * had a PR merged from their branch in the window. A repository's base
@@ -225,14 +243,7 @@ async function runsWorked(
   range: OutcomeRange,
   key: string,
 ) {
-  const bases = parseRows(
-    z.object({ repository: z.string(), base_branch: z.string() }),
-    await context.manager.query(
-      `SELECT DISTINCT o.repository, o.base_branch FROM nodrail.pr_outcomes o
-       WHERE o.workspace_id = $1 AND o.environment_id = $2`,
-      [context.workspaceId, environmentId],
-    ),
-  ).map((row) => runRefOf(outcomeRunKey(row.repository, row.base_branch)));
+  const bases = await baseRunRefs(context, environmentId);
   const scope = visible(context, 5);
   const rows = parseRows(
     runsRow,

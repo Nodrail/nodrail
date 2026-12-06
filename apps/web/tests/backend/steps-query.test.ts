@@ -2,10 +2,18 @@
 // the console's Insights): the SDK's query, aggregated in SQL over what the
 // control plane keeps, with each step counted once whether it came through
 // connected mode, a local hook's report, or both.
-import { describe, expect, test } from "vitest";
-import { stepQuery, type StepQueryInput } from "@nodrail/sdk";
+import { beforeEach, describe, expect, test, vi } from "vitest";
+import {
+  queryRuns,
+  stepQuery,
+  type RunEvent,
+  type StepQueryInput,
+} from "@nodrail/sdk";
 import * as projections from "@/app/api/v1/contracts/projections/route";
-import { readWorkspace } from "@/server/db/context";
+import { readWorkspace, withWorkspace } from "@/server/db/context";
+import { outcomeRunKey } from "@/server/modules/outcomes/ingest";
+import { storedRunPolicy } from "@/server/modules/runs/policy";
+import { findEnvironment } from "@/server/modules/workspaces";
 import { querySteps } from "@/server/modules/steps";
 import { runRefOf } from "@/server/modules/usage/sessions";
 import {
@@ -14,6 +22,8 @@ import {
   reviewer,
   without,
 } from "../support/contract-fixtures";
+import { ORIGIN, REPOSITORY, useIssuer } from "./oidc-issuer";
+import { DAY, ago, pr, submitter, trusted } from "./outcomes-world";
 import {
   json,
   postJson,
@@ -34,12 +44,16 @@ import {
 } from "./runs-world";
 import {
   admin,
+  createAgent,
+  issueToken,
   useDatabase,
   workspaceWithToken,
   type TestWorkspace,
 } from "./world";
 
 useDatabase();
+const submit = submitter(useIssuer());
+beforeEach(() => vi.stubEnv("APP_ORIGIN", ORIGIN));
 
 const query = (w: TestWorkspace, input: StepQueryInput) =>
   readWorkspace(w.owner, w.id, (context) =>
@@ -262,41 +276,60 @@ describe("reported steps", () => {
     ]);
   });
 
-  test("a step reported locally and sent through connected mode counts once", async () => {
+  /** A connected step, and the same step as a local hook reports it. */
+  async function twin(options: {
+    enrolled: string | null;
+    machine: string;
+    at?: number;
+    projectId?: string;
+  }) {
     const { w, token } = await rig();
     await work(token, "feat/twice", "qa", "pass");
-    const machine = "d".repeat(32);
-    await admin.query(
-      `UPDATE nodrail.installations
-       SET enrollment_project_id = $2, enrollment_owner_id = $3,
-           enrollment_machine_id = $4::uuid
-       WHERE workspace_id = $1`,
-      [
-        w.id,
-        PROJECT_ID,
-        w.owner.userId,
-        machine.replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5"),
-      ],
-    );
+    if (options.enrolled)
+      await admin.query(
+        `UPDATE nodrail.installations
+         SET enrollment_project_id = $2, enrollment_owner_id = $3,
+             enrollment_machine_id = $4::uuid
+         WHERE workspace_id = $1`,
+        [
+          w.id,
+          PROJECT_ID,
+          w.owner.userId,
+          options.enrolled.replace(
+            /^(.{8})(.{4})(.{4})(.{4})(.{12})$/,
+            "$1-$2-$3-$4-$5",
+          ),
+        ],
+      );
     const [connected]: { step_key: string }[] = await admin.query(
       `SELECT step_key FROM nodrail.run_steps WHERE workspace_id = $1`,
       [w.id],
     );
-    const reporter = await reportingToken(w, w.owner);
     const sent = await send(
-      reporter,
+      await reportingToken(w, w.owner),
       [
-        span("nodrail.run.event", {
-          "nodrail.machine": machine,
-          "nodrail.host": "claude-code",
-          "nodrail.agent": "qa",
-          "nodrail.run": runRefOf("feat/twice"),
-          "nodrail.step": connected!.step_key,
-          "nodrail.run.event": "step.finished",
-          "nodrail.verdict": "pass",
-        }),
+        span(
+          "nodrail.run.event",
+          {
+            "nodrail.machine": options.machine,
+            "nodrail.host": "claude-code",
+            "nodrail.agent": "qa",
+            "nodrail.run": runRefOf("feat/twice"),
+            "nodrail.step": connected!.step_key,
+            "nodrail.run.event": "step.finished",
+            "nodrail.verdict": "pass",
+          },
+          options.at,
+        ),
       ],
-      { protocol: "otlp-http/json", projectId: PROJECT_ID },
+      {
+        protocol: "otlp-http/json",
+        ...(options.projectId === undefined
+          ? { projectId: PROJECT_ID }
+          : options.projectId
+            ? { projectId: options.projectId }
+            : {}),
+      },
     );
     expect(sent.status).toBe(200);
     const [reported]: { n: number }[] = await admin.query(
@@ -305,8 +338,248 @@ describe("reported steps", () => {
       [w.id],
     );
     expect(reported?.n).toBe(1);
-    expect(await rowsOf(w, { group_by: "agent" })).toEqual([
-      { group: "qa", values: { count: 1 } },
+    return (await rowsOf(w, { group_by: "agent" }))[0]?.values.count;
+  }
+
+  test("a step reported locally and sent through connected mode counts once", async () => {
+    const machine = "d".repeat(32);
+    // From the project's enrolled installation: one step.
+    expect(await twin({ enrolled: machine, machine })).toBe(1);
+    // An enrolled installation on another machine did other work: two.
+    expect(await twin({ enrolled: "e".repeat(32), machine })).toBe(2);
+  });
+
+  test("without an enrollment to compare, the same step finished within minutes counts once", async () => {
+    const machine = "d".repeat(32);
+    expect(await twin({ enrolled: null, machine })).toBe(1);
+    expect(
+      await twin({ enrolled: null, machine, at: Date.now() - 3_600_000 }),
+    ).toBe(2);
+  });
+
+  test("a report bound to no project counts for nothing", async () => {
+    // Schema 1 or unbound: it can't be told apart from the step it repeats.
+    expect(
+      await twin({ enrolled: null, machine: "d".repeat(32), projectId: "" }),
+    ).toBe(1);
+    const { w } = await workspaceWithToken();
+    const sent = await send(
+      await reportingToken(w, w.owner),
+      [
+        span("nodrail.run.event", {
+          "nodrail.machine": "d".repeat(32),
+          "nodrail.host": "claude-code",
+          "nodrail.agent": "qa",
+          "nodrail.run": "a".repeat(32),
+          "nodrail.step": "step-1",
+          "nodrail.run.event": "step.finished",
+        }),
+      ],
+      { protocol: "otlp-http/json" },
+    );
+    expect(sent.status).toBe(200);
+    expect(await rowsOf(w, {})).toEqual([]);
+  });
+});
+
+/** Moves a step's finish back in time, as if it had finished then. */
+const finishedAgo = (w: TestWorkspace, step: string, ms: number) =>
+  admin.query(
+    `UPDATE nodrail.run_steps SET finished_at = $3
+     WHERE workspace_id = $1 AND step_key = $2`,
+    [w.id, step, new Date(Date.now() - ms)],
+  );
+
+describe("per_merged", () => {
+  test("adds up the steps before each merge, per pull request; a base branch merges none", async () => {
+    const { w } = await trusted();
+    await publish(w);
+    const token = await issueToken(w, await createAgent(w, "bot"));
+    const feature = outcomeRunKey(REPOSITORY, "feat-1");
+    const base = outcomeRunKey(REPOSITORY, "main");
+    const spend = { usd: 2, tokens: 10 };
+    for (const [key, at] of [
+      [feature, 6 * DAY],
+      [feature, 6 * DAY],
+      [feature, 3 * DAY],
+      // After the last merge: no pull request has it yet.
+      [feature, 1 * DAY],
+      [base, 3 * DAY],
+    ] as const)
+      await finishedAgo(w, await work(token, key, "dev", "done", spend), at);
+    await submit(w, [
+      pr(1, { head_branch: "feat-1", merged_at: ago(5 * DAY) }),
+      pr(2, { head_branch: "feat-1", merged_at: ago(2 * DAY) }),
+      // From main into a release branch: main's own runs still merge none.
+      pr(3, {
+        head_branch: "main",
+        base_branch: "release",
+        merged_at: ago(1 * DAY),
+      }),
     ]);
+    // main is pr 3's head, and pr 1 and 2's base.
+    expect(
+      await rowsOf(w, { measures: ["count", "per_merged(usage.usd)"] }),
+    ).toEqual([
+      {
+        group: null,
+        values: {
+          count: 5,
+          "per_merged(usage.usd)": { sum: 6, merged: 2 },
+        },
+      },
+    ]);
+  });
+});
+
+const PARITY = `- required_engine_version: 4
+- contracts:
+    shapes:
+      qa-result:
+        properties:
+          verdict: { values: [pass, fail], role: verdict }
+          ticket: { type: integer, min: 0, report: true }
+    receipts:
+      qa: { shape: qa-result }
+- rule: Start subagents
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- gate: QA before a deploy
+  id: qa-before-deploy
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: exact, value: deploy }
+  requires:
+    - { agent: qa, verdict: pass }
+  otherwise: deny
+`;
+
+describe("the same query, locally and in Cloud", () => {
+  test("gives the same answer for count, first_pass and gate_fail_rate by a receipt field", async () => {
+    const { w, token } = await workspaceWithToken();
+    await publish(w, PARITY);
+    const qa = async (
+      key: string,
+      id: string,
+      text: string,
+      deploy = false,
+    ) => {
+      const run = { key, step: { id, agent: "qa" } };
+      await step(token, { run: { key }, step: run.step, event: "started" });
+      if (deploy) await expectCode(dispatch(token, "deploy", run), "DENIED");
+      await step(token, {
+        run: { key },
+        step: run.step,
+        event: "finished",
+        receipt: { text: `\`\`\`nodrail-receipt\n${text}\n\`\`\`` },
+      });
+    };
+    await qa("feat/p1", "qa-1", "verdict: fail\nticket: 1", true);
+    await qa("feat/p1", "qa-2", "verdict: pass\nticket: 1");
+    await expectCode(dispatch(token, "deploy", { key: "feat/p1" }), "READY");
+    await qa("feat/p2", "qa-3", "verdict: pass\nticket: 2");
+    await expectCode(dispatch(token, "deploy", { key: "feat/p2" }), "READY");
+
+    const gates = await withWorkspace(w.owner, w.id, async (context) =>
+      storedRunPolicy(context, (await findEnvironment(context, ENV)).id),
+    ).then((policy) => policy.gates);
+    const requirement = gates[0]?.requires[0];
+    const contract =
+      requirement && "contract" in requirement ? requirement.contract : null;
+    // The gate pins qa's receipt contract: a local receipt read with it.
+    expect(contract).toEqual(expect.any(String));
+    const at = new Date().toISOString();
+    const finished = (
+      id: string,
+      verdict: string,
+      ticket: number,
+    ): RunEvent => ({
+      type: "step.finished",
+      step: id,
+      agent: "qa",
+      at,
+      verdict,
+      findings: [],
+      usage: {},
+      receipt: {
+        name: "qa-result",
+        contract: contract ?? `sha256:${"0".repeat(64)}`,
+        state: "valid",
+        via: "stop",
+        value: { verdict, ticket },
+        findings: null,
+        issues: [],
+        reason: null,
+      },
+    });
+    const deploy = (
+      agent: string,
+      step: string | null,
+      outcome: "allow" | "deny",
+    ): RunEvent => ({
+      type: "action",
+      step,
+      agent,
+      at,
+      tool: "claude-code",
+      operation: "agent",
+      outcome,
+      ...(outcome === "deny" ? { gate: "qa-before-deploy" } : {}),
+    });
+    const local = queryRuns(
+      [
+        {
+          run: "feat/p1",
+          events: [
+            deploy("qa", "qa-1", "deny"),
+            finished("qa-1", "fail", 1),
+            finished("qa-2", "pass", 1),
+            deploy("main", null, "allow"),
+          ],
+        },
+        {
+          run: "feat/p2",
+          events: [finished("qa-3", "pass", 2), deploy("main", null, "allow")],
+        },
+      ],
+      stepQuery.parse({
+        group_by: "value.ticket",
+        measures: ["count", "first_pass", "gate_fail_rate"],
+      }),
+      { gates },
+    );
+    const cloud = await query(w, {
+      group_by: "value.ticket",
+      measures: ["count", "first_pass", "gate_fail_rate"],
+    });
+    expect(cloud.rows).toEqual([
+      {
+        group: 1,
+        values: {
+          count: 2,
+          first_pass: { count: 0, of: 1 },
+          gate_fail_rate: { held: 1, of: 1 },
+        },
+      },
+      {
+        group: 2,
+        values: {
+          count: 1,
+          first_pass: { count: 1, of: 1 },
+          gate_fail_rate: { held: 0, of: 0 },
+        },
+      },
+      {
+        group: null,
+        values: {
+          count: 0,
+          first_pass: { count: 0, of: 0 },
+          gate_fail_rate: { held: 0, of: 2 },
+        },
+      },
+    ]);
+    expect(local.rows).toEqual(cloud.rows);
   });
 });
