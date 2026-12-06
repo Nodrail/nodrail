@@ -16,9 +16,10 @@ import {
   cleanRevision,
   filterProblem,
   gitEnvironment,
-  hardenedArgs,
+  HARDENED_ARGS,
   PROBLEMS,
   readWorkRevision,
+  repositoryConfig,
   readWorkRevisionAsync,
   workRevision,
 } from "../src/revision";
@@ -356,21 +357,51 @@ describe("a reading can't be steered by what the repository configures", () => {
     });
   });
 
-  test("the person's safe.directory applies to a repository another user owns", () => {
+  test("the person's safe.directory, global or system, applies to a repository another user owns", () => {
     const { folder } = repository();
-    // Git's own switch for a repository owned by someone else.
-    const owned = () =>
-      spawnSync(
-        "git",
-        [...hardenedArgs(), "rev-parse", "--show-toplevel"],
-        {
-          cwd: folder,
-          env: { ...gitEnvironment(), GIT_TEST_ASSUME_DIFFERENT_OWNER: "1" },
-          encoding: "utf8",
+    // The machine's system config is the test's own, empty or not, so a
+    // runner's `safe.directory=*` doesn't decide the answer.
+    const system = join(scratch("nodrail-system-"), "gitconfig");
+    /** Whether git, run as a reading runs it, reads a repository someone else owns. */
+    const reads = () =>
+      spawnSync("git", [...HARDENED_ARGS, "rev-parse", "--show-toplevel"], {
+        cwd: folder,
+        env: {
+          ...gitEnvironment(),
+          GIT_CONFIG_SYSTEM: system,
+          // Git's own switch for a repository owned by someone else.
+          GIT_TEST_ASSUME_DIFFERENT_OWNER: "1",
         },
-      ).status;
-    withHome("", () => expect(owned()).not.toBe(0));
-    withHome("[safe]\n\tdirectory = *\n", () => expect(owned()).toBe(0));
+        encoding: "utf8",
+      }).status === 0;
+    const trusting = "[safe]\n\tdirectory = *\n";
+    writeFileSync(system, "");
+    withHome("", () => expect(reads()).toBe(false));
+    withHome(trusting, () => expect(reads()).toBe(true));
+    writeFileSync(system, trusting);
+    withHome("", () => expect(reads()).toBe(true));
+  });
+
+  test("a git that ignores GIT_CONFIG_* (before 2.31) is refused, not trusted to turn drivers off", () => {
+    const listed = (probe: boolean) =>
+      [
+        "local\0filter.x.clean\ncat",
+        ...(probe ? ["command\0nodrail.probe\n1"] : []),
+        "",
+      ].join("\0");
+    expect(repositoryConfig(listed(true))).toEqual({
+      filters: ["x"],
+      drivers: [],
+      problem: null,
+    });
+    expect(repositoryConfig(listed(false)).problem).toBe(PROBLEMS.config);
+    // The variables reach git, and every command runs with constant options.
+    expect(gitEnvironment({}, ["x"])).toMatchObject({
+      GIT_CONFIG_COUNT: "5",
+      GIT_CONFIG_KEY_0: "nodrail.probe",
+      GIT_CONFIG_KEY_1: "filter.x.clean",
+      GIT_CONFIG_VALUE_4: "false",
+    });
   });
 
   test("an unreadable revision says why", () => {
