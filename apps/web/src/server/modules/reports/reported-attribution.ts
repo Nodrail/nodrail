@@ -114,7 +114,7 @@ const localStep = z.object({
   agent: z.string(),
   verdict: z.string().nullable(),
   at: z.date(),
-  issue: z.string().nullable(),
+  keys: z.record(z.string(), z.string()),
 });
 export type ReportedStep = z.infer<typeof localStep>;
 
@@ -131,7 +131,7 @@ export async function reportedSteps(
                 coalesce(e.machine, '-'), e.run) AS run_id,
               coalesce(e.project_id::text, 'unbound:' || e.project) AS project,
               e.step, e.agent, e.details->>'verdict' AS verdict,
-              e.occurred_at AS at, e.issue_key AS issue, e.id
+              e.occurred_at AS at, e.keys, e.id
        FROM nodrail.reported_events e
        WHERE e.workspace_id = $1 AND e.environment_id = $2
          AND e.occurred_at >= ${windowStart}
@@ -139,7 +139,7 @@ export async function reportedSteps(
          AND e.run IS NOT NULL AND e.step IS NOT NULL AND e.agent IS NOT NULL
          AND ($4 OR e.user_id = $5)
      )
-     SELECT DISTINCT ON (run_id, step) run_id, project, step, agent, verdict, at, issue
+     SELECT DISTINCT ON (run_id, step) run_id, project, step, agent, verdict, at, keys
      FROM finishes ORDER BY run_id, step, at DESC, id DESC`,
       [
         context.workspaceId,

@@ -1,5 +1,7 @@
+import { keyValues } from "@nodrail/sdk";
 import { z } from "zod";
 import type { ReportWindow } from "./reports";
+import type { KeyBreakdown } from "./keys";
 
 /**
  * PR outcomes (M3): what happened to each merged pull request, as a CI job
@@ -73,6 +75,12 @@ export const prOutcomeItem = z
     /** Added lines changed again within the window; null until it passed. */
     churned_lines: count.nullable(),
     observed_at: instant,
+    /**
+     * The values its head branch gives the keys the repository declares
+     * `share: cloud`, read by the job (never here): names the environment's
+     * live policy doesn't share are dropped.
+     */
+    keys: keyValues.optional(),
   })
   .strict()
   .superRefine((item, context) => {
@@ -154,22 +162,23 @@ export type OutcomeRange = (typeof OUTCOME_RANGES)[number];
 /** The outcome range that covers an Insights window, day for day. */
 export const outcomeRangeFor = (days: ReportWindow): OutcomeRange => `${days}d`;
 
+/** The built-in breakdowns; any declared key is one too (`key.<name>`). */
 export const OUTCOME_BREAKDOWNS = [
   "agent",
   "person",
   "project",
   "model",
-  "issue",
 ] as const;
-export type OutcomeBreakdown = (typeof OUTCOME_BREAKDOWNS)[number];
+export type OutcomeBreakdown =
+  (typeof OUTCOME_BREAKDOWNS)[number] | KeyBreakdown;
 
 /** One merged PR with the measured cost of the run that made it. */
 export type PrOutcomeDto = {
   repository: string;
   prNumber: number;
   headBranch: string;
-  /** The issue its head branch names (default pattern); null with none. */
-  issueKey: string | null;
+  /** What its head branch gives the environment's declared, shared keys. */
+  keys: Record<string, string>;
   mergedAt: string;
   mergedUnmodified: boolean;
   reverted: boolean;

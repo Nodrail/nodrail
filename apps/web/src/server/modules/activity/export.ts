@@ -36,10 +36,15 @@ export async function exportActivity(
 }
 
 /** The filters that were set, as recorded with the export. */
-function setFilters({ cursor: _cursor, ...query }: ActivityQuery) {
-  return Object.fromEntries(
-    Object.entries(query).filter(([, value]) => value && value !== "all"),
-  );
+function setFilters({ cursor: _cursor, keys, ...query }: ActivityQuery) {
+  return {
+    ...Object.fromEntries(
+      Object.entries(query).filter(([, value]) => value && value !== "all"),
+    ),
+    ...Object.fromEntries(
+      Object.entries(keys).map(([name, value]) => [`key.${name}`, value]),
+    ),
+  };
 }
 
 /** Who exported what: the format, the filters and how many events. */

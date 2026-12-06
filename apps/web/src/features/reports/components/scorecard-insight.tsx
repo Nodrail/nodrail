@@ -1,6 +1,7 @@
 import { DataTitle } from "@/components/app/data-table";
 import type { getScorecard } from "@/server/modules/reports/scorecard";
 import type { ReportWindow } from "@/contracts/v1/reports";
+import { breakdownKey } from "@/contracts/v1/keys";
 import { shareLabel } from "../presentation";
 import { InsightSection, InsightTable } from "./insight-parts";
 
@@ -70,6 +71,9 @@ function FieldCoverage({
   );
 }
 
+/** What the rows are grouped by: an agent, or a key's name. */
+const groupedBy = (by: string) => breakdownKey(by) ?? "Agent";
+
 export function ScorecardInsight({
   scorecard,
   days,
@@ -100,7 +104,7 @@ export function ScorecardInsight({
             : "No recorded agent activity in this window."
         }
         headings={[
-          scorecard.field ?? (scorecard.by === "issue" ? "Issue" : "Agent"),
+          scorecard.field ?? groupedBy(scorecard.by),
           "Agents",
           "Executions",
           "Steps",

@@ -1,21 +1,21 @@
 import "server-only";
-import type { RunLimit } from "@nodrail/sdk";
+import { limitKey, type RunLimit } from "@nodrail/sdk";
 import type { RuntimeContext } from "@/server/db/context";
 import type { RunLimitRefusal } from "./admission";
 import type { Beat } from "./heartbeat";
 import { shownRun } from "./refs";
 import { lockWindow } from "./windows";
 
-// A run limit `across: issue` counts sessions, not runs: the live sessions
-// of the environment working on the call's issue (active_sessions.issue_key),
-// whatever their run, so a second session on the same branch is refused
-// too. The registry is the count; nothing is reserved. Its window
-// (`active-runs:issue:<key>`) is only what new sessions of the issue queue
-// on, so two can't both take the last place.
+// A run limit `across: key.<name>` counts sessions, not runs: the live
+// sessions of the environment whose run has the call's value for that key
+// (active_sessions.keys), whatever their run, so a second session on the
+// same branch is refused too. The registry is the count; nothing is
+// reserved. Its window (`active-runs:key:<name>=<value>`) is only what new
+// sessions with the value queue on, so two can't both take the last place.
 
-/** The other live sessions of an issue ahead of this one, oldest first. */
-type IssueStanding = {
-  /** This session is live on the issue already. */
+/** The other live sessions with a value ahead of this one, oldest first. */
+type KeyStanding = {
+  /** This session is live with the value already. */
   mine: boolean;
   ahead: {
     key: string | null;
@@ -26,26 +26,26 @@ type IssueStanding = {
 };
 
 /**
- * Where an issue stands for this session: whether it is live on the issue
- * already, and the environment's other live sessions on it that started
- * before it (all of them, for a session not live on it yet). A session
+ * Where a value stands for this session: whether it is live with it
+ * already, and the environment's other live sessions with it that started
+ * before it (all of them, for a session not live with it yet). A session
  * whose run was stopped has let go: its calls are refused anyway.
  */
-async function issueStanding(
+async function keyStanding(
   context: RuntimeContext,
   beat: Beat,
-  issue: string,
-): Promise<IssueStanding> {
+  value: Record<string, string>,
+): Promise<KeyStanding> {
   const { manager, workspaceId, environmentId, installationId } = context;
   const live = `s.workspace_id = $1 AND s.environment_id = $2
-    AND s.issue_key = $3 AND s.ended_at IS NULL
+    AND s.keys @> $3::jsonb AND s.ended_at IS NULL
     AND s.lease_expires_at > clock_timestamp()`;
   const [mine]: { id: string }[] = await manager.query(
     `SELECT s.id FROM nodrail.active_sessions s
      WHERE ${live} AND s.installation_id = $4 AND s.session_ref = $5`,
-    [workspaceId, environmentId, issue, installationId, beat.session],
+    [workspaceId, environmentId, value, installationId, beat.session],
   );
-  const ahead: IssueStanding["ahead"] = await manager.query(
+  const ahead: KeyStanding["ahead"] = await manager.query(
     `SELECT r.key, s.run_ref,
             EXTRACT(EPOCH FROM clock_timestamp() - s.last_seen_at)::float8 AS idle_seconds,
             EXTRACT(EPOCH FROM s.lease_expires_at - clock_timestamp())::float8 AS expires_in_seconds
@@ -62,7 +62,7 @@ async function issueStanding(
     [
       workspaceId,
       environmentId,
-      issue,
+      value,
       installationId,
       beat.session,
       mine?.id ?? null,
@@ -72,27 +72,29 @@ async function issueStanding(
 }
 
 /**
- * A limit per issue for this session: null when it has room, or names the
- * oldest live session on the issue. A session among the first `max` live
- * ones is let in again without queueing; a new one queues on the issue's
+ * A limit per key for this session: null when it has room, or names the
+ * oldest live session with the value. A session among the first `max` live
+ * ones is let in again without queueing; a new one queues on the value's
  * window, so two new sessions can't both take its last place. A run with
- * no issue key isn't counted, unless the limit requires one.
+ * no value for the key isn't counted, unless the limit requires one.
  */
-export async function admitPerIssue(
+export async function admitPerKey(
   context: RuntimeContext,
   beat: Beat,
   limit: RunLimit,
 ): Promise<RunLimitRefusal | null> {
-  const { id, max } = limit;
-  const issue = beat.issue;
-  if (!issue)
-    return limit.require_issue
-      ? { id, max, active: 0, across: "issue", missing_issue: true }
+  const { id, max, across } = limit;
+  const name = limitKey(limit)!;
+  const value = beat.keys?.[name];
+  if (!value)
+    return limit.require_key
+      ? { id, max, active: 0, across, missing_key: true }
       : null;
-  let standing = await issueStanding(context, beat, issue);
+  const pair = { [name]: value };
+  let standing = await keyStanding(context, beat, pair);
   if (!standing.mine && standing.ahead.length < max) {
-    await lockWindow(context, limit, issue);
-    standing = await issueStanding(context, beat, issue);
+    await lockWindow(context, limit, `${name}=${value}`);
+    standing = await keyStanding(context, beat, pair);
   }
   if (standing.ahead.length < max) return null;
   const [oldest] = standing.ahead;
@@ -100,8 +102,8 @@ export async function admitPerIssue(
     id,
     max,
     active: standing.ahead.length,
-    across: "issue",
-    issue,
+    across,
+    key: value,
     ...(oldest
       ? {
           holder: {

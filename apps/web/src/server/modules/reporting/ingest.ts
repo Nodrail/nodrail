@@ -1,7 +1,8 @@
 import "server-only";
+import { onlyShared } from "@/server/modules/keys";
 import { stopDetails } from "./details-m4";
 import { budgetDetails } from "./details-m2";
-import type { ReceivedSpans } from "@nodrail/sdk";
+import { keysFromAttributes, type ReceivedSpans } from "@nodrail/sdk";
 import type { z } from "zod";
 import { CONTRACT_REPORTING_SCHEMA } from "@/contracts/v1/declared-contracts";
 import { MAX_SPANS_PER_EXPORT } from "@/contracts/v1/inventory";
@@ -46,8 +47,8 @@ type Event = {
   decision: string | null;
   runEvent: string | null;
   run: string | null;
-  /** The run's issue key, as reported with the event. */
-  issue: string | null;
+  /** The run's shared keys, as reported with the event. */
+  keys: Record<string, string>;
   step: string | null;
   tool: string | null;
   operation: string | null;
@@ -83,8 +84,8 @@ function decisionOf(span: Span, schema: string): Event | null {
     decision: a["nodrail.decision"],
     runEvent: null,
     run: a["nodrail.run"] ?? null,
-    // An issue is the run's: a decision outside a run has none.
-    issue: a["nodrail.run"] ? (a["nodrail.issue"] ?? null) : null,
+    // Keys are the run's: a decision outside a run has none.
+    keys: a["nodrail.run"] ? keysFromAttributes(span.attributes) : {},
     step: a["nodrail.step"] ?? null,
     tool: a["nodrail.tool"] ?? null,
     operation: a["nodrail.operation"] ?? null,
@@ -127,7 +128,7 @@ function runEventOf(span: Span, schema: string): Event | null {
     decision: null,
     runEvent: a["nodrail.run.event"],
     run: a["nodrail.run"],
-    issue: a["nodrail.issue"] ?? null,
+    keys: keysFromAttributes(span.attributes),
     session: a["nodrail.session"],
     step: a["nodrail.step"] ?? null,
     tool: a["nodrail.tool"] ?? null,
@@ -166,7 +167,7 @@ async function keepEvent(
     `INSERT INTO nodrail.reported_events
        (workspace_id, environment_id, user_id, kind, trace_id, span_id,
         machine, project_id, project, host, agent, decision, run_event, run,
-        step, tool, operation, policy_revision, details, occurred_at, issue_key)
+        step, tool, operation, policy_revision, details, occurred_at, keys)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14,
              $15, $16, $17, $18, $19, $20, $21)
      ON CONFLICT ON CONSTRAINT reported_events_once DO NOTHING`,
@@ -191,7 +192,7 @@ async function keepEvent(
       event.policyRevision,
       JSON.stringify(event.details),
       event.occurredAt,
-      event.issue,
+      event.keys,
     ],
   );
 }
@@ -231,6 +232,10 @@ async function keepSpan(
         : null;
   const at = observedTime(span, now);
   if (!event || at === null || !ids(span)) return false;
+  event.keys = await onlyShared(
+    { ...context, environmentId: where.environmentId },
+    event.keys,
+  );
   await keepEvent(context, where, span, { ...event, occurredAt: new Date(at) });
   if (event.run && event.session)
     await noteSessionRef(
@@ -243,7 +248,7 @@ async function keepSpan(
         projectId: where.project.id,
         runId: null,
       },
-      { runRef: event.run, session: event.session, issue: event.issue },
+      { runRef: event.run, session: event.session, keys: event.keys },
     );
   return true;
 }

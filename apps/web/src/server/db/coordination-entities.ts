@@ -12,8 +12,9 @@ import {
   Uuid,
   inWorkspace,
   schema,
-  byIssue,
-  issueCheck,
+  byKeys,
+  Keys,
+  keysCheck,
 } from "./columns";
 import { Environment, Installation } from "./entities";
 
@@ -43,8 +44,8 @@ const ref32 = (column: string) => `"${column}" ~ '^[0-9a-f]{32}$'`;
   "active_sessions_times",
   `"last_seen_at" >= "started_at" AND "lease_expires_at" > "last_seen_at"`,
 )
-@Check("active_sessions_issue_key", issueCheck)
-@Index("active_sessions_by_issue", ["workspaceId", "issueKey"], byIssue)
+@Check("active_sessions_keys", keysCheck)
+@Index("active_sessions_by_keys", byKeys)
 export class ActiveSession {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -71,8 +72,8 @@ export class ActiveSession {
   /** SessionEnd, or a lease the sweep saw run out. */
   @OptionalTime() endedAt!: Date | null;
   @OptionalTime() idleFlaggedAt!: Date | null;
-  /** The issue its run works on, as the latest access check said. */
-  @OptionalText() issueKey!: string | null;
+  /** Its run's shared keys, as the latest access check said. */
+  @Keys() keys!: Record<string, string>;
   @Fk(() => Installation, {
     workspace_id: "workspaceId",
     installation_id: "id",

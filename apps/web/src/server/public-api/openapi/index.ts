@@ -1,3 +1,4 @@
+import { KEY_VALUE } from "@nodrail/sdk";
 import { z } from "zod";
 import { cliSetupOperations } from "./cli-setup";
 import { existingOperations } from "./existing";
@@ -67,6 +68,20 @@ const hasWorkspaceSession = (auth: Auth) =>
 const acceptsSession = (auth: Auth) =>
   auth === "session" || hasWorkspaceSession(auth);
 
+/**
+ * Declared keys travel as one parameter per key, `key.<name>=<value>`
+ * (route.ts gathers them into `keys`): described as the pattern they are.
+ */
+const keysParameter = (schema: unknown) => ({
+  name: "key.{name}",
+  in: "query",
+  required: false,
+  description:
+    (schema as { description?: string }).description ??
+    "A declared key's value, as key.<name>=<value>",
+  schema: { type: "string", pattern: KEY_VALUE.source },
+});
+
 function parameters(entry: Operation) {
   const query = entry.query && resolvableQuery(entry.query);
   const selectsWorkspace =
@@ -79,12 +94,16 @@ function parameters(entry: Operation) {
       required: true,
       schema: name === "id" ? jsonSchema(z.uuid()) : { type: "string" },
     })),
-    ...Object.entries(query?.properties ?? {}).map(([name, schema]) => ({
-      name,
-      in: "query",
-      required: query?.required?.includes(name) ?? false,
-      schema,
-    })),
+    ...Object.entries(query?.properties ?? {}).map(([name, schema]) =>
+      name === "keys"
+        ? keysParameter(schema)
+        : {
+            name,
+            in: "query",
+            required: query?.required?.includes(name) ?? false,
+            schema,
+          },
+    ),
     ...(selectsWorkspace
       ? [
           {

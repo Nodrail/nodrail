@@ -1,5 +1,5 @@
-import { ISSUE_KEY } from "@nodrail/sdk";
 import { z } from "zod";
+import { keyFilters } from "./keys";
 
 /**
  * Activity's views: each Cloud event, the runs they belong to, what
@@ -45,8 +45,8 @@ export const activityQuery = z.object({
   outcome: z.enum(outcomeFilters).catch("all"),
   agent: z.string().trim().max(100).catch(""),
   run: z.string().trim().max(64).catch(""),
-  /** Runs working on this issue (`ENG-123`); the runs view only. */
-  issue: z.string().trim().regex(ISSUE_KEY).catch(""),
+  /** Runs with these values of declared keys (`{issue: "ENG-123"}`); the runs view only. */
+  keys: keyFilters.catch({}),
   range: z.enum(activityRanges).catch("all"),
   q: z.string().trim().max(200).catch(""),
   check_token: checkToken.optional().catch(undefined),
