@@ -4,12 +4,20 @@
 // endings converted as the person's config says), the manifest the one its
 // lock recorded. A check's command changes only through a reviewed commit.
 import { spawnSync } from "node:child_process";
-import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readFileSync,
+  realpathSync,
+} from "node:fs";
 import { join, relative, sep } from "node:path";
 import {
   filterProblem,
   gitEnvironment,
-  hardenedArgs,
+  HARDENED_ARGS,
   repositoryConfig,
 } from "@nodrail/sdk/revision";
 import { declaredChecks } from "@nodrail/sdk/yaml";
@@ -25,16 +33,64 @@ import {
 } from "../project/lockfile.ts";
 import { insideTree } from "./check-copy.ts";
 
-function git(cwd: string, args: string[], filters: string[] = []) {
-  const result = spawnSync("git", [...hardenedArgs(filters), ...args], {
+/**
+ * Runs git hardened, with `filters` turned off: its output, or null. The
+ * arguments are constant; a path goes on stdin or in `--path=`.
+ */
+function git(
+  cwd: string,
+  args: readonly string[],
+  given: { filters?: string[]; input?: Buffer | string } = {},
+) {
+  const result = spawnSync("git", [...HARDENED_ARGS, ...args], {
     cwd,
-    env: gitEnvironment(),
+    env: gitEnvironment(process.env, given.filters),
     encoding: "buffer",
     timeout: 10_000,
     maxBuffer: 8 * 1024 * 1024,
+    // A Buffer: "buffer" isn't an encoding Node can encode a string with.
+    ...(given.input === undefined ? {} : { input: Buffer.from(given.input) }),
   });
   return result.error || result.status !== 0 ? null : result.stdout;
 }
+
+/**
+ * A file's bytes, read through one descriptor opened without following a
+ * link, so what is checked is what is read; null when it isn't there.
+ */
+function readOnce(path: string, name: string): Buffer | null {
+  let fd: number;
+  try {
+    fd = openSync(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") return null;
+    if (code === "ELOOP") throw linkRefused(name);
+    throw error;
+  }
+  try {
+    const opened = fstatSync(fd);
+    // Windows opens through a link: the name must still be this file.
+    const named = lstatSync(path);
+    if (named.isSymbolicLink()) throw linkRefused(name);
+    if (
+      !opened.isFile() ||
+      opened.dev !== named.dev ||
+      opened.ino !== named.ino
+    )
+      throw new Error(
+        `--allow-checks refuses ${name}: it isn't a file inside the git work tree.`,
+      );
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
+const linkRefused = (name: string) =>
+  new Error(
+    `--allow-checks refuses ${name}: it is a link. Commit the file itself.`,
+  );
 
 /** The work tree's top folder, as a real path, or null outside a repository. */
 function workTreeTop(cwd: string): string | null {
@@ -54,24 +110,18 @@ function workTreeTop(cwd: string): string | null {
  */
 function projectFile(root: string, top: string, name: string): string | null {
   const path = join(root, name);
-  let stat;
-  try {
-    stat = lstatSync(path);
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
-    throw error;
-  }
-  if (stat.isSymbolicLink())
-    throw new Error(
-      `--allow-checks refuses ${name}: it is a link. Commit the file itself.`,
-    );
+  const text = readOnce(path, name);
+  if (text === null) return null;
   const real = realpathSync(path);
-  if (!stat.isFile() || !insideTree(top, real))
+  if (!insideTree(top, real))
     throw new Error(
       `--allow-checks refuses ${name}: it isn't a file inside the git work tree.`,
     );
-  const text = readFileSync(path);
-  const differs = changedFromHead(top, relative(top, real).split(sep).join("/"));
+  const differs = changedFromHead(
+    top,
+    relative(top, real).split(sep).join("/"),
+    text,
+  );
   if (differs !== null && differs !== "changed")
     throw new Error(`--allow-checks refuses ${name}: ${differs}.`);
   if (differs)
@@ -82,24 +132,38 @@ function projectFile(root: string, top: string, name: string): string | null {
 }
 
 /**
- * Null when the file at `path` (from the top, `/`-separated) is the blob HEAD
- * has there, as `git diff` compares them: cleaned as the person's config
- * says, so a CRLF checkout of an LF commit is unchanged. Hashed from the
- * work tree, not taken from the index, which assume-unchanged can blind;
- * the repository's own filter drivers are off, so one can only make the
- * file differ. Otherwise "changed", or why it can't be compared.
+ * Null when `text`, the file at `path` (from the top, `/`-separated), is
+ * the blob HEAD has there, as `git diff` compares them: cleaned as the
+ * person's config says, so a CRLF checkout of an LF commit is unchanged.
+ * The bytes read are hashed, not the index's entry, which assume-unchanged
+ * can blind; filter drivers other than Git LFS's are off, so one can only
+ * make the file differ. Otherwise "changed", or why it can't be compared.
  */
-function changedFromHead(top: string, path: string): string | null {
+function changedFromHead(
+  top: string,
+  path: string,
+  text: Buffer,
+): string | null {
+  if (path.startsWith("-") || path.includes("\n"))
+    return "its path can't be passed to git";
   const listed = git(top, ["config", "--list", "-z", "--show-scope"]);
   if (!listed) return "git couldn't list its config here";
   const { filters, problem } = repositoryConfig(listed);
   if (problem) return problem;
-  const covering = git(top, ["check-attr", "-z", "filter", "--", path], filters)
+  const covering = git(top, ["check-attr", "--stdin", "-z", "filter"], {
+    filters,
+    input: `${path}\0`,
+  })
     ?.toString("utf8")
     .split("\0")[2];
   if (covering && filters.includes(covering)) return filterProblem(covering);
-  const committed = git(top, ["rev-parse", "--verify", "-q", `HEAD:${path}`]);
-  const current = git(top, ["hash-object", "--", path], filters);
+  const committed = git(top, ["cat-file", "--batch-check=%(objectname)"], {
+    input: `HEAD:${path}\n`,
+  });
+  const current = git(top, ["hash-object", "--stdin", `--path=${path}`], {
+    filters,
+    input: text,
+  });
   const same =
     committed !== null &&
     current !== null &&
