@@ -24,6 +24,7 @@
       "checks.*.setup.command",
       "checks.*.setup.command[]",
       "checks.*.setup.timeout_seconds",
+      "checks.*.subject",
       "checks.*.timeout_seconds",
       "connect",
       "connect.credential",
@@ -502,7 +503,8 @@
     ],
     "rule file: sources": [
       "sources",
-      "sources.*"
+      "sources.evidence",
+      "sources.evidence.*"
     ],
     "lock: contracts": [
       "dialect",
@@ -632,9 +634,9 @@
       "event",
       "evidence",
       "observed",
+      "observed.definition",
       "observed.exit_code",
       "observed.finished_at",
-      "observed.isolation",
       "observed.started_at",
       "producer",
       "producer.class",
@@ -964,11 +966,7 @@
       "exit_code",
       "started_at",
       "finished_at",
-      "isolation"
-    ],
-    "check isolations": [
-      "worktree",
-      "worktree-setup"
+      "definition"
     ],
     "local evidence producer ids": [
       "runtime:check",
