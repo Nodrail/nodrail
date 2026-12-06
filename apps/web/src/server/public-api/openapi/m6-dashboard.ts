@@ -1,7 +1,7 @@
 import { telemetryAcross, telemetryStates } from "@nodrail/sdk";
 import { z } from "zod";
 import { environmentQuery } from "@/contracts/v1/public-api";
-import { runUsage } from "./m1-telemetry";
+import { estimatedUsd, runUsage, unpricedTokens } from "./m1-telemetry";
 import { prOutcome } from "./m3-outcomes";
 import { runStop } from "./m4-stops";
 import { runActivity, runConflict as conflict } from "./m5-coordination";
@@ -34,6 +34,8 @@ const dashboard = z.object({
     .object({
       since: at.describe("Midnight UTC"),
       cost_usd: usd,
+      estimated_cost_usd: estimatedUsd,
+      unpriced_tokens: unpricedTokens,
       tokens: runUsage.shape.tokens,
       measured_through: at.nullable(),
     })

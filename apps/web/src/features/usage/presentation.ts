@@ -3,6 +3,7 @@ import {
   type TokenCountsDto,
   type TokenType,
 } from "@/contracts/v1/usage";
+import { usdUnits } from "@/lib/usd";
 
 /** How each token type reads on a page. */
 export const tokenTypeLabels: Record<TokenType, string> = {
@@ -36,14 +37,50 @@ export function usdLabel(usd: string | null): string | null {
   return `$${value.toFixed(2)}`;
 }
 
-/** "$0.05 · 37.6K tokens"; "None" when nothing was measured. */
-export function usageLabel(usage: {
+export type MeasuredCost = {
   costUsd: string | null;
-  tokens: TokenCountsDto;
-}) {
+  /** Of costUsd, what was estimated at list prices; null when none was. */
+  estimatedCostUsd: string | null;
+  /** Tokens of requests with no cost at all: not in costUsd. */
+  unpricedTokens: number;
+};
+
+/**
+ * What a cost leaves out or guesses: "estimated" when all of it was,
+ * "incl. $0.40 estimated" when part was, and "some usage unpriced" when
+ * some tokens have no cost at all; null when none of that applies.
+ */
+export function estimatedNote(measured: MeasuredCost) {
+  const { costUsd, estimatedCostUsd, unpricedTokens } = measured;
+  const estimated =
+    estimatedCostUsd !== null && usdUnits(estimatedCostUsd) > 0n;
+  const notes = [
+    ...(!estimated
+      ? []
+      : costUsd !== null && usdUnits(estimatedCostUsd) === usdUnits(costUsd)
+        ? ["estimated"]
+        : [`incl. ${usdLabel(estimatedCostUsd)} estimated`]),
+    ...(unpricedTokens > 0 ? ["some usage unpriced"] : []),
+  ];
+  return notes.length ? notes.join(", ") : null;
+}
+
+/**
+ * A measured cost with what it leaves out or guesses: "$1.80", "$1.80
+ * (estimated)", "$1.80 (incl. $0.40 estimated, some usage unpriced)"; null
+ * when nothing measured a cost.
+ */
+export function costLabel(measured: MeasuredCost) {
+  const cost = usdLabel(measured.costUsd);
+  const note = estimatedNote(measured);
+  return cost !== null && note ? `${cost} (${note})` : cost;
+}
+
+/** "$0.05 · 37.6K tokens"; "None" when nothing was measured. */
+export function usageLabel(usage: MeasuredCost & { tokens: TokenCountsDto }) {
   const tokens = totalTokens(usage.tokens);
   const parts = [
-    ...(usage.costUsd !== null ? [usdLabel(usage.costUsd)!] : []),
+    ...(usage.costUsd !== null ? [costLabel(usage)!] : []),
     ...(tokens > 0 ? [tokensLabel(tokens)] : []),
   ];
   return parts.length ? parts.join(" · ") : "None";

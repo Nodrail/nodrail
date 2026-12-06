@@ -127,20 +127,25 @@ export async function telemetryStatus(
         ? []
         : await measuredUsage(context.manager, budget, filter, group);
     const shown = rows
-      .filter((row) => group === "none" || row.used > 0)
+      .filter((row) => group === "none" || row.used > 0 || row.unpriced > 0)
       .sort((a, b) => b.used - a.used)
       .slice(0, PER_BUDGET);
     const standings = shown.length
       ? shown
-      : [{ key: null, used: 0, through: null }];
+      : [{ key: null, used: 0, unpriced: 0, through: null }];
     for (const row of standings) {
       // The console shows any lever whose share is passed: past it,
       // starting a subagent on its model is denied.
-      const judged = stateOf(budget, row.used, () => true);
+      const judged = stateOf(budget, row.used, () => true, row.unpriced);
       out.push({
         ...standingDto(
           { budget, declared },
-          { used: row.used, through: row.through, day },
+          {
+            used: row.used,
+            unpriced: row.unpriced,
+            through: row.through,
+            day,
+          },
           judged,
         ),
         scope: label(group, row.key),

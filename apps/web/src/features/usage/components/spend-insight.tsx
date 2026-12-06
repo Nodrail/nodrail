@@ -12,7 +12,7 @@ import {
   SubHeading,
 } from "@/features/reports/components/insight-parts";
 import { sumUsd } from "@/lib/usd";
-import { tokensLabel, totalTokens, usdLabel } from "../presentation";
+import { costLabel, tokensLabel, totalTokens } from "../presentation";
 
 const headings: Record<SpendBreakdown, string> = {
   model: "By model",
@@ -32,6 +32,13 @@ const rangeWords: Record<SpendRange, string> = {
 /** The sum of a breakdown's costs, exactly, or null when none was measured. */
 export const totalUsd = (rows: SpendBreakdownDto["rows"]) =>
   sumUsd(rows.map((row) => row.costUsd));
+
+/** The sum of a breakdown's costs, their estimated parts and unpriced tokens. */
+const totalCost = (rows: SpendBreakdownDto["rows"]) => ({
+  costUsd: totalUsd(rows),
+  estimatedCostUsd: sumUsd(rows.map((row) => row.estimatedCostUsd)),
+  unpricedTokens: rows.reduce((sum, row) => sum + row.unpricedTokens, 0),
+});
 
 /**
  * Measured spend in the window: what the agents' own telemetry counted,
@@ -58,7 +65,7 @@ export function SpendInsight({
             label: "Measured spend",
             value: empty
               ? null
-              : (usdLabel(totalUsd(byModel)) ?? "Tokens only"),
+              : (costLabel(totalCost(byModel)) ?? "Tokens only"),
             hint: empty ? "No telemetry arrived in this window." : undefined,
           },
           {
@@ -89,7 +96,7 @@ export function SpendInsight({
             {spend[by].rows.map((row) => (
               <tr key={row.key} data-slot="spend-row">
                 <td>{row.label}</td>
-                <td>{usdLabel(row.costUsd) ?? "—"}</td>
+                <td>{costLabel(row) ?? "—"}</td>
                 <td>{tokensLabel(totalTokens(row.tokens))}</td>
               </tr>
             ))}

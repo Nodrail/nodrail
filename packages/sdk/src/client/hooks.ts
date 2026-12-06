@@ -178,7 +178,12 @@ async function beforeTool(
     return deny(
       "Nodrail: this call could not be identified, so it is blocked.",
     );
-  const descriptor = describeToolCall(name, input as Input, text(event.cwd));
+  const descriptor = describeToolCall(
+    name,
+    input as Input,
+    text(event.cwd),
+    deps.agent,
+  );
   if (!descriptor)
     return deny("Nodrail: this call could not be described, so it is blocked.");
   let run: RunRef | undefined;

@@ -15,6 +15,7 @@ import { runLabel } from "@/features/live/presentation";
 import { runPath } from "@/features/runs/presentation";
 import { stoppedBy } from "@/features/stops/stop-words";
 import {
+  estimatedNote,
   tokensLabel,
   totalTokens,
   usdLabel,
@@ -163,6 +164,7 @@ function DashboardTiles({ base, dashboard }: Props) {
   const { stuckRuns, stoppedRuns, conflicts } = dashboard;
   const live = `${base}/activity?view=live`;
   const tokens = totalTokens(spendToday.tokens);
+  const estimated = estimatedNote(spendToday);
   return (
     <div className="stagger grid grid-cols-[repeat(auto-fit,minmax(min(100%,11rem),1fr))] gap-3 *:min-w-0">
       <Tile
@@ -172,6 +174,7 @@ function DashboardTiles({ base, dashboard }: Props) {
         value={usdLabel(spendToday.costUsd) ?? "—"}
       >
         {tokens > 0 ? `${tokensLabel(tokens)} · ` : ""}
+        {estimated ? `${estimated} · ` : ""}
         {MEASURED_USAGE_LABEL}, since midnight UTC.
       </Tile>
       <Tile

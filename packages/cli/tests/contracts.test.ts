@@ -499,7 +499,9 @@ describe("contracts in a project", () => {
     expect(binding.out).toContain(
       "receipt:reviewer (S01, enforced by the hook)",
     );
-    expect(binding.out).toContain("On Codex nothing captures it yet");
+    expect(binding.out).toContain(
+      "On Codex it is read at the end of each turn of an agent spawn_agent started",
+    );
     expect(binding.out).toContain("Agents: lead");
     expect(binding.out).toContain(
       "findings.blocker: required, integer, reported",

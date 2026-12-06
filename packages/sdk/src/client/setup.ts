@@ -1,3 +1,5 @@
+import { CODEX_NAMESPACE } from "../codex-namespace.ts";
+
 /**
  * Which tools each agent checks, and how its hooks are declared. The plugins and
  * the manual setup shown in Nodrail are all generated from this one place.
@@ -26,8 +28,17 @@ const READ_TIMEOUT_SECONDS = 30;
 /** Recording a step is one request. */
 const STEP_TIMEOUT_SECONDS = 30;
 
-/** Codex's matcher has no lookahead, so here the governed tools are named. */
-export const codexGovernedTools = "^(Bash|apply_patch|mcp__.*)$";
+/**
+ * Codex's matcher has no lookahead, so here the governed tools are named:
+ * the shell, file edits, MCP tools, and starting or handing work to another
+ * agent, so a gate can hold them. Codex names an agent tool from a
+ * namespace with the namespace in front (`collaborationsend_message`,
+ * `multi_agent_v1send_input`), except `spawn_agent` (Codex 0.174.0,
+ * core/src/tools/registry.rs and protocol/src/tool_name.rs), so those match
+ * in Codex's own namespaces or none, as the hook reads them
+ * (CODEX_NAMESPACE): a dynamic tool such as `crm_send_message` isn't one.
+ */
+export const codexGovernedTools = `^(Bash|apply_patch|mcp__.*)$|^${CODEX_NAMESPACE}(spawn_agent|send_input|send_message|followup_task|resume_agent)$`;
 
 /**
  * Slightly longer than the hook's own deadline for Nodrail's answer, so the
@@ -71,5 +82,9 @@ export function codexHooks(command: string) {
       },
     ],
     PostToolUse: [{ matcher: codexGovernedTools, hooks: [hook] }],
+    // A child `spawn_agent` started, starting and ending a turn (Codex 0.169
+    // and later): the steps of a run.
+    SubagentStart: [{ hooks: [{ ...hook, timeout: STEP_TIMEOUT_SECONDS }] }],
+    SubagentStop: [{ hooks: [{ ...hook, timeout: STEP_TIMEOUT_SECONDS }] }],
   };
 }

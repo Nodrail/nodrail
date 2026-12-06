@@ -79,6 +79,7 @@ const GROUP_KEYS: Record<UsageGroup, string> = {
 const totalsRow = z.object({
   key: z.string().nullable(),
   used: z.string(),
+  unpriced: z.string(),
   through: z.date().nullable(),
 });
 
@@ -92,13 +93,19 @@ const whole = (text: string) => {
  * What a telemetry budget has used in the window `filter` describes, by
  * `group`: spend in whole US cents (rounded down, so a budget is used up
  * only once its limit is reached) or tokens of its types, on its model.
+ * A spend budget also says how many tokens it measured whose request has no
+ * cost at all, which it can't count: `unpriced`, 0 for a token budget. Only
+ * tokens ingest marked `unpriced` (a model without a known price) count;
+ * Codex's `unpriced_historic` rows, kept before estimates, never do.
  */
 export async function measuredUsage(
   manager: EntityManager,
   budget: TelemetryBudget,
   filter: UsageFilter,
   group: UsageGroup = "none",
-): Promise<{ key: string | null; used: number; through: Date | null }[]> {
+): Promise<
+  { key: string | null; used: number; unpriced: number; through: Date | null }[]
+> {
   const params: unknown[] = [filter.workspaceId, filter.environmentId];
   const at = (value: unknown) => {
     params.push(value);
@@ -118,16 +125,22 @@ export async function measuredUsage(
   const { measure } = budget;
   if (measure.model)
     where.push(`p.model LIKE ${at(likePattern(measure.model))}`);
-  if (measure.kind === "spend") where.push("p.cost_usd IS NOT NULL");
+  if (measure.kind === "spend")
+    where.push("(p.cost_usd IS NOT NULL OR p.cost_source = 'unpriced')");
   else where.push(`p.token_type = ANY(${at(measure.types)}::text[])`);
   const sum =
     measure.kind === "spend" ? "floor(sum(p.cost_usd) * 100)" : "sum(p.tokens)";
+  const unpriced =
+    measure.kind === "spend"
+      ? "sum(p.tokens) FILTER (WHERE p.cost_source = 'unpriced')"
+      : "0";
   const key = GROUP_KEYS[group];
   const rows = parseRows(
     totalsRow,
     await manager.query(
       `WITH effective AS (${effectiveUsage(where.join(" AND "))})
        SELECT ${key} AS key, COALESCE(${sum}, 0)::text AS used,
+              COALESCE(${unpriced}, 0)::text AS unpriced,
               max(p.window_end) AS through
        FROM effective p
        ${group === "none" ? "" : `WHERE ${key} IS NOT NULL GROUP BY 1`}`,
@@ -137,6 +150,7 @@ export async function measuredUsage(
   return rows.map((row) => ({
     key: row.key,
     used: whole(row.used),
+    unpriced: whole(row.unpriced),
     through: row.through,
   }));
 }
@@ -150,14 +164,19 @@ export const dayOf = (budget: TelemetryBudget, now: Date) =>
 /**
  * Where a budget stands at `used`: used up at its limit, past the share of
  * a lever that `applies` (the hook: one whose glob names the declared
- * model of a subagent being started; the console: any), or ok.
+ * model of a subagent being started; the console: any), or ok. A spend
+ * budget whose window has `unpriced` tokens can't say what they cost, so
+ * it holds, as unknown usage does elsewhere: it stands as used up, and
+ * the standing says why (`unpricedTokens`).
  */
 export function stateOf(
   budget: TelemetryBudget,
   used: number,
   applies: (lever: ModelLever) => boolean,
+  unpriced = 0,
 ) {
-  if (used >= budget.limit) return { state: "exhausted" as const };
+  if (used >= budget.limit || (budget.unit === "usd_cents" && unpriced > 0))
+    return { state: "exhausted" as const };
   const lever = budget.models.find(
     (each) => used * 100 >= budget.limit * each.atPercent && applies(each),
   );
@@ -206,10 +225,12 @@ export function standingDto(
   { budget, declared }: { budget: TelemetryBudget; declared: string },
   {
     used,
+    unpriced = 0,
     through,
     day,
   }: {
     used: number;
+    unpriced?: number;
     through: Date | null;
     day: { end: Date } | null;
   },
@@ -229,5 +250,8 @@ export function standingDto(
     },
     measuredThrough: through?.toISOString() ?? null,
     ...(judged.state === "lever" ? { lever: judged.lever } : {}),
+    ...(budget.unit === "usd_cents" && unpriced > 0
+      ? { unpricedTokens: unpriced }
+      : {}),
   };
 }

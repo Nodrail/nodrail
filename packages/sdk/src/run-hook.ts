@@ -5,13 +5,14 @@ import { existsSync } from "node:fs";
 import { deny, nonEmptyText, type HookResult } from "./actions.ts";
 import { earlierDelivery, settle } from "./budget-ledger.ts";
 import { HANDBACK_TOOL } from "./hook-runs.ts";
+import { codexTurn, handedTurn } from "./codex-turns.ts";
+import { reported, startStep } from "./run-report.ts";
 import { readRun, record, runFile, withRunLock } from "./ledger.ts";
 import { runPlacement, type Environment } from "./run-key.ts";
 import {
   judgeToolCall,
   parseEvent,
   type LocalHookOptions,
-  type StepReport,
 } from "./local-hook.ts";
 import { hasContracts } from "./policies.ts";
 import { isOutcome, isRunHookAction } from "./hook-host-event.ts";
@@ -35,7 +36,6 @@ import {
   issueBeforeCall,
   issueOfDispatch,
   reportedIssue,
-  type IssueReport,
 } from "./hook-issue.ts";
 import {
   finishedBefore,
@@ -52,25 +52,6 @@ type Event = Record<string, unknown>;
 export const stepOf = (event: Event, options?: LocalHookOptions): Step | null =>
   resolveHookCaller(event, options?.agent ?? "unnamed", options?.caller).step ??
   null;
-
-/**
- * Reporting is told after the ledger has the event, with the run's issue;
- * it never blocks. The issue itself rides on every event, so its own
- * events, and a key ignored in favour of the pinned one, stay here.
- */
-function reported(
-  options: Pick<LocalHookOptions, "report">,
-  run: string,
-  entry: RunEvent,
-  { step, issue }: { step?: StepReport; issue: IssueReport | null },
-) {
-  if (entry.type === "run.issue") return;
-  try {
-    options.report?.(run, entry, step, issue);
-  } catch {
-    // Telemetry never changes a decision.
-  }
-}
 
 /**
  * The stop event's final message. Without contracts, as it always was read.
@@ -125,11 +106,18 @@ function recordStep(
   place: Where,
   options: LocalHookOptions,
 ): HookResult {
-  const step = stepOf(event, options);
+  const first = stepOf(event, options);
   const { run } = place;
-  if (!run || !step) return quiet;
+  if (!run || !first) return quiet;
   try {
     withRunLock(place.directory, run, () => {
+      let step = first;
+      const turn = codexTurn(event, first, readRun(place.directory, run));
+      if (turn) {
+        if (turn.start) startStep(turn.step, options, { ...place, run });
+        if (!turn.finish) return;
+        step = turn.step;
+      }
       const entry = stepEntry(event, step, { ...place, run }, options);
       if (!entry) return;
       record(place.directory, run, entry);
@@ -383,6 +371,31 @@ const isHandback = (event: Event, options: LocalHookOptions) =>
   event.tool_name === HANDBACK_TOOL &&
   stepOf(event) !== null;
 
+/**
+ * A Codex parent handing a child more work starts its next turn. The call
+ * was already recorded as allowed, so it stays allowed: a turn that failed
+ * to record only warns, and its finish is then read as a turn whose start
+ * wasn't seen.
+ */
+function handOn(
+  event: Event,
+  options: LocalHookOptions,
+  place: Where & { run: string },
+  result: HookResult,
+): HookResult {
+  try {
+    startStep(
+      handedTurn(event, readRun(place.directory, place.run)),
+      options,
+      place,
+    );
+    return result;
+  } catch (error) {
+    const warning = `Nodrail: the turn this call hands over wasn't recorded: ${String(error)}\n`;
+    return { ...result, stderr: `${result.stderr}${warning}` };
+  }
+}
+
 function decideInRun(
   stdin: string,
   event: Event,
@@ -400,11 +413,12 @@ function decideInRun(
     const here = { ...place, run };
     return isHandback(event, options)
       ? handback(stdin, event, options, here)
-      : withRunLock(
-          directory,
-          run,
-          () => decideAndRecord(stdin, event, options, here).result,
-        );
+      : withRunLock(directory, run, () => {
+          const decided = decideAndRecord(stdin, event, options, here);
+          if (decided.wentAhead && options.host === "codex")
+            return handOn(event, options, here, decided.result);
+          return decided.result;
+        });
   } catch (error) {
     // The history couldn't be read, or another hook held the run too long.
     return deny(`Nodrail: ${String(error)} So this action is blocked.`);

@@ -449,7 +449,7 @@ export function describedCall(
     return `Nodrail: ${declared}, so this call is blocked.`;
   return (
     declared ??
-    describeToolCall(name, input, nonEmptyText(event.cwd)) ??
+    describeToolCall(name, input, nonEmptyText(event.cwd), options.host) ??
     "Nodrail: this call could not be described, so it is blocked."
   );
 }

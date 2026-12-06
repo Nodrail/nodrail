@@ -308,7 +308,7 @@ export function claudeAnswerFor(answer: HookResult): HookResult {
 const STEP_EVENTS = new Set(["SubagentStart", "SubagentStop"]);
 
 /** The event as an object, or null when it isn't one. */
-function objectOf(stdin: string): Record<string, unknown> | null {
+export function objectOf(stdin: string): Record<string, unknown> | null {
   try {
     const event: unknown = JSON.parse(stdin);
     return typeof event === "object" && event !== null

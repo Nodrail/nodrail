@@ -459,7 +459,7 @@ describe("agent usage telemetry in the person's user settings", () => {
   test("Codex: plan says it isn't set up", async () => {
     const p = await project(reporting(), "codex");
     expect((await p.run("plan")).out).toContain(
-      "Codex usage telemetry: not set up (its exporter needs a static credential in a file).",
+      "Codex usage telemetry: not set up (Codex reads [otel] only from your own ~/.codex/config.toml, not the project's).",
     );
   });
 });

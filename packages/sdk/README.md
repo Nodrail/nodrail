@@ -584,7 +584,8 @@ Set `NODRAIL_URL` and `NODRAIL_CREDENTIAL` together, or set both values in the C
 
 Install the plugin instead: see
 [Nodrail/agent-plugins](https://github.com/Nodrail/agent-plugins). No code changes, and the
-checks cover the shell, file edits and MCP tools.
+checks cover the shell, file edits, MCP tools and starting or handing work to
+another agent.
 
 The one-file hook is also here, for setting up by hand: `dist/nodrail-hook.mjs`
 (also installed as the command `nodrail-claude-hook`), with the argument `codex`
@@ -610,11 +611,20 @@ resource of type `agent` (`vercel:deployment-expert` becomes
 Rule files with a rule for the earlier resource, type `tool` with id
 `Agent`, no longer compile.
 
-The Codex hook sends the run the same way. Codex doesn't say which subagent
-makes a call, so every call is the main agent's: gates on commands (such as
-`git push`) and budgets per run work, and a gate waiting for another agent's
-step stays unmet, and the call is denied, until that step is recorded some other way, for example with
-`nodrail.step()` in a script.
+The Codex hook sends the run the same way. Codex (0.169 or later) runs
+`SubagentStart` and `SubagentStop` for each agent `spawn_agent` starts, with
+the child's thread id and the type it was spawned as, and names that agent on
+each of its calls; the hook records them as steps with the receipt block the
+child's final message ends with, as on Claude Code. Codex runs `SubagentStop`
+at the end of each of the child's turns: the local hook makes a later turn
+a step of its own, so the latest turn decides (see docs/runs.md). Known
+limitation: with this plugin and Cloud the first turn's receipt is the one
+kept, and later turns' receipts aren't read, so give gates `since:`. The
+plugin governs Codex's agent tools in Codex's own namespaces
+(`collaboration`, `multi_agent_v<n>`) or none; a dynamic tool such as
+`crm_send_message` isn't one. Codex runs each hook only once the person
+trusts it in `/hooks`; until the step hooks are trusted, no step is recorded
+and a gate waiting for one stays unmet, so the call is denied.
 
 To see each outcome, add these rules under **Policies**, then ask the agent
 to run the commands:

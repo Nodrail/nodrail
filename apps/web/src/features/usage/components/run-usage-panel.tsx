@@ -9,10 +9,10 @@ import {
 } from "@/contracts/v1/usage";
 import { formatUtc } from "@/lib/time";
 import {
+  costLabel,
   tokenTypeLabels,
   tokensLabel,
   totalTokens,
-  usdLabel,
 } from "../presentation";
 
 const scopeLabels: Record<AgentScope, string> = {
@@ -55,7 +55,7 @@ function UsageDetails({ usage }: { usage: RunUsageDto }) {
         facts={[
           {
             label: "Cost",
-            value: usdLabel(usage.costUsd) ?? "Not measured (tokens only)",
+            value: costLabel(usage) ?? "Not measured (tokens only)",
           },
           { label: "Tokens", value: tokensLabel(totalTokens(usage.tokens)) },
           ...TOKEN_TYPES.map((type) => ({
@@ -86,7 +86,7 @@ function UsageDetails({ usage }: { usage: RunUsageDto }) {
           {usage.byModel.map((row) => (
             <tr key={row.model ?? "unknown"} data-slot="usage-model">
               <td>{row.model ?? "Unknown model"}</td>
-              <td>{usdLabel(row.costUsd) ?? "—"}</td>
+              <td>{costLabel(row) ?? "—"}</td>
               {TOKEN_TYPES.map((type) => (
                 <td key={type}>{tokensLabel(row.tokens[type])}</td>
               ))}

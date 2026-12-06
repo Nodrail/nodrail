@@ -1,6 +1,11 @@
 import type { Io } from "../io.ts";
 import { EFFECTIVE_FILE, SETTINGS_FILE, isPolicyHook } from "./claude-code.ts";
-import { CODEX_HOOKS, codexHooks, hookActivation } from "./codex.ts";
+import {
+  CODEX_HOOKS,
+  codexHooks,
+  codexStepHooks,
+  hookActivation,
+} from "./codex.ts";
 import { CONNECT_FILE } from "./connect.ts";
 import { copilotActivation } from "./copilot.ts";
 import { preToolCommands } from "./hook-settings.ts";
@@ -46,7 +51,7 @@ export async function activation(
   const hooks = await codexHooks(codex, root, io.env);
   return typeof hooks === "string"
     ? { state: "unknown", detail: hooks }
-    : hookActivation(hooks, command);
+    : hookActivation(hooks, command, codexStepHooks(root));
 }
 
 export const policyRevisionPending = (plan: SetupPlan) =>

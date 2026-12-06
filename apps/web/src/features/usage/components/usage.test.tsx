@@ -13,7 +13,12 @@ import { reportWindows } from "@/contracts/v1/reports";
 import { RunItem } from "@/features/reporting/components/local-run-item";
 import { localRun as baseLocalRun } from "../../../../tests/support/local-run-fixture";
 import { RunsTable } from "@/features/runs/components/runs-table";
-import { usageLabel, usdLabel } from "../presentation";
+import {
+  costLabel,
+  estimatedNote,
+  usageLabel,
+  usdLabel,
+} from "../presentation";
 import { RunUsagePanel } from "./run-usage-panel";
 import { SpendInsight, totalUsd } from "./spend-insight";
 
@@ -27,12 +32,22 @@ const tokens = (input = 0, output = 0, cacheRead = 0, cacheCreation = 0) => ({
 const usage: RunUsageDto = {
   source: "telemetry",
   costUsd: "0.0504",
+  estimatedCostUsd: null,
+  unpricedTokens: 0,
   tokens: tokens(1600, 970, 35000, 2000),
   byModel: [
-    { model: "claude-haiku-4-5", costUsd: "0.0004", tokens: tokens(100, 20) },
+    {
+      model: "claude-haiku-4-5",
+      costUsd: "0.0004",
+      estimatedCostUsd: null,
+      unpricedTokens: 0,
+      tokens: tokens(100, 20),
+    },
     {
       model: "claude-opus-4-5",
       costUsd: "0.0425",
+      estimatedCostUsd: null,
+      unpricedTokens: 0,
       tokens: tokens(1200, 800, 30000, 2000),
     },
   ],
@@ -52,8 +67,93 @@ describe("presentation", () => {
     expect(usdLabel("0")).toBe("$0.00");
     expect(usdLabel(null)).toBeNull();
     expect(usageLabel(usage)).toBe("$0.05 · 39.6K tokens");
-    expect(usageLabel({ costUsd: null, tokens: tokens(1) })).toBe("1 token");
-    expect(usageLabel({ costUsd: null, tokens: tokens() })).toBe("None");
+    const none = { costUsd: null, estimatedCostUsd: null, unpricedTokens: 0 };
+    expect(usageLabel({ ...none, tokens: tokens(1) })).toBe("1 token");
+    expect(usageLabel({ ...none, tokens: tokens() })).toBe("None");
+  });
+});
+
+describe("estimated costs", () => {
+  test("a cost says when some of the usage has no price", () => {
+    const cost = (estimatedCostUsd: string | null) =>
+      costLabel({ costUsd: "1.8", estimatedCostUsd, unpricedTokens: 1200 });
+    expect(cost(null)).toBe("$1.80 (some usage unpriced)");
+    expect(cost("1.8")).toBe("$1.80 (estimated, some usage unpriced)");
+    expect(cost("0.4")).toBe(
+      "$1.80 (incl. $0.40 estimated, some usage unpriced)",
+    );
+    // With no cost at all there is nothing to qualify.
+    expect(
+      costLabel({ costUsd: null, estimatedCostUsd: null, unpricedTokens: 5 }),
+    ).toBeNull();
+    expect(
+      estimatedNote({
+        costUsd: null,
+        estimatedCostUsd: null,
+        unpricedTokens: 5,
+      }),
+    ).toBe("some usage unpriced");
+  });
+
+  test("a cost says how much of it was estimated", () => {
+    expect(
+      costLabel({ costUsd: "1.8", estimatedCostUsd: null, unpricedTokens: 0 }),
+    ).toBe("$1.80");
+    expect(
+      costLabel({
+        costUsd: "1.8",
+        estimatedCostUsd: "1.80",
+        unpricedTokens: 0,
+      }),
+    ).toBe("$1.80 (estimated)");
+    expect(
+      costLabel({ costUsd: "1.8", estimatedCostUsd: "0.4", unpricedTokens: 0 }),
+    ).toBe("$1.80 (incl. $0.40 estimated)");
+    expect(
+      costLabel({ costUsd: "1.8", estimatedCostUsd: "0", unpricedTokens: 0 }),
+    ).toBe("$1.80");
+    expect(
+      costLabel({ costUsd: null, estimatedCostUsd: null, unpricedTokens: 0 }),
+    ).toBeNull();
+    expect(
+      estimatedNote({
+        costUsd: "1",
+        estimatedCostUsd: "0.0042",
+        unpricedTokens: 0,
+      }),
+    ).toBe("incl. $0.0042 estimated");
+    expect(
+      estimatedNote({
+        costUsd: "1",
+        estimatedCostUsd: null,
+        unpricedTokens: 0,
+      }),
+    ).toBeNull();
+  });
+
+  test("a run's page and Insights label Codex's estimated cost", () => {
+    const codex = {
+      // gpt-5.6-sol: 1000 × $5 + 9000 × $0.50 + 500 × $30, per million.
+      model: "gpt-5.6-sol",
+      costUsd: "0.0245",
+      estimatedCostUsd: "0.0245",
+      unpricedTokens: 0,
+      tokens: tokens(1000, 500, 9000),
+    };
+    render(
+      <RunUsagePanel
+        usage={{
+          ...usage,
+          costUsd: "0.0749",
+          estimatedCostUsd: "0.0245",
+          unpricedTokens: 0,
+          byModel: [...usage.byModel, codex],
+        }}
+      />,
+    );
+    expect(screen.getByText("$0.07 (incl. $0.02 estimated)")).toBeVisible();
+    const model = screen.getByRole("table", { name: "Usage by model" });
+    expect(within(model).getByText("$0.02 (estimated)")).toBeVisible();
   });
 });
 
@@ -200,12 +300,16 @@ describe("spend insight", () => {
         key: "claude-opus-4-5",
         label: "claude-opus-4-5",
         costUsd: "0.0425",
+        estimatedCostUsd: null,
+        unpricedTokens: 0,
         tokens: tokens(1200, 800),
       },
       {
         key: "gpt-5.1-codex",
         label: "gpt-5.1-codex",
         costUsd: null,
+        estimatedCostUsd: null,
+        unpricedTokens: 0,
         tokens: tokens(3000, 1200, 6000),
       },
     ];
@@ -250,6 +354,8 @@ describe("spend insight", () => {
       key,
       label: key,
       costUsd,
+      estimatedCostUsd: null,
+      unpricedTokens: 0,
       tokens: tokens(),
     });
     expect(totalUsd([row("a", "0.1"), row("b", "0.2")])).toBe("0.3");

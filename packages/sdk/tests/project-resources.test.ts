@@ -602,7 +602,9 @@ describe("what a team means", () => {
     tool: string,
     input: Record<string, unknown>,
   ) => {
-    const action = describeToolCall(tool, input);
+    // Claude Code's Agent, or else Codex's tools, as each host's hook reads it.
+    const host = tool === "Agent" ? "claude-code" : "codex";
+    const action = describeToolCall(tool, input, null, host);
     if (!action) throw new Error("not described");
     return simulate({
       document: compiled.document,

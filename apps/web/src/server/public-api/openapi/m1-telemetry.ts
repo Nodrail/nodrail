@@ -34,15 +34,30 @@ const tokenCounts = z.object(
   ),
 );
 const usd = z.string().describe("USD as a decimal string").nullable();
+/** Tokens no cost covers. */
+export const unpricedTokens = z
+  .number()
+  .int()
+  .describe(
+    "Tokens of requests that have no cost, reported or estimated (a model or service tier without a known price): not counted in cost_usd",
+  );
+/** Of a cost, the part Nodrail estimated. */
+export const estimatedUsd = usd.describe(
+  "Of cost_usd, the part Nodrail estimated from the tokens at the model's list API price, because the telemetry reported no cost (Codex); null when none of it was estimated",
+);
 
 export const runUsage = z.object({
   source: z.literal("telemetry"),
   cost_usd: usd,
+  estimated_cost_usd: estimatedUsd,
+  unpriced_tokens: unpricedTokens,
   tokens: tokenCounts,
   by_model: z.array(
     z.object({
       model: z.string().nullable(),
       cost_usd: usd,
+      estimated_cost_usd: estimatedUsd,
+      unpriced_tokens: unpricedTokens,
       tokens: tokenCounts,
     }),
   ),
@@ -60,6 +75,8 @@ const spendBreakdown = z.object({
       key: z.string(),
       label: z.string(),
       cost_usd: usd,
+      estimated_cost_usd: estimatedUsd,
+      unpriced_tokens: unpricedTokens,
       tokens: tokenCounts,
     }),
   ),

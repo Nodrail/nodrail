@@ -15,8 +15,10 @@ import {
 import {
   TOKEN_TYPES,
   type AgentScope,
+  type CostSource,
   type TokenType,
 } from "@/contracts/v1/usage";
+import { estimateCost } from "./prices";
 
 /**
  * What of the agents' own telemetry Nodrail keeps: Claude Code's cost and
@@ -24,7 +26,10 @@ import {
  * responses. Everything else is dropped without being counted. A kept
  * point becomes only the columns below: the model, which agent (main,
  * subagent or auxiliary, and the subagent type), the token type, the
- * amount and the window. The session is hashed here; prompts, tool input,
+ * amount and the window. An event that says no cost gets one estimated
+ * from its tokens and the model's list price at the tier it asked for
+ * (prices.ts), when there is one; else its tokens are marked unpriced.
+ * The session is hashed here; prompts, tool input,
  * responses, errors, emails, account and organization ids, terminals,
  * hosts and repositories are never read.
  */
@@ -46,6 +51,11 @@ export type UsageRow = {
   tokens: string | null;
   /** USD as a decimal, as text. */
   costUsd: string | null;
+  /**
+   * Whether the telemetry said the cost, or Nodrail estimated it; on a
+   * token count, `unpriced` when its request got neither.
+   */
+  costSource: CostSource;
   temporality: "delta" | "cumulative" | "event";
   windowStart: Date;
   windowEnd: Date;
@@ -217,6 +227,7 @@ function metricRow(point: MetricPoint, service: string): UsageRow | null {
     tokenType: measure.type,
     tokens: measure.tokens,
     costUsd: measure.cost,
+    costSource: "reported",
     temporality: basics.temporality,
     windowStart: basics.start,
     windowEnd: basics.end,
@@ -240,7 +251,11 @@ function eventOf(record: LogRecordPoint) {
   return null;
 }
 
-type Measure = { type: TokenType | null; value: string | null };
+type Measure = {
+  type: TokenType | null;
+  value: string | null;
+  costSource?: CostSource;
+};
 
 /** An event's measures, or null when one it carries can't be read. */
 function measuresOf(
@@ -261,26 +276,49 @@ function measuresOf(
       counted("cache_creation_tokens", "cacheCreation"),
     ];
   else {
-    // Codex counts cached input inside input_token_count.
-    const input = countOf(a.input_token_count);
-    const cached = countOf(a.cached_token_count ?? "0");
-    const uncached =
-      input === null || cached === null ? null : Number(input) - Number(cached);
+    // Codex counts cached input and cache writes inside input_token_count
+    // (the Responses API's input_tokens): the rest is plain input.
+    const parts = [
+      a.input_token_count,
+      a.cached_token_count ?? "0",
+      a.cache_write_token_count ?? "0",
+    ].map(countOf);
+    const [input, cached, written] = parts;
+    const plain = parts.some((part) => part === null)
+      ? null
+      : Number(input) - Number(cached) - Number(written);
     measures = [
       a.input_token_count === undefined
         ? null
         : {
             type: "input",
-            value: uncached !== null && uncached >= 0 ? String(uncached) : null,
+            value: plain !== null && plain >= 0 ? String(plain) : null,
           },
       counted("cached_token_count", "cacheRead"),
+      counted("cache_write_token_count", "cacheCreation"),
       counted("output_token_count", "output"),
     ];
   }
   const present = measures.filter((one): one is Measure => one !== null);
   if (present.length === 0 || present.some((one) => one.value === null))
     return null;
-  return present;
+  return priced(a, present);
+}
+
+/**
+ * An event's measures with its cost: the one it reports; else one
+ * estimated from its tokens at the model's price for the tier it asked for
+ * (`service_tier`, Codex's); else none, and its tokens are marked unpriced.
+ */
+function priced(a: Record<string, string>, measures: Measure[]): Measure[] {
+  if (measures.some((one) => one.type === null)) return measures;
+  const tokens = Object.fromEntries(
+    measures.map((one) => [one.type, one.value!]),
+  );
+  const cost = estimateCost(a.model || null, tokens, a.service_tier);
+  return cost === null
+    ? measures.map((one) => ({ ...one, costSource: "unpriced" }))
+    : [...measures, { type: null, value: cost, costSource: "estimated" }];
 }
 
 /** A kept event's rows, or null when it matched but can't be kept. */
@@ -303,7 +341,7 @@ function logRows(
   const request =
     a.request_id ??
     `time:${atNs}${sequence === undefined ? "" : `\nsequence:${sequence}`}`;
-  return measures.map(({ type, value }) => ({
+  return measures.map(({ type, value, costSource = "reported" }) => ({
     host: codex ? "codex" : "claude-code",
     signal: "log",
     source,
@@ -314,6 +352,7 @@ function logRows(
     tokenType: type,
     tokens: type === null ? null : value,
     costUsd: type === null ? value : null,
+    costSource,
     temporality: "event",
     windowStart: at,
     windowEnd: at,

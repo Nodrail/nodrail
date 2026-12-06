@@ -1,0 +1,18 @@
+{
+  "session_id": "019a7e2c-5b1f-7d40-9c11-3f6a2b8e0d01",
+  "turn_id": "019a7e2c-5b20-7e01-8f00-aa11bb22cc33",
+  "transcript_path": null,
+  "cwd": "/work/app",
+  "hook_event_name": "PostToolUse",
+  "model": "gpt-5.6-sol",
+  "permission_mode": "default",
+  "tool_name": "wait_agent",
+  "tool_use_id": "call_wait_1",
+  "tool_input": {
+    "targets": [
+      "019a7e2d-0b11-7c33-a1f0-77e2d5c4b3a2",
+      "019a7e2d-0b12-7c33-a1f0-77e2d5c4b3a3"
+    ]
+  },
+  "tool_response": "{\"status\":{\"019a7e2d-0b11-7c33-a1f0-77e2d5c4b3a2\":{\"completed\":\"Reviewed the change.\\n\\n```nodrail-receipt\\nverdict: pass\\n```\"},\"019a7e2d-0b12-7c33-a1f0-77e2d5c4b3a3\":{\"completed\":\"Tests pass.\\n\\n```nodrail-receipt\\nverdict: pass\\n```\"}},\"timed_out\":false}"
+}

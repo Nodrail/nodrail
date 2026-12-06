@@ -19,8 +19,10 @@ import {
   leverModel,
   leverReason,
   modelMatches,
+  standingDenial,
   standingRefusal,
   telemetryBudget,
+  telemetryBudgetStanding,
   type TelemetryBudgetStanding,
 } from "../src/telemetry-budget.ts";
 
@@ -397,6 +399,18 @@ describe("the words a standing is denied with", () => {
         }),
       ),
     ).toContain("today in this environment");
+  });
+
+  test("a spend budget with unpriced usage holds, and says why", () => {
+    const held = standing({ used: 512, unpricedTokens: 1_000_000 });
+    expect(exhaustedReason(held)).toBe(
+      "Nodrail: budget run-spend can't count 1,000,000 tokens this run from a model with no known price, so it can't tell what was spent ($5.12 of $20.00 priced). Further work in this run is denied.",
+    );
+    expect(standingDenial({ budgets: [held] }, { model: null })).toEqual({
+      reason: exhaustedReason(held),
+      budget: "run-spend",
+    });
+    expect(telemetryBudgetStanding.safeParse(held).success).toBe(true);
   });
 
   test("a lever, in the roadmap's words", () => {

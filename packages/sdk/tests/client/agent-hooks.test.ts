@@ -326,14 +326,71 @@ describe("finding the connection", () => {
 describe("the hook declarations", () => {
   const codex = new RegExp(codexGovernedTools);
 
-  test.each(["Bash", "apply_patch", "mcp__github__create_issue"])(
-    "Codex governs %s",
-    (tool) => expect(codex.test(tool)).toBe(true),
+  test.each([
+    "Bash",
+    "apply_patch",
+    "mcp__github__create_issue",
+    "spawn_agent",
+    "send_input",
+    "multi_agent_v1send_input",
+    "resume_agent",
+    "collaborationsend_message",
+    "collaborationfollowup_task",
+    "collaborationspawn_agent",
+    "multi_agent_v2send_message",
+  ])("Codex governs %s", (tool) => expect(codex.test(tool)).toBe(true));
+
+  test.each([
+    "update_plan",
+    "view_image",
+    "wait_agent",
+    "collaborationlist_agents",
+    "spawn_agents",
+    "spawn_agent_status",
+    // A dynamic tool, or a custom namespace: not Codex's own agent tools.
+    "crm_send_message",
+    "crmsend_message",
+    "teamsend_input",
+  ])("Codex leaves %s alone", (tool) => expect(codex.test(tool)).toBe(false));
+
+  test.each([
+    ["spawn_agent", "agent"],
+    ["multi_agent_v1send_input", "send_input"],
+    ["collaborationfollowup_task", "followup_task"],
+    ["collaborationsend_message", "send_message"],
+    ["collaborationspawn_agent", "agent"],
+    ["multi_agent_v1wait_agent", "wait_agent"],
+  ])("Codex's %s is judged as codex %s", (tool, operation) =>
+    expect(
+      describeToolCall(
+        tool,
+        { agent_type: "reviewer", message: "go" },
+        null,
+        "codex",
+      ),
+    ).toMatchObject({ tool: "codex", operation }),
   );
 
-  test.each(["update_plan", "view_image"])("Codex leaves %s alone", (tool) =>
-    expect(codex.test(tool)).toBe(false),
+  test.each(["crm_send_message", "teamsend_input", "team_v3spawn_agent"])(
+    "%s, outside Codex's namespaces, is no Codex agent call",
+    (tool) =>
+      expect(
+        describeToolCall(tool, { message: "hi" }, null, "codex")?.tool,
+      ).not.toBe("codex"),
   );
+
+  test("Codex's agent tool names mean nothing special on another host", () => {
+    for (const host of ["claude-code", undefined])
+      expect(
+        describeToolCall("spawn_agent", { agent_type: "qa" }, null, host)?.tool,
+      ).not.toBe("codex");
+  });
+
+  test("a connection's tool is never read as a Codex agent call", () => {
+    expect(
+      describeToolCall("mcp__crm__send_message", { text: "hi" }, null, "codex"),
+    ).toMatchObject({ tool: "crm" });
+  });
 
   test("Codex's matcher avoids what its regex engine lacks", () => {
     expect(codexGovernedTools).not.toMatch(/\(\?[!=<]/);
@@ -359,6 +416,14 @@ describe("the hook declarations", () => {
     });
     expect(hooks.SubagentStart[0]?.hooks[0]).toMatchObject({ command: "x" });
     expect(hooks.SubagentStop[0]?.hooks[0]).toMatchObject({ command: "x" });
+  });
+
+  test("Codex records the steps of the agents it spawns", () => {
+    const hooks = codexHooks("x");
+    for (const event of [hooks.SubagentStart, hooks.SubagentStop])
+      expect(event).toEqual([
+        { hooks: [{ type: "command", command: "x", timeout: 30 }] },
+      ]);
   });
 
   test("Claude Code blocks if the check itself fails", () => {

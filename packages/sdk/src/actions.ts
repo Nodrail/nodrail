@@ -5,7 +5,7 @@ import {
 } from "./commands.ts";
 import { fingerprint } from "./protocol.ts";
 import { agentName } from "./names.ts";
-import { codexDescribers } from "./codex-actions.ts";
+import { codexDescriber } from "./codex-actions.ts";
 import { nonEmptyText } from "./text.ts";
 import {
   bounded,
@@ -388,7 +388,6 @@ const describers = new Map<string, Describe>([
   // Claude Code's earlier name for Agent, with the same subagent_type.
   ["Task", (input) => subagentCall(input)],
   ["Skill", (input) => skillCall(input)],
-  ...codexDescribers,
   ["PowerShell", (input, _cwd, name) => shellCall(name, input)],
   [
     "Write",
@@ -450,13 +449,19 @@ const describers = new Map<string, Describe>([
   ["WebSearch", (input) => webSearchCall(input)],
 ]);
 
-/** Null means the call cannot be described reliably, so it is blocked. */
+/**
+ * Null means the call cannot be described reliably, so it is blocked.
+ * `host` names the agent whose hook asks: Codex's own agent tools read as
+ * such only on Codex.
+ */
 export function describeToolCall(
   name: string,
   input: ToolInput,
   cwd: string | null = null,
+  host?: string,
 ): ActionDescriptor | null {
-  const describe = describers.get(name);
+  const describe: Describe | undefined =
+    describers.get(name) ?? codexDescriber(name, host);
   const described = describe
     ? describe(input, cwd, name)
     : otherToolCall(name, input);

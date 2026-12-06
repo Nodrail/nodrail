@@ -173,7 +173,35 @@ ${pairRules}
   operation: agent
   resource: { kind: agent, match: any }
   effect: allow
-`;
+
+# The same on Codex, and handing an agent it started more work.
+- rule: Start agents on Codex
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+
+${["send_input", "send_message", "followup_task", "resume_agent"]
+  .map(
+    (operation) => `- rule: Hand a Codex agent more work (${operation})
+  tool: codex
+  operation: ${operation}
+  resource: { kind: tool, match: any }
+  effect: allow
+`,
+  )
+  .join("\n")}
+# Waiting on, listing, interrupting and closing the agents it started.
+${["wait_agent", "list_agents", "interrupt_agent", "close_agent"]
+  .map(
+    (operation) => `- rule: Work with the Codex agents it started (${operation})
+  tool: codex
+  operation: ${operation}
+  resource: { kind: tool, match: any }
+  effect: allow
+`,
+  )
+  .join("\n")}`;
 
 const repoWorkRules = `
 # Changing the project, and only the project: a file outside the folder the

@@ -86,7 +86,12 @@ const HOST_CALLS = {
   "Claude Code": (to: string) =>
     describeToolCall("Agent", { subagent_type: to, prompt: "go" })!,
   Codex: (to: string) =>
-    describeToolCall("spawn_agent", { agent_type: to, message: "go" })!,
+    describeToolCall(
+      "spawn_agent",
+      { agent_type: to, message: "go" },
+      null,
+      "codex",
+    )!,
   // Copilot's hook hands its `task` on as Claude Code's Task.
   Copilot: (to: string) =>
     describeToolCall("Task", { subagent_type: to, prompt: "go" })!,

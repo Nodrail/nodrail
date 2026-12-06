@@ -46,7 +46,9 @@ async function installed(refs: string[], extra: Record<string, string> = {}) {
 
 type Decide = (
   agent: string,
-  call: { tool: string; input: Record<string, unknown> } | GitHubCall,
+  call:
+    | { tool: string; input: Record<string, unknown>; host?: string }
+    | GitHubCall,
   steps?: Step[],
 ) => string;
 
@@ -67,7 +69,7 @@ function decider(document: unknown, cwd: string): Decide {
             resource: { kind: "repository", id: call.repo ?? REPO },
             params: call.params ?? {},
           }
-        : describeToolCall(call.tool, call.input, cwd);
+        : describeToolCall(call.tool, call.input, cwd, call.host);
     if (!action) throw new Error("not a call the hook describes");
     return simulate({
       document,
@@ -300,6 +302,31 @@ describe("@nodrail/read-only", () => {
     expect(decide("dev", bash("git status"))).toBe("allow");
     expect(decide("dev", bash("nodrail approve 6d1c2f0a"))).toBe("deny");
     expect(decide("dev", edit(join(cwd, "a.ts")))).toBe("none");
+  });
+
+  test("on Codex, agents start, hand work to, wait on and close their agents", async () => {
+    const { document, cwd } = await installed(["@nodrail/read-only"]);
+    const decide = decider(document, cwd);
+    const codex = (tool: string, input: Record<string, unknown> = {}) => ({
+      tool,
+      input: { target: "019a7e2d", ...input },
+      host: "codex",
+    });
+    expect(decide("dev", codex("spawn_agent", { agent_type: "qa" }))).toBe(
+      "allow",
+    );
+    for (const tool of [
+      "multi_agent_v1send_input",
+      "collaborationsend_message",
+      "collaborationfollowup_task",
+      "multi_agent_v1resume_agent",
+      "wait_agent",
+      "collaborationwait_agent",
+      "multi_agent_v1close_agent",
+      "collaborationlist_agents",
+      "collaborationinterrupt_agent",
+    ])
+      expect([tool, decide("dev", codex(tool))]).toEqual([tool, "allow"]);
   });
 });
 

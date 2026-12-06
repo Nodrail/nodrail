@@ -31,9 +31,16 @@ export const standingStates: Record<
 
 /**
  * A standing's state in words. Past a lever's share, it names the lever:
- * starting a subagent on that model is denied, other work goes on.
+ * starting a subagent on that model is denied, other work goes on. A spend
+ * budget held by usage with no known price says so.
  */
-export function stateLabel({ state, lever }: TelemetryBudgetStandingDto) {
+export function stateLabel({
+  state,
+  lever,
+  unpricedTokens,
+}: TelemetryBudgetStandingDto) {
+  if (unpricedTokens)
+    return `${unpricedTokens.toLocaleString("en-US")} tokens unpriced · work denied`;
   if (state === "lever" && lever)
     return `Past ${lever.atPercent} % · subagents on ${lever.model} denied`;
   return standingStates[state].text;
