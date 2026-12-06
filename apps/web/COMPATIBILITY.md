@@ -84,7 +84,10 @@ revision marks a call that starts a subagent with `dispatch=1`, and the
 access check answers only that call: with `run_limit` carrying
 `unsupported_group_by` in deny mode, or `run_limit_warning` in `mode: warn`.
 Every other call and heartbeat is admitted as if the grouped limit weren't
-there. `plan` and `apply` refuse a connected project with a grouped limit in
+there. The hook marks a call as a dispatch only by its tool's name:
+`Agent`, `Task`, `spawn_agent` or `collaborationspawn_agent`. Cloud enforces
+grouped limits only on the dispatches the hook recognises; a subagent started
+any other way is admitted as an ordinary call. `plan` and `apply` refuse a connected project with a grouped limit in
 deny mode, since every dispatch would be denied; `mode: warn` is allowed.
 
 - A server from before this revision refused every call of a run under a
@@ -98,8 +101,9 @@ deny mode, since every dispatch would be denied; `mode: warn` is allowed.
 - Local Claude Code counts project-scoped synchronous `Agent` and `Task`
   calls grouped by a reported, unclassified scalar brief field. A dispatch
   counts from admission until its matching outcome, its parent session's
-  `Stop` or `SessionEnd`, a resumed session, or an hour after its session's
-  last sign of life. The leases are kept in `dispatch-leases.json` in the
+  `Stop` (not a subagent's, which carries `agent_id`) or `SessionEnd`, a
+  resumed session, or an hour after its session's last sign of life, renewed
+  at most once a minute. The leases are kept in `dispatch-leases.json` in the
   clone's Nodrail folder. A lease file written by this revision carries a
   session ref and limit id per lease, which a hook from before it can't read,
   so it fails closed on grouped dispatches until updated.

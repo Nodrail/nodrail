@@ -25,18 +25,25 @@ const said = (limit: RunLimit, reason: string): RunLimitAnswer =>
         },
       };
 
-/** A dispatch's group value; `undeclared` when its brief has no such field. */
+/**
+ * A dispatch's group value; `undeclared` when its brief has no such field,
+ * or, under `missing: skip`, declares it as one that can't be counted.
+ */
 function scalarGroupField(
   contract: BriefContract,
   brief: Record<string, unknown>,
-  field: string,
+  { brief: field, missing }: { brief: string; missing: "deny" | "skip" },
 ):
   | { value: string | number | boolean }
   | { missing: true }
   | { undeclared: true }
   | null {
   const declared = groupFieldIn(contract, field);
-  if (declared === "undeclared") return { undeclared: true };
+  if (
+    declared === "undeclared" ||
+    (declared === "unreportable" && missing === "skip")
+  )
+    return { undeclared: true };
   if (declared !== "scalar") return null;
   const value = briefValueAt(brief, field.split("."));
   if (value === undefined) return { missing: true };
@@ -117,7 +124,7 @@ function valueForGroup(
         `run limit ${limit.id} needs a valid ${selector.brief} field in ${target.action.resource.id}'s brief; dispatch denied (${reading.reason})`,
       ),
     };
-  const field = scalarGroupField(contract, reading.value, selector.brief);
+  const field = scalarGroupField(contract, reading.value, selector);
   if (!field)
     return {
       answer: said(

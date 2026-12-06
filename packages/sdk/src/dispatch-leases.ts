@@ -28,9 +28,10 @@ import { sessionRef } from "./session-ref.ts";
 
 /**
  * How long a dispatch lease outlives its session's last sign of life. A
- * live subagent shows one at least every tool call, and a host bounds each
- * call (Claude Code's shell at ten minutes), so an hour of silence means
- * the session is gone, not busy.
+ * live subagent shows one at least every tool call, so an hour of silence
+ * is usually a session that is gone. A live one can be that quiet too, and
+ * then loses its slot: a permission prompt left waiting, a long MCP call, a
+ * shell timeout raised past an hour, a laptop asleep.
  */
 export const DISPATCH_EXPIRY_SECONDS = 3600;
 
@@ -212,8 +213,25 @@ export function claimDispatch(
 }
 
 /**
+ * How often a sign of life rewrites a session's leases. Against an hour's
+ * expiry a minute is nothing, and parallel subagents firing many events a
+ * second then take the lock about once a minute, not once per event.
+ */
+export const DISPATCH_RENEW_SECONDS = 60;
+
+/** Whether a lease of this session was last seen long enough ago to renew. */
+const due = (entries: DispatchLease[], session: string, now: Date) =>
+  entries.some(
+    (entry) =>
+      entry.session === session &&
+      seenOf(entry) + DISPATCH_RENEW_SECONDS * 1000 <= now.getTime(),
+  );
+
+/**
  * A sign of life of a session: its leases are renewed, so they don't expire
- * while it works. Best effort: a busy lock skips one renewal of many.
+ * while it works. Read without the lock first, as the file is only ever
+ * replaced whole: a session with nothing due takes no lock at all. Best
+ * effort: a busy lock skips one renewal of many.
  */
 export function renewDispatchSession(
   directory: string,
@@ -223,12 +241,18 @@ export function renewDispatchSession(
   const file = fileOf(directory);
   if (!existsSync(file)) return 0;
   const session = digest(sessionId);
+  try {
+    if (!due(read(file), session, now)) return 0;
+  } catch {
+    // Unreadable without the lock: the locked read below says why.
+  }
   return withFileLock(`${file}.lock`, BUSY, () => {
     const entries = read(file);
+    if (!due(entries, session, now)) return 0;
     let renewed = 0;
     const at = now.toISOString();
     const next = entries.map((entry) => {
-      if (entry.session !== session || entry.seen_at === at) return entry;
+      if (entry.session !== session) return entry;
       renewed += 1;
       return {
         ...entry,
@@ -238,7 +262,7 @@ export function renewDispatchSession(
         ).toISOString(),
       };
     });
-    if (renewed) write(file, next);
+    write(file, next);
     return renewed;
   });
 }

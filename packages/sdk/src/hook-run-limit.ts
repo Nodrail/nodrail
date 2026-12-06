@@ -259,8 +259,11 @@ function endGroupedDispatches(
  * it still holds was never run (refused at the permission prompt, denied
  * by another hook, interrupted), so it is given back, as path locks' are.
  * A resumed session's earlier process is gone, and so are its dispatches.
- * Any other sign of life renews its leases, which expire only once the
- * session stays quiet.
+ * A Stop that carries `agent_id` is a subagent's, not the parent turn's:
+ * it ends nothing, and only renews. Any other sign of life renews too, and
+ * leases expire only once the session stays quiet. A dispatch the person
+ * moves to the background mid-flight outlives its turn, and loses its slot
+ * at that turn's Stop.
  */
 function groupedSignOfLife(
   event: Record<string, unknown>,
@@ -268,7 +271,8 @@ function groupedSignOfLife(
   now: Date,
 ) {
   const name = event.hook_event_name;
-  if (name === "Stop" || (name === "SessionStart" && event.source === "resume"))
+  const turnStop = name === "Stop" && event.agent_id === undefined;
+  if (turnStop || (name === "SessionStart" && event.source === "resume"))
     return endGroupedDispatches(event, env);
   const sessionId = nonEmptyText(event.session_id);
   if (!sessionId) return;

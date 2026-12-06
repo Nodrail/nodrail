@@ -297,6 +297,39 @@ describe("plan and activation", () => {
     );
   });
 
+  test("notes a gate a failed check can open, and nothing where the gate or the contract rules it out", async () => {
+    // The shape of what a declared check records.
+    const result = LOCAL.replace(
+      "tests: { type: integer, min: 0, report: true }",
+      "exit_code: { type: integer, min: 0 }",
+    );
+    const bare = result.replace(", where: { status: passed }", "");
+    const checked = (policy: string, checks = true) => ({
+      ...withPolicy(policy),
+      "nodrail.yaml":
+        withPolicy(policy)["nodrail.yaml"] +
+        (checks ? "checks:\n  ci-tests:\n    command: [pnpm, test]\n" : ""),
+    });
+    const notes = async (files: Record<string, string>) =>
+      (await locked(files)).plan().notes.join("\n");
+    const open = await notes(checked(bare));
+    expect(open).toContain(
+      'Gate "Tested before a push" opens on any valid ci-tests result, a failed run included',
+    );
+    // Information only: the plan still applies.
+    expect((await (await locked(checked(bare))).run("plan")).code).toBe(0);
+    expect(await notes(checked(result))).not.toContain("a failed run included");
+    expect(
+      await notes(
+        checked(bare.replace("values: [passed, failed]", "values: [passed]")),
+      ),
+    ).not.toContain("a failed run included");
+    // Evidence no declared check produces is the team's own: no note.
+    expect(await notes(checked(bare, false))).not.toContain(
+      "a failed run included",
+    );
+  });
+
   test("names the verifier an evidence requirement depends on, and resolves it with a token", async () => {
     const p = await locked(withPolicy(VERIFIED));
     const offline = await p.run("plan");

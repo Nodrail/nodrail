@@ -467,7 +467,7 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 
 ## Grouped dispatch leases
 
-A run limit with [`group_by`](../../sdk/docs/rules.md#run-limits-and-path-locks) counts synchronous agent dispatches in this Git clone. The hook gives a dispatch's slot back at its outcome, or at its session's `Stop` or `SessionEnd`, and a lease expires an hour after its session's last sign of life. To free a slot sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
+A run limit with [`group_by`](../../sdk/docs/rules.md#run-limits-and-path-locks) counts synchronous agent dispatches in this Git clone. The hook gives a dispatch's slot back at its outcome, or at its session's `Stop` or `SessionEnd`, and a lease expires an hour after its session's last sign of life. A live dispatch silent for that long loses its slot too: a permission prompt left waiting, a long MCP call, a shell command whose timeout was raised past an hour, or a laptop asleep. To free a slot sooner, a person (never an agent) lists the leases and releases a session they have checked has ended:
 
 ```sh
 nodrail dispatch list

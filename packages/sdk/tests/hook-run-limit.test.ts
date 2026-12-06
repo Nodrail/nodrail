@@ -605,7 +605,11 @@ describe("run limits at a hook without a control plane", () => {
 });
 
 /** A project grouped by a brief field, with a worker that declares it and a helper that doesn't. */
-function grouped(missing: "deny" | "skip" = "deny", mode = "") {
+function grouped(
+  missing: "deny" | "skip" = "deny",
+  mode = "",
+  helper = "topic: { type: string, max: 80 }",
+) {
   const cwd = gitHome();
   const compiled = compilePolicies([
     {
@@ -618,7 +622,7 @@ function grouped(missing: "deny" | "skip" = "deny", mode = "") {
           customer_ref: { type: string, max: 80, report: true }
       helper-brief:
         properties:
-          topic: { type: string, max: 80 }
+          ${helper}
     agents:
       worker: { brief: work-brief }
       helper: { brief: helper-brief }
@@ -687,6 +691,15 @@ describe("grouped dispatch leases end with the turn that took them", () => {
     const { place, dispatch, event } = grouped();
     runLimitGate(dispatch("s1", "call-1"), place());
     runLimitGate(event("Stop", "s3"), place(1));
+    expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toContain(
+      "1 of 1",
+    );
+  });
+
+  test("a Stop that carries agent_id is a subagent's, and gives back nothing", () => {
+    const { place, dispatch, event } = grouped();
+    runLimitGate(dispatch("s1", "call-1"), place());
+    runLimitGate(event("Stop", "s1", { agent_id: "agent-7" }), place(1));
     expect(runLimitGate(dispatch("s2", "call-2"), place(1)).refusal).toContain(
       "1 of 1",
     );
@@ -785,6 +798,27 @@ describe("agents whose brief doesn't declare the grouped field", () => {
     expect(
       runLimitGate(dispatch("s3", "call-3", "general-purpose", ""), place()),
     ).toEqual({});
+  });
+
+  test("missing: skip counts a brief that declares the field as one it can't count as not declaring it", () => {
+    for (const declared of [
+      "customer_ref: { type: string, max: 80 }",
+      "customer_ref: { type: string, max: 80, classification: pii }",
+    ]) {
+      const { place, dispatch } = grouped("skip", "", declared);
+      for (const session of ["s1", "s2"])
+        expect(
+          runLimitGate(
+            dispatch(
+              session,
+              `call-${session}`,
+              "helper",
+              "customer_ref: acme",
+            ),
+            place(),
+          ),
+        ).toEqual({});
+    }
   });
 
   test("missing: deny refuses them, naming the brief", () => {

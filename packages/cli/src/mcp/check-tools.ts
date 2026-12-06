@@ -17,28 +17,13 @@ import { parse } from "yaml";
 import { z } from "zod";
 import { contractOf } from "../commands/evidence-shared.ts";
 import { policyHere } from "../commands/policy-here.ts";
+import { checkResult } from "../project/check-result.ts";
 import { readProject } from "../project/project.ts";
 import { spawn } from "../spawn.js";
 import { answer, refused, type LocalOptions } from "./results.ts";
 
 const checkName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 type Config = z.infer<typeof declaredChecks>[string];
-
-/**
- * What a check's run is recorded as: its status, and its exit code where the
- * contract declares one. A contract that only accepts `status: passed`
- * still loads: a failure then records as invalid evidence, which, like a
- * valid `failed`, never meets a requirement.
- */
-function checkResult(
-  contract: ReturnType<typeof contractOf>,
-  code: number,
-): Record<string, unknown> {
-  const status = code === 0 ? "passed" : "failed";
-  return Object.hasOwn(contract.shape.properties, "exit_code")
-    ? { status, exit_code: code }
-    : { status };
-}
 
 function prepareChecks(
   project: ReturnType<typeof readProject>,
@@ -53,16 +38,9 @@ function prepareChecks(
   const policy = policyHere({ cwd, home });
   return new Map(
     Object.entries(checks).map(([name, check]) => {
+      // Validated against the team's contract when it runs: one that refuses
+      // a result records it as invalid evidence, which meets no gate.
       const contract = contractOf(policy, name, "runtime-observed");
-      const passed = checkValue(
-        contract.shape,
-        checkResult(contract, 0),
-        PAYLOAD_BYTES.evidence,
-      );
-      if (passed.state !== "valid")
-        throw new Error(
-          `The evidence contract for ${name} must accept { status: passed }, with exit_code: integer if it declares one.`,
-        );
       return [name, { check, contract }] as const;
     }),
   );

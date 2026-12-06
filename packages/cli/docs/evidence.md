@@ -80,7 +80,9 @@ Git itself changes `.git` as usual: `git commit` names no path there.
 
 The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool.
 
-Each check name must also be declared as runtime-observed evidence in the policy. Its shape must accept `{ status: passed }`, with an integer `exit_code` when it declares one. Declare `status: { values: [passed, failed] }` to keep failures as valid evidence. The runtime records the status, the observed exit code and timestamps, validates that value against the pinned evidence contract, and binds it to the work revision only when the revision stays unchanged for the duration of the check. A nonzero exit is valid evidence of a failed check where the contract accepts `failed`, and invalid evidence where it doesn't. Neither ever opens a gate: a requirement without `where` on a check asks for `status: passed`. A revision change has no usable subject and cannot satisfy a revision-bound requirement.
+Each check name must also be declared as runtime-observed evidence in the policy, with a contract the team writes. The runtime records `{ status: passed }` or `{ status: failed }`, with the observed exit code as `exit_code` where the contract declares it, plus timestamps. It validates that value against the pinned evidence contract and binds it to the work revision only when the revision stays unchanged for the duration of the check. A result the contract refuses is recorded as invalid evidence, and invalid evidence never meets a requirement. A revision change has no usable subject and cannot satisfy a revision-bound requirement.
+
+Nodrail gives a check's result no meaning of its own: a requirement without `where` asks only that valid evidence exists. Whether a failed check counts is up to the contract.
 
 ```yaml
 checks:
@@ -92,10 +94,31 @@ checks:
     timeout_seconds: 120
 ```
 
-A gate names the checks it waits for. This one holds a deployment until both checks passed on the revision being deployed:
+A gate names the checks it waits for. The recommended contract accepts only `status: passed`, so a failed run is recorded as invalid evidence and no gate on the check opens until it passes:
 
 ```yaml
 - required_engine_version: 6
+- contracts:
+    shapes:
+      check-passed:
+        properties:
+          status: { values: [passed], report: true }
+          exit_code: { type: integer, min: 0 }
+    evidence:
+      typecheck:
+        shape: check-passed
+        producers: [{ class: runtime-observed }]
+        subject: revision
+- gate: Checked before deploying
+  command: { prefix: pnpm deploy }
+  requires:
+    - { evidence: typecheck, authority: runtime-observed, subject: revision }
+  otherwise: deny
+```
+
+To keep failures as valid evidence, for a report or a view, accept both statuses and write the condition in the gate:
+
+```yaml
 - contracts:
     shapes:
       check-result:
@@ -103,28 +126,23 @@ A gate names the checks it waits for. This one holds a deployment until both che
           status: { values: [passed, failed], report: true }
           exit_code: { type: integer, min: 0 }
     evidence:
-      typecheck:
-        shape: check-result
-        producers: [{ class: runtime-observed }]
-        subject: revision
       migration-review:
         shape: check-result
         producers: [{ class: runtime-observed }]
         subject: revision
-- gate: Checked before deploying
-  command: { prefix: pnpm deploy }
+- gate: Reviewed before migrating
+  command: { prefix: pnpm migrate }
   requires:
-    # No `where`: the check must have passed on this revision.
-    - { evidence: typecheck, authority: runtime-observed, subject: revision }
     - {
         evidence: migration-review,
         authority: runtime-observed,
         subject: revision,
+        where: { status: passed },
       }
   otherwise: deny
 ```
 
-A failed `typecheck` is recorded, and `nodrail evidence show typecheck` says the gate is not met. Rerun the check after the fix: only the latest result for the current revision counts.
+Without that `where`, a failed `migration-review` would meet the gate. `plan` notes, for information, each gate on a declared check whose contract accepts a failure and whose requirement has no `where`. Either way, `nodrail evidence show <name>` says whether the gate is met. Rerun the check after a fix: only the latest result for the current revision counts.
 
 The project chooses evidence names, check commands, gates, allowed agents, action scopes and sequencing. The same check can be gated on a tool call, a dispatch or another supported action. A project can also use `nodrail evidence run` when it needs a custom result payload. As with other runtime-observed evidence, this executes project code with the MCP process's permissions. Use an appropriately isolated environment for untrusted check commands.
 

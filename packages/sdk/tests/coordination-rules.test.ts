@@ -180,7 +180,8 @@ describe("run limits and path locks in rule files", () => {
   });
 
   test("a declared brief field partitions a project or environment limit", () => {
-    const result = compile(`${LEVEL}${BRIEFS}- run_limit: One active task per customer
+    const result =
+      compile(`${LEVEL}${BRIEFS}- run_limit: One active task per customer
   max_active_runs: 1
   across: project
   group_by: { brief: customer_ref, missing: deny }
@@ -280,6 +281,40 @@ describe("run limits and path locks in rule files", () => {
 `),
     ).toEqual([]);
   });
+
+  test.each([
+    ["unreported", "{ type: string, max: 80 }"],
+    ["classified", "{ type: string, max: 80, classification: pii }"],
+  ])(
+    "another agent's %s field of the same name is its own under missing: skip, and an error under deny",
+    (_, declared) => {
+      const policy = (missing: string) => `${LEVEL}${briefs(
+        `      private-brief:
+        properties:
+          customer_ref: ${declared}
+`,
+        "      reviewer: { brief: private-brief }\n",
+      )}- run_limit: Grouped
+  max_active_runs: 1
+  group_by: { brief: customer_ref, missing: ${missing} }
+`;
+      expect(issues(policy("skip"))).toEqual([]);
+      expect(issues(policy("deny")).join("\n")).toContain(
+        "reviewer's brief declares it otherwise",
+      );
+      // Under skip, a field no brief can count is still declared by none.
+      expect(
+        issues(
+          policy("skip").replace(
+            "customer_ref: { type: string, max: 80, report: true }",
+            `customer_ref: ${declared}`,
+          ),
+        ).join("\n"),
+      ).toContain(
+        "group_by.brief customer_ref is declared by no agent's brief",
+      );
+    },
+  );
 
   test("a document's run limit requires an issue only across an issue", () => {
     const limit = { id: "a", name: "A", max: 1, require_issue: true };

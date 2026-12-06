@@ -176,22 +176,28 @@ function groupingProblem(
       [["group_by"]],
       "group_by selects a brief field within a project or environment limit.",
     ];
-  const problem = groupByProblem(entry.group_by.brief, briefs);
+  const problem = groupByProblem(entry.group_by, briefs);
   return problem ? [[["group_by", "brief"], ["group_by"]], problem] : null;
 }
 
 /**
- * Why a grouped limit's brief field can't be counted, or null: it must be a
- * reported, unclassified scalar in every brief that declares it, and at
- * least one brief must. A brief without it is a dispatch `missing` decides.
+ * Why a grouped limit's brief field can't be counted, or null: at least one
+ * brief must declare it as a reported, unclassified scalar. A brief without
+ * it is a dispatch `missing` decides. With `missing: skip`, a brief that
+ * declares the same name otherwise (classified, or not reported) is
+ * another agent's own field, and counts as not declaring it; with `deny`
+ * it is an error, as its dispatches could never be counted.
  */
 function groupByProblem(
-  field: string,
+  { brief: field, missing }: NonNullable<RunLimitEntry["group_by"]>,
   briefs: Readonly<Record<string, BriefContract>>,
 ) {
   const declared = Object.entries(briefs).flatMap(([agent, contract]) => {
     const found = groupFieldIn(contract, field);
-    return found === "undeclared" ? [] : [{ agent, found }];
+    return found === "undeclared" ||
+      (found === "unreportable" && missing === "skip")
+      ? []
+      : [{ agent, found }];
   });
   const unusable = declared.find((each) => each.found === "unreportable");
   if (unusable)

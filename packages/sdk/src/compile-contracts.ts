@@ -230,31 +230,6 @@ function needsOf(
   return needs;
 }
 
-/** Whether an evidence's shape reports a check's result: a top-level `status` that can be `passed`. */
-const reportsStatus = (contract: EvidenceContract) => {
-  const status = Object.hasOwn(contract.shape.properties, "status")
-    ? contract.shape.properties.status
-    : undefined;
-  return (
-    status?.type === "string" ||
-    (status?.type === "enum" && status.values.includes("passed"))
-  );
-};
-
-/**
- * A requirement's conditions. One with no `where` on a check's result asks
- * for `status: passed`: a failed check is valid evidence that it failed,
- * and must never open a gate that only names the check.
- */
-const evidenceWhere = (
-  written: CompiledCondition[] | undefined,
-  contract: EvidenceContract,
-): CompiledCondition[] =>
-  written ??
-  (reportsStatus(contract)
-    ? [{ path: ["status"], op: "eq", value: "passed" }]
-    : []);
-
 /** Each gate's evidence requirements, pinned to the evidence contract. */
 function evidenceNeedsOf(
   items: Item[],
@@ -271,12 +246,7 @@ function evidenceNeedsOf(
         {
           evidence: need.evidence,
           contract: contract.contract,
-          where: evidenceWhere(
-            need.where === undefined
-              ? undefined
-              : (conditions.get(`policy.${index + 1}.requires.${at}`) ?? []),
-            contract,
-          ),
+          where: conditions.get(`policy.${index + 1}.requires.${at}`) ?? [],
           authority: need.authority as EvidenceNeed["authority"],
           subject: "revision" as const,
         },

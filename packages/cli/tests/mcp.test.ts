@@ -195,19 +195,21 @@ checks:
   });
 });
 
-describe("a check's failure never opens a gate", () => {
-  test("a bare requirement on a check asks for status: passed, and a passed-only contract still loads", async () => {
+describe("the team's contract decides what a check's result means", () => {
+  test("a passed-only contract or a where keeps a failure from opening a gate; a bare requirement on any status doesn't", async () => {
     const node = JSON.stringify(process.execPath);
     const project = await lockedProject({
       "nodrail.yaml": `kind: nodrail.project/v1
 imports: ["./policy.yaml"]
 checks:
   lint:
-    command: [${node}, "-e", "process.exit(0)"]
+    command: [${node}, "-e", "process.exit(1)"]
   typecheck:
     command: [${node}, "-e", "process.exit(1)"]
   qa-tests:
     command: [${node}, "-e", "process.exit(1)"]
+  smoke:
+    command: [${node}, "-e", "process.exit(0)"]
 `,
       "policy.yaml": `- required_engine_version: 6
 - contracts:
@@ -219,6 +221,9 @@ checks:
       passed-only:
         properties:
           status: { values: [passed] }
+      own-words:
+        properties:
+          status: { values: [success, failure] }
     evidence:
       lint:
         shape: command-result
@@ -232,44 +237,53 @@ checks:
         shape: passed-only
         producers: [{ class: runtime-observed }]
         subject: revision
+      smoke:
+        shape: own-words
+        producers: [{ class: runtime-observed }]
+        subject: revision
 - gate: Checked before deployment
   command: { prefix: deploy }
   requires:
     - { evidence: lint, authority: runtime-observed, subject: revision }
-    - { evidence: typecheck, authority: runtime-observed, subject: revision }
+    - {
+        evidence: typecheck,
+        authority: runtime-observed,
+        subject: revision,
+        where: { status: passed },
+      }
     - { evidence: qa-tests, authority: runtime-observed, subject: revision }
+    - { evidence: smoke, authority: runtime-observed, subject: revision }
   otherwise: deny
 `,
     });
-    // The passed-only contract (as written for the earlier recipe) loads.
+    // Every contract loads, even one that never accepts a check's words.
     const client = await clientOf(
       await serverFor(
         ["--allow-checks"],
         {},
-        {
-          cwd: project.cwd,
-          home: project.home,
-        },
+        { cwd: project.cwd, home: project.home },
       ),
     );
     const run = async (name: string) =>
       JSON.parse((await client.call("nodrail_run_check", { name })).text);
-    expect(await run("lint")).toMatchObject({ status: "passed" });
-    expect(await run("typecheck")).toMatchObject({ status: "failed" });
-    expect(await run("qa-tests")).toMatchObject({ status: "failed" });
+    for (const name of ["lint", "typecheck", "qa-tests"])
+      expect(await run(name)).toMatchObject({ status: "failed" });
+    expect(await run("smoke")).toMatchObject({ status: "passed" });
     const ledger = ledgerDirectory(project.cwd, {});
-    // A failure is still recorded: valid where the contract can say so.
     expect(readEvidence(ledger, "typecheck")).toMatchObject([
       { validation: { state: "valid" }, value: { status: "failed" } },
     ]);
-    expect(readEvidence(ledger, "qa-tests")).toMatchObject([
-      { validation: { state: "invalid" }, value: null },
-    ]);
+    // A result the contract refuses is recorded as invalid evidence.
+    for (const name of ["qa-tests", "smoke"])
+      expect(readEvidence(ledger, name)).toMatchObject([
+        { validation: { state: "invalid" }, value: null },
+      ]);
     const shown = async (name: string) =>
       (await project.run("evidence", "show", name)).out;
+    // Valid evidence exists: a bare requirement asks no more of it.
     expect(await shown("lint")).toContain("met here");
-    expect(await shown("typecheck")).toContain("not met");
-    expect(await shown("qa-tests")).toContain("not met");
+    for (const name of ["typecheck", "qa-tests", "smoke"])
+      expect(await shown(name)).toContain("not met");
     await client.client.close();
   });
 });
