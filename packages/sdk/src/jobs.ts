@@ -12,12 +12,14 @@ import type { ProjectSetup, SetupJob } from "./project-resources.ts";
 
 export {
   BriefError,
+  JOB_MARKER,
   JOB_NAME,
   JOB_OUTCOMES,
   JOB_TRIGGERS,
   MAX_BRIEF,
   MAX_BRIEF_VALUE,
   briefText,
+  jobSession,
   placeholders,
   renderBrief,
   type BriefScope,
@@ -31,8 +33,8 @@ const MAX_RUN_KEY = 200;
 /**
  * What's wrong with a job, given the setup: who it names, and the host.
  * A job's session starts as the host was set up, as the started team's
- * entry, which the hook judges it as; so an agent is that entry, and a
- * team is the started one.
+ * entry, which the hook judges it as, or as no agent when no team is
+ * started; so an agent is that entry, and a team is the started one.
  */
 export function jobProblems(job: SetupJob, setup: ProjectSetup) {
   const problems: string[] = [];
@@ -40,7 +42,11 @@ export function jobProblems(job: SetupJob, setup: ProjectSetup) {
   if (job.agent !== undefined) {
     if (!setup.agents.some((agent) => agent.name === job.agent))
       problems.push(`No Agent named ${job.agent}`);
-    else if (started !== null && started.entry !== job.agent)
+    else if (started === null)
+      problems.push(
+        `A job's session starts as the started team's entry, and this project starts no team: declare a Team with entry: ${job.agent}`,
+      );
+    else if (started.entry !== job.agent)
       problems.push(
         `A job's session starts as the entry of team ${started.name}${started.entry ? ` (${started.entry})` : ", which has none"}, not ${job.agent}: name team: ${started.name}, or make ${job.agent} its entry`,
       );
@@ -48,9 +54,9 @@ export function jobProblems(job: SetupJob, setup: ProjectSetup) {
   if (job.team !== undefined) {
     if (!setup.teams.some((team) => team.name === job.team))
       problems.push(`No Team named ${job.team}`);
-    else if (started !== null && started.name !== job.team)
+    else if (started === null || started.name !== job.team)
       problems.push(
-        `Team ${job.team} isn't the team this project starts (${started.name}); a job runs the started team`,
+        `Team ${job.team} isn't the team this project starts${started ? ` (${started.name})` : ""}; a job runs the started team`,
       );
   }
   if (!setup.runtimes.includes(job.host))
@@ -60,17 +66,24 @@ export function jobProblems(job: SetupJob, setup: ProjectSetup) {
   return problems;
 }
 
-/** Why a field can't feed its key, or null: it names one with an `env:` source. */
+/**
+ * Why a field can't feed its key, or null: it names a declared key whose
+ * first source is `env:`, so the value the job sets wins over any other
+ * source, as the hook ranks them.
+ */
 function fieldProblem(
   name: string,
   keys: Readonly<KeyDeclarations> | undefined,
 ) {
-  const declared = keys?.[name];
+  const declared = keys && Object.hasOwn(keys, name) ? keys[name] : undefined;
   if (!declared)
     return `Field ${name} names no declared key; declare it under keys:`;
-  return envSources(declared.from).length
-    ? null
-    : `Key ${name} reads no env: source, so a job can't give it a value; add env:<VARIABLE> to its from`;
+  const first = declared.from[0];
+  if (first !== undefined && envSources([first]).length) return null;
+  const variable = envSources(declared.from)[0];
+  return variable
+    ? `Key ${name} reads ${first} before env:${variable}, so the job's value could lose to it; move env:${variable} first in its from`
+    : `Key ${name} reads no env: source, so a job can't give it a value; add env:<VARIABLE> first in its from`;
 }
 
 /**
@@ -115,6 +128,8 @@ export type JobRun = {
   brief: string;
   /** Each field's key and value. */
   keys: KeyValues;
+  /** The source each key's value comes from, as declared (`env:NODRAIL_ISSUE`). */
+  sources: Record<string, string>;
   /** The environment that gives each key its value. */
   env: Record<string, string>;
 };
@@ -133,19 +148,26 @@ export function prepareJob(
 ): JobRun {
   const brief = renderBrief(job.brief.template, scope);
   const values: KeyValues = {};
+  const sources: Record<string, string> = {};
   const env: Record<string, string> = {};
   for (const [name, template] of Object.entries(job.brief.fields ?? {})) {
     const problem = fieldProblem(name, keys);
     if (problem) throw new BriefError(problem);
     const declared = keys![name]!;
-    const [variable] = envSources(declared.from) as [string];
+    const [variable] = envSources(declared.from.slice(0, 1)) as [string];
     const text = renderBrief(template, scope).trim();
     const value = keyValueOf(text);
     if (value === null || !matchesPattern(value, declared.pattern))
       throw new BriefError(
         `Field ${name} is ${JSON.stringify(text.slice(0, 80))}, not a value for key ${name} (a letter or digit, then letters, digits and _ . : # @ + -, at most 128 characters${declared.pattern ? `, matching ${declared.pattern}` : ""})`,
       );
+    // The run is named by the values joined with ':'; one can't hold it.
+    if (value.includes(":"))
+      throw new BriefError(
+        `Field ${name} is ${JSON.stringify(value)}; a job's field value can't hold ':', which separates them in its run`,
+      );
     values[name] = value;
+    sources[name] = declared.from[0]!;
     env[variable] = value;
   }
   const named = Object.values(values);
@@ -154,5 +176,5 @@ export function prepareJob(
     throw new BriefError(
       `The run ${run.slice(0, 60)}… is longer than ${MAX_RUN_KEY} characters; give the job fewer fields`,
     );
-  return { run, brief, keys: values, env };
+  return { run, brief, keys: values, sources, env };
 }

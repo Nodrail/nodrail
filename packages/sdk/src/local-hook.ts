@@ -1,4 +1,5 @@
 import {
+  allow,
   allowQuietly,
   deny,
   describeToolCall,
@@ -64,6 +65,13 @@ export type LocalHookOptions = Identity & {
   dispatchClaims?: string[];
   pausedRun?: string | null;
   watch?: boolean;
+  /**
+   * A job's Claude Code session (`nodrail job run`), which runs with
+   * `--permission-mode dontAsk`: Claude Code refuses whatever isn't
+   * approved, so a call the rules allow is answered `allow`, and Nodrail
+   * alone decides. Anything else, an uncovered call included, isn't.
+   */
+  jobAllows?: boolean;
   /**
    * The control plane holds this run's stop (a connected call): the access
    * check already refused a stopped run, so the ledger's stops aren't read.
@@ -404,8 +412,13 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   });
   switch (decision.outcome) {
     case "allow":
-      // Silence defers to Claude Code's permissions: a rule can only narrow them.
-      return judged(allowQuietly);
+      // Silence defers to Claude Code's permissions: a rule can only narrow
+      // them. A job's session has no one to ask, so the rules' allow stands.
+      return judged(
+        options.jobAllows
+          ? allow(`Nodrail: ${subject} is allowed by the policy.`)
+          : allowQuietly,
+      );
     case "deny":
       return judged(deny(denied(decision, subject)));
     default:

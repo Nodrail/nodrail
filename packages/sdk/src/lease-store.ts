@@ -61,9 +61,9 @@ const storeShape = z.object({
   leases: z.array(entryShape).max(MAX_LEASES),
 });
 
-const digest = (value: string) =>
+export const digest = (value: string) =>
   createHash("sha256").update(value, "utf8").digest("hex");
-const fileOf = (directory: string) => join(directory, "leases.json");
+export const fileOf = (directory: string) => join(directory, "leases.json");
 const BUSY = "The run limit leases are busy";
 /** How long a lease holds after its session's last sign of life. */
 const windowOf = (lease: Lease) =>
@@ -82,12 +82,12 @@ export const leaseExpiry = (lease: Lease) => seenOf(lease) + windowOf(lease);
  * further ahead than one (a clock far ahead wrote it, or this one went
  * back), so no clock can keep a value held for good.
  */
-const current = (lease: Lease, now: Date) => {
+export const current = (lease: Lease, now: Date) => {
   const left = leaseExpiry(lease) - now.getTime();
   return left > 0 && left <= 2 * windowOf(lease);
 };
 
-function read(file: string): Lease[] {
+export function read(file: string): Lease[] {
   let text: string;
   try {
     text = readFileSync(file, "utf8");
@@ -271,23 +271,21 @@ function standing(leases: Lease[], claim: LeaseClaim, mine: Mine) {
 type Mine = { session: string; run: string };
 
 /**
- * The store after this call's admission: the leases kept, the limits full
- * for it, and whether it took a lease. A call among the first `max` holders
- * of a value keeps its place; a new one takes one when no limit that denies
- * is full (one that only warns lets it in, counted). A refused session
- * holds no session lease at all: it does no work. Its dispatches stay
- * until they end.
+ * How the leases that still hold fill each claim ahead of `mine`, and the
+ * limits full for it: the one count an admission and `fullFor` make.
  */
-function admitted(stored: Lease[], input: Admitting) {
-  const { now } = input;
-  const mine: Mine = { session: sessionRef(input.session), run: input.run };
+function counting(
+  stored: Lease[],
+  input: Pick<Admitting, "now" | "claims" | "stopped">,
+  mine: Mine,
+) {
   const claimed = new Set(
     input.claims.map((claim) => `${claim.limit.id}\n${digest(claim.value)}`),
   );
   // A run stopped elsewhere has let go; only the values claimed are asked.
   const live = stored.filter(
     (lease) =>
-      current(lease, now) &&
+      current(lease, input.now) &&
       (lease.session === mine.session ||
         !claimed.has(`${lease.limit}\n${lease.value}`) ||
         !input.stopped?.(lease.run)),
@@ -301,6 +299,35 @@ function admitted(stored: Lease[], input: Admitting) {
       ? [{ limit: claim.limit, active: ahead.length, holder: ahead[0]!.lease }]
       : [],
   );
+  return { claimed, live, claims, full };
+}
+
+/**
+ * The limits a session about to start on `run` would find full, counted as
+ * its admission will count them, from the store as it is: read only, with
+ * no lock, so the admission still decides.
+ */
+export function fullFor(
+  directory: string,
+  input: Pick<Admitting, "run" | "now" | "claims" | "stopped">,
+): FullLease[] {
+  // A session not started yet holds nothing: no lease has its ref.
+  const mine: Mine = { session: "", run: input.run };
+  return counting(read(fileOf(directory)), input, mine).full;
+}
+
+/**
+ * The store after this call's admission: the leases kept, the limits full
+ * for it, and whether it took a lease. A call among the first `max` holders
+ * of a value keeps its place; a new one takes one when no limit that denies
+ * is full (one that only warns lets it in, counted). A refused session
+ * holds no session lease at all: it does no work. Its dispatches stay
+ * until they end.
+ */
+function admitted(stored: Lease[], input: Admitting) {
+  const { now } = input;
+  const mine: Mine = { session: sessionRef(input.session), run: input.run };
+  const { claimed, live, claims, full } = counting(stored, input, mine);
   const denies = full.filter(({ limit }) => limit.mode !== "warn");
   const refused = denies.length > 0;
   // Refused for its session (not one dispatch): it holds no place at all.
@@ -483,31 +510,3 @@ export function releaseLeases(
     }
   }
 }
-
-/**
- * The leases held now, oldest first, as `nodrail leases list` shows them;
- * `only` those on one limit's value. Reads only, and takes no lock.
- */
-export function listLeases(
-  directory: string,
-  now: Date,
-  only?: { limit: string; value: string },
-) {
-  const value = only && digest(only.value);
-  return read(fileOf(directory))
-    .filter(
-      (lease) => !only || (lease.limit === only.limit && lease.value === value),
-    )
-    .map((lease) => ({
-      session: lease.session.slice(0, 12),
-      limit: lease.limit,
-      holds: lease.call ? ("dispatch" as const) : ("session" as const),
-      run: lease.run,
-      started_at: lease.started_at,
-      last_seen_at: lease.seen_at,
-      expires_at: new Date(leaseExpiry(lease)).toISOString(),
-      expired: !current(lease, now),
-    }))
-    .sort((a, b) => a.started_at.localeCompare(b.started_at));
-}
-

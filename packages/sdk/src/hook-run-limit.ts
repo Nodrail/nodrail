@@ -8,6 +8,7 @@
 // dispatch is the host adapter's (host-dispatch.ts).
 import { randomUUID } from "node:crypto";
 import { nonEmptyText, type HookResult } from "./actions.ts";
+import { deniesCall } from "./hook-touches.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
   countedLocally,
@@ -80,7 +81,7 @@ const keyLimitsOf = (document: PolicyDocument): KeyLimitOf[] =>
 const shown = (run: string) => (run.startsWith("session:") ? null : run);
 
 /** Whether a run was stopped in this repository's ledger (`nodrail stop`). */
-const stoppedIn = (ledger: string) => (run: string) => {
+export const stoppedIn = (ledger: string) => (run: string) => {
   try {
     return latestStop(readRun(ledger, run)) !== null;
   } catch {
@@ -89,7 +90,7 @@ const stoppedIn = (ledger: string) => (run: string) => {
 };
 
 /** A limit its holders fill, said with the oldest of them. */
-function fullAnswer(
+export function fullAnswer(
   { limit, active, holder }: FullLease,
   value: string,
   now: Date,
@@ -307,7 +308,10 @@ export function rollbackDeniedDispatch(
   attempts: string[] | undefined,
   result?: HookResult,
 ) {
-  if (!attempts?.length || (result && !result.stdout && result.exitCode === 0))
+  if (
+    !attempts?.length ||
+    (result && !deniesCall(result) && result.exitCode === 0)
+  )
     return;
   try {
     const directory = nodrailDirectory(place.cwd, place.env);

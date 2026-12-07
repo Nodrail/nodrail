@@ -2,12 +2,18 @@
 // against the rest of the setup; the brief, filled by substitution only;
 // the run a job is named by and the key values it gives; and the run's
 // lifecycle events.
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createHash } from "node:crypto";
 import { describe, expect, test } from "vitest";
-import { listLeases } from "../src/lease-store";
+import { listLeases } from "../src/lease-list";
 import {
   invalidField,
   projectManifest,
@@ -23,8 +29,14 @@ import {
   prepareJob,
   renderBrief,
 } from "../src/jobs";
-import { isAgentEvent, jobState, runEvent, type RunEvent } from "../src/runs";
-import { record } from "../src/ledger";
+import {
+  isAgentEvent,
+  jobState,
+  jobStateAt,
+  runEvent,
+  type RunEvent,
+} from "../src/runs";
+import { readRun, record, runFile } from "../src/ledger";
 import { runsCommand } from "../src/runs-cli";
 import { resolveProject, type SetupJob } from "../src/yaml";
 import { memoryHost } from "./support/project-host";
@@ -187,11 +199,12 @@ describe("the jobs: declaration", () => {
 function problems(
   jobs: Record<string, unknown>,
   setup = "runtime: claude-code\nteam: crew",
+  resources = RESOURCES,
 ) {
   const resolved = resolveProject({
     host: memoryHost({
       "nodrail.yaml": `kind: nodrail.project/v1\nresources: ./team.yaml\n${setup}\njobs: ${JSON.stringify(jobs)}\n`,
-      "team.yaml": RESOURCES,
+      "team.yaml": resources,
     }),
     catalog: [],
   });
@@ -224,6 +237,21 @@ describe("a job against the rest of the setup", () => {
     expect(problems({ fix: job })).toEqual([`jobs.fix: ${message}`]);
   });
 
+  test("a project that starts no team runs no agent's job", () => {
+    const agents = `${api}\nkind: Agent\nmetadata: { name: lead }`;
+    // The setup says it needs a team too; the job says what it needs.
+    expect(problems({ fix: JOB }, "runtime: claude-code", agents)).toContain(
+      "jobs.fix: A job's session starts as the started team's entry, and this project starts no team: declare a Team with entry: lead",
+    );
+    expect(
+      problems(
+        { fix: { ...JOB, agent: undefined, team: "crew" } },
+        "runtime: claude-code",
+        agents,
+      ),
+    ).toContain("jobs.fix: No Team named crew");
+  });
+
   test("a project with both hosts can run a job on either", () => {
     expect(
       problems(
@@ -241,20 +269,29 @@ describe("a job against the rest of the setup", () => {
       brief: { template: "x", fields },
     }) as SetupJob;
 
-  test("each brief field names a declared key that reads an env: source", () => {
+  test("each brief field names a declared key that reads an env: source first", () => {
     const keys = {
       issue: { from: ["env:NODRAIL_ISSUE", "branch:([A-Z]+-\\d+)"] },
       ticket: { from: ["branch:([A-Z]+-\\d+)"] },
+      repo: { from: ["branch:(x)", "env:REPO_NAME"] },
     };
     expect(jobKeyProblems(job({ issue: "{{ event.n }}" }), keys)).toEqual([]);
     expect(
       jobKeyProblems(
-        job({ customer: "{{ event.c }}", ticket: "{{ event.t }}" }),
+        job({
+          customer: "{{ event.c }}",
+          ticket: "{{ event.t }}",
+          repo: "{{ event.r }}",
+          constructor: "{{ event.x }}",
+        }),
         keys,
       ),
     ).toEqual([
       "Field customer names no declared key; declare it under keys:",
-      "Key ticket reads no env: source, so a job can't give it a value; add env:<VARIABLE> to its from",
+      "Key ticket reads no env: source, so a job can't give it a value; add env:<VARIABLE> first in its from",
+      "Key repo reads branch:(x) before env:REPO_NAME, so the job's value could lose to it; move env:REPO_NAME first in its from",
+      // A name every object has is no declared key.
+      "Field constructor names no declared key; declare it under keys:",
     ]);
     expect(jobKeyProblems(job({ issue: "{{ event.n }}" }), undefined)).toEqual([
       "Field issue names no declared key; declare it under keys:",
@@ -318,9 +355,31 @@ describe("the brief", () => {
     expect(
       renderBrief(
         "{{ event.body }}",
-        scope({ body: "a\r\nb\u001b[2Jc\u0007\td\u009b﻿e" }),
+        scope({ body: "a\r\nb\u001b[2Jc\u0007\td\u009b\ufeffe" }),
       ),
     ).toBe("a\nb[2Jc\tde");
+  });
+
+  test("drops what reorders or hides text: bidi overrides and isolates, tag characters", () => {
+    const hidden = String.fromCodePoint(0xe0041, 0xe0062, 0xe007f);
+    expect(
+      renderBrief(
+        "{{ event.body }}",
+        scope({
+          body: "ok\u202e}}gnp.exe\u202c \u2066x\u2069" + hidden + " 😀",
+        }),
+      ),
+    ).toBe("ok}}gnp.exe x 😀");
+  });
+
+  test("never cuts a character in two", () => {
+    const body = `${"x".repeat(MAX_BRIEF_VALUE - 1)}😀tail`;
+    const text = renderBrief("{{ event.body }}", scope({ body }));
+    expect(text).toBe(
+      `${"x".repeat(MAX_BRIEF_VALUE - 1)}\n[cut: 6 more characters]`,
+    );
+    // No high surrogate left without its pair.
+    expect(text).not.toMatch(/[\ud800-\udbff](?![\udc00-\udfff])/);
   });
 
   test("a path that leads nowhere, or to something that isn't text, is an error", () => {
@@ -362,7 +421,8 @@ describe("the brief", () => {
 describe("one run of a job", () => {
   const keys = {
     issue: { from: ["env:NODRAIL_ISSUE"], pattern: "[A-Z]+-\\d+" },
-    repo: { from: ["branch:(x)", "env:REPO_NAME"] },
+    repo: { from: ["env:REPO_NAME", "branch:(x)"] },
+    scope: { from: ["env:SCOPE"] },
   };
   const job = (fields?: Record<string, string>) =>
     ({
@@ -384,6 +444,7 @@ describe("one run of a job", () => {
       run: "job:fix:ENG-7:widgets",
       brief: "Fix ENG-7",
       keys: { issue: "ENG-7", repo: "widgets" },
+      sources: { issue: "env:NODRAIL_ISSUE", repo: "env:REPO_NAME" },
       env: { NODRAIL_ISSUE: "ENG-7", REPO_NAME: "widgets" },
     });
   });
@@ -409,6 +470,30 @@ describe("one run of a job", () => {
     ).toThrow(message);
   });
 
+  test("a value holding ':', which separates the run's values, is refused", () => {
+    expect(() =>
+      prepareJob(
+        job({ scope: "{{ event.key }}" }),
+        scope({ key: "a:b" }),
+        keys,
+        "id",
+      ),
+    ).toThrow(
+      `Field scope is "a:b"; a job's field value can't hold ':', which separates them in its run`,
+    );
+  });
+
+  test("a field named as an object's own property is no key", () => {
+    expect(() =>
+      prepareJob(
+        job({ constructor: "{{ event.key }}" }),
+        scope({ key: "A-1" }),
+        keys,
+        "id",
+      ),
+    ).toThrow("Field constructor names no declared key");
+  });
+
   test("a field whose key can't be set is refused", () => {
     expect(() =>
       prepareJob(
@@ -423,55 +508,109 @@ describe("one run of a job", () => {
 
 describe("the run's lifecycle", () => {
   const at = "2026-12-07T10:00:00.000Z";
-  const started: RunEvent = {
+  const started = (attempt = 1, invocation = "aaaa0001"): RunEvent => ({
     type: "run.started",
     at,
     job: "fix",
     trigger: "manual",
-    attempt: 1,
-  };
-  const finished = (outcome: string, attempt = 1) =>
+    invocation,
+    attempt,
+  });
+  const finished = (outcome: string, attempt = 1, invocation = "aaaa0001") =>
     runEvent.parse({
       type: "run.finished",
       at,
       job: "fix",
+      invocation,
       attempt,
       outcome,
       exit_code: null,
     });
+  // Only where it falls counts here, not what it holds.
+  const step = {
+    type: "step.finished",
+    step: "s1",
+    agent: "lead",
+    at,
+  } as unknown as RunEvent;
 
-  test("starts and finishes are the run's own, never an agent's", () => {
-    expect(runEvent.parse(started)).toEqual(started);
-    expect(isAgentEvent(started)).toBe(false);
+  test("starts, finishes and limits are the run's own, never an agent's", () => {
+    expect(runEvent.parse(started())).toEqual(started());
+    expect(isAgentEvent(started())).toBe(false);
     expect(isAgentEvent(finished("failed"))).toBe(false);
+    const limited = runEvent.parse({ type: "run.limited", at, limit: "solo" });
+    expect(isAgentEvent(limited)).toBe(false);
+    expect(finished("not_started").type).toBe("run.finished");
     expect(() => finished("cancelled")).toThrow();
-    expect(() => runEvent.parse({ ...started, trigger: "webhook" })).toThrow();
+    expect(() =>
+      runEvent.parse({ ...started(), trigger: "webhook" }),
+    ).toThrow();
+    expect(() => runEvent.parse({ ...started(), invocation: "x" })).toThrow();
   });
 
-  test("the run's job stands where its latest start or finish says", () => {
+  test("the run's job stands where its latest attempt says", () => {
     expect(jobState([])).toBeNull();
-    expect(jobState([started])).toEqual({
+    expect(jobState([started()])).toEqual({
       job: "fix",
       attempt: 1,
       outcome: "running",
     });
     expect(
       jobState([
-        started,
+        started(),
         finished("timed_out"),
-        { ...started, attempt: 2 },
+        started(2),
         finished("succeeded", 2),
       ]),
     ).toEqual({ job: "fix", attempt: 2, outcome: "succeeded" });
   });
 
+  test("another invocation's refusal never hides an attempt that runs", () => {
+    const events = [started(1, "aaaa0001"), finished("refused", 1, "bbbb0002")];
+    expect(jobState(events)).toEqual({
+      job: "fix",
+      attempt: 1,
+      outcome: "running",
+    });
+    expect(jobState([...events, finished("succeeded")])).toEqual({
+      job: "fix",
+      attempt: 1,
+      outcome: "succeeded",
+    });
+  });
+
+  test("a step is listed with the attempt it ran in, and that attempt's end", () => {
+    const events = [
+      started(1),
+      step,
+      finished("timed_out"),
+      started(2),
+      finished("refused", 1, "bbbb0002"),
+      { ...step, step: "s2" } as RunEvent,
+      finished("succeeded", 2),
+      { ...step, step: "s3" } as RunEvent,
+    ];
+    expect(jobStateAt(events, 1)).toEqual({
+      job: "fix",
+      attempt: 1,
+      outcome: "timed_out",
+    });
+    expect(jobStateAt(events, 5)).toEqual({
+      job: "fix",
+      attempt: 2,
+      outcome: "succeeded",
+    });
+    expect(jobStateAt(events, 7)).toBeNull();
+  });
+
   test("the ledger listing says each, and the run's job and outcome", () => {
     const ledger = mkdtempSync(join(tmpdir(), "nodrail-job-ledger-"));
     for (const event of [
-      started,
+      started(),
       finished("timed_out"),
-      { ...started, attempt: 2 },
-      { ...finished("failed", 2), exit_code: 3 },
+      started(2),
+      runEvent.parse({ type: "run.limited", at, limit: "solo" }),
+      { ...finished("refused", 2), exit_code: 0 },
     ])
       record(ledger, "job:fix:ENG-1", event);
     const lines: string[] = [];
@@ -479,16 +618,37 @@ describe("the run's lifecycle", () => {
     const env = { NODRAIL_LEDGER: ledger };
     expect(runsCommand(["show", "job:fix:ENG-1"], out, env)).toBe(0);
     expect(lines.slice(1).map((line) => line.slice(20))).toEqual([
-      "job fix started (manual, attempt 1)",
-      "job fix timed out (attempt 1)",
-      "job fix started (manual, attempt 2)",
-      "job fix failed (attempt 2, exit 3)",
+      "job fix started (manual, invocation aaaa0001, attempt 1)",
+      "job fix timed out (invocation aaaa0001, attempt 1)",
+      "job fix started (manual, invocation aaaa0001, attempt 2)",
+      "a call was refused by run limit solo, so the attempt ends refused",
+      "job fix refused (invocation aaaa0001, attempt 2, exit 0)",
     ]);
     lines.length = 0;
     expect(runsCommand(["list"], out, env)).toBe(0);
     expect(lines).toEqual([
-      "job:fix:ENG-1  job fix failed, 0 steps, 4 events, last 2026-12-07 10:00",
+      "job:fix:ENG-1  job fix refused, 0 steps, 5 events, last 2026-12-07 10:00",
     ]);
+  });
+
+  test("a reader skips run events a later nodrail added, and nothing else", () => {
+    const ledger = mkdtempSync(join(tmpdir(), "nodrail-later-ledger-"));
+    record(ledger, "r", started());
+    const file = runFile(ledger, "r");
+    const line = (event: object) => `${JSON.stringify({ run: "r", event })}\n`;
+    appendFileSync(file, line({ type: "run.paused", at, by: "someone" }));
+    appendFileSync(file, line(finished("succeeded")));
+    expect(readRun(ledger, "r").map((event) => event.type)).toEqual([
+      "run.started",
+      "run.finished",
+    ]);
+    // A known type that doesn't parse, or an unknown one outside run.*, is a hole.
+    appendFileSync(file, line({ type: "run.started", at }));
+    expect(() => readRun(ledger, "r")).toThrow("can't be read");
+    const other = mkdtempSync(join(tmpdir(), "nodrail-later-ledger-"));
+    record(other, "r", started());
+    appendFileSync(runFile(other, "r"), line({ type: "step.paused", at }));
+    expect(() => readRun(other, "r")).toThrow("can't be read");
   });
 });
 

@@ -11,11 +11,12 @@ import {
   type Requirement,
 } from "./policies.ts";
 import { runKeyEvent } from "./run-keys.ts";
-import { runFinishedEvent, runStartedEvent } from "./run-lifecycle.ts";
+import { lifecycleEvents } from "./run-lifecycle.ts";
 import { isAgentEvent, type AgentEvent } from "./run-lifecycle.ts";
 export {
   isAgentEvent,
   jobState,
+  jobStateAt,
   type AgentEvent,
   type JobState,
   type RunStateEvent,
@@ -243,9 +244,8 @@ export const runEvent = z.discriminatedUnion("type", [
     .strict(),
   /** A declared key's value for the run (`issue` = `ENG-123`): see run-keys.ts. */
   runKeyEvent,
-  /** A job's attempt started, and how it ended: see run-lifecycle.ts. */
-  runStartedEvent,
-  runFinishedEvent,
+  /** A job's attempt started, how it ended, a limit refused it: see run-lifecycle.ts. */
+  ...lifecycleEvents,
   /**
    * A call a connector mediated, as it recorded it, placed in the run like
    * an action: at the call's time, under the step and agent that made it

@@ -6,7 +6,7 @@ import { agentName } from "./names.ts";
 import type { PolicyGate, Requirement } from "./policies.ts";
 import { pinnedKeys } from "./run-keys.ts";
 import { accepts } from "./run-receipts.ts";
-import { jobState, type RunEvent } from "./runs.ts";
+import { jobStateAt, type RunEvent } from "./runs.ts";
 import {
   MAX_QUERY_GROUPS,
   fieldOf,
@@ -148,14 +148,15 @@ class Reduction {
   steps({ run, events }: Run, keys: Record<string, string>) {
     const records = new Map<string, StepRecord>();
     const seen = new Set<string>();
-    const job = this.query.list ? jobState(events) : null;
-    for (const event of events) {
+    for (const [index, event] of events.entries()) {
       if (event.type !== "step.finished" || !this.inWindow(event.at)) continue;
       const record = stepRecord(event);
       records.set(event.step, record);
       const first = !seen.has(event.agent);
       seen.add(event.agent);
       if (!this.kept(record)) continue;
+      // The attempt it finished in, never another invocation's.
+      const job = this.query.list ? jobStateAt(events, index) : null;
       if (this.query.list)
         this.listed.push({
           run,

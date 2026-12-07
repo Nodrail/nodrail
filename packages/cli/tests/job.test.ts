@@ -4,7 +4,7 @@
 // it; retries and outcomes in the run's ledger; and the launcher's timeout
 // ending the whole process tree. The host is a fake on PATH, never a real
 // Claude Code or Codex.
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -14,20 +14,22 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import {
   ledgerDirectory,
+  listLeases,
   nodrailDirectory,
   readRun,
   record,
   stopInLedger,
 } from "@nodrail/sdk/ledger";
 import { admitLeases } from "../../sdk/src/lease-store.ts";
-import { parse } from "yaml";
+import { parse, parseAllDocuments } from "yaml";
 import { keysField } from "@nodrail/sdk";
 import { jobsField } from "@nodrail/sdk/yaml";
-import { OUTCOME_EXIT } from "../src/commands/job.ts";
-import { hostCommand, launch } from "../src/jobs/launch.ts";
+import { jobClock, OUTCOME_EXIT } from "../src/commands/job.ts";
+import { endTree, hostCommand, launch } from "../src/jobs/launch.ts";
 import { HELP } from "../src/cli.ts";
 import { locked, RESOURCES, tools, windows } from "./support/setup-project.ts";
 
@@ -69,6 +71,16 @@ jobs:
     brief: { template: "x" }
 `;
 
+/** The job's key, pinned in its run before the host starts. */
+const PINNED = {
+  type: "run.key",
+  at: undefined,
+  invocation: undefined,
+  name: "issue",
+  value: "ENG-7",
+  source: "env:NODRAIL_ISSUE",
+};
+
 const POLICY = `- required_engine_version: 6
 - rule: Read anything
   tool: files
@@ -98,11 +110,15 @@ fs.appendFileSync(log, JSON.stringify({
   brief: fs.readFileSync(0, "utf8"),
   run: process.env.NODRAIL_RUN,
   issue: process.env.NODRAIL_ISSUE ?? null,
+  job: process.env.NODRAIL_JOB ?? null,
 }) + "\\n");
 const exits = (process.env.FAKE_HOST_EXITS || "0").split(",");
 const calls = fs.readFileSync(log, "utf8").trim().split("\\n").length;
 console.log("host working");
-process.exit(Number(exits[Math.min(calls, exits.length) - 1]));
+const code = Number(exits[Math.min(calls, exits.length) - 1]);
+const sleep = Number(process.env.FAKE_HOST_SLEEP_MS || 0);
+if (sleep) setTimeout(() => process.exit(code), sleep);
+else process.exit(code);
 `,
   );
   const file = join(bin, windows ? "claude.cmd" : "claude");
@@ -146,15 +162,18 @@ async function jobProject({ applied = true, jobs = JOBS } = {}) {
                 brief: string;
                 run: string;
                 issue: string | null;
+                job: string | null;
               },
           )
       : [];
   const events = (run: string) =>
     // When each was recorded is the clock's: left out, as toEqual leaves undefined.
-    readRun(ledgerDirectory(p.cwd, p.env), run).map((event) => ({
-      ...event,
-      at: undefined,
-    }));
+    // Which invocation is random: each is checked as 8 hex digits, then left out.
+    readRun(ledgerDirectory(p.cwd, p.env), run).map((event) => {
+      if ("invocation" in event)
+        expect(event.invocation).toMatch(/^[0-9a-f]{8}$/);
+      return { ...event, at: undefined, invocation: undefined };
+    });
   return { ...p, calls, events };
 }
 
@@ -175,8 +194,12 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
       job: "fix",
       run: "job:fix:ENG-7",
       host: "claude-code",
-      command: ["claude", "-p"],
-      env: { NODRAIL_ISSUE: "ENG-7", NODRAIL_RUN: "job:fix:ENG-7" },
+      command: ["claude", "-p", "--permission-mode", "dontAsk"],
+      env: {
+        NODRAIL_ISSUE: "ENG-7",
+        NODRAIL_RUN: "job:fix:ENG-7",
+        NODRAIL_JOB: "fix",
+      },
       secrets: [],
       brief: "Fix ENG-7: Login {{ fails }} (manual)",
     });
@@ -192,13 +215,16 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     expect(ran.err).toBe("");
     expect(p.calls()).toEqual([
       {
-        argv: ["-p"],
+        argv: ["-p", "--permission-mode", "dontAsk"],
         brief: "Fix ENG-7: Login {{ fails }} (manual)",
         run: "job:fix:ENG-7",
         issue: "ENG-7",
+        job: "fix",
       },
     ]);
     expect(p.events("job:fix:ENG-7")).toEqual([
+      // Pinned before the host starts: the run shows its key with no call made.
+      PINNED,
       { type: "run.started", job: "fix", trigger: "manual", attempt: 1 },
       {
         type: "run.finished",
@@ -208,27 +234,47 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
         exit_code: 0,
       },
     ]);
-    // The local listing and the step query show the job and how it ended.
+    // The step query shows each step with the attempt it ran in, and how
+    // that attempt ended; never another invocation's.
     const ledger = ledgerDirectory(p.cwd, p.env);
     const at = new Date().toISOString();
-    record(ledger, "job:fix:ENG-7", {
-      type: "step.started",
-      step: "s1",
-      agent: "lead",
-      at,
-    });
-    record(ledger, "job:fix:ENG-7", {
-      type: "step.finished",
-      step: "s1",
-      agent: "lead",
-      at,
-      verdict: null,
-      findings: [],
-      usage: {},
-    });
+    const lifecycle = { at, job: "fix", attempt: 1 };
+    for (const event of [
+      {
+        type: "run.started",
+        ...lifecycle,
+        trigger: "manual",
+        invocation: "aaaa0001",
+      },
+      { type: "step.started", step: "s1", agent: "lead", at },
+      {
+        type: "run.finished",
+        ...lifecycle,
+        invocation: "bbbb0002",
+        outcome: "refused",
+        exit_code: null,
+      },
+      {
+        type: "step.finished",
+        step: "s1",
+        agent: "lead",
+        at,
+        verdict: null,
+        findings: [],
+        usage: {},
+      },
+      {
+        type: "run.finished",
+        ...lifecycle,
+        invocation: "aaaa0001",
+        outcome: "succeeded",
+        exit_code: 0,
+      },
+    ] as Parameters<typeof record>[2][])
+      record(ledger, "job:fix:ENG-9", event);
     const query = await p.run("runs", "query", "--list", "5");
     expect(query.out).toContain(
-      "lead  no verdict  job:fix:ENG-7 · s1 · job fix succeeded",
+      "lead  no verdict  job:fix:ENG-9 · s1 · job fix succeeded",
     );
   });
 
@@ -259,7 +305,13 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
             ? `${event.attempt} ${event.outcome} ${event.exit_code}`
             : event.type,
         ),
-    ).toEqual(["run.started", "1 failed 3", "run.started", "2 succeeded 0"]);
+    ).toEqual([
+      "run.key",
+      "run.started",
+      "1 failed 3",
+      "run.started",
+      "2 succeeded 0",
+    ]);
   });
 
   test("a job that fails every attempt exits 1, with its outcome in --json", async () => {
@@ -302,12 +354,16 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
       counted: ["solo"],
     });
     const refused = await p.run("job", "run", "fix", "--event", "event.json");
-    expect(refused.code).toBe(2);
+    expect(refused.code).toBe(3);
     expect(refused.err).toContain(
-      "nodrail: Job fix refused (run job:fix:ENG-7): Run limit solo allows 1 live session with key issue ENG-7, and run acme/app/feat-x holds one (session ",
+      "nodrail: Job fix refused (run job:fix:ENG-7): ",
     );
+    // Said as the hook says it.
+    expect(refused.err).toContain("solo");
+    expect(refused.err).toContain("acme/app/feat-x");
     expect(p.calls()).toEqual([]);
     expect(p.events("job:fix:ENG-7")).toEqual([
+      PINNED,
       {
         type: "run.finished",
         job: "fix",
@@ -343,39 +399,52 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
   test("where the host doesn't enforce the locked policy, nothing starts", async () => {
     const p = await jobProject({ applied: false });
     const inactive = await p.run("job", "run", "fix", "--event", "event.json");
-    expect(inactive.code).toBe(1);
+    expect(inactive.code).toBe(4);
     expect(inactive.err).toContain(
-      "nodrail: Job fix wasn't started: The policy isn't enforced here yet (inactive)",
+      "nodrail: Job fix not started (run job:fix:ENG-7): The policy isn't enforced here yet (inactive)",
     );
     expect(p.calls()).toEqual([]);
-    expect(p.events("job:fix:ENG-7")).toEqual([]);
+    expect(p.events("job:fix:ENG-7")).toEqual([
+      {
+        type: "run.finished",
+        job: "fix",
+        attempt: 1,
+        outcome: "not_started",
+        exit_code: null,
+      },
+    ]);
   });
 
   test.each([
     [
       ["job", "run", "nope"],
       "nodrail.yaml declares no job nope; it declares fix, once, ci, nightly.",
+      1,
     ],
     [
       ["job", "run", "ci"],
       "Job ci runs on github-actions; this nodrail runs only runs_on: local jobs.",
+      1,
     ],
     [
       ["job", "run", "nightly"],
       "Job nightly has no manual trigger, so nodrail job run doesn't start it; add - manual: {} to its on.",
+      1,
     ],
     [
       ["job", "run", "fix"],
-      "Job fix's brief can't be filled: {{ event.issue.key }} names nothing in the event.",
+      "Job fix wasn't started: its brief can't be filled: {{ event.issue.key }} names nothing in the event.",
+      4,
     ],
     [
       ["job", "run", "fix", "--event", "missing.json"],
-      "The event missing.json can't be read",
+      "Job fix wasn't started: The event missing.json can't be read",
+      4,
     ],
-  ])("refuses %j before anything starts", async (argv, message) => {
+  ])("refuses %j before anything starts", async (argv, message, code) => {
     const p = await jobProject();
     const refused = await p.run(...argv);
-    expect(refused.code).toBe(1);
+    expect(refused.code).toBe(code);
     expect(refused.err).toContain(message);
     expect(p.calls()).toEqual([]);
   });
@@ -388,9 +457,9 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
       ),
     });
     const missing = await p.run("job", "run", "once");
-    expect(missing.code).toBe(1);
-    expect(missing.err).toContain(
-      "Job once needs TIDY_TOKEN, which isn't set here.",
+    expect(missing.code).toBe(4);
+    expect(missing.err).toMatch(
+      /Job once not started \(run job:once:[0-9a-f-]{36}\): it needs TIDY_TOKEN, which isn't set here\./,
     );
     p.env.TIDY_TOKEN = "s3cret-value";
     const dry = await p.run("job", "run", "once", "--dry-run");
@@ -418,6 +487,80 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     expect(HELP).toContain("job run <name>");
   });
 
+  test("past its timeout the host is ended: timed out, exit 124", async () => {
+    const p = await jobProject({
+      jobs: JOBS.replace(
+        "    timeout_minutes: 5\n    retry: { max: 1, on: [failed] }",
+        "    timeout_minutes: 1",
+      ),
+    });
+    p.env.FAKE_HOST_SLEEP_MS = "60000";
+    jobClock.minuteMs = 1500;
+    try {
+      const started = Date.now();
+      const ran = await p.run("job", "run", "fix", "--event", "event.json");
+      expect(ran.code).toBe(124);
+      expect(ran.err).toContain(
+        "Job fix timed out (run job:fix:ENG-7): it ran past 1 min and was ended",
+      );
+      expect(Date.now() - started).toBeLessThan(20_000);
+    } finally {
+      jobClock.minuteMs = 60_000;
+    }
+    expect(p.events("job:fix:ENG-7").at(-1)).toEqual({
+      type: "run.finished",
+      job: "fix",
+      attempt: 1,
+      outcome: "timed_out",
+      exit_code: null,
+    });
+  });
+
+  test("a stop while the host runs ends the attempt stopped, and it isn't retried", async () => {
+    const p = await jobProject();
+    p.env.FAKE_HOST_SLEEP_MS = "2500";
+    p.env.FAKE_HOST_EXITS = "3";
+    const running = p.run("job", "run", "fix", "--event", "event.json");
+    const ledger = ledgerDirectory(p.cwd, p.env);
+    const started = Date.now();
+    while (!p.events("job:fix:ENG-7").some((e) => e.type === "run.started")) {
+      expect(Date.now() - started).toBeLessThan(15_000);
+      await new Promise((done) => setTimeout(done, 50));
+    }
+    stopInLedger(ledger, "job:fix:ENG-7", {
+      reason: "wrong approach",
+      at: new Date(),
+    });
+    const stopped = await running;
+    expect(stopped.code).toBe(1);
+    expect(stopped.err).toContain(
+      "Job fix stopped (run job:fix:ENG-7): the run was stopped while it ran",
+    );
+    // Its retry on failed doesn't apply: a stopped run is never retried.
+    expect(p.calls()).toHaveLength(1);
+  });
+
+  test("a host that isn't on PATH isn't started, exit 4, and isn't retried", async () => {
+    const p = await jobProject();
+    // Enforced as applied, then the host goes missing from PATH.
+    p.env.PATH = mkdtempSync(join(tmpdir(), "nodrail-empty-bin-"));
+    const missing = await p.run("job", "run", "fix", "--event", "event.json");
+    expect(missing.code).toBe(4);
+    expect(missing.err).toContain("Job fix not started (run job:fix:ENG-7)");
+    expect(p.calls()).toEqual([]);
+    expect(
+      p.events("job:fix:ENG-7").filter((e) => e.type === "run.finished"),
+    ).toEqual([
+      {
+        type: "run.finished",
+        job: "fix",
+        attempt: 1,
+        outcome: "not_started",
+        exit_code: null,
+      },
+    ]);
+  });
+
   test("plan says what it doesn't run, and a field must name a declared key", async () => {
     const p = await jobProject({ applied: false });
     const plan = await p.run("plan");
@@ -443,6 +586,231 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     );
   });
 });
+
+/**
+ * A `claude` that, with -p, sends its calls through the policy hook as
+ * Claude Code would, running the command `.claude/settings.json` holds,
+ * with a real nodrail on PATH; goes ahead only on the hook's allow, as
+ * `dontAsk` does; logs each attempt's decisions, then exits or hangs as
+ * FAKE_HOST_PLAN says for that attempt.
+ */
+function hookedHost(bin: string) {
+  const script = join(bin, "claude-hooked.cjs");
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");
+const { spawnSync } = require("node:child_process");
+if (process.argv[2] === "--version") { console.log("2.1.327 (Claude Code)"); process.exit(0); }
+fs.readFileSync(0, "utf8");
+const log = process.env.FAKE_HOST_LOG;
+const attempt = (fs.existsSync(log) ? fs.readFileSync(log, "utf8").trim().split("\\n").length : 0) + 1;
+const plan = JSON.parse(process.env.FAKE_HOST_PLAN)[attempt - 1];
+const settings = JSON.parse(fs.readFileSync(".claude/settings.json", "utf8"));
+const command = settings.hooks.PreToolUse[0].hooks[0].command;
+const decisions = plan.sessions.map((session, at) => {
+  const asked = spawnSync("/bin/sh", ["-c", command], {
+    input: JSON.stringify({
+      hook_event_name: "PreToolUse",
+      session_id: session,
+      cwd: process.cwd(),
+      tool_name: "Read",
+      tool_input: { file_path: process.cwd() + "/event.json" },
+      tool_use_id: session + "-" + at,
+    }),
+    env: { ...process.env, CLAUDE_PROJECT_DIR: process.cwd() },
+    encoding: "utf8",
+  });
+  const answer = asked.stdout ? JSON.parse(asked.stdout).hookSpecificOutput : null;
+  return { decision: answer ? answer.permissionDecision : "silent", why: (answer ? answer.permissionDecisionReason : "") + asked.stderr };
+});
+fs.appendFileSync(log, JSON.stringify({ attempt, decisions: decisions.map((each) => each.decision), why: decisions.map((each) => each.why) }) + "\\n");
+if (plan.hang) setInterval(() => {}, 1000);
+else process.exit(plan.exit || 0);
+`,
+  );
+  writeFileSync(
+    join(bin, "claude"),
+    `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+  );
+  chmodSync(join(bin, "claude"), 0o755);
+  // The real nodrail, from source, where the hook command looks for it.
+  const cli = fileURLToPath(new URL("../src/bin.ts", import.meta.url));
+  writeFileSync(
+    join(bin, "nodrail"),
+    `#!/bin/sh\nexec "${process.execPath}" --import "${import.meta.resolve("tsx")}" "${cli}" "$@"\n`,
+  );
+  chmodSync(join(bin, "nodrail"), 0o755);
+  // git, so the hook finds the repository's own store, never the home's.
+  const git = execFileSync("/bin/sh", ["-c", "command -v git"], {
+    encoding: "utf8",
+  }).trim();
+  writeFileSync(join(bin, "git"), `#!/bin/sh\nexec "${git}" "$@"\n`);
+  chmodSync(join(bin, "git"), 0o755);
+}
+
+const HOOKED = JOBS.replace(
+  "    timeout_minutes: 5\n    retry: { max: 1, on: [failed] }",
+  "    timeout_minutes: 1\n    retry: { max: 1, on: [timed_out] }",
+);
+
+describe.skipIf(windows)(
+  "a job through the real policy hook",
+  { timeout: 120_000 },
+  () => {
+    async function hooked() {
+      const p = await jobProject({ jobs: HOOKED });
+      hookedHost(p.env.PATH!);
+      // Whatever the hook keeps stays in this test's folders.
+      p.env.HOME = p.home;
+      const decisions = () =>
+        existsSync(p.env.FAKE_HOST_LOG!)
+          ? readFileSync(p.env.FAKE_HOST_LOG!, "utf8")
+              .trim()
+              .split("\n")
+              .map(
+                (line) =>
+                  (JSON.parse(line) as { decisions: string[] }).decisions,
+              )
+          : [];
+      return { ...p, decisions };
+    }
+
+    test("the hook allows a job's allowed call, and only in a job's session", async () => {
+      const p = await jobProject({ jobs: HOOKED });
+      p.env.HOME = p.home;
+      const settings = JSON.parse(p.read(".claude/settings.json")) as {
+        hooks: { PreToolUse: { hooks: { command: string }[] }[] };
+      };
+      const argv = [
+        ...settings.hooks.PreToolUse[0]!.hooks[0]!.command.matchAll(
+          /"([^"]+)"|(\S+)/g,
+        ),
+      ]
+        .map((m) => m[1] ?? m[2]!)
+        .slice(1)
+        .map((word) => word.replace("$CLAUDE_PROJECT_DIR", p.cwd));
+      expect(argv.slice(0, 2)).toEqual(["policy", "hook"]);
+      let call = 0;
+      const decide = async (tool: string, input: object, env: object) => {
+        for (const name of ["NODRAIL_JOB", "NODRAIL_RUN", "NODRAIL_ISSUE"])
+          delete p.env[name];
+        Object.assign(p.env, env);
+        const { out } = await p.runWith(
+          {
+            stdin: JSON.stringify({
+              hook_event_name: "PreToolUse",
+              session_id: `direct-${++call}`,
+              cwd: p.cwd,
+              tool_name: tool,
+              tool_input: input,
+              tool_use_id: `call-${call}`,
+            }),
+          },
+          ...argv,
+        );
+        return out
+          ? (
+              JSON.parse(out) as {
+                hookSpecificOutput: { permissionDecision: string };
+              }
+            ).hookSpecificOutput.permissionDecision
+          : "silent";
+      };
+      const read = { file_path: join(p.cwd, "event.json") };
+      const job = {
+        NODRAIL_JOB: "fix",
+        NODRAIL_RUN: "job:fix:ENG-1",
+        NODRAIL_ISSUE: "ENG-1",
+      };
+      // Interactive: an allowed call is left to Claude Code's own permissions.
+      expect(await decide("Read", read, { NODRAIL_RUN: "mine" })).toBe(
+        "silent",
+      );
+      // A job's session: the policy's allow is Claude Code's allow.
+      expect(
+        await decide("Read", read, {
+          ...job,
+          NODRAIL_ISSUE: "ENG-2",
+          NODRAIL_RUN: "job:fix:ENG-2",
+        }),
+      ).toBe("allow");
+      // The marker counts only with its job's run.
+      expect(
+        await decide("Read", read, {
+          NODRAIL_JOB: "fix",
+          NODRAIL_RUN: "other",
+        }),
+      ).toBe("silent");
+      // It lifts nothing the policy denies, nor a call no rule covers.
+      expect(
+        await decide(
+          "Bash",
+          { command: "rm -rf build" },
+          { ...job, NODRAIL_ISSUE: "ENG-3", NODRAIL_RUN: "job:fix:ENG-3" },
+        ),
+      ).toBe("deny");
+    });
+
+    test("a timed-out attempt's lease is given back, so its retry isn't refused on its own account", async () => {
+      const p = await hooked();
+      p.env.FAKE_HOST_PLAN = JSON.stringify([
+        { sessions: ["first-session"], hang: true },
+        { sessions: ["second-session"], exit: 0 },
+      ]);
+      // Long enough for the hook to answer the first call before the timeout.
+      jobClock.minuteMs = 15_000;
+      try {
+        const ran = await p.run("job", "run", "fix", "--event", "event.json");
+        expect(ran.err).not.toContain("refused");
+        expect(ran.code).toBe(0);
+      } finally {
+        jobClock.minuteMs = 60_000;
+      }
+      expect(p.decisions(), readFileSync(p.env.FAKE_HOST_LOG!, "utf8")).toEqual(
+        [["allow"], ["allow"]],
+      );
+      expect(
+        p
+          .events("job:fix:ENG-7")
+          .flatMap((e) =>
+            e.type === "run.finished" ? [`${e.attempt} ${e.outcome}`] : [],
+          ),
+      ).toEqual(["1 timed_out", "2 succeeded"]);
+      // Only the live attempt's session holds the key now.
+      const held = listLeases(nodrailDirectory(p.cwd, p.env), new Date(), {
+        limit: "solo",
+        value: "ENG-7",
+      }).filter((lease) => !lease.expired);
+      expect(held).toHaveLength(1);
+    });
+
+    test("a call the hook refuses for a full run limit ends the attempt refused, exit 3", async () => {
+      const p = await hooked();
+      // A second session on the same issue, as a race would start one.
+      p.env.FAKE_HOST_PLAN = JSON.stringify([
+        { sessions: ["first-session", "racing-session"], exit: 0 },
+      ]);
+      const ran = await p.run("job", "run", "fix", "--event", "event.json");
+      expect(p.decisions(), readFileSync(p.env.FAKE_HOST_LOG!, "utf8")).toEqual(
+        [["allow", "deny"]],
+      );
+      expect(ran.code).toBe(3);
+      expect(ran.err).toContain(
+        "Job fix refused (run job:fix:ENG-7): a run limit refused its calls while it ran",
+      );
+      expect(
+        p.events("job:fix:ENG-7").filter((e) => e.type === "run.limited"),
+      ).toEqual([
+        {
+          type: "run.limited",
+          limit: "solo",
+          at: undefined,
+          invocation: undefined,
+        },
+      ]);
+    });
+  },
+);
 
 describe("the launcher", () => {
   const fake = (body: string) => {
@@ -527,16 +895,95 @@ setInterval(() => {}, 1000);`,
     20_000,
   );
 
-  test("each host's command line is fixed: the brief never reaches its arguments", () => {
+  test("each host's command line is fixed: nothing prompts, the brief never reaches its arguments", () => {
     expect(hostCommand("claude-code")).toEqual({
       command: "claude",
-      args: ["-p"],
+      args: ["-p", "--permission-mode", "dontAsk"],
     });
     expect(hostCommand("codex")).toEqual({
       command: "codex",
-      args: ["exec", "-"],
+      args: [
+        "exec",
+        "--sandbox",
+        "workspace-write",
+        "--config",
+        'approval_policy="never"',
+        "-",
+      ],
     });
+    for (const host of ["claude-code", "codex"] as const)
+      expect(hostCommand(host).args.join(" ")).not.toMatch(
+        /bypass|dangerously|full-access/i,
+      );
   });
+
+  test("on Windows the tree is ended by taskkill from the system folder, never PATH's", () => {
+    const ran: { command: string; args: readonly string[] }[] = [];
+    const run = ((command: string, args: readonly string[]) => {
+      ran.push({ command, args });
+      return { status: 0 };
+    }) as unknown as typeof spawnSync;
+    endTree({ pid: 4321 }, "SIGTERM", {
+      platform: "win32",
+      env: { SystemRoot: "C:\\Windows", PATH: "C:\\planted" },
+      run,
+    });
+    expect(ran).toEqual([
+      {
+        command: "C:\\Windows\\System32\\taskkill.exe",
+        args: ["/PID", "4321", "/T", "/F"],
+      },
+    ]);
+    // A process that never started has nothing to end.
+    endTree({ pid: undefined }, "SIGTERM", { platform: "win32", env: {}, run });
+    expect(ran).toHaveLength(1);
+  });
+
+  test.skipIf(windows)(
+    "an interrupt ends the host, and a second one kills it without the grace",
+    async () => {
+      const { folder, script } = fake(
+        `process.on("SIGTERM", () => {}); require("node:fs").writeFileSync("UP", ""); setInterval(() => {}, 1000);`,
+      );
+      // A runner of its own, so the signals reach it and not this test.
+      const runner = join(folder, "runner.mjs");
+      writeFileSync(
+        runner,
+        `import { launch } from ${JSON.stringify(new URL("../src/jobs/launch.ts", import.meta.url).href)};
+const ended = await launch({
+  command: process.execPath, args: [${JSON.stringify(script)}], cwd: ${JSON.stringify(folder)},
+  env: process.env, stdin: "", timeoutMs: 600000, graceMs: 600000,
+  out: () => {}, err: () => {},
+});
+process.stdout.write(JSON.stringify(ended));`,
+      );
+      const child = spawn(
+        process.execPath,
+        ["--import", import.meta.resolve("tsx"), runner],
+        { cwd: folder, stdio: ["ignore", "pipe", "inherit"] },
+      );
+      let out = "";
+      child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
+      const exited = new Promise((done) => child.on("exit", done));
+      const started = Date.now();
+      while (!existsSync(join(folder, "UP"))) {
+        expect(Date.now() - started).toBeLessThan(15_000);
+        await new Promise((done) => setTimeout(done, 50));
+      }
+      child.kill("SIGINT");
+      // The host ignores SIGTERM: only the second interrupt ends it.
+      await new Promise((done) => setTimeout(done, 300));
+      child.kill("SIGINT");
+      await exited;
+      expect(JSON.parse(out)).toEqual({
+        exitCode: null,
+        timedOut: false,
+        interrupted: true,
+      });
+      expect(Date.now() - started).toBeLessThan(15_000);
+    },
+    30_000,
+  );
 
   test("on Windows a host is looked for on PATH only, never in the working folder", async () => {
     const folder = mkdtempSync(join(tmpdir(), "nodrail-launch-win-"));
@@ -598,6 +1045,14 @@ test("docs/jobs.md: its example declares valid jobs, and its exit codes are the 
   const declared = parse(example) as { keys: unknown; jobs: unknown };
   expect(keysField.safeParse(declared.keys).success).toBe(true);
   expect(jobsField.safeParse(declared.jobs).error).toBeUndefined();
+  // The Team it starts has the job's agent as its entry.
+  const [, resources = ""] =
+    /```yaml\n(apiVersion[\s\S]*?)```/.exec(page) ?? [];
+  const team = parseAllDocuments(resources)
+    .map((doc) => doc.toJS() as { kind: string; spec: { entry?: string } })
+    .find((doc) => doc.kind === "Team");
+  const jobs = jobsField.parse(declared.jobs);
+  expect(team?.spec.entry).toBe(jobs["fix-issue"]!.agent);
   for (const [outcome, code] of Object.entries(OUTCOME_EXIT))
     expect(page).toMatch(
       new RegExp(`^\\| \`${outcome}\` .*\\| ${code} +\\|$`, "m"),

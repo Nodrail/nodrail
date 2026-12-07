@@ -8,7 +8,7 @@ import type { ProposedProject } from "../project/project.ts";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
 import { holdProject, writeInProgress, type Place } from "../project/store.ts";
-import { activation, policyRevisionPending } from "../setup/activation.ts";
+import { activation } from "../setup/activation.ts";
 import { applySetup } from "../setup/apply.ts";
 import { EFFECTIVE_FILE } from "../setup/claude-code.ts";
 import { connectionLine, startChecks } from "../setup/connections.ts";
@@ -25,7 +25,12 @@ import {
   setupChangesLabel,
 } from "../setup/connected-plan-text.ts";
 import { checkSetup } from "../setup/preflight.ts";
-import { modeOf, notEnforced, WATCH_DETAIL } from "../setup/enforced.ts";
+import {
+  enforcement,
+  modeOf,
+  notEnforced,
+  WATCH_DETAIL,
+} from "../setup/enforced.ts";
 import { changesUserSettings, userSettingsOf } from "../setup/user-usage.ts";
 import { mark, planText } from "../setup/plan-text.ts";
 import { spawnSync } from "../spawn.js";
@@ -79,19 +84,19 @@ function target(command: Command, name: "plan" | "apply") {
 export async function plan(command: Command, proposed?: ProposedProject) {
   const { io, values } = command;
   const { root, runtime, again } = target(command, "plan");
-  const result = planSetup({
-    root,
-    home: io.home,
-    env: io.env,
-    runtime,
+  const { result, live, active, revisionPending } = await enforcement(
+    command,
+    {
+      root,
+      home: io.home,
+      env: io.env,
+      runtime,
+      proposed,
+      usageTelemetry: usageFlag(values),
+      strict: values.strict === true,
+    },
     proposed,
-    usageTelemetry: usageFlag(values),
-    strict: values.strict === true,
-  });
-  const live = await checkSetup(command, root, result, proposed);
-  const active = await activation(result, root, io);
-  const revisionPending =
-    policyRevisionPending(result) || live.changes?.publishes_policy === true;
+  );
   command.print(
     {
       runtime: result.runtime,

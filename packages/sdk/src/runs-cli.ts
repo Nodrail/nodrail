@@ -42,9 +42,11 @@ const describers: Describers = {
       ? `key ${event.name} ${event.value} from ${event.source} ignored: the run has another`
       : `key ${event.name} is ${event.value} (from ${event.source})`,
   "run.started": (event) =>
-    `job ${event.job} started (${event.trigger}, attempt ${event.attempt})`,
+    `job ${event.job} started (${event.trigger}, invocation ${event.invocation}, attempt ${event.attempt})`,
   "run.finished": (event) =>
-    `job ${event.job} ${event.outcome.replace("_", " ")} (attempt ${event.attempt}${event.exit_code === null ? "" : `, exit ${event.exit_code}`})`,
+    `job ${event.job} ${event.outcome.replace("_", " ")} (invocation ${event.invocation}, attempt ${event.attempt}${event.exit_code === null ? "" : `, exit ${event.exit_code}`})`,
+  "run.limited": (event) =>
+    `a call was refused by run limit ${event.limit}, so the attempt ends refused`,
   "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [

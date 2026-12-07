@@ -5,6 +5,7 @@ import { connectField } from "./connect-schema.ts";
 import { telemetryField } from "./telemetry-schema.ts";
 import { queriesField } from "./step-query.ts";
 import { JOB_NAME, placeholders, type JobTriggerKind } from "./job-brief.ts";
+import { KEY_NAME, MAX_KEYS } from "./keys.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -256,10 +257,13 @@ export const jobSpec = z
        */
       fields: z
         .record(
-          z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, "A declared key's name"),
+          z.string().regex(KEY_NAME, "A declared key's name"),
           template(200),
         )
-        .refine((fields) => Object.keys(fields).length <= 8, "At most 8 fields")
+        .refine(
+          (fields) => Object.keys(fields).length <= MAX_KEYS,
+          `At most ${MAX_KEYS} fields, one per declared key`,
+        )
         .optional(),
     }),
     /** Environment variables the job needs, by name only, never a value. */

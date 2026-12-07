@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { keysField } from "@nodrail/sdk";
+import { keysOf, type PolicyDocument } from "@nodrail/sdk";
 import {
   jobKeyProblems,
   resolveProject,
@@ -90,7 +90,6 @@ export function resolveWithContracts(input: {
     manifest: MANIFEST_FILE,
     pins: { ...pinsOf(input.previous), ...input.pins },
   });
-  resolved.problems.push(...jobKeyChecks(resolved, read.declared.manifest));
   failOn(resolved);
   const resolution = asOnDisk(resolved, read.declared);
   const contracts = projectContracts(resolution, read.declared);
@@ -103,23 +102,21 @@ export function resolveWithContracts(input: {
 }
 
 /**
- * Each job's brief fields against the keys nodrail.yaml declares, which
- * the setup schema never sees. Keys that don't parse are the contracts'
- * to report.
+ * Each job's brief fields against the keys the compiled policy declares,
+ * the very set the hook reads (`keysOf`): nodrail.yaml's and any a
+ * contract or rule file adds. The setup schema never sees them.
  */
-function jobKeyChecks(
-  resolved: ProjectResolution,
-  manifest: Record<string, unknown> | null,
-) {
-  const keys = keysField.safeParse(manifest?.keys ?? {});
-  if (!keys.success) return [];
-  return resolved.setup.jobs.flatMap((job) =>
-    jobKeyProblems(job, keys.data).map((message) => ({
-      ref: `jobs.${job.name}`,
-      from: MANIFEST_FILE,
-      message,
-    })),
-  );
+function jobKeyChecks(resolution: ProjectResolution, document: PolicyDocument) {
+  failOn({
+    ...resolution,
+    problems: resolution.setup.jobs.flatMap((job) =>
+      jobKeyProblems(job, keysOf(document)).map((message) => ({
+        ref: `jobs.${job.name}`,
+        from: MANIFEST_FILE,
+        message,
+      })),
+    ),
+  });
 }
 
 /** What the project would be with this manifest: resolved, compiled, locked. */
@@ -147,11 +144,14 @@ export function planProject(input: {
   // What is in effect must compile. While a module waits for values, the
   // whole project is checked with stand-ins, so a file that layers over the
   // module is checked against it already.
-  if (pending.length > 0) effectivePolicy(withEntry(resolution.checking));
+  const checking =
+    pending.length > 0 ? effectivePolicy(withEntry(resolution.checking)) : null;
   const compiled =
     pending.length === 0 && resolution.sources.length > 0
       ? effectivePolicy(withEntry(resolution.sources))
       : null;
+  const document = (compiled ?? checking)?.document;
+  if (document) jobKeyChecks(resolution, document);
   if (pending.length === 0 && compiled === null)
     throw new CliError(
       "The project has no rules yet. Add a module or a rules file.",

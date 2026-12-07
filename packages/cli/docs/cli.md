@@ -467,11 +467,11 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 
 ## Running a job (preview)
 
-`nodrail job run <name>` runs a job declared under `jobs:` in `nodrail.yaml` on this machine: it fills the brief from an event file, names the run and sets the job's keys, starts the host headless (`claude -p` or `codex exec -`, the brief on stdin), ends it at the timeout and retries as declared. A person or CI runs it, never an agent: for example `nodrail job run fix-issue --event issue.json`, or with `--dry-run` to print the brief, run, environment and command line without starting anything. See [Jobs](jobs.md).
+`nodrail job run <name>` runs a job declared under `jobs:` in `nodrail.yaml` on this machine: it fills the brief from an event file, names the run and sets the job's keys, starts the host headless with nothing to prompt (`claude -p --permission-mode dontAsk`, where the hook approves what the policy allows, or `codex exec` in its `workspace-write` sandbox with approvals `never`; the brief on stdin), ends it at the timeout and retries as declared. A person or CI runs it, never an agent: for example `nodrail job run fix-issue --event issue.json`, or with `--dry-run` to print the brief, run, environment and command line without starting anything. See [Jobs](jobs.md).
 
-| Command                                            | Does                                                                                                                  |
-| -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `job run <name> [--event <file.json>] [--dry-run]` | Runs a `runs_on: local` job with a `manual` trigger; exits 0 succeeded, 1 failed or stopped, 2 refused, 124 timed out |
+| Command                                            | Does                                                                                                                                 |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `job run <name> [--event <file.json>] [--dry-run]` | Runs a `runs_on: local` job with a `manual` trigger; exits 0 succeeded, 1 failed or stopped, 3 refused, 4 not started, 124 timed out |
 
 It runs from the locked setup only, and only where the host enforces the locked policy (as `nodrail plan --require-active` reads it). Each attempt records `run.started` and `run.finished` in the run's ledger; `nodrail-policy runs` and `nodrail runs query --list` show the job and its outcome.
 

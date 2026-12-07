@@ -18,6 +18,7 @@ export const JOB_OUTCOMES = [
   "timed_out",
   "stopped",
   "refused",
+  "not_started",
 ] as const;
 export type JobOutcome = (typeof JOB_OUTCOMES)[number];
 
@@ -63,6 +64,23 @@ export function placeholders(
   return { paths };
 }
 
+/**
+ * What marks a host's session as a job's (`nodrail job run` sets it to the
+ * job's name): its Claude Code hook then answers an allowed call `allow`,
+ * as the session prompts nobody. Only together with the job's run.
+ */
+export const JOB_MARKER = "NODRAIL_JOB";
+
+/** The job a hook's session runs, from its environment, or null. */
+export function jobSession(env: Record<string, string | undefined>) {
+  const name = env[JOB_MARKER];
+  return name !== undefined &&
+    JOB_NAME.test(name) &&
+    env.NODRAIL_RUN?.startsWith(`job:${name}:`) === true
+    ? name
+    : null;
+}
+
 /** A placeholder that can't be filled; its message names the path. */
 export class BriefError extends Error {}
 
@@ -81,14 +99,22 @@ function valueAt(scope: BriefScope, path: string): unknown {
   return value;
 }
 
-// C0 and C1 controls but tab and newline, and the BOM: nothing that can
-// move a terminal's cursor or pass for something else.
-// eslint-disable-next-line no-control-regex
-const CONTROL = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f﻿]/g;
+// C0 and C1 controls but tab and newline, the BOM, the bidirectional
+// overrides and isolates, and the tag characters: nothing that can move a
+// terminal's cursor, reorder what a person reads, or hide text from them.
+const CONTROL =
+  // eslint-disable-next-line no-control-regex
+  /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\ufeff\u202a-\u202e\u2066-\u2069\u{e0000}-\u{e007f}]/gu;
 
 /** Untrusted text as a brief holds it: one kind of line break, no controls. */
 export function briefText(text: string) {
   return text.replace(/\r\n?/g, "\n").replace(CONTROL, "");
+}
+
+/** The first `max` UTF-16 units of `text`, never half a surrogate pair. */
+function cutAt(text: string, max: number) {
+  const code = text.charCodeAt(max - 1);
+  return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
 }
 
 /** One value, as text, cut when it is long; an error when it isn't text. */
@@ -104,9 +130,9 @@ function valueText(path: string, value: unknown) {
       `{{ ${path} }} is ${value === null ? "null" : Array.isArray(value) ? "a list" : "an object"}, not text, a number or true/false`,
     );
   const text = briefText(value);
-  return text.length > MAX_BRIEF_VALUE
-    ? `${text.slice(0, MAX_BRIEF_VALUE)}\n[cut: ${text.length - MAX_BRIEF_VALUE} more characters]`
-    : text;
+  if (text.length <= MAX_BRIEF_VALUE) return text;
+  const kept = cutAt(text, MAX_BRIEF_VALUE);
+  return `${kept}\n[cut: ${text.length - kept.length} more characters]`;
 }
 
 /**

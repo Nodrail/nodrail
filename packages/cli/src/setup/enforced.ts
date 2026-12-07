@@ -2,7 +2,8 @@
 // --require-active` and `job run` refuse to go on without.
 import type { Command } from "../context.ts";
 import { activation, policyRevisionPending } from "./activation.ts";
-import { isReady, planSetup, type SetupPlan } from "./plan.ts";
+import type { ProposedProject } from "../project/project.ts";
+import { isReady, planSetup, type SetupInput, type SetupPlan } from "./plan.ts";
 import { checkSetup } from "./preflight.ts";
 import { enforced, type Activation } from "./status.ts";
 
@@ -30,8 +31,31 @@ export function notEnforced(
 }
 
 /**
+ * The plan and how the host stands, read the way `plan` reads them: the
+ * setup apply would make, the control plane's view of it, the hook's
+ * activation, and whether a policy revision is pending.
+ */
+export async function enforcement(
+  command: Command,
+  input: SetupInput,
+  proposed?: ProposedProject,
+) {
+  const result = planSetup(input);
+  const live = await checkSetup(command, input.root, result, proposed);
+  const active = await activation(result, input.root, command.io);
+  const revisionPending =
+    policyRevisionPending(result) || live.changes?.publishes_policy === true;
+  return { result, live, active, revisionPending };
+}
+
+/**
  * Why `host` doesn't enforce the locked policy in `root`, by the same
- * reading `plan --require-active` makes, or null when it does.
+ * reading `plan --require-active` makes, or null when it does. A job also
+ * needs the setup as this nodrail applies it, every file kept: then the
+ * hook the host runs is this nodrail's (installed, the very same build),
+ * which knows a job's session and the lifecycle events. An older hook
+ * fails closed instead: it can't read a run with them, and without the
+ * job's allow its host refuses every call that isn't pre-approved.
  */
 export async function hostNotEnforced(
   command: Command,
@@ -39,14 +63,21 @@ export async function hostNotEnforced(
   runtime: string,
 ) {
   const { io } = command;
-  const result = planSetup({ root, home: io.home, env: io.env, runtime });
-  const live = await checkSetup(command, root, result);
+  const { result, active, revisionPending } = await enforcement(command, {
+    root,
+    home: io.home,
+    env: io.env,
+    runtime,
+  });
   if (!isReady(result))
     return "The setup here isn't what apply would make: run nodrail plan and see what is marked !.";
-  const active = await activation(result, root, io);
-  return notEnforced(
-    result,
-    active,
-    policyRevisionPending(result) || live.changes?.publishes_policy === true,
-  );
+  const inactive = notEnforced(result, active, revisionPending);
+  if (inactive) return inactive;
+  const changed = result.steps
+    .filter((step) => step.action !== "keep")
+    .map((step) => step.path);
+  if (!changed.length) return null;
+  const named = changed.slice(0, 3).join(", ");
+  const more = changed.length > 3 ? ` and ${changed.length - 3} more` : "";
+  return `apply would still change ${named}${more}, so the hook may not be this nodrail's. Run nodrail apply.`;
 }
