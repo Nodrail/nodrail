@@ -11,6 +11,7 @@ import { agentName } from "./names.ts";
 import type { ProjectHost, ProjectInput, ProjectProblem } from "./project.ts";
 import type { ProjectManifest } from "./project-manifest.ts";
 import { declareAgent } from "./project-agents.ts";
+import { jobProblems } from "./jobs.ts";
 import {
   inProject,
   isWrittenPlace,
@@ -57,6 +58,7 @@ export function readSetup(
     for (const message of teamProblems(team, agentNames(setup)))
       context.problem(team.name, team.file, message);
   chooseTeam(context, manifest.team, path);
+  readJobs(context, manifest, path);
   readConnections(context, manifest, path);
   readPlugins(context, manifest, path);
   readSettings(setup, manifest);
@@ -74,6 +76,21 @@ function readSettings(setup: ProjectSetup, manifest: ProjectManifest) {
     names: manifest.observe?.names ?? false,
     sessionStart: manifest.observe?.sessionStart ?? true,
   };
+}
+
+/** The jobs, each checked against the team, its agents and the hosts. */
+function readJobs(
+  context: SetupContext,
+  manifest: ProjectManifest,
+  path: string,
+) {
+  const { setup } = context;
+  for (const [name, spec] of Object.entries(manifest.jobs ?? {})) {
+    const job = { name, ...spec };
+    setup.jobs.push(job);
+    for (const message of jobProblems(job, setup))
+      context.problem(`jobs.${name}`, path, message);
+  }
 }
 
 /** `runtime: x`, or `runtimes: [x, y]` for one file both hosts apply. */

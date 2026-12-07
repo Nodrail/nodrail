@@ -6,7 +6,7 @@ import {
   type Environment,
 } from "./ledger.ts";
 import { pinnedKeys } from "./run-keys.ts";
-import { isAgentEvent, type RunEvent } from "./runs.ts";
+import { isAgentEvent, jobState, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
 
@@ -41,6 +41,10 @@ const describers: Describers = {
     event.ignored
       ? `key ${event.name} ${event.value} from ${event.source} ignored: the run has another`
       : `key ${event.name} is ${event.value} (from ${event.source})`,
+  "run.started": (event) =>
+    `job ${event.job} started (${event.trigger}, attempt ${event.attempt})`,
+  "run.finished": (event) =>
+    `job ${event.job} ${event.outcome.replace("_", " ")} (attempt ${event.attempt}${event.exit_code === null ? "" : `, exit ${event.exit_code}`})`,
   "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [
@@ -152,8 +156,10 @@ export function runsCommand(
     const keys = Object.entries(pinnedKeys(events))
       .map(([name, value]) => `${name} ${value}, `)
       .join("");
+    const job = jobState(events);
+    const ran = job ? `job ${job.job} ${job.outcome.replace("_", " ")}, ` : "";
     out.log(
-      `${key}  ${keys}${steps} steps, ${events.length} events${last ? `, last ${time(last)}` : ""}`,
+      `${key}  ${ran}${keys}${steps} steps, ${events.length} events${last ? `, last ${time(last)}` : ""}`,
     );
   }
   return 0;

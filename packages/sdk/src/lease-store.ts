@@ -484,9 +484,20 @@ export function releaseLeases(
   }
 }
 
-/** The leases held now, oldest first, as `nodrail leases list` shows them. */
-export function listLeases(directory: string, now: Date) {
+/**
+ * The leases held now, oldest first, as `nodrail leases list` shows them;
+ * `only` those on one limit's value. Reads only, and takes no lock.
+ */
+export function listLeases(
+  directory: string,
+  now: Date,
+  only?: { limit: string; value: string },
+) {
+  const value = only && digest(only.value);
   return read(fileOf(directory))
+    .filter(
+      (lease) => !only || (lease.limit === only.limit && lease.value === value),
+    )
     .map((lease) => ({
       session: lease.session.slice(0, 12),
       limit: lease.limit,
@@ -499,3 +510,4 @@ export function listLeases(directory: string, now: Date) {
     }))
     .sort((a, b) => a.started_at.localeCompare(b.started_at));
 }
+

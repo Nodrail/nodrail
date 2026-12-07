@@ -25,11 +25,10 @@ import {
   setupChangesLabel,
 } from "../setup/connected-plan-text.ts";
 import { checkSetup } from "../setup/preflight.ts";
+import { modeOf, notEnforced, WATCH_DETAIL } from "../setup/enforced.ts";
 import { changesUserSettings, userSettingsOf } from "../setup/user-usage.ts";
 import { mark, planText } from "../setup/plan-text.ts";
 import { spawnSync } from "../spawn.js";
-
-const modeOf = (plan: SetupPlan) => plan.connect?.enforce ?? "on";
 
 /** The answer `--usage-telemetry` or `--no-usage-telemetry` gives, if either. */
 export function usageFlag(values: Command["values"]): boolean | undefined {
@@ -48,8 +47,6 @@ export function usageFlag(values: Command["values"]): boolean | undefined {
  */
 export const usageQuestion = (origin: string) =>
   `\nSend this machine's Claude Code usage (cost, tokens, model; no prompts) to ${origin}? This changes your personal Claude Code settings. [y/N] `;
-const WATCH_DETAIL =
-  "watch mode lets tool calls continue; set enforce: on, lock and apply again";
 
 /**
  * The project folder (the one given, else this one), the host `--runtime`
@@ -149,16 +146,10 @@ export async function plan(command: Command, proposed?: ProposedProject) {
   if (!isReady(result))
     throw new CliError("The plan can't be applied yet: see what is marked !.");
   // Opt-in, so plan's exit keeps meaning "apply could go ahead".
-  if (values["require-active"] && modeOf(result) === "watch")
-    throw new CliError(`The policy isn't enforced here yet: ${WATCH_DETAIL}.`);
-  if (values["require-active"] && enforced(active) && revisionPending)
-    throw new CliError(
-      "The locked policy revision is pending. Run nodrail apply.",
-    );
-  if (values["require-active"] && !enforced(active))
-    throw new CliError(
-      `The policy isn't enforced here yet (${active.state}): ${active.detail}.`,
-    );
+  const inactive = values["require-active"]
+    ? notEnforced(result, active, revisionPending)
+    : null;
+  if (inactive) throw new CliError(inactive);
 }
 
 /** `active` as plan always gave it: Codex's answer, null for Claude Code. */

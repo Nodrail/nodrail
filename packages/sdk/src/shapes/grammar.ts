@@ -353,6 +353,7 @@ export const SETUP_KEYS = [
   "links",
   "checks",
   "queries",
+  "jobs",
 ] as const;
 const setupKeys = Object.fromEntries(
   SETUP_KEYS.map((key) => [key, z.unknown().optional()]),

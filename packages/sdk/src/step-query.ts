@@ -7,6 +7,7 @@
 import { z } from "zod";
 import { KEY_NAME, KEY_REFERENCE, KEY_VALUE } from "./keys.ts";
 import type { PolicyGate, Requirement } from "./policies.ts";
+import type { JobState } from "./runs.ts";
 import {
   describeWhere,
   requirementWhere,
@@ -266,6 +267,8 @@ export type ListedStep = {
   step: string;
   at: string;
   record: StepRecord;
+  /** The job the run belongs to and how it stands, when a job ran in it (local only). */
+  job?: JobState;
 };
 
 /** Newest first; at most `limit`. */

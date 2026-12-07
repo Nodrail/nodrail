@@ -137,11 +137,13 @@ export {
 export {
   MAIN_AGENT,
   budgetState,
+  jobState,
   requirementMet,
   runContext,
   runEvent,
   unmetRequirements,
   type BudgetState,
+  type JobState,
   type RunContext,
   type RunEvent,
 } from "./runs.ts";

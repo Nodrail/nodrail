@@ -6,7 +6,7 @@ import { agentName } from "./names.ts";
 import type { PolicyGate, Requirement } from "./policies.ts";
 import { pinnedKeys } from "./run-keys.ts";
 import { accepts } from "./run-receipts.ts";
-import type { RunEvent } from "./runs.ts";
+import { jobState, type RunEvent } from "./runs.ts";
 import {
   MAX_QUERY_GROUPS,
   fieldOf,
@@ -148,6 +148,7 @@ class Reduction {
   steps({ run, events }: Run, keys: Record<string, string>) {
     const records = new Map<string, StepRecord>();
     const seen = new Set<string>();
+    const job = this.query.list ? jobState(events) : null;
     for (const event of events) {
       if (event.type !== "step.finished" || !this.inWindow(event.at)) continue;
       const record = stepRecord(event);
@@ -156,7 +157,13 @@ class Reduction {
       seen.add(event.agent);
       if (!this.kept(record)) continue;
       if (this.query.list)
-        this.listed.push({ run, step: event.step, at: event.at, record });
+        this.listed.push({
+          run,
+          step: event.step,
+          at: event.at,
+          record,
+          ...(job ? { job } : {}),
+        });
       const tally = this.tallyOf(record, keys);
       this.measure(tally, record);
       if (first) this.firstPass(tally, event);

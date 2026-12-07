@@ -3,6 +3,7 @@ import { hasLegacySetup, LEGACY_HINT } from "./legacy.ts";
 import { launcherCheck } from "./launcher.ts";
 import { HOST_NAMES } from "./state.ts";
 import type { ProjectSetup, SetupConnection } from "@nodrail/sdk/yaml";
+import { jobNotes } from "@nodrail/sdk/yaml";
 import { frozenPolicy, setupOf } from "../commands/project.ts";
 import type { Preview } from "../api.ts";
 import type { Env } from "../config.ts";
@@ -381,6 +382,7 @@ function notesFor(
     `apply records what it writes in ${STATE_FILE}.`,
     ...(telemetry ? [telemetry] : []),
     ...connectNotes(setup),
+    ...jobNotes(setup.jobs),
     ...(hasLegacySetup(root, home, env) ? [LEGACY_HINT] : []),
   ];
 }

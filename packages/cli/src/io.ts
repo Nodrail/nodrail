@@ -36,6 +36,16 @@ export class CliError extends Error {
   readonly exitCode = 1;
 }
 
+/** A command that ran and ends with an exit code of its own, said in the message. */
+export class ExitStatus extends Error {
+  constructor(
+    message: string,
+    readonly exitCode: number,
+  ) {
+    super(message);
+  }
+}
+
 const explanations: Record<string, string> = {
   UNAUTHENTICATED:
     "The token was refused: it is missing, revoked or expired, or you are no longer a member. Run `nodrail login` with a new token.",
@@ -68,7 +78,11 @@ export function describeFailure(error: unknown) {
 }
 
 export const exitCodeOf = (error: unknown) =>
-  error instanceof UsageError ? 2 : 1;
+  error instanceof UsageError
+    ? 2
+    : error instanceof ExitStatus
+      ? error.exitCode
+      : 1;
 
 /** Asks a yes/no question; anything but yes is no. */
 export async function confirm(io: Io, question: string) {

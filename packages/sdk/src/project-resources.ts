@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { AgentConnections, ConnectionSpec } from "./connections.ts";
 import type { AgentPlugins, PluginSpec } from "./plugins.ts";
-import type { Runtime, Tested } from "./project-manifest.ts";
+import type { JobSpec, Runtime, Tested } from "./project-manifest.ts";
 import type { Connect } from "./connect-schema.ts";
 import type { Telemetry } from "./telemetry-schema.ts";
 import { localRef, resourceName } from "./project-manifest.ts";
@@ -210,6 +210,9 @@ export type SetupPlugin = {
   versions: Partial<Record<Runtime, string>>;
 };
 
+/** A declared job, with its name. */
+export type SetupJob = JobSpec & { name: string };
+
 /** What nodrail.yaml and its resources ask a host to be. */
 export type ProjectSetup = {
   /** The project's stable id for reports, when nodrail.yaml gives one. */
@@ -242,6 +245,8 @@ export type ProjectSetup = {
   connect: Connect | null;
   /** What apply does with a host file import took over as a link. */
   links: "replace" | "write-through";
+  /** The jobs nodrail.yaml declares, in its order. */
+  jobs: SetupJob[];
   /** The resource files, in the order they were read. */
   files: string[];
 };
@@ -265,6 +270,7 @@ export const emptySetup = (): ProjectSetup => ({
   observe: { names: false, sessionStart: true },
   connect: null,
   links: "replace",
+  jobs: [],
   files: [],
 });
 

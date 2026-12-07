@@ -98,6 +98,31 @@
       "inventory.shape",
       "inventory.values",
       "inventory.values.*",
+      "jobs",
+      "jobs.*",
+      "jobs.*.agent",
+      "jobs.*.brief",
+      "jobs.*.brief.fields",
+      "jobs.*.brief.fields.*",
+      "jobs.*.brief.template",
+      "jobs.*.host",
+      "jobs.*.on",
+      "jobs.*.on[]",
+      "jobs.*.on[].github",
+      "jobs.*.on[].github.*",
+      "jobs.*.on[].github.*[]",
+      "jobs.*.on[].manual",
+      "jobs.*.on[].schedule",
+      "jobs.*.on[].schedule.cron",
+      "jobs.*.retry",
+      "jobs.*.retry.max",
+      "jobs.*.retry.on",
+      "jobs.*.retry.on[]",
+      "jobs.*.runs_on",
+      "jobs.*.secrets",
+      "jobs.*.secrets[]",
+      "jobs.*.team",
+      "jobs.*.timeout_minutes",
       "keys",
       "keys.*",
       "keys.*.from",
@@ -673,6 +698,14 @@
       "value",
       "value.*"
     ],
+    "run.finished": [
+      "at",
+      "attempt",
+      "exit_code",
+      "job",
+      "outcome",
+      "type"
+    ],
     "run.key": [
       "at",
       "ignored",
@@ -684,6 +717,13 @@
     "run.resumed": [
       "at",
       "by",
+      "type"
+    ],
+    "run.started": [
+      "at",
+      "attempt",
+      "job",
+      "trigger",
       "type"
     ],
     "run.stopped": [

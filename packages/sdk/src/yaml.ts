@@ -45,6 +45,12 @@ export {
   RUNTIMES,
   CHECK_OBSERVATION,
   declaredChecks,
+  JOB_HOSTS,
+  JOB_RUNNERS,
+  jobsField,
+  triggerKind,
+  type JobSpec,
+  type JobTrigger,
   type ModuleManifest,
   type ProjectImport,
   type ProjectManifest,
@@ -64,11 +70,13 @@ export {
   type SetupAgent,
   type SetupBinding,
   type SetupConnection,
+  type SetupJob,
   type SetupPlugin,
   type SetupPolicy,
   type SetupTeam,
 } from "./project-resources.ts";
 export { bindingsUsed, renameAgents } from "./project-bind.ts";
+export * from "./jobs.ts";
 export { COPILOT_PLACES, SETUP_PLACES, teamRules } from "./project-team.ts";
 export {
   connectionCall,

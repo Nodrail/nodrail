@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { keysField } from "@nodrail/sdk";
 import {
+  jobKeyProblems,
   resolveProject,
   type Catalog,
   type ProjectHost,
@@ -88,6 +90,7 @@ export function resolveWithContracts(input: {
     manifest: MANIFEST_FILE,
     pins: { ...pinsOf(input.previous), ...input.pins },
   });
+  resolved.problems.push(...jobKeyChecks(resolved, read.declared.manifest));
   failOn(resolved);
   const resolution = asOnDisk(resolved, read.declared);
   const contracts = projectContracts(resolution, read.declared);
@@ -97,6 +100,26 @@ export function resolveWithContracts(input: {
     /** The rule-file entry that carries the contracts to the hook, or null. */
     entry: contractsSource(resolution, read.declared, contracts),
   };
+}
+
+/**
+ * Each job's brief fields against the keys nodrail.yaml declares, which
+ * the setup schema never sees. Keys that don't parse are the contracts'
+ * to report.
+ */
+function jobKeyChecks(
+  resolved: ProjectResolution,
+  manifest: Record<string, unknown> | null,
+) {
+  const keys = keysField.safeParse(manifest?.keys ?? {});
+  if (!keys.success) return [];
+  return resolved.setup.jobs.flatMap((job) =>
+    jobKeyProblems(job, keys.data).map((message) => ({
+      ref: `jobs.${job.name}`,
+      from: MANIFEST_FILE,
+      message,
+    })),
+  );
 }
 
 /** What the project would be with this manifest: resolved, compiled, locked. */

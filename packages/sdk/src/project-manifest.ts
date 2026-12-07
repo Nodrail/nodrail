@@ -4,6 +4,7 @@ import { agentPluginsField, pluginsField } from "./plugins.ts";
 import { connectField } from "./connect-schema.ts";
 import { telemetryField } from "./telemetry-schema.ts";
 import { queriesField } from "./step-query.ts";
+import { JOB_NAME, placeholders, type JobTriggerKind } from "./job-brief.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -166,6 +167,151 @@ export const observeField = z
   })
   .strict();
 
+/** Where a job runs: this machine, a GitHub Actions workflow, or the team's own launcher. */
+export const JOB_RUNNERS = ["local", "github-actions", "command"] as const;
+/** The hosts a job can start headless. */
+export const JOB_HOSTS = ["claude-code", "codex"] as const;
+/** What a job's retry may answer. */
+export const JOB_RETRIED = ["failed", "timed_out"] as const;
+/** Retries a job may ask for, at most. */
+export const MAX_JOB_RETRIES = 3;
+
+const unique = <T>(items: readonly T[]) => new Set(items).size === items.length;
+
+/** A template whose placeholders are paths a job can fill. */
+const template = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .superRefine((text, context) => {
+      const found = placeholders(text);
+      if ("problem" in found)
+        context.addIssue({ code: "custom", message: found.problem });
+    });
+
+const activity = z
+  .string()
+  .regex(/^[a-z][a-z_]{0,39}$/, "An activity type, such as labeled");
+const activities = z.array(activity).min(1).max(20);
+
+/** The GitHub events a job can start on, as GitHub names them. */
+export const JOB_GITHUB_EVENTS = [
+  "issues",
+  "issue_comment",
+  "pull_request",
+  "pull_request_review",
+  "workflow_run",
+] as const;
+
+/**
+ * GitHub events that start the job (run by `runs_on: github-actions`,
+ * coming): each event with the activity types it starts on.
+ */
+const githubTrigger = z
+  .partialRecord(z.enum(JOB_GITHUB_EVENTS), activities)
+  .refine(
+    (trigger) => Object.keys(trigger).length >= 1,
+    "Name a GitHub event, such as issues: [labeled]",
+  );
+
+/** Five cron fields, as GitHub's `schedule` reads them (UTC). */
+const cron = z
+  .string()
+  .max(100)
+  .regex(
+    /^\s*(?:[0-9*,/A-Za-z-]+\s+){4}[0-9*,/A-Za-z-]+\s*$/,
+    "Five cron fields, such as 0 6 * * 1",
+  );
+
+/** What starts a job: one of a person (`manual`), a GitHub event, or a schedule. */
+const trigger = z
+  .strictObject({
+    manual: z.strictObject({}).optional(),
+    github: githubTrigger.optional(),
+    schedule: z.strictObject({ cron }).optional(),
+  })
+  .refine(
+    (each) => Object.keys(each).length === 1,
+    "One trigger per entry: manual, github or schedule",
+  );
+export type JobTrigger = z.infer<typeof trigger>;
+/** A trigger's kind, as `job.trigger` and the run's events name it. */
+export const triggerKind = (each: JobTrigger) =>
+  Object.keys(each)[0] as JobTriggerKind;
+
+/** One job: when it starts, who works, with what brief, where, and within what bounds. */
+export const jobSpec = z
+  .strictObject({
+    on: z.array(trigger).min(1).max(10),
+    runs_on: z.enum(JOB_RUNNERS),
+    agent: resourceName.optional(),
+    team: resourceName.optional(),
+    host: z.enum(JOB_HOSTS),
+    brief: z.strictObject({
+      template: template(20_000),
+      /**
+       * Values for declared keys, each a template: `issue: "{{
+       * event.issue.number }}"` sets key issue, so its run limits apply.
+       */
+      fields: z
+        .record(
+          z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, "A declared key's name"),
+          template(200),
+        )
+        .refine((fields) => Object.keys(fields).length <= 8, "At most 8 fields")
+        .optional(),
+    }),
+    /** Environment variables the job needs, by name only, never a value. */
+    secrets: z
+      .array(
+        z
+          .string()
+          .regex(
+            /^[A-Za-z_][A-Za-z0-9_]{0,63}$/,
+            "An environment variable's name",
+          ),
+      )
+      .max(20)
+      .refine(unique, "Lists a secret twice")
+      .optional(),
+    timeout_minutes: z.number().int().min(1).max(1440).default(60),
+    retry: z
+      .strictObject({
+        max: z.number().int().min(0).max(MAX_JOB_RETRIES),
+        on: z
+          .array(z.enum(JOB_RETRIED))
+          .min(1)
+          .refine(unique, "Lists an outcome twice"),
+      })
+      .optional(),
+  })
+  .superRefine((job, context) => {
+    if ((job.agent === undefined) === (job.team === undefined))
+      context.addIssue({
+        code: "custom",
+        path: ["agent"],
+        message:
+          job.agent === undefined
+            ? "Name the agent or the team that does the work"
+            : "Name an agent or a team, not both",
+      });
+  });
+export type JobSpec = z.infer<typeof jobSpec>;
+
+/** The project's jobs, by name. */
+export const jobsField = z
+  .record(
+    z
+      .string()
+      .regex(
+        JOB_NAME,
+        "Lowercase letters, digits and -, starting with a letter or digit",
+      ),
+    jobSpec,
+  )
+  .refine((jobs) => Object.keys(jobs).length <= 50, "Declare at most 50 jobs");
+
 /** What nodrail.yaml alone may say: the setup `plan` and `apply` make. */
 export const setupFields = {
   /**
@@ -212,6 +358,12 @@ export const setupFields = {
    * and MCP `query_steps` run, locally or against Cloud.
    */
   queries: queriesField.optional(),
+  /**
+   * Work that starts on its own: each job says when (`on`), who (an agent
+   * or the team), with what brief, where it runs (`runs_on`) and its
+   * bounds. `nodrail job run <name>` runs one here.
+   */
+  jobs: jobsField.optional(),
 };
 
 /** nodrail.yaml, or a local manifest it imports. */

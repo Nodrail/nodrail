@@ -226,9 +226,9 @@ export function answerText(answer: QueryAnswer) {
   ];
   if (answer.truncated) lines.push("More groups than shown: narrow the query.");
   lines.push(...(answer.notes ?? []));
-  for (const { run, step, at, record } of answer.steps ?? [])
+  for (const { run, step, at, record, job } of answer.steps ?? [])
     lines.push(
-      `${at.slice(0, 16).replace("T", " ")}  ${record.agent}  ${record.verdict ?? "no verdict"}  ${run} · ${step}`,
+      `${at.slice(0, 16).replace("T", " ")}  ${record.agent}  ${record.verdict ?? "no verdict"}  ${run} · ${step}${job ? ` · job ${job.job} ${job.outcome.replace("_", " ")}` : ""}`,
       // As JSON, so a line break an agent wrote can't pass for another line.
       ...Object.entries(record.value ?? {}).map(
         ([name, value]) => `    ${name}: ${JSON.stringify(value)}`,
