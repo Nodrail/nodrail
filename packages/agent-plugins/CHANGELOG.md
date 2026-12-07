@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.14.0
+
+- Ship the hook from `@nodrail/sdk` 0.14.0: Codex subagent receipts and usage cost estimates, declared receipt shapes and keys, issue-scoped run limits, checks the hook runs itself as evidence, and a `recorded: false` marker for calls with no rules decision.
+
 ## 0.10.0
 
 - Ship the hook from `@nodrail/sdk` 0.10.0, which replaces `@nodrail/client`. Same hook, same behaviour.
