@@ -15,6 +15,7 @@ import type { Place } from "@/server/modules/runs/history";
 import type { runtimeCaller } from "./caller";
 import { liveRevision } from "./policy-revision";
 import { insertRequest } from "./records";
+import { NOT_RECORDED } from "./unrecorded";
 
 /** The original inputs are used for replay equality and never exposed. */
 export function pauseReplayDigest(
@@ -88,7 +89,7 @@ export async function recordServerPause(
       agentId: context.agentId,
       environmentId: context.environmentId,
       policyVersionId: live.id,
-      payload: { detail: pauseDetail(caller) },
+      payload: { detail: pauseDetail(caller), ...NOT_RECORDED },
     });
 }
 

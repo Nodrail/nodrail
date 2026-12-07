@@ -15,6 +15,9 @@ import { compilePolicies } from "@nodrail/sdk/yaml";
 import { readWorkspace, withRuntime, withWorkspace } from "@/server/db/context";
 import { admissionId } from "@/server/modules/runtime/admission";
 import { runtimeCaller } from "@/server/modules/runtime/caller";
+import { pauseAgent, resumeAgent } from "@/server/modules/agents";
+import { listRuns } from "@/server/modules/runs";
+import { stopRun } from "@/server/modules/stops";
 import { recordHostDecisions } from "@/server/modules/runtime/host-decisions";
 import { outcomeRunKey } from "@/server/modules/outcomes/ingest";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
@@ -202,6 +205,180 @@ describe("the step query in Cloud", () => {
       },
     ]);
     expect(await rate()).toEqual({ gate_fail_rate: { held: 1, of: 2 } });
+  });
+
+  describe("a call refused before it was recorded is counted nowhere", () => {
+    const hidden = { resource: { kind: "agent", id: "redacted" }, params: {} };
+    const gateRate = async (w: TestWorkspace) =>
+      (await rowsOf(w, { measures: ["gate_fail_rate"] }))[0]?.values;
+    /** The QA gate, as the hook names it. */
+    function qaGate() {
+      const compiled = compilePolicies([{ name: "rules.yaml", text: RULES }]);
+      if (!compiled.ok || compiled.document.version === 1)
+        throw new Error("RULES");
+      return compiled.document.gates.find(
+        ({ name }) => name === "QA before a deploy",
+      )!;
+    }
+    const heldByGate = () => {
+      const gate = qaGate();
+      return {
+        ...hidden,
+        verdict: "deny",
+        rule: { id: gate.id },
+        denial: { kind: "gate", id: gate.id },
+      };
+    };
+
+    test("as the hook marks it, or as an older hook's denial kind says", async () => {
+      const { w, token } = await rig();
+      await hostDecisions(token, [
+        heldByGate(),
+        // A refusal with no kind (an unreachable control plane, say),
+        // marked by the hook.
+        { ...hidden, verdict: "deny", recorded: false },
+        // From hooks that don't mark it: their kinds say so.
+        {
+          ...hidden,
+          verdict: "deny",
+          rule: { id: "solo" },
+          denial: { kind: "run_limit", id: "solo", active: 1, max: 1 },
+        },
+        {
+          ...hidden,
+          verdict: "deny",
+          rule: { id: "migrations" },
+          denial: { kind: "path_lock", id: "migrations" },
+        },
+        {
+          ...hidden,
+          verdict: "deny",
+          rule: { id: "monthly" },
+          denial: { kind: "telemetry_budget", id: "monthly" },
+        },
+        { ...hidden, verdict: "deny", paused_agents: ["bot"] },
+        // A rule's budget decided it: recorded, and covered.
+        {
+          ...hidden,
+          verdict: "deny",
+          rule: { id: "builder-step" },
+          denial: { kind: "budget", id: "builder-step" },
+        },
+      ]);
+      // As the local read counts the same calls (sdk coordination-hook.test.ts).
+      expect(await gateRate(w)).toEqual({
+        gate_fail_rate: { held: 1, of: 2 },
+      });
+    });
+
+    test("Cloud's own pause and stop denials are left out too", async () => {
+      const { w, token } = await rig();
+      const run = { key: "feat/refused" };
+      await expectCode(dispatch(token, "deploy", run), "DENIED");
+      await withWorkspace(w.owner, w.id, (context) =>
+        pauseAgent(context, "bot"),
+      );
+      await expect(dispatch(token, "deploy", run)).rejects.toThrow();
+      await withWorkspace(w.owner, w.id, (context) =>
+        resumeAgent(context, "bot"),
+      );
+      const { runs } = await readWorkspace(w.owner, w.id, (context) =>
+        listRuns(context, ENV),
+      );
+      const id = runs.find(({ key }) => key === run.key)!.id;
+      await withWorkspace(w.owner, w.id, (context) =>
+        stopRun(context, ENV, id, { reason: "wrong branch" }),
+      );
+      await dispatch(token, "deploy", run).catch(() => null);
+      const codes = (
+        (await admin.query(
+          `SELECT decision_code, payload_safe->'recorded' AS recorded
+           FROM nodrail.audit_events WHERE workspace_id = $1
+             AND action_request_id IS NOT NULL ORDER BY occurred_at`,
+          [w.id],
+        )) as { decision_code: string; recorded: boolean | null }[]
+      ).map((row) => [row.decision_code, row.recorded]);
+      expect(codes).toEqual(
+        expect.arrayContaining([
+          ["denied_agent_paused", false],
+          ["denied_run_stopped", false],
+        ]),
+      );
+      expect(await gateRate(w)).toEqual({
+        gate_fail_rate: { held: 1, of: 1 },
+      });
+      // Rows written before the mark are left out by their code.
+      await admin.query(
+        `UPDATE nodrail.audit_events SET payload_safe = payload_safe - 'recorded'
+         WHERE workspace_id = $1`,
+        [w.id],
+      );
+      expect(await gateRate(w)).toEqual({
+        gate_fail_rate: { held: 1, of: 1 },
+      });
+    });
+
+    test("a late report keeps the mark", async () => {
+      const { w, token } = await rig();
+      // Without the control plane's admission, a report is late.
+      await hostDecisions(token, [
+        {
+          ...hidden,
+          verdict: "deny",
+          recorded: false,
+          admission_id: undefined,
+        },
+        {
+          ...hidden,
+          verdict: "deny",
+          rule: { id: "solo" },
+          denial: { kind: "run_limit", id: "solo", active: 1, max: 1 },
+          admission_id: undefined,
+        },
+        { ...hidden, verdict: "deny", admission_id: undefined },
+      ]);
+      const rows = (await admin.query(
+        `SELECT decision_code, payload_safe->'recorded' AS recorded
+         FROM nodrail.audit_events WHERE workspace_id = $1
+           AND decision_code = 'host_reported_late'`,
+        [w.id],
+      )) as { decision_code: string; recorded: boolean | null }[];
+      // The two refusals keep the mark; the plain late deny has none.
+      expect(rows.map(({ recorded }) => recorded).sort()).toEqual([
+        false,
+        false,
+        null,
+      ]);
+    });
+
+    test("pages skip them: a small batch reads only the gate's calls", async () => {
+      const { w, token } = await rig();
+      await hostDecisions(token, [
+        ...Array.from({ length: 4 }, () => ({
+          ...hidden,
+          verdict: "deny",
+          recorded: false,
+        })),
+        heldByGate(),
+        ...Array.from({ length: 4 }, () => ({
+          ...hidden,
+          verdict: "deny",
+          recorded: false,
+        })),
+        heldByGate(),
+      ]);
+      const saved = { ...CALL_BUDGET };
+      try {
+        // Two pages of one: both gate calls, and nothing is cut.
+        Object.assign(CALL_BUDGET, { batch: 1, batches: 3 });
+        expect(await query(w, { measures: ["gate_fail_rate"] })).toMatchObject({
+          rows: [{ values: { gate_fail_rate: { held: 2, of: 2 } } }],
+          truncated: false,
+        });
+      } finally {
+        Object.assign(CALL_BUDGET, saved);
+      }
+    });
   });
 
   test("a deny rule on a gated call isn't the gate's hold, and other denials aren't read", async () => {

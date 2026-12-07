@@ -281,8 +281,9 @@ describe("a stopped run's calls that Cloud decides", () => {
     const recorded = await audits(w.id, "denied_run_stopped");
     expect(recorded).toHaveLength(2);
     expect(recorded.map((row) => row.payload_safe)).toEqual([
-      { detail: "Denied: run stopped by a person" },
-      { detail: "Denied: run stopped by a person" },
+      // Refused before it was recorded: no gate counts it.
+      { detail: "Denied: run stopped by a person", recorded: false },
+      { detail: "Denied: run stopped by a person", recorded: false },
     ]);
     expect(JSON.stringify(recorded)).not.toContain("wrong branch");
     const [placed] = (await admin.query(
@@ -327,6 +328,7 @@ describe("a stopped run's calls that Cloud decides", () => {
     const [denial] = await audits(w.id, "denied_run_stopped");
     expect(denial?.payload_safe).toEqual({
       detail: "Denied: run stopped by guard no-repeats",
+      recorded: false,
     });
   });
 });

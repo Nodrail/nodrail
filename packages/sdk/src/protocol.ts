@@ -14,7 +14,11 @@ export const CANONICALIZER_VERSION = 1;
  * the ones it reads at `GET /api/v1/runtime/capabilities`; one without that
  * route reads none of them. Senders leave out what the server doesn't read.
  */
-export const CONTROL_PLANE_FEATURES = ["run.keys", "receipt.checked"] as const;
+export const CONTROL_PLANE_FEATURES = [
+  "run.keys",
+  "receipt.checked",
+  "decision.recorded",
+] as const;
 export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
 
 /**

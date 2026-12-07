@@ -532,6 +532,20 @@ describe("host decisions", () => {
     expect(refused.json.error.code).toBe("FORBIDDEN");
   });
 
+  test("recorded: false is read only on a deny, a refusal no ledger records", async () => {
+    const { token } = await rig();
+    const sent = await record(token, [
+      decision({ verdict: "deny", rule: null, recorded: false }),
+      decision({ verdict: "allow", recorded: false }),
+      decision({ verdict: "would_deny", recorded: false }),
+    ]);
+    expect(sent.results).toEqual([
+      { key: expect.any(String), action_id: expect.any(String) },
+      { key: expect.any(String), error: { code: "INVALID_INPUT" } },
+      { key: expect.any(String), error: { code: "INVALID_INPUT" } },
+    ]);
+  });
+
   test("limits: batch size, body size, rate", async () => {
     const { w, token } = await rig();
     const tooMany = await postJson(decisionsRoute, "runtime/decisions", token, {

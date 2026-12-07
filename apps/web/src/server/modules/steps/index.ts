@@ -22,6 +22,7 @@ import { baseRunRefs } from "@/server/modules/outcomes/reads";
 import { covers, type ReportAction } from "@/server/modules/reports/compute";
 import { actionRow, paramKeys, toAction } from "@/server/modules/reports/index";
 import { logicalIdFor } from "@/server/modules/policies/logical-id";
+import { UNRECORDED_CODES } from "@/server/modules/runtime/unrecorded";
 import { storedRunPolicy } from "@/server/modules/runs/policy";
 import { findEnvironment } from "@/server/modules/workspaces";
 import {
@@ -146,8 +147,9 @@ function bounded(groups: CallGroups) {
  * `action_requests_recent` index (workspace, environment, created_at) keeps
  * them, narrowed to the gates' tools and operations, or held by a gate
  * (Cloud's hold, or a host's denial naming one of `hostGates`), with the
- * group and filters of the step each was made in. The cursor's
- * parameters: its time, then its id.
+ * group and filters of the step each was made in. A call refused before
+ * it was recorded (see unrecorded.ts) is in no hook's ledger: past the
+ * cheap filters above, it is left out, as a local read leaves it out. The cursor's parameters: its time, then its id.
  */
 function callBatch(
   { params, query, agent }: Scope,
@@ -155,6 +157,7 @@ function callBatch(
   hostGates: readonly string[],
 ) {
   const hosts = params.add(hostGates);
+  const unrecorded = params.add(UNRECORDED_CODES);
   const tools = params.add(gates.map((gate) => gate.toolKey));
   const operations = params.add(gates.map((gate) => gate.operationKey));
   const keys = params.add(paramKeys([...gates]));
@@ -195,7 +198,12 @@ function callBatch(
             installation_id, tool_key, operation_key, resource_kind,
             resource_id, run_hold, params_safe, bare, held, host_denied_by, ${group} AS g,
             created_at::text AS at_text
-     FROM calls WHERE (gated OR held OR host_denied_by IS NOT NULL) AND ${where}
+     FROM calls c WHERE (gated OR held OR host_denied_by IS NOT NULL) AND ${where}
+       AND NOT EXISTS (
+         SELECT 1 FROM nodrail.audit_events e
+         WHERE e.workspace_id = $1 AND e.action_request_id = c.id
+           AND (e.payload_safe->>'recorded' = 'false'
+             OR e.decision_code = ANY(${unrecorded}::text[])))
      ORDER BY created_at, id LIMIT ${CALL_BUDGET.batch}`,
   };
 }
