@@ -232,6 +232,8 @@ export function decisionItem(
     verdict,
     rule: reportedRule(input.document, ruleId),
     ...(denial ? { denial } : {}),
+    // Refused before it was recorded (an access refusal): no run ledger has it.
+    ...(judged.decision || verdict !== "deny" ? {} : { recorded: false }),
     decided_at: (input.now ?? new Date()).toISOString(),
     policy_digest: input.policyDigest,
     ...(run ? { run: decisionRun(run, step, agent, keys) } : {}),

@@ -52,7 +52,10 @@ names.
 at or after it finished, as PR outcomes attribute cost; a base branch's
 runs merge none. Cloud reads the calls `gate_fail_rate` needs oldest first,
 for at most about 3 seconds; past that the answer is `truncated` and its
-`notes` say so.
+`notes` say so. Both sources leave out a call the hook refused before
+recording it (a paused agent, a stopped run, a full run limit, a held path
+lock, a used-up or unknown telemetry budget, an unnamed run, an
+unreachable control plane): no run's ledger has it.
 
 Without a token, or with `source: local`, it reads this machine's run
 ledger: whole receipts, every value a declared receipt holds, and, for
