@@ -44,7 +44,7 @@ import { cleanRevision, readWorkRevision } from "@nodrail/sdk/revision";
 import { visibleLines } from "../api.ts";
 import { CliError, UsageError, type Io } from "../io.ts";
 import { readBounded } from "../read-bounded.ts";
-import { spawn } from "../spawn.js";
+import { commandToRun, spawn } from "../spawn.js";
 import { contractOf, parseEvidenceArgs, short } from "./evidence-shared.ts";
 import { parseSubmitArgs, submitEvidence } from "./evidence-submit.ts";
 import { policyHere } from "./policy-here.ts";
@@ -98,10 +98,20 @@ function readResult(file: string, contract: EvidenceContract): Reading {
   };
 }
 
-/** Runs the command with the terminal; its exit code, 127 when it can't start. */
+/**
+ * Runs the command with the terminal; its exit code, 127 when it can't
+ * start. On Windows a bare name runs only from an absolute PATH folder,
+ * never the working folder, as a check's does.
+ */
 function runCommand(command: string[], cwd: string, env: Io["env"]) {
+  const program = commandToRun(command[0]!, env);
+  if (program === null)
+    return Promise.resolve({
+      code: 127,
+      error: `${command[0]} isn't in a folder on PATH.`,
+    });
   return new Promise<{ code: number; error: string | null }>((done) => {
-    const child = spawn(command[0]!, command.slice(1), {
+    const child = spawn(program, command.slice(1), {
       cwd,
       env: env as NodeJS.ProcessEnv,
       stdio: "inherit",

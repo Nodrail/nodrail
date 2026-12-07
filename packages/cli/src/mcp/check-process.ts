@@ -11,7 +11,7 @@ import { spawnSync, type ChildProcess } from "node:child_process";
 import { constants } from "node:os";
 import { win32 } from "node:path";
 import { redact } from "@nodrail/sdk/actions";
-import { spawn } from "../spawn.js";
+import { commandToRun, spawn } from "../spawn.js";
 
 /** How much of each stream's end is kept. */
 export const OUTPUT_TAIL_BYTES = 4 * 1024;
@@ -90,15 +90,32 @@ export function runProcess(input: {
    * and the process's id (on POSIX, its group's).
    */
   started?: (kill: () => void, pid: number | undefined) => void;
+  /** The platform whose program lookup applies; this one's by default. */
+  platform?: NodeJS.Platform;
 }): Promise<ProcessRun> {
   const [command, ...args] = input.argv;
   const stdout = tail(OUTPUT_TAIL_BYTES);
   const stderr = tail(OUTPUT_TAIL_BYTES);
+  // On Windows a bare name runs only from an absolute PATH folder. One that
+  // isn't there doesn't start, as on POSIX: handed on, cross-spawn's lookup
+  // and cmd.exe would both try the working folder, the check's copy, first.
+  const program = commandToRun(command!, input.env, {
+    platform: input.platform,
+  });
+  if (program === null)
+    return Promise.resolve({
+      code: 127,
+      timedOut: false,
+      output: {
+        stdout: "",
+        stderr: `${command} isn't in a folder on the check's PATH.`,
+      },
+    });
   return new Promise((resolve) => {
     let timedOut = false;
     let code: number | null = null;
     let settled = false;
-    const child = spawn(command!, args, {
+    const child = spawn(program, args, {
       cwd: input.cwd,
       env: input.env,
       stdio: ["ignore", "pipe", "pipe"],
