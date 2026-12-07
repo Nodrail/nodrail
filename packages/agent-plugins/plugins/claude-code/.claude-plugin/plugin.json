@@ -1,7 +1,7 @@
 {
   "name": "nodrail",
   "version": "0.10.0",
-  "description": "Allow or deny covered Claude Code tool calls with the policy in your Nodrail control plane, self-hosted or Nodrail Cloud.",
+  "description": "Connect Claude Code to Nodrail, the open control plane for AI coding agents: your team's rules, gates and budgets decide each covered tool call on your Nodrail server, self-hosted or Cloud, which shows every run with its steps and receipts.",
   "author": {
     "name": "Nodrail",
     "email": "hello@nodrail.com"

@@ -1,6 +1,6 @@
 # Security model
 
-This page says what the engine guarantees, and what it leaves to you. Read it before relying on the engine.
+The engine enforces what a team declares in `nodrail.yaml` and its rule files. This page says what it guarantees, and what it leaves to you. Read it before relying on the engine.
 
 ## What it guarantees
 

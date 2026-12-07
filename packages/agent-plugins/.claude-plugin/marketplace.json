@@ -1,12 +1,12 @@
 {
   "name": "nodrail",
   "owner": { "name": "Nodrail", "email": "hello@nodrail.com" },
-  "description": "Nodrail plugins: allow or deny supported agent tool calls with your Nodrail control plane.",
+  "description": "Nodrail, the open control plane for AI coding agents: plugins that connect your agent hosts to your Nodrail server, self-hosted or Cloud.",
   "plugins": [
     {
       "name": "nodrail",
       "source": "./plugins/claude-code",
-      "description": "Allow or deny covered Claude Code tool calls with the policy in your Nodrail control plane, self-hosted or Nodrail Cloud."
+      "description": "Connect Claude Code to Nodrail, the open control plane for AI coding agents: your team's rules, gates and budgets decide each covered tool call on your Nodrail server, self-hosted or Cloud, which shows every run with its steps and receipts."
     }
   ]
 }

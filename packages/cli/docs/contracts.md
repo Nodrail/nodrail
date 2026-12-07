@@ -1,5 +1,7 @@
 # Declared contracts in a project
 
+A team describes its own data in `nodrail.yaml`: the receipt each agent ends with, the brief it is started with, the arguments of a tool and the evidence a check records, as shapes whose field names and values are the team's own. Nodrail validates that data, decides gates and limits on it, and lets a field leave the machine only when its contract says `share: cloud`. For common uses, see [Recipes](recipes.md).
+
 > **Receipts, briefs and operation inputs are enforced by the hook.** `nodrail` accepts contracts in `nodrail.yaml`, locks them, writes them into the agent files `apply` generates, and gives them to the policy hook (engine level 4). On Claude Code, Copilot and Codex the hook reads each agent's final message against its receipt contract; on Claude Code and Copilot it also reads each dispatch's brief before the agent starts. Codex hands the hook no dispatch prompt it can read, so starting an agent that has a brief is denied there. The hook checks a connection operation's `input` before any rule judges the call; the connection Nodrail runs checks it again, and the `output`, around the provider (see [connectors.md](connectors.md)). Rules and gates read the checked values with `where` on `input.` and `brief.` paths.
 
 The grammar (dialect 1) is the engine's: see [`@nodrail/sdk` docs/contracts.md](https://github.com/Nodrail/nodrail/blob/main/packages/sdk/docs/contracts.md) for every type, role, limit and digest. This page is what the CLI does with it.

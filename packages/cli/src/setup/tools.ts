@@ -1,31 +1,31 @@
 import { accessSync, constants } from "node:fs";
-import { posix, win32 } from "node:path";
+import { posix } from "node:path";
 import type { Env } from "../config.ts";
-import { spawnSync } from "../spawn.js";
+import { findOnWindowsPath, spawnSync } from "../spawn.js";
 import type { Check } from "./plan.ts";
 
 /** The host tools a setup needs, found on PATH and checked by version. */
 
 const windows = process.platform === "win32";
-const { delimiter, join } = windows ? win32 : posix;
 
-/** The first executable called `name` on PATH, or null; on Windows, with PATHEXT. */
+/**
+ * The first executable called `name` on PATH, or null. On Windows it is
+ * the lookup every spawn uses (`findOnWindowsPath`): PATHEXT, and only
+ * absolute PATH folders.
+ */
 export function findOnPath(name: string, env: Env) {
-  const endings = windows
-    ? (env.PATHEXT ?? ".COM;.EXE;.BAT;.CMD").split(";").filter(Boolean)
-    : [""];
+  if (windows) return findOnWindowsPath(name, env);
   for (const folder of (env.PATH ?? env.Path ?? "")
-    .split(delimiter)
-    .filter(Boolean))
-    for (const ending of endings) {
-      const path = join(folder, name + ending);
-      try {
-        accessSync(path, constants.X_OK);
-        return path;
-      } catch {
-        // Not here.
-      }
+    .split(posix.delimiter)
+    .filter(Boolean)) {
+    const path = posix.join(folder, name);
+    try {
+      accessSync(path, constants.X_OK);
+      return path;
+    } catch {
+      // Not here.
     }
+  }
   return null;
 }
 

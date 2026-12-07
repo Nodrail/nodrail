@@ -1,4 +1,4 @@
-import { accessSync } from "node:fs";
+import { statSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { expect, it, vi } from "vitest";
 
@@ -6,7 +6,8 @@ const { parse } = vi.hoisted(() => ({ parse: vi.fn() }));
 vi.mock("cross-spawn", () => ({ default: { _parse: parse } }));
 vi.mock("node:fs", async (original) => ({
   ...(await original<typeof import("node:fs")>()),
-  accessSync: vi.fn(),
+  // The launcher is there, as a file.
+  statSync: vi.fn(() => ({ isFile: () => true })),
 }));
 vi.mock("node:child_process", async (original) => ({
   ...(await original<typeof import("node:child_process")>()),
@@ -50,7 +51,7 @@ it("probes an uppercase Windows batch launcher with a short path and a hosts-onl
       ok: true,
       detail: "2.1.328",
     });
-    expect(accessSync).toHaveBeenCalledWith(launcher, expect.any(Number));
+    expect(statSync).toHaveBeenCalledWith(launcher);
     expect(parse).toHaveBeenCalledWith(
       launcher,
       ["--version"],

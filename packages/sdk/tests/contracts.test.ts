@@ -1438,6 +1438,8 @@ test("a project with no contracts compiles to an empty closure", () => {
 describe.each([
   ["contracts.md", 3],
   ["runs.md", 0],
+  // The CLI's recipes are whole projects; its own tests plan them too.
+  ["../../cli/docs/recipes.md", 8],
 ])("docs/%s", (name, least) => {
   test("has examples, and each compiles", () => {
     const page = readFileSync(

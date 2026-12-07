@@ -1,18 +1,25 @@
 # @nodrail/sdk
 
-Build on [Nodrail](https://nodrail.com), the open control plane for AI coding
-agents, from your own code. Where the [`@nodrail/cli`](https://www.npmjs.com/package/@nodrail/cli)
-sets up Claude Code, Codex and Copilot from a `nodrail.yaml`, the SDK brings the
-same control to the agents you write yourself:
+Build on or embed [Nodrail](https://nodrail.com), the open control plane for
+AI coding agents, from your own code. A team declares its agents, data and
+rules in `nodrail.yaml`: its own receipt and brief shapes, keys, gates,
+limits, budgets and saved queries, with no built-in meanings. The
+[`@nodrail/cli`](https://www.npmjs.com/package/@nodrail/cli) plans and
+applies that on Claude Code, Codex and Copilot (preview); the SDK is the engine
+underneath, and brings the same control to the agents you write yourself:
 
+- **The engine that enforces declarations.** Compile shapes, keys, gates,
+  run limits and budgets, validate receipts and briefs against the team's own
+  contracts, and decide each call, locally or against your Nodrail server.
 - **Guard your agent's tools** with your Nodrail server, self-hosted or Nodrail
   Cloud: Vercel AI SDK, LangChain and LangGraph, OpenAI Agents, MCP servers or
   your own loop. Each call is allowed or denied before it runs.
-- **Record runs and steps** so your team sees what the agent did next to the
-  rest of its agents.
-- **Evaluate the same rules locally**, in tests and CI, with the open engine and
+- **Record and read runs and steps** so your team sees what the agent did
+  next to the rest of its agents, and query them by any declared field or key.
+- **Test the same rules locally**, in tests and CI, with the open engine and
   the `nodrail-policy` command. No account needed.
-- **Ship the hook** that Nodrail's Claude Code and Codex plugins run.
+- **Ship the hook** that `nodrail apply` installs and Nodrail's Claude Code
+  and Codex plugins run.
 
 `@nodrail/sdk` continues `@nodrail/policy-engine` and `@nodrail/client`: the
 same exports, subpaths and commands in one package. Replace both imports with
@@ -75,12 +82,13 @@ Building a compatible evaluator? Start with the [conformance fixtures](tests/fix
 
 ### What it does
 
+- **Your data, your words.** Receipts, briefs, evidence and tool inputs follow the shapes a team declares ([contracts](docs/contracts.md)), and keys such as a ticket are read from the sources it names ([keys](docs/runs.md#keys)). Gates decide on any declared field with `where`; no field name or value means anything to the engine on its own.
 - **One format for covered tool calls.** An adapter can describe shell commands, file operations, web requests and MCP tools for evaluation.
 - **Rules you can review.** Plain YAML with lists, macros and layered files, in the style of [Falco](https://falco.org/docs/concepts/rules/). Validate them and test expected outcomes in CI.
 - **Explicit outcomes.** A rule allows or denies, and deny takes precedence over allow. Gates and budgets deny with a reason until they are met, so the agent fixes things and retries; nothing waits for a person. An unmatched action returns `none`. The local hook blocks it by default.
 - **Run history (preview).** Level-3 gates and budgets use recorded steps and actions. Read the [preview reference](docs/runs.md) for the required inputs.
 - **Loop guards and stopped runs.** At engine level 6, a [loop guard](docs/rules.md#loop-guards) denies the same call made again and again with the same input, or a call that keeps failing, and can [stop the run](docs/runs.md#stopping-a-run). A stopped run's calls are all denied, before the rules, until a person resumes it. Calls are compared by the SHA-256 digest of the call as described, not the host's wording around it.
-- **Parallel agents and measured spend.** [Run limits and path locks](docs/rules.md#run-limits-and-path-locks) (`max_active_runs`, `exclusive_paths`) and [telemetry budgets](docs/rules.md#telemetry-budgets) (measured spend or tokens) compile here too. They count work across machines, so a hook enforces them only on a project connected to a control plane; without one it denies the calls they cover, except a run limit per [declared key](docs/runs.md#keys) (`per: key.issue`), which the hook keeps with local leases, and a limit that only warns.
+- **Parallel agents and measured spend.** [Run limits and path locks](docs/rules.md#run-limits-and-path-locks) (`max_active_runs`, `exclusive_paths`) and [telemetry budgets](docs/rules.md#telemetry-budgets) (measured spend or tokens) compile here too. They count work across machines, so a hook enforces them only on a project connected to a control plane; without one it denies the calls they cover, except a run limit per [declared key](docs/runs.md#keys) or brief field (`per: key.ticket`, `per: brief.lane`), which the hook keeps with local leases, and a limit that only warns.
 - **Hard to talk around.** `g"i"t  push` is judged as `git push`, and `git status; rm -rf /` doesn't match a rule for `git status`.
 - **Secrets stay out.** Likely credentials are removed from how a call is described, so rules and reviewers don't see them.
 - **Small.** Three runtime dependencies. The evaluator has no Node APIs, so it can run in other JavaScript runtimes.
@@ -91,20 +99,22 @@ It decides; it doesn't enforce. A hook or your own code has to act on the answer
 
 ### Documentation
 
-| Guide                                                   |                                                        |
-| ------------------------------------------------------- | ------------------------------------------------------ |
-| [Write and test rules locally](docs/getting-started.md) | Write rules and connect Claude Code                    |
-| [Rules](docs/rules.md)                                  | Everything a rule file can contain, guards and limits  |
-| [Runs, gates and budgets (preview)](docs/runs.md)       | Rules about what already happened in a run, and stops  |
-| [Commands and tools](docs/commands-and-tools.md)        | How each kind of call is described and matched         |
-| [CLI reference (nodrail-policy)](docs/cli.md)           | Every `nodrail-policy` command                         |
-| [CLI reference (nodrail)](https://nodrail.com/docs/cli) | `nodrail`: projects, plan and apply, the control plane |
-| [Integrate your own harness](docs/library.md)           | Use the engine from TypeScript                         |
-| [Security model](docs/security-model.md)                | What is and isn't guaranteed                           |
+| Guide                                                                                |                                                                                  |
+| ------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| [Write and test rules locally](docs/getting-started.md)                              | Write rules and connect Claude Code                                              |
+| [Rules](docs/rules.md)                                                               | Everything a rule file can contain, guards and limits                            |
+| [Runs, gates and budgets (preview)](docs/runs.md)                                    | Rules about what already happened in a run, and stops                            |
+| [Declared contracts](docs/contracts.md)                                              | Shapes for receipts, briefs, evidence and inputs, and what may leave the machine |
+| [Recipes](https://github.com/Nodrail/nodrail/blob/main/packages/cli/docs/recipes.md) | Common team needs as `nodrail.yaml`                                              |
+| [Commands and tools](docs/commands-and-tools.md)                                     | How each kind of call is described and matched                                   |
+| [CLI reference (nodrail-policy)](docs/cli.md)                                        | Every `nodrail-policy` command                                                   |
+| [CLI reference (nodrail)](https://nodrail.com/docs/cli)                              | `nodrail`: projects, plan and apply, the control plane                           |
+| [Integrate your own harness](docs/library.md)                                        | Use the engine from TypeScript                                                   |
+| [Security model](docs/security-model.md)                                             | What is and isn't guaranteed                                                     |
 
 ### Nodrail
 
-This engine is the open-source core of [Nodrail](https://nodrail.com). `nodrail apply` installs it as a hook on each agent host (Claude Code, Codex, Copilot), where it decides every call locally. The Nodrail control plane, self-hosted or Nodrail Cloud, adds the published policy, runs, receipts, shared budgets and evidence for a team, and with them what each run cost as the agents' own telemetry measured it, run stops, active runs and path locks, telemetry budgets and PR outcomes. You don't need a control plane to use the engine.
+This engine is the open-source core of [Nodrail](https://nodrail.com). `nodrail apply` installs it as a hook on each agent host (Claude Code, Codex, Copilot in preview), where it decides every call locally. The Nodrail control plane, self-hosted or Nodrail Cloud, adds the published policy, runs, receipts, shared budgets and evidence for a team, and with them what each run cost as the agents' own telemetry measured it, run stops, active runs and path locks, telemetry budgets and PR outcomes. You don't need a control plane to use the engine.
 
 For a connected project, `nodrail apply` enrolls the machine and saves its
 runtime credential for the project and environment at the selected server.
