@@ -717,7 +717,10 @@
     ],
     "run.limited": [
       "at",
+      "attempt",
+      "invocation",
       "limit",
+      "session",
       "type"
     ],
     "run.resumed": [
@@ -725,11 +728,20 @@
       "by",
       "type"
     ],
-    "run.started": [
+    "run.session": [
       "at",
       "attempt",
       "invocation",
+      "session",
+      "type"
+    ],
+    "run.started": [
+      "at",
+      "attempt",
+      "deadline",
+      "invocation",
       "job",
+      "token",
       "trigger",
       "type"
     ],

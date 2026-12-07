@@ -1,6 +1,7 @@
 // The run's own events, which belong to no agent or step, and a job's
-// lifecycle among them (`nodrail job run`): each attempt's start, how it
-// ended, and a run limit's refusal while it ran. Pure.
+// lifecycle among them (`nodrail job run`): each attempt's start, the
+// sessions that joined it, a run limit's refusal while it ran, and how it
+// ended. Pure.
 import { z } from "zod";
 import { DENIAL_ID } from "./host-denial.ts";
 import { JOB_NAME, JOB_OUTCOMES, JOB_TRIGGERS } from "./job-brief.ts";
@@ -11,11 +12,22 @@ const job = z.string().regex(JOB_NAME);
 const attempt = z.number().int().min(1).max(10);
 /**
  * One `nodrail job run`: runs of one job on one key value share a run, so
- * each invocation's attempts are told apart by it.
+ * each invocation's attempts are told apart by it. Optional on read only:
+ * a preview build wrote starts without it.
  */
-const invocation = z.string().regex(/^[0-9a-f]{8}$/);
+const invocation = z
+  .string()
+  .regex(/^[0-9a-f]{8}$/)
+  .optional();
+/** A session as leases name it (`nodrail leases list`): 12 hex digits. */
+const session = z.string().regex(/^[0-9a-f]{12}$/);
 
-/** A declared job started an attempt: which job, what started it, which attempt. */
+/**
+ * A declared job started an attempt: which job, what started it, which
+ * attempt; the digest of the token its session carries (NODRAIL_JOB_TOKEN),
+ * which the hook matches before it treats the session as the job's; and
+ * when the runner ends it at the latest (its timeout and grace).
+ */
 export const runStartedEvent = z
   .object({
     type: z.literal("run.started"),
@@ -24,6 +36,11 @@ export const runStartedEvent = z
     trigger: z.enum(JOB_TRIGGERS),
     invocation,
     attempt,
+    token: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/)
+      .optional(),
+    deadline: at.optional(),
   })
   .strict();
 
@@ -47,15 +64,32 @@ export const runFinishedEvent = z
   .strict();
 
 /**
- * A job's call the hook refused for a full run limit, by the limit's id:
- * the attempt it ran in ends `refused`, whatever the host's exit code.
- * Recorded only in a job's session.
+ * A session the hook found carrying a running attempt's token: it joined
+ * that attempt, so a retry gives back what it holds.
+ */
+export const runSessionEvent = z
+  .object({
+    type: z.literal("run.session"),
+    at,
+    invocation,
+    attempt,
+    session,
+  })
+  .strict();
+
+/**
+ * A job's call the hook refused for a full run limit, by the limit's id,
+ * with the attempt and session it came from: that attempt ends `refused`,
+ * whatever the host's exit code.
  */
 export const runLimitedEvent = z
   .object({
     type: z.literal("run.limited"),
     at,
     limit: z.string().regex(DENIAL_ID),
+    invocation,
+    attempt: attempt.optional(),
+    session: session.optional(),
   })
   .strict();
 
@@ -63,12 +97,13 @@ export const runLimitedEvent = z
 export const lifecycleEvents = [
   runStartedEvent,
   runFinishedEvent,
+  runSessionEvent,
   runLimitedEvent,
 ] as const;
 
 /**
- * The run's own events, stopped and resumed, its keys, and a job's starts
- * and finishes, which belong to no agent or step.
+ * The run's own events, stopped and resumed, its keys, and a job's
+ * lifecycle, which belong to no agent or step.
  */
 export type RunStateEvent = Extract<
   RunEvent,
@@ -79,6 +114,7 @@ export type RunStateEvent = Extract<
       | "run.key"
       | "run.started"
       | "run.finished"
+      | "run.session"
       | "run.limited";
   }
 >;
@@ -88,6 +124,7 @@ const RUN_STATE_TYPES = new Set<RunEvent["type"]>([
   "run.key",
   "run.started",
   "run.finished",
+  "run.session",
   "run.limited",
 ]);
 /** Everything an agent did in the run: every event but the run's own. */
@@ -95,57 +132,84 @@ export type AgentEvent = Exclude<RunEvent, RunStateEvent>;
 export const isAgentEvent = (event: RunEvent): event is AgentEvent =>
   !RUN_STATE_TYPES.has(event.type);
 
-/** A job's attempt: running, or how it ended. */
+/**
+ * A job's attempt: running, how it ended, or `unknown` when it was left
+ * running past its deadline (its runner was killed, so nothing ended it).
+ */
 export type JobState = {
   job: string;
   attempt: number;
-  outcome: (typeof JOB_OUTCOMES)[number] | "running";
+  outcome: (typeof JOB_OUTCOMES)[number] | "running" | "unknown";
 };
 
-type Lifecycle = Extract<RunEvent, { type: "run.started" | "run.finished" }>;
-const isLifecycle = (event: RunEvent | undefined): event is Lifecycle =>
-  event?.type === "run.started" || event?.type === "run.finished";
+type Started = Extract<RunEvent, { type: "run.started" }>;
+type Finished = Extract<RunEvent, { type: "run.finished" }>;
+
+/** Whether an event is one attempt's: the same invocation and attempt. */
+export const sameAttempt = (
+  event: { invocation?: string | undefined; attempt?: number | undefined },
+  of: { invocation?: string | undefined; attempt: number },
+) => event.invocation === of.invocation && event.attempt === of.attempt;
 
 /** How the attempt a start began stands, from the events after it. */
 function attemptState(
   events: readonly RunEvent[],
-  start: Extract<RunEvent, { type: "run.started" }>,
+  start: Started,
   from: number,
+  now: Date,
 ): JobState {
   const finish = events
     .slice(from)
     .find(
-      (event) =>
-        event.type === "run.finished" &&
-        event.invocation === start.invocation &&
-        event.attempt === start.attempt,
-    ) as Extract<RunEvent, { type: "run.finished" }> | undefined;
+      (event): event is Finished =>
+        event.type === "run.finished" && sameAttempt(event, start),
+    );
+  const stale =
+    !finish &&
+    start.deadline !== undefined &&
+    Date.parse(start.deadline) < now.getTime();
   return {
     job: start.job,
     attempt: start.attempt,
-    outcome: finish?.outcome ?? "running",
+    outcome: finish?.outcome ?? (stale ? "unknown" : "running"),
   };
 }
 
 /**
  * The job the run belongs to and where it stands, or null when no job ran
- * in it: an attempt still running, if one is, else the latest end. Another
- * invocation's refusal never hides one that runs.
+ * in it: its newest attempt, as it ended or still runs. An end with no
+ * start (another invocation refused, or not started) that came after an
+ * attempt still running doesn't hide it; one left past its deadline is
+ * `unknown`, and hides nothing.
  */
-export function jobState(events: readonly RunEvent[]): JobState | null {
+export function jobState(
+  events: readonly RunEvent[],
+  now = new Date(),
+): JobState | null {
   let latest: JobState | null = null;
   for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index];
-    if (!isLifecycle(event)) continue;
-    const state =
-      event.type === "run.started"
-        ? attemptState(events, event, index + 1)
-        : { job: event.job, attempt: event.attempt, outcome: event.outcome };
-    if (state.outcome === "running") return state;
-    latest ??= state;
+    const event = events[index]!;
+    if (event.type === "run.started") {
+      const state = attemptState(events, event, index + 1, now);
+      if (state.outcome === "running" || latest === null) return state;
+      return latest;
+    }
+    if (event.type !== "run.finished") continue;
+    const started = events
+      .slice(0, index)
+      .some((each) => each.type === "run.started" && sameAttempt(each, event));
+    // A finished attempt is the newest: what it says stands.
+    if (started) return latest ?? attemptOf(event);
+    latest ??= attemptOf(event);
   }
   return latest;
 }
+
+const attemptOf = (event: Finished): JobState => ({
+  job: event.job,
+  attempt: event.attempt,
+  outcome: event.outcome,
+});
 
 /**
  * The attempt an event at `index` happened in, and how it stands: the
@@ -155,20 +219,15 @@ export function jobState(events: readonly RunEvent[]): JobState | null {
 export function jobStateAt(
   events: readonly RunEvent[],
   index: number,
+  now = new Date(),
 ): JobState | null {
   for (let at = index - 1; at >= 0; at -= 1) {
     const event = events[at];
     if (event?.type !== "run.started") continue;
-    const state = attemptState(events, event, at + 1);
     const ended = events
       .slice(at + 1, index)
-      .some(
-        (each) =>
-          each.type === "run.finished" &&
-          each.invocation === event.invocation &&
-          each.attempt === event.attempt,
-      );
-    if (!ended) return state;
+      .some((each) => each.type === "run.finished" && sameAttempt(each, event));
+    if (!ended) return attemptState(events, event, at + 1, now);
   }
   return null;
 }

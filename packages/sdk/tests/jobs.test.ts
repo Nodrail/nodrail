@@ -36,7 +36,7 @@ import {
   runEvent,
   type RunEvent,
 } from "../src/runs";
-import { readRun, record, runFile } from "../src/ledger";
+import { readRun, readRuns, record, runFile } from "../src/ledger";
 import { runsCommand } from "../src/runs-cli";
 import { resolveProject, type SetupJob } from "../src/yaml";
 import { memoryHost } from "./support/project-host";
@@ -565,6 +565,36 @@ describe("the run's lifecycle", () => {
     ).toEqual({ job: "fix", attempt: 2, outcome: "succeeded" });
   });
 
+  test("an attempt left past its deadline is unknown, and the newest attempt stands", () => {
+    const now = new Date("2026-12-07T12:00:00.000Z");
+    const orphan = { ...started(1), deadline: "2026-12-07T11:00:00.000Z" };
+    expect(jobState([orphan], now)).toEqual({
+      job: "fix",
+      attempt: 1,
+      outcome: "unknown",
+    });
+    // A later invocation's end isn't hidden by the orphan.
+    expect(jobState([orphan, finished("refused", 1, "bbbb0002")], now)).toEqual(
+      { job: "fix", attempt: 1, outcome: "refused" },
+    );
+    expect(
+      jobState(
+        [orphan, started(1, "cccc0003"), finished("succeeded", 1, "cccc0003")],
+        now,
+      ),
+    ).toEqual({ job: "fix", attempt: 1, outcome: "succeeded" });
+    // Before its deadline it runs.
+    expect(
+      jobState([orphan], new Date("2026-12-07T10:30:00.000Z"))?.outcome,
+    ).toBe("running");
+  });
+
+  test("a start a preview build wrote, with no invocation, is still read", () => {
+    const { invocation: _, ...old } = started() as { invocation?: string };
+    const parsed = runEvent.parse(old);
+    expect(jobState([parsed])?.outcome).toBe("running");
+  });
+
   test("another invocation's refusal never hides an attempt that runs", () => {
     const events = [started(1, "aaaa0001"), finished("refused", 1, "bbbb0002")];
     expect(jobState(events)).toEqual({
@@ -621,7 +651,7 @@ describe("the run's lifecycle", () => {
       "job fix started (manual, invocation aaaa0001, attempt 1)",
       "job fix timed out (invocation aaaa0001, attempt 1)",
       "job fix started (manual, invocation aaaa0001, attempt 2)",
-      "a call was refused by run limit solo, so the attempt ends refused",
+      "a call was refused by run limit solo, so its attempt ends refused",
       "job fix refused (invocation aaaa0001, attempt 2, exit 0)",
     ]);
     lines.length = 0;
@@ -629,6 +659,19 @@ describe("the run's lifecycle", () => {
     expect(lines).toEqual([
       "job:fix:ENG-1  job fix refused, 0 steps, 5 events, last 2026-12-07 10:00",
     ]);
+  });
+
+  test("a listing reports a run file it can't read and lists the others", () => {
+    const ledger = mkdtempSync(join(tmpdir(), "nodrail-bad-ledger-"));
+    record(ledger, "good", started());
+    record(ledger, "bad", started());
+    appendFileSync(runFile(ledger, "bad"), "not json\n");
+    expect(() => readRuns(ledger)).toThrow("can't be read");
+    const skipped: string[] = [];
+    expect(
+      readRuns(ledger, (file) => skipped.push(file)).map((each) => each.run),
+    ).toEqual(["good"]);
+    expect(skipped).toEqual([runFile(ledger, "bad")]);
   });
 
   test("a reader skips run events a later nodrail added, and nothing else", () => {

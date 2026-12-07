@@ -1,7 +1,7 @@
 import { accessChecks, endDispatch } from "./hook-access.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { allowQuietly, type HookResult } from "./actions.ts";
-import { jobSession } from "./job-brief.ts";
+import { jobContext } from "./job-hook.ts";
 import type { HookIo, HookRun } from "./hook-command.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import type { HookPolicy } from "./hook-policy.ts";
@@ -56,11 +56,15 @@ const identityOf = (values: HookRun["values"]) => ({
 export function hookOptions(
   run: HookRun,
   guards: Guards,
-  session?: { env: Environment; copilot: boolean },
+  session?: { env: Environment; event: Pick<HostEvent, "stdin" | "copilot"> },
 ) {
   const { values, document, now, paths } = run;
   const host =
     values.host === "codex" ? ("codex" as const) : ("claude-code" as const);
+  // A job's session, as the ledger shows its attempt running.
+  const job = session
+    ? jobContext(session.event.stdin, session.env, now)
+    : null;
   return {
     document,
     now,
@@ -68,11 +72,8 @@ export function hookOptions(
     ...guards,
     host,
     // A job's Claude Code session prompts nobody: the rules' allow stands.
-    jobAllows:
-      host === "claude-code" &&
-      session !== undefined &&
-      !session.copilot &&
-      jobSession(session.env) !== null,
+    jobAllows: host === "claude-code" && !session?.event.copilot && !!job,
+    jobAttempt: job,
     unmatched:
       values.unmatched === "allow" ? ("allow" as const) : ("deny" as const),
     ...identityOf(values),
@@ -95,7 +96,7 @@ export async function evaluateHook(
   const { evidence, digest, watch = false } = connected ?? {};
   const sink = reportingSink(run, io, input.settings, evidence?.token);
   const base = {
-    ...hookOptions(run, guards, { env, copilot: !!copilot }),
+    ...hookOptions(run, guards, input),
     ...reportingHooks(run, io, sink, input),
     keyHost: copilot ? "copilot" : undefined,
   };

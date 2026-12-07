@@ -5,7 +5,7 @@
 // gives the job's keys their values, so the keys' run limits apply; starts
 // the host headless; ends it at the timeout; retries as declared; and
 // records each attempt's start and outcome in the run's ledger.
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import {
   keysOf,
@@ -19,6 +19,7 @@ import {
   readRun,
   record,
   releaseAttempt,
+  sameAttempt,
   startRefusal,
   withRunLock,
   type Environment,
@@ -27,6 +28,7 @@ import {
   BriefError,
   compilePolicies,
   JOB_MARKER,
+  JOB_TOKEN,
   JOB_NAME,
   prepareJob,
   triggerKind,
@@ -36,7 +38,12 @@ import {
 } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
 import { CliError, ExitStatus, UsageError } from "../io.ts";
-import { launch, hostCommand, type Attempt } from "../jobs/launch.ts";
+import {
+  codexReadOnly,
+  hostCommand,
+  launch,
+  type Attempt,
+} from "../jobs/launch.ts";
 import { readBounded } from "../read-bounded.ts";
 import { frozenPolicy } from "./project.ts";
 import { hostNotEnforced } from "../setup/enforced.ts";
@@ -56,6 +63,9 @@ export const OUTCOME_EXIT: Record<JobOutcome, number> = {
   not_started: 4,
   timed_out: 124,
 };
+
+/** A started attempt's deadline: its timeout, the kill's grace and drain, and room. */
+const DEADLINE_MARGIN_MS = 60_000;
 
 /** How long a minute of `timeout_minutes` is: tests shorten it, nothing else. */
 export const jobClock = { minuteMs: 60_000 };
@@ -154,17 +164,9 @@ function pinJobKeys(here: Here, prepared: JobRun, keys: KeyDeclarations) {
 }
 
 /** Whether the hook refused a call of this attempt for a full run limit. */
-function limitedIn(here: Here, invocation: string, attempt: number) {
-  const events = readRun(ledgerDirectory(here.cwd, here.env), here.run);
-  const start = events.findIndex(
-    (event) =>
-      event.type === "run.started" &&
-      event.invocation === invocation &&
-      event.attempt === attempt,
-  );
-  return (
-    start >= 0 &&
-    events.slice(start).some((event) => event.type === "run.limited")
+function limitedIn(here: Here, of: { invocation: string; attempt: number }) {
+  return readRun(ledgerDirectory(here.cwd, here.env), here.run).some(
+    (event) => event.type === "run.limited" && sameAttempt(event, of),
   );
 }
 
@@ -249,7 +251,9 @@ function dryRun(
   prepared: JobRun,
   env: Record<string, string>,
 ) {
-  const launched = hostCommand(job.host);
+  const launched = hostCommand(job.host, {
+    readOnly: codexReadOnly(command.io.cwd, command.io.home, command.io.env),
+  });
   const line = [launched.command, ...launched.args];
   command.print(
     {
@@ -278,10 +282,14 @@ function dryRun(
 /** One invocation's lifecycle lines, and its result. */
 function lifecycle(here: Here, job: SetupJob) {
   const invocation = randomUUID().slice(0, 8);
+  // Its session carries it; the run holds only its digest.
+  const token = randomBytes(32).toString("hex");
+  const digest = createHash("sha256").update(token, "utf8").digest("hex");
   const at = () => new Date().toISOString();
   return {
     invocation,
-    started: (attempt: number) =>
+    token,
+    started: (attempt: number, timeoutMs: number) =>
       note(here, {
         type: "run.started",
         at: at(),
@@ -289,6 +297,11 @@ function lifecycle(here: Here, job: SetupJob) {
         trigger: "manual",
         invocation,
         attempt,
+        token: digest,
+        // Past this, nothing runs it: the runner was killed if it didn't end it.
+        deadline: new Date(
+          Date.now() + timeoutMs + DEADLINE_MARGIN_MS,
+        ).toISOString(),
       }),
     finished: (
       attempt: number,
@@ -314,16 +327,29 @@ type Result = ReturnType<ReturnType<typeof lifecycle>["finished"]>;
 
 async function runJob(command: Command, name: string) {
   const { io, values } = command;
-  const { job, setup, document } = lockedJob(command, name);
+  let locked;
+  try {
+    locked = lockedJob(command, name);
+  } catch (error) {
+    if (error instanceof CliError) throw notStarted(name, error.message);
+    throw error;
+  }
+  const { job, setup, document } = locked;
   const keys = keysOf(document);
   const prepared = prepare(command, job, keys);
-  const launched = hostCommand(job.host);
+  const launched = hostCommand(job.host, {
+    readOnly: codexReadOnly(command.io.cwd, command.io.home, command.io.env),
+  });
   const env = {
     ...prepared.env,
     NODRAIL_RUN: prepared.run,
     [JOB_MARKER]: job.name,
   };
-  if (values["dry-run"]) return dryRun(command, job, prepared, env);
+  if (values["dry-run"])
+    return dryRun(command, job, prepared, {
+      ...env,
+      [JOB_TOKEN]: "<random, per invocation>",
+    });
   const here: Here = { cwd: io.cwd, env: io.env, run: prepared.run };
   const runs = lifecycle(here, job);
   const blocked = await blocker(command, job);
@@ -339,7 +365,7 @@ async function runJob(command: Command, name: string) {
         launch: {
           ...launched,
           cwd: io.cwd,
-          env: { ...io.env, ...env },
+          env: { ...io.env, ...env, [JOB_TOKEN]: runs.token },
           stdin: prepared.brief,
           timeoutMs: job.timeout_minutes * jobClock.minuteMs,
           // Machine output keeps stdout to itself: the host's goes to stderr.
@@ -394,13 +420,12 @@ async function attempts(
           { ...here, now: new Date() },
         );
     if (full) return runs.finished(attempt, "refused", null, full);
-    const from = new Date().toISOString();
-    runs.started(attempt);
+    runs.started(attempt, input.launch.timeoutMs);
     const ended = await launch(input.launch);
     // It wasn't stopped as it started: a stop now came while it ran.
     const outcome = outcomeOf(ended, {
       stopped: latestStop(readRun(ledger, here.run)) !== null,
-      limited: limitedIn(here, runs.invocation, attempt),
+      limited: limitedIn(here, { invocation: runs.invocation, attempt }),
     });
     const why = whyOf(ended, outcome, job.timeout_minutes);
     const result = runs.finished(attempt, outcome, ended.exitCode, why);
@@ -411,7 +436,7 @@ async function attempts(
     // The ended attempt's sessions hold no place the retry needs.
     releaseAttempt(
       here.run,
-      { from, to: new Date().toISOString() },
+      { invocation: runs.invocation, attempt },
       { ...here, now: new Date() },
     );
     command.say(

@@ -105,9 +105,15 @@ export function localAnswer(
       );
     }
   }
-  return queryRuns(readRuns(ledgerDirectory(local.cwd, local.env)), query, {
-    gates,
-  });
+  // A run file that can't be read is said and left out, never the whole answer.
+  const skipped: string[] = [];
+  const runs = readRuns(ledgerDirectory(local.cwd, local.env), (file, why) =>
+    skipped.push(`Skipped ${file}: ${why}`),
+  );
+  const answer = queryRuns(runs, query, { gates });
+  return skipped.length
+    ? { ...answer, notes: [...(answer.notes ?? []), ...skipped] }
+    : answer;
 }
 
 /** The same query, answered by the control plane. */

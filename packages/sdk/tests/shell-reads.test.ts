@@ -1,8 +1,8 @@
 // Shell commands that only read are judged as the file reads they are, as
 // Codex makes them, beside the command itself: the stricter decision wins.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, test } from "vitest";
 import { compiled } from "./support/compiled";
 import { decideToolCall } from "../src/local-hook";
@@ -103,5 +103,53 @@ describe("the command's own rules keep their meaning", () => {
   effect: allow
 `);
     expect(hook("ls", document)).toBe("allow");
+  });
+});
+
+describe("in a job's session, where an allow is answered allow", () => {
+  // Any command is allowed; only reads under src are covered.
+  const document = compiled(`- required_engine_version: 6
+- rule: Any command
+  tool: shell
+  operation: command.run
+  resource: { kind: command, match: any }
+  effect: allow
+- rule: Read the sources
+  tool: files
+  operation: file.read
+  resource: { kind: file, match: prefix, value: ${JSON.stringify(join(realpathSync.native(project), "src") + sep)} }
+  effect: allow
+`);
+  const answer = (
+    command: string,
+    jobAllows: boolean,
+    unmatched: "deny" | "allow",
+  ) => {
+    const { stdout } = decideToolCall(
+      JSON.stringify({
+        hook_event_name: "PreToolUse",
+        tool_name: "Bash",
+        tool_input: { command },
+        cwd: project,
+      }),
+      { document, now: new Date("2026-11-18T00:00:00Z"), unmatched, jobAllows },
+    );
+    return stdout === ""
+      ? "silent"
+      : (
+          JSON.parse(stdout) as {
+            hookSpecificOutput: { permissionDecision: string };
+          }
+        ).hookSpecificOutput.permissionDecision;
+  };
+
+  test("a command that also reads what no rule covers gets no allow", () => {
+    expect(answer("cat src/sum.js", true, "deny")).toBe("allow");
+    // Outside a job the command's allow stands, as before: Claude Code decides.
+    expect(answer("cat notes.txt", false, "deny")).toBe("silent");
+    // In a job the uncovered read outranks it: denied, or left unanswered
+    // (so dontAsk refuses it) when uncovered calls are left to the host.
+    expect(answer("cat notes.txt", true, "deny")).toBe("deny");
+    expect(answer("cat notes.txt", true, "allow")).toBe("silent");
   });
 });

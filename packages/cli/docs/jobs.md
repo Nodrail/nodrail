@@ -99,40 +99,55 @@ A person or a CI step runs it, never an agent: the setup guard refuses every `no
 
 It starts the host headless, with the brief on stdin rather than in the command line, so no shell reads it and no length limit cuts it. Nobody is there to answer a permission prompt, so the host is started so that nothing prompts and Nodrail's hook is the authority on every call. These are flags on this launch only: no settings file is written.
 
-| Host          | Command line                                                              |
-| ------------- | ------------------------------------------------------------------------- |
-| `claude-code` | `claude -p --permission-mode dontAsk`                                     |
-| `codex`       | `codex exec --sandbox workspace-write --config approval_policy="never" -` |
+| Host          | Command line                                                                                                        |
+| ------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `claude-code` | `claude -p --permission-mode dontAsk`                                                                               |
+| `codex`       | `codex exec --sandbox workspace-write --config approval_policy="never" -` (`read-only` when Codex's config sets it) |
 
-- **Claude Code** runs in `dontAsk` mode: Claude Code refuses any call that isn't approved, and never prompts. `nodrail job run` sets `NODRAIL_JOB=<name>` for the session, and the hook, seeing it, answers `allow` for each call the policy allows. So a call the policy allows goes ahead, and everything else is refused: a call the policy denies, a call no rule covers (even with `unmatched: allow`, which in an interactive session leaves it to Claude Code's prompt), and any call if the hook doesn't run. `bypassPermissions` is never used. Without `NODRAIL_JOB` (every interactive session) the hook stays silent on an allowed call, as before, and Claude Code's own permissions still apply.
-- **Codex** runs in its `workspace-write` sandbox with approvals `never`: the hook denies what the policy doesn't allow, the sandbox lets commands write in the repository (and temporary folders) and nowhere else, and what it refuses fails back to the agent instead of waiting for a person. Codex has no hook `allow` to give, so `NODRAIL_JOB` changes nothing in its hook.
+- **Claude Code** runs in `dontAsk` mode, which refuses any call that isn't approved and never prompts. The hook approves each call the policy allows, but only in a job's session (see below). A call the policy denies is refused. So is a call that also reads a file no rule covers, and a call no rule covers, even with `unmatched: allow`, which in an interactive session leaves it to Claude Code's prompt. `bypassPermissions` is never used. In every other session the hook stays silent on an allowed call, as before, and Claude Code's own permissions still apply.
+- **What Claude Code still decides.** Two of the person's own settings still apply, checked with Claude Code 2.1.339. Their `permissions.deny` wins over the hook's `allow`: a denied tool or command stays refused. And when the hook gives no answer for a call, `dontAsk` still runs what the person's settings pre-approve in `permissions.allow` (user settings or `--settings`). That happens with `unmatched: allow` and no rule covering the call, or when the hook fails without blocking or times out. In the same check, a project's `.claude/settings.json` allow list didn't pre-approve a call. With the default `unmatched: deny` and a hook that runs, nothing the policy doesn't allow goes ahead.
+- **Codex** runs in its `workspace-write` sandbox with approvals `never`. The hook denies what the policy doesn't allow, and the sandbox lets commands write in the repository (and temporary folders) and nowhere else. What it refuses fails back to the agent instead of waiting for a person. A job never loosens Codex's own sandbox: when `sandbox_mode = "read-only"` is set at the top of `$CODEX_HOME/config.toml` (else `~/.codex/config.toml`) or of the project's `.codex/config.toml`, it runs `--sandbox read-only`. Profiles aren't read. Codex has no hook `allow` to give, so a job's session changes nothing in its hook's answers.
 
-**Why an agent can't use `NODRAIL_JOB` to escalate.** The hook reads it from its own environment, which Claude Code passes from the process `nodrail job run` started. A command an agent runs is a child of that session: setting a variable there can't reach the session or its hook. The settings that could set the session's environment are setup files the policy protects from every agent, and an agent can't run `nodrail` at all. The marker also counts only with a `NODRAIL_RUN` of that job (`job:<name>:…`). And the marker lifts nothing the policy denies: it only turns the policy's own allow into Claude Code's allow, in a session that would otherwise refuse the call.
+**How the hook knows a job's session, and why an agent can't fake one.** `nodrail job run` sets `NODRAIL_JOB=<name>`, `NODRAIL_RUN=job:<name>:…` and a random `NODRAIL_JOB_TOKEN`, new for each invocation, in the session's environment. It records the token's SHA-256 digest in the attempt's `run.started`. The hook treats the session as the job's only when the run's ledger has an attempt of that job, with that token's digest, that hasn't finished. So:
 
-The hook the host runs must be this nodrail's: `nodrail job run` refuses to start when `nodrail apply` would still change any file, so an installed nodrail's hook is the very same build, which knows `NODRAIL_JOB` and the job's events. A hook too old to know them fails closed: it can't read a run with `run.started` in it and blocks every call, and without its `allow` Claude Code refuses them anyway.
+- The environment alone proves nothing. `NODRAIL_JOB=fix NODRAIL_RUN=job:fix:X claude -p …`, run by anyone, gets no `allow` unless it also carries the token of an attempt still running.
+- A finished attempt's token proves nothing either.
+- The ledger is one of the setup's files, which the policy keeps from every agent, and an agent can't run `nodrail`. It can't write a `run.started` of its own.
+- A command an agent runs is a child of its session. Setting a variable there can't reach that session or its hook.
+
+The token is in the environment of the job's own processes, so what runs inside a job's attempt can pass it on, for example to a nested `claude -p`. That nested session is held to the same policy, in the same run, for as long as the attempt runs. Another process that can read the job's environment while it runs (same user) could do the same, so don't run jobs where an agent can read other processes' environments. The marker lifts nothing the policy denies. It only turns the policy's own allow into Claude Code's allow, in a session that would otherwise refuse the call.
+
+The hook the host runs must be this nodrail's: `nodrail job run` refuses to start when `nodrail apply` would still change any file, so an installed nodrail's hook is the very same build. A hook too old to know jobs fails closed. The 0.14.0 hook throws on a run with `run.started` in it and blocks every call, and without its `allow` Claude Code refuses them anyway.
 
 The host's output streams through; with `--json` it goes to stderr and stdout gets the result. `--dry-run` prints the brief, the run, the environment it sets and the command line, and starts nothing. It reads only files and doesn't check the hook.
 
 Each attempt ends in one outcome:
 
-| Outcome       | When                                                                                                                                           | Exit code |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `succeeded`   | The host exited 0                                                                                                                              | 0         |
-| `failed`      | The host exited with another code                                                                                                              | 1         |
-| `stopped`     | The run was stopped (`nodrail stop`, a loop guard) before or while it ran, or the command was interrupted                                      | 1         |
-| `refused`     | A run limit on the job's key was full: before the host started, or for a call while it ran                                                     | 3         |
-| `not_started` | It couldn't start: a secret isn't set, the host doesn't enforce the policy here, the host isn't on `PATH`, or the brief or event can't be read | 4         |
-| `timed_out`   | It ran past `timeout_minutes`; the host and every process it started were ended                                                                | 124       |
+| Outcome       | When                                                                                                                                                                                         | Exit code |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `succeeded`   | The host exited 0                                                                                                                                                                            | 0         |
+| `failed`      | The host exited with another code                                                                                                                                                            | 1         |
+| `stopped`     | The run was stopped (`nodrail stop`, a loop guard) before or while it ran, or the command was interrupted                                                                                    | 1         |
+| `refused`     | A run limit on the job's key was full: before the host started, or for a call while it ran                                                                                                   | 3         |
+| `not_started` | It couldn't start: the job isn't one the locked setup runs here, a secret isn't set, the host doesn't enforce the policy here, the host isn't on `PATH`, or the brief or event can't be read | 4         |
+| `timed_out`   | It ran past `timeout_minutes`; the host and every process it started were ended                                                                                                              | 124       |
 
 A `retry` starts another attempt after an outcome it lists, up to `max` times; the command exits with the last attempt's outcome. A stopped, refused or not started run is never retried.
 
-On an interrupt (Ctrl-C, `SIGTERM`, `SIGHUP`) the host's whole process tree gets `SIGTERM`, then `SIGKILL` 5 seconds later, or at once on a second interrupt. On Windows the tree is ended with `taskkill /T /F` from the system folder. If `nodrail job run` itself is killed with `SIGKILL`, it can end nothing: the host may keep running, its calls still judged by the hook, and its run limit lease held until it runs out.
+On an interrupt (Ctrl-C, `SIGTERM`, `SIGHUP`) the host's whole process tree gets `SIGTERM`, then `SIGKILL` 5 seconds later, or at once on a second interrupt. On Windows the tree is ended with `taskkill /T /F` from the system folder. If `nodrail job run` itself is killed with `SIGKILL`, it can end nothing: the host may keep running, its calls still judged by the hook, and its run limit lease held until it runs out. If whoever reads its output goes away (`nodrail job run … | head`), it keeps running and drops what it can't write, so the timeout still ends the host and the outcome is still recorded.
 
 ## What is recorded
 
-Each attempt adds two events to the run in this machine's ledger: `run.started` (`job`, `trigger`, `invocation`, `attempt`) when the host starts, and `run.finished` (`job`, `invocation`, `attempt`, `outcome`, `exit_code`) when it ends. `invocation` tells apart two `nodrail job run` commands on the same run. An attempt that never started (refused, stopped, not started) records `run.finished` alone; a brief or event that can't be read records nothing, as the run isn't named yet. The job's key values are pinned as `run.key` events before the host starts. The steps, calls and receipts of the session are recorded by the hook as in any run, and a call a run limit refused as `run.limited`.
+Each attempt adds events to the run in this machine's ledger:
 
-An older nodrail reading a ledger with event types it doesn't know (`run.` and a name) reads past them; any other line it can't read still stops it.
+- `run.started` (`job`, `trigger`, `invocation`, `attempt`, the token's `token` digest, and its `deadline`, past which nothing runs it) when the host starts.
+- `run.session` (`invocation`, `attempt`, `session`) for each session the hook finds carrying the attempt's token.
+- `run.limited` (`limit`, `invocation`, `attempt`, `session`) when a run limit refuses one of its calls.
+- `run.finished` (`job`, `invocation`, `attempt`, `outcome`, `exit_code`) when it ends.
 
-- `nodrail-policy runs` lists each run with its job and where it stands: an attempt still running, else the latest outcome. `nodrail-policy runs show <run>` shows each attempt.
+`invocation` tells apart two `nodrail job run` commands on the same run. An attempt that never started (refused, stopped, not started) records `run.finished` alone. A brief or event that can't be read, or a job the locked setup doesn't run here, records nothing, as the run isn't named yet. The job's key values are pinned as `run.key` events before the host starts. The steps, calls and receipts of the session are recorded by the hook as in any run.
+
+From this release on, a reader skips a ledger line whose event type it doesn't know (`run.` and a name) and reads the rest. Any other line it can't read still stops a decision. Older readers, the 0.14.0 hook and CLI included, don't skip: they fail on a run with job events in it. The listings (`nodrail-policy runs`, `nodrail runs query`) report a run file they can't read and list the others.
+
+- `nodrail-policy runs` lists each run with its job and where it stands: its newest attempt, as it ended or still runs. Another invocation's refusal doesn't hide an attempt that runs. An attempt left without an end past its `deadline` (its runner was killed) shows `unknown`. `nodrail-policy runs show <run>` shows each attempt.
 - `nodrail runs query --list <n>` shows, next to each listed step, the attempt it ran in and that attempt's outcome.

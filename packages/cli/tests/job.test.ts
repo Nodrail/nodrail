@@ -5,9 +5,11 @@
 // ending the whole process tree. The host is a fake on PATH, never a real
 // Claude Code or Codex.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   writeFileSync,
@@ -29,7 +31,12 @@ import { parse, parseAllDocuments } from "yaml";
 import { keysField } from "@nodrail/sdk";
 import { jobsField } from "@nodrail/sdk/yaml";
 import { jobClock, OUTCOME_EXIT } from "../src/commands/job.ts";
-import { endTree, hostCommand, launch } from "../src/jobs/launch.ts";
+import {
+  codexReadOnly,
+  endTree,
+  hostCommand,
+  launch,
+} from "../src/jobs/launch.ts";
 import { HELP } from "../src/cli.ts";
 import { locked, RESOURCES, tools, windows } from "./support/setup-project.ts";
 
@@ -172,6 +179,17 @@ async function jobProject({ applied = true, jobs = JOBS } = {}) {
     readRun(ledgerDirectory(p.cwd, p.env), run).map((event) => {
       if ("invocation" in event)
         expect(event.invocation).toMatch(/^[0-9a-f]{8}$/);
+      if (event.type === "run.started") {
+        expect(event.token).toMatch(/^[0-9a-f]{64}$/);
+        expect(Date.parse(event.deadline!)).toBeGreaterThan(Date.now());
+        return {
+          ...event,
+          at: undefined,
+          invocation: undefined,
+          token: undefined,
+          deadline: undefined,
+        };
+      }
       return { ...event, at: undefined, invocation: undefined };
     });
   return { ...p, calls, events };
@@ -199,6 +217,8 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
         NODRAIL_ISSUE: "ENG-7",
         NODRAIL_RUN: "job:fix:ENG-7",
         NODRAIL_JOB: "fix",
+        // Never shown: it is new for each run, and its session's alone.
+        NODRAIL_JOB_TOKEN: "<random, per invocation>",
       },
       secrets: [],
       brief: "Fix ENG-7: Login {{ fails }} (manual)",
@@ -419,17 +439,17 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     [
       ["job", "run", "nope"],
       "nodrail.yaml declares no job nope; it declares fix, once, ci, nightly.",
-      1,
+      4,
     ],
     [
       ["job", "run", "ci"],
       "Job ci runs on github-actions; this nodrail runs only runs_on: local jobs.",
-      1,
+      4,
     ],
     [
       ["job", "run", "nightly"],
       "Job nightly has no manual trigger, so nodrail job run doesn't start it; add - manual: {} to its on.",
-      1,
+      4,
     ],
     [
       ["job", "run", "fix"],
@@ -692,7 +712,12 @@ describe.skipIf(windows)(
       expect(argv.slice(0, 2)).toEqual(["policy", "hook"]);
       let call = 0;
       const decide = async (tool: string, input: object, env: object) => {
-        for (const name of ["NODRAIL_JOB", "NODRAIL_RUN", "NODRAIL_ISSUE"])
+        for (const name of [
+          "NODRAIL_JOB",
+          "NODRAIL_RUN",
+          "NODRAIL_ISSUE",
+          "NODRAIL_JOB_TOKEN",
+        ])
           delete p.env[name];
         Object.assign(p.env, env);
         const { out } = await p.runWith(
@@ -717,37 +742,80 @@ describe.skipIf(windows)(
           : "silent";
       };
       const read = { file_path: join(p.cwd, "event.json") };
-      const job = {
-        NODRAIL_JOB: "fix",
-        NODRAIL_RUN: "job:fix:ENG-1",
-        NODRAIL_ISSUE: "ENG-1",
+      const ledger = ledgerDirectory(p.cwd, p.env);
+      const token = "ab".repeat(32);
+      /** An attempt of job fix on `issue`, as nodrail job run records it. */
+      const attempt = (issue: string, carried = token) => {
+        const run = `job:fix:${issue}`;
+        record(ledger, run, {
+          type: "run.started",
+          at: new Date().toISOString(),
+          job: "fix",
+          trigger: "manual",
+          invocation: "aaaa0001",
+          attempt: 1,
+          token: createHash("sha256").update(carried).digest("hex"),
+        });
+        return {
+          env: {
+            NODRAIL_JOB: "fix",
+            NODRAIL_RUN: run,
+            NODRAIL_ISSUE: issue,
+            NODRAIL_JOB_TOKEN: token,
+          },
+          end: () =>
+            record(ledger, run, {
+              type: "run.finished",
+              at: new Date().toISOString(),
+              job: "fix",
+              invocation: "aaaa0001",
+              attempt: 1,
+              outcome: "succeeded",
+              exit_code: 0,
+            }),
+        };
       };
       // Interactive: an allowed call is left to Claude Code's own permissions.
       expect(await decide("Read", read, { NODRAIL_RUN: "mine" })).toBe(
         "silent",
       );
-      // A job's session: the policy's allow is Claude Code's allow.
+      // The marker alone, as anyone can set it, proves nothing.
+      const forged = {
+        NODRAIL_JOB: "fix",
+        NODRAIL_RUN: "job:fix:ENG-1",
+        NODRAIL_ISSUE: "ENG-1",
+      };
+      expect(await decide("Read", read, forged)).toBe("silent");
+      // Each call on its own run and issue: one session per issue is the
+      // policy's limit, and a run keeps the first value its key had.
       expect(
         await decide("Read", read, {
-          ...job,
-          NODRAIL_ISSUE: "ENG-2",
-          NODRAIL_RUN: "job:fix:ENG-2",
-        }),
-      ).toBe("allow");
-      // The marker counts only with its job's run.
-      expect(
-        await decide("Read", read, {
-          NODRAIL_JOB: "fix",
-          NODRAIL_RUN: "other",
+          ...forged,
+          NODRAIL_RUN: "job:fix:ENG-4",
+          NODRAIL_ISSUE: "ENG-4",
+          NODRAIL_JOB_TOKEN: token,
         }),
       ).toBe("silent");
+      // A running attempt whose token the session carries: the policy's
+      // allow is Claude Code's allow, and the session joins the attempt.
+      const running = attempt("ENG-2");
+      expect(await decide("Read", read, running.env)).toBe("allow");
+      expect(
+        readRun(ledger, "job:fix:ENG-2").filter(
+          (e) => e.type === "run.session",
+        ),
+      ).toHaveLength(1);
+      // Another token doesn't match it.
+      expect(
+        await decide("Read", read, attempt("ENG-5", "cd".repeat(32)).env),
+      ).toBe("silent");
+      // Once the attempt has finished, its token proves nothing.
+      const ended = attempt("ENG-6");
+      ended.end();
+      expect(await decide("Read", read, ended.env)).toBe("silent");
       // It lifts nothing the policy denies, nor a call no rule covers.
       expect(
-        await decide(
-          "Bash",
-          { command: "rm -rf build" },
-          { ...job, NODRAIL_ISSUE: "ENG-3", NODRAIL_RUN: "job:fix:ENG-3" },
-        ),
+        await decide("Bash", { command: "rm -rf build" }, attempt("ENG-3").env),
       ).toBe("deny");
     });
 
@@ -806,8 +874,15 @@ describe.skipIf(windows)(
           limit: "solo",
           at: undefined,
           invocation: undefined,
+          attempt: 1,
+          // The racing session's, as leases name it.
+          session: expect.stringMatching(/^[0-9a-f]{12}$/),
         },
       ]);
+      // Both sessions joined the attempt.
+      expect(
+        p.events("job:fix:ENG-7").filter((e) => e.type === "run.session"),
+      ).toHaveLength(2);
     });
   },
 );
@@ -916,6 +991,77 @@ setInterval(() => {}, 1000);`,
         /bypass|dangerously|full-access/i,
       );
   });
+
+  test("Codex keeps a read-only sandbox its config sets, and is never loosened", () => {
+    const home = mkdtempSync(join(tmpdir(), "nodrail-codex-home-"));
+    const cwd = mkdtempSync(join(tmpdir(), "nodrail-codex-project-"));
+    expect(codexReadOnly(cwd, home, {})).toBe(false);
+    mkdirSync(join(home, ".codex"));
+    writeFileSync(
+      join(home, ".codex", "config.toml"),
+      'model = "x"\n[profiles.ro]\nsandbox_mode = "read-only"\n',
+    );
+    // A profile's isn't the config's own.
+    expect(codexReadOnly(cwd, home, {})).toBe(false);
+    mkdirSync(join(cwd, ".codex"));
+    writeFileSync(
+      join(cwd, ".codex", "config.toml"),
+      'sandbox_mode = "read-only" # the project\n',
+    );
+    expect(codexReadOnly(cwd, home, {})).toBe(true);
+    const other = mkdtempSync(join(tmpdir(), "nodrail-codex-home-"));
+    writeFileSync(join(other, "config.toml"), "sandbox_mode = 'read-only'\n");
+    expect(codexReadOnly(home, home, { CODEX_HOME: other })).toBe(true);
+    expect(hostCommand("codex", { readOnly: true }).args).toEqual([
+      "exec",
+      "--sandbox",
+      "read-only",
+      "--config",
+      'approval_policy="never"',
+      "-",
+    ]);
+  });
+
+  test.skipIf(windows)(
+    "a reader of nodrail's output that goes away doesn't end it or leave the host",
+    async () => {
+      const { folder, script } = fake(
+        `const line = "host output ".repeat(100) + "\\n";
+let left = 400;
+const more = () => { while (left-- > 0) if (!process.stdout.write(line)) return process.stdout.once("drain", more); setTimeout(() => process.exit(0), 300); };
+more();`,
+      );
+      const runner = join(folder, "runner.mjs");
+      writeFileSync(
+        runner,
+        `import { writeFileSync } from "node:fs";
+import { launch } from ${JSON.stringify(new URL("../src/jobs/launch.ts", import.meta.url).href)};
+const ended = await launch({
+  command: process.execPath, args: [${JSON.stringify(script)}], cwd: ${JSON.stringify(folder)},
+  env: process.env, stdin: "", timeoutMs: 60000,
+  out: (text) => process.stdout.write(text), err: (text) => process.stderr.write(text),
+});
+process.stdout.write("after the host\\n");
+writeFileSync(${JSON.stringify(join(folder, "RESULT"))}, JSON.stringify(ended));`,
+      );
+      const child = spawn(
+        process.execPath,
+        ["--import", import.meta.resolve("tsx"), runner],
+        { cwd: folder, stdio: ["ignore", "pipe", "inherit"] },
+      );
+      // Like \`| head -3\`: read a little, then go away.
+      await new Promise((done) => child.stdout.once("data", done));
+      child.stdout.destroy();
+      const code = await new Promise((done) => child.on("exit", done));
+      expect(code).toBe(0);
+      expect(JSON.parse(readFileSync(join(folder, "RESULT"), "utf8"))).toEqual({
+        exitCode: 0,
+        timedOut: false,
+        interrupted: false,
+      });
+    },
+    30_000,
+  );
 
   test("on Windows the tree is ended by taskkill from the system folder, never PATH's", () => {
     const ran: { command: string; args: readonly string[] }[] = [];

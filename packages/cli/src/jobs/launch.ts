@@ -6,6 +6,8 @@
 // (SIGKILL), it can end nothing: the host may run on, its calls still
 // judged by the hook, its session's lease held until it runs out.
 import { spawnSync, type ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Env } from "../config.ts";
 import { treeKill } from "../mcp/check-process.ts";
 import { commandToRun, spawn } from "../spawn.js";
@@ -23,10 +25,14 @@ export type JobHost = "claude-code" | "codex";
  * - Codex runs in its `workspace-write` sandbox, approvals `never`: the
  *   hook denies what the policy doesn't allow, the sandbox keeps writes and
  *   commands to the repository (and temp folders), and what it refuses
- *   fails back to the agent instead of asking.
+ *   fails back to the agent instead of asking. A `read-only` sandbox its
+ *   config sets is kept: a job never loosens it.
  * Flags on this launch only; no settings file is written.
  */
-export function hostCommand(host: JobHost) {
+export function hostCommand(
+  host: JobHost,
+  codex: { readOnly: boolean } = { readOnly: false },
+) {
   return host === "claude-code"
     ? { command: "claude", args: ["-p", "--permission-mode", "dontAsk"] }
     : {
@@ -34,12 +40,38 @@ export function hostCommand(host: JobHost) {
         args: [
           "exec",
           "--sandbox",
-          "workspace-write",
+          codex.readOnly ? "read-only" : "workspace-write",
           "--config",
           'approval_policy="never"',
           "-",
         ],
       };
+}
+
+/** A top-level `sandbox_mode = "read-only"` in a Codex config file. */
+const READ_ONLY = /^\s*sandbox_mode\s*=\s*["']read-only["']\s*(?:#.*)?$/m;
+
+/**
+ * Whether Codex's own config here sets a read-only sandbox: the person's
+ * (`$CODEX_HOME/config.toml`, else `~/.codex/config.toml`) or the
+ * project's (`.codex/config.toml`), read before any `[table]`. Profiles
+ * aren't read.
+ */
+export function codexReadOnly(cwd: string, home: string, env: Env) {
+  const files = [
+    join(env.CODEX_HOME || join(home, ".codex"), "config.toml"),
+    join(cwd, ".codex", "config.toml"),
+  ];
+  return files.some((file) => {
+    let text: string;
+    try {
+      text = readFileSync(file, "utf8");
+    } catch {
+      return false;
+    }
+    const top = text.split(/^\s*\[/m)[0] ?? "";
+    return READ_ONLY.test(top);
+  });
 }
 
 /** How one attempt ended. */
@@ -103,6 +135,29 @@ export function endTree(
   });
 }
 
+/** What a pipe nodrail writes to says once its reader has gone. */
+const GONE = new Set([
+  "EPIPE",
+  "ERR_STREAM_DESTROYED",
+  "ERR_STREAM_WRITE_AFTER_END",
+]);
+let pipesQuiet = false;
+
+/**
+ * Once a job's host is started, a reader of nodrail's own output that goes
+ * away (`nodrail job run … | head`) must not end nodrail: the host would be
+ * left without its timeout, and its attempt unrecorded. What can't be
+ * written is dropped, for the rest of the command; any other error stands.
+ */
+function quietOwnPipes() {
+  if (pipesQuiet) return;
+  pipesQuiet = true;
+  for (const pipe of [process.stdout, process.stderr])
+    pipe.on("error", (error: NodeJS.ErrnoException) => {
+      if (!GONE.has(error.code ?? "")) throw error;
+    });
+}
+
 /** Starts the host and resolves once it has ended, within the timeout. */
 export function launch(input: Launch): Promise<Attempt> {
   const platform = input.platform ?? process.platform;
@@ -144,6 +199,7 @@ export function launch(input: Launch): Promise<Attempt> {
       end();
     };
     for (const signal of SIGNALS) process.on(signal, onSignal);
+    quietOwnPipes();
     const finish = (attempt: Attempt) => {
       if (settled) return;
       settled = true;

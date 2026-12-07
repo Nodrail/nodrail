@@ -474,7 +474,7 @@ export function runHook(
   }
   if (step)
     return options.accessRefusal ? quiet : recordStep(event, place, options);
-  limitedJob(place, options);
+  limitedJob(options);
   const result = options.accessRefusal
     ? judgeToolCall(stdin, { ...options, pausedRun: place.run }).result
     : decideInRun(stdin, event, options, place);

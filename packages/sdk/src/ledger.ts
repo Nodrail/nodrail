@@ -164,14 +164,29 @@ export function withRunLock<T>(directory: string, run: string, work: () => T) {
   });
 }
 
-/** Every run in the folder, by its key, read once each for listing and reports. */
-export function readRuns(directory: string) {
+/**
+ * Every run in the folder, by its key, read once each for listing and
+ * reports. A file that can't be read throws, unless `skipped` is given:
+ * then it is told why and left out, so one bad file doesn't hide every
+ * other run. Never pass it where a decision rests on the runs.
+ */
+export function readRuns(
+  directory: string,
+  skipped?: (file: string, why: string) => void,
+) {
   if (!existsSync(directory)) return [];
   return readdirSync(directory)
     .filter((name) => name.endsWith(".jsonl"))
     .sort()
     .flatMap((name) => {
-      const items = readFile(join(directory, name));
+      let items: ReturnType<typeof readFile>;
+      try {
+        items = readFile(join(directory, name));
+      } catch (error) {
+        if (!skipped) throw error;
+        skipped(join(directory, name), (error as Error).message);
+        return [];
+      }
       const run = items[0]?.run;
       if (run === undefined) return [];
       const events = items

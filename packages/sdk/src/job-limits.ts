@@ -6,9 +6,9 @@
 import { countedLocally, limitCount, limitPer } from "./coordination-rules.ts";
 import { fullAnswer, stoppedIn } from "./hook-run-limit.ts";
 import type { KeyValues } from "./keys.ts";
-import { listLeases } from "./lease-list.ts";
 import { fullFor, releaseLeases } from "./lease-store.ts";
-import { ledgerDirectory } from "./ledger.ts";
+import { ledgerDirectory, readRun } from "./ledger.ts";
+import { sameAttempt } from "./run-lifecycle.ts";
 import { runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { nodrailDirectory, type Environment } from "./run-key.ts";
 
@@ -53,26 +53,23 @@ export function startRefusal(
 }
 
 /**
- * Gives back what the sessions of one attempt hold: those on `run` that
- * started between `from` and `to`, an attempt's own, now ended. A dead
- * attempt's session would otherwise hold its place until its lease runs
- * out, and the retry be refused on its own account. How many.
+ * Gives back what the sessions of one ended attempt hold: those the hook
+ * recorded as joining it (`run.session`). A dead attempt's session would
+ * otherwise hold its place until its lease runs out, and the retry be
+ * refused on its own account. How many.
  */
 export function releaseAttempt(
   run: string,
-  window: { from: string; to: string },
+  of: { invocation: string; attempt: number },
   place: Place,
 ) {
   const directory = nodrailDirectory(place.cwd, place.env);
   const sessions = new Set(
-    listLeases(directory, place.now)
-      .filter(
-        (lease) =>
-          lease.run === run &&
-          lease.started_at >= window.from &&
-          lease.started_at <= window.to,
-      )
-      .map((lease) => lease.session),
+    readRun(ledgerDirectory(place.cwd, place.env), run).flatMap((event) =>
+      event.type === "run.session" && sameAttempt(event, of)
+        ? [event.session]
+        : [],
+    ),
   );
   let released = 0;
   for (const session of sessions)

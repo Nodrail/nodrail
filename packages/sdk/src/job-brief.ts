@@ -70,8 +70,17 @@ export function placeholders(
  * as the session prompts nobody. Only together with the job's run.
  */
 export const JOB_MARKER = "NODRAIL_JOB";
+/**
+ * The random token `nodrail job run` gives each invocation's session; its
+ * digest is in the attempt's `run.started`, which the hook matches.
+ */
+export const JOB_TOKEN = "NODRAIL_JOB_TOKEN";
 
-/** The job a hook's session runs, from its environment, or null. */
+/**
+ * The job a hook's session claims to run, from its environment, or null.
+ * A claim only: the hook trusts it once the ledger shows the attempt
+ * running with the session's token (job-hook.ts).
+ */
 export function jobSession(env: Record<string, string | undefined>) {
   const name = env[JOB_MARKER];
   return name !== undefined &&
