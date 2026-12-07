@@ -32,10 +32,14 @@ const tokenDigest = (token: string) =>
 
 /**
  * The attempt still running whose token the session carries, or null: its
- * `run.started` names the job and the token's digest, and no
- * `run.finished` ended it.
+ * `run.started` names the job and the token's digest, its deadline hasn't
+ * passed, and no `run.finished` ended it.
  */
-export function runningAttempt(events: readonly RunEvent[], env: Environment) {
+export function runningAttempt(
+  events: readonly RunEvent[],
+  env: Environment,
+  now: Date,
+) {
   const job = jobSession(env);
   const token = env[JOB_TOKEN];
   if (job === null || !token || !/^[0-9a-f]{64}$/.test(token)) return null;
@@ -44,6 +48,10 @@ export function runningAttempt(events: readonly RunEvent[], env: Environment) {
     const event = events[index]!;
     if (event.type !== "run.started" || event.token !== digest) continue;
     if (event.job !== job) return null;
+    // Past its deadline the runner has ended it, or was killed: an orphaned
+    // host gets no allow. A start with no deadline proves nothing either.
+    if (!event.deadline || Date.parse(event.deadline) < now.getTime())
+      return null;
     const ended = events
       .slice(index + 1)
       .some((each) => each.type === "run.finished" && sameAttempt(each, event));
@@ -78,7 +86,7 @@ export function jobContext(
     if (!existsSync(runFile(directory, run))) return null;
     return withRunLock(directory, run, () => {
       const events = readRun(directory, run);
-      const started = runningAttempt(events, env);
+      const started = runningAttempt(events, env, now);
       if (!started) return null;
       const known = events.some(
         (each) =>

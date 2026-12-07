@@ -745,7 +745,11 @@ describe.skipIf(windows)(
       const ledger = ledgerDirectory(p.cwd, p.env);
       const token = "ab".repeat(32);
       /** An attempt of job fix on `issue`, as nodrail job run records it. */
-      const attempt = (issue: string, carried = token) => {
+      const attempt = (
+        issue: string,
+        carried = token,
+        deadline = new Date(Date.now() + 600_000),
+      ) => {
         const run = `job:fix:${issue}`;
         record(ledger, run, {
           type: "run.started",
@@ -755,6 +759,7 @@ describe.skipIf(windows)(
           invocation: "aaaa0001",
           attempt: 1,
           token: createHash("sha256").update(carried).digest("hex"),
+          deadline: deadline.toISOString(),
         });
         return {
           env: {
@@ -810,6 +815,9 @@ describe.skipIf(windows)(
         await decide("Read", read, attempt("ENG-5", "cd".repeat(32)).env),
       ).toBe("silent");
       // Once the attempt has finished, its token proves nothing.
+      // Past its deadline (an orphaned host), its token proves nothing.
+      const orphaned = attempt("ENG-8", token, new Date(Date.now() - 1000));
+      expect(await decide("Read", read, orphaned.env)).toBe("silent");
       const ended = attempt("ENG-6");
       ended.end();
       expect(await decide("Read", read, ended.env)).toBe("silent");
