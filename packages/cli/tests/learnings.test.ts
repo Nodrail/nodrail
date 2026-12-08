@@ -354,6 +354,15 @@ describe.skipIf(windows)(
         'git commit -m "learnings: qa-checklist" -m "Adds one line." -m "Provenance:" -m "Run: learnings, started by schedule" -m "3f0c9a1b2c3d4e5f60718293a4b5c6d7#s1"',
       ])
         await expectCall("allow", ...bash(command));
+      // Chained, the same steps are refused: a command naming the Skill is
+      // lifted only alone, so the curator's instructions say so.
+      await expectCall(
+        "deny",
+        ...bash(`git checkout -b ${branch} && git add ${SKILL}`),
+      );
+      expect(shown["agents/curator.md"]).toContain(
+        "never chained with `&&` or `;`",
+      );
       git("switch", "-qc", branch);
       writeFileSync(
         join(p.cwd, SKILL),
