@@ -55,7 +55,8 @@ connect:
 ## How it is enforced
 
 - `plan` compares the environment's live policy with the lock: in sync, apply publishes, drift, or takeover (another project owns the environment; `--replace-live` confirms).
-- During an outage the hook decides with a verified cached copy whose digest matches the lock. With no cache, a mismatched live policy or a rejected credential, it blocks in enforcement mode.
+- Every call asks the server whether its agent and run may go ahead (paused agents, stopped runs, shared run limits), with a 3-second limit. If the server can't be reached or doesn't answer, the call is blocked.
+- The policy itself comes from a verified cached copy whose digest matches the lock when it can't be fetched. With no cache, a mismatched live policy or a rejected credential, the hook blocks in enforcement mode.
 - The first enrollment claims the project id in the workspace for the person who enrolls; another person needs `projects:apply` from an admin.
 
 ## Commands
