@@ -29,9 +29,11 @@ Nodrail is an open control plane for AI coding agents. You declare objects in fi
 
 ### What works offline, and what needs a server
 
-Everything a project declares is enforced on the machine with no account and no network: rules, gates on receipts and local evidence, budgets per step or run, loop guards, run limits and path locks within one machine, receipts, keys, saved queries over the local run ledger, jobs on `local` or `command`, and the MCP server's `query_steps`.
+Everything a project declares is enforced on the machine with no account and no network: rules, gates on receipts and local evidence, budgets per step or run, loop guards, run limits within one machine, receipts, keys, saved queries over the local run ledger, jobs on `local` or `command`, and the MCP server's `query_steps`.
 
-A server adds what spans people and machines: a published policy every machine fetches (`decide: cloud`), activity and runs from every person, run limits and budgets `across: environment` or `person`, budgets on measured spend, externally verified evidence from CI, webhooks, the console, and the agent plugins. A host that can't reach the server uses its verified cached policy; with none, it blocks.
+A server adds what spans people and machines: a published policy every machine fetches (`decide: cloud`), activity and runs from every person, run limits and budgets `across: environment` or `person`, budgets on measured spend, path locks (a project without a server has every change a path lock covers denied), externally verified evidence from CI, webhooks, the console, and the agent plugins.
+
+A connected project (`decide: cloud`) depends on the server for every call: the hook keeps a verified cached copy of the policy, but it also asks the server whether each call's agent and run may go ahead, with a 3-second limit. If the server can't be reached or doesn't answer, the call is blocked. Projects with `decide: local` never call the server.
 
 ### Where state is kept
 
