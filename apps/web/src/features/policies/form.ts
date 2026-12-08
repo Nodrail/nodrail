@@ -15,6 +15,14 @@ export function parseConditionValue(
   op: Condition["op"],
   text: string,
 ): Condition["value"] {
+  // A pattern is text as written, never a number or a boolean.
+  if (op === "matches") {
+    const patterns = text
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean);
+    return patterns.length === 1 ? patterns[0]! : patterns;
+  }
   if (op !== "in") return parseScalar(text);
   return text
     .split(",")

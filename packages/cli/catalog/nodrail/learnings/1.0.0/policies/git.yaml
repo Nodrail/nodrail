@@ -1,0 +1,65 @@
+- required_engine_version: 8
+
+# A branch of its own, its commit, and a push that names the branch. What
+# it stages is yours to allow, by the Skill's path.
+
+- rule: The curator starts a branch (git checkout -b)
+  id: curator-switch-branch
+  agent: curator
+  command: { prefix: git checkout -b }
+  effect: allow
+
+- rule: The curator commits
+  id: curator-commit
+  agent: curator
+  command: { prefix: git commit }
+  effect: allow
+
+- rule: The curator pushes a named branch
+  id: curator-push
+  agent: curator
+  command: { prefix: git push origin }
+  effect: allow
+
+- list: curator_unnamed_push_commands
+  items:
+    - git push
+    - git push origin
+
+- rule: The curator never pushes without naming a branch
+  id: curator-no-unnamed-push
+  agent: curator
+  command: { list: curator_unnamed_push_commands }
+  effect: deny
+
+# Any word anywhere in a push: an option (force, delete, mirror, all, tags,
+# prune, and git's shortened spellings), a forced or mapped refspec
+# (+feat, feat:main, :main), main or master by any name, HEAD, a full ref
+# name, or any word with a character outside a plain ref name, which the
+# shell could expand into any of those (ma?n, [+]feat, ~x). What is left is
+# git push origin <branch>. The same list as the
+# repo-work starter pack's. Rules read words, not what the remote does:
+# protect main on GitHub too (see the learnings recipe).
+- list: curator_push_never_words
+  items:
+    - "-*"
+    - "+*"
+    - "*:*"
+    - "main"
+    - "master"
+    - "main[~^@{]*"
+    - "master[~^@{]*"
+    - "HEAD"
+    - "HEAD[~^@{]*"
+    - "@*"
+    - "refs/*"
+    - "heads/*"
+    - "*[!A-Za-z0-9._/-]*"
+
+- rule: The curator never pushes to main, forces, deletes or mirrors
+  id: curator-push-guard
+  agent: curator
+  command: { prefix: git push }
+  condition:
+    - { field: words, op: matches, list: curator_push_never_words }
+  effect: deny

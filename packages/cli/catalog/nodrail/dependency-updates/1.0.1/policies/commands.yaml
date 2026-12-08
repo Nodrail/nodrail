@@ -1,0 +1,73 @@
+- required_engine_version: 8
+
+# Lockfile refreshes, exactly as written: no install scripts run, and pnpm
+# skips its config hook. Anything else, a full install included, isn't here.
+- list: lockfile_commands
+  items:
+    - pnpm install --lockfile-only --ignore-scripts --ignore-pnpmfile
+    - npm install --package-lock-only --ignore-scripts
+
+- rule: Refresh lockfiles
+  id: deps-lockfile-commands
+  agent: deps
+  command: { list: lockfile_commands }
+  effect: allow
+
+# A commit runs the repository's git hooks, which package.json can set up;
+# the deps agent can't change package.json (files.yaml), so it may commit.
+- rule: Commit
+  id: deps-commit
+  agent: deps
+  command: { prefix: git commit }
+  effect: allow
+
+# A push that names its branch leaves the machine for review in a pull
+# request. A bare push could push whatever is checked out, so it is denied.
+- rule: Push a named branch
+  id: deps-push
+  agent: deps
+  command: { prefix: git push origin }
+  effect: allow
+
+- list: unnamed_push_commands
+  items:
+    - git push
+    - git push origin
+
+- rule: Never push without naming a branch
+  id: deps-no-unnamed-push
+  agent: deps
+  command: { list: unnamed_push_commands }
+  effect: deny
+
+# Merging to main is for people, never the agent. Any word anywhere in a
+# push: an option (force, delete, mirror, all, tags, prune, and git's
+# shortened spellings), a forced or mapped refspec (+deps, deps:main,
+# :main), main or master by any name, HEAD, a full ref name, or any word
+# with a character outside a plain ref name, which the shell could expand
+# into any of those (ma?n, [+]deps, ~x). What is left is
+# git push origin <branch>. Rules read words, not what the remote does:
+# protect main on GitHub too.
+- list: deps_push_never_words
+  items:
+    - "-*"
+    - "+*"
+    - "*:*"
+    - "main"
+    - "master"
+    - "main[~^@{]*"
+    - "master[~^@{]*"
+    - "HEAD"
+    - "HEAD[~^@{]*"
+    - "@*"
+    - "refs/*"
+    - "heads/*"
+    - "*[!A-Za-z0-9._/-]*"
+
+- rule: The deps agent never pushes to main, forces, deletes or mirrors
+  id: deps-push-guard
+  agent: deps
+  command: { prefix: git push }
+  condition:
+    - { field: words, op: matches, list: deps_push_never_words }
+  effect: deny

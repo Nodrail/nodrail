@@ -15,6 +15,7 @@ import {
 } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
 import { CliError, ExitStatus } from "../io.ts";
+import { parse } from "yaml";
 import { readBounded } from "../read-bounded.ts";
 import { frozenPolicy } from "../commands/project.ts";
 import { queriesIn } from "../commands/query.ts";
@@ -83,7 +84,19 @@ export function lockedJob(command: Command, name: string) {
     // From the nodrail.yaml the lock was checked against, as it was read:
     // never one read again, which may have changed since.
     queries: queriesIn(frozen.manifest),
+    // Whether it declares checks, which the job's host then gets to run.
+    checks: checksIn(frozen.manifest),
   };
+}
+
+/** Whether a nodrail.yaml's text declares any check under `checks:`. */
+function checksIn(text: string) {
+  const checks = (parse(text) as { checks?: unknown } | null)?.checks;
+  return (
+    checks !== null &&
+    typeof checks === "object" &&
+    Object.keys(checks as object).length > 0
+  );
 }
 
 /**

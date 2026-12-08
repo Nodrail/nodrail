@@ -48,6 +48,7 @@ const operatorLabels: Record<Condition["op"], string> = {
   lte: "at most",
   in: "is one of",
   contains: "list contains",
+  matches: "matches pattern",
 };
 
 type ConditionRow = {

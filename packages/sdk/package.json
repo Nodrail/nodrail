@@ -1,7 +1,7 @@
 {
   "name": "@nodrail/sdk",
-  "version": "0.14.0",
-  "description": "Build on or embed Nodrail, the open control plane for AI coding agents: the engine that enforces what a team declares in nodrail.yaml, the host hook, run records and guards for your own agents' tools.",
+  "version": "0.15.0",
+  "description": "Build on or embed Nodrail, the open control plane for AI coding agents: the engine that enforces what a team declares in nodrail.yaml, the host hook, run and job records, and guards for your own agents' tools.",
   "keywords": [
     "ai",
     "agents",

@@ -40,6 +40,7 @@ import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
 import { keysOf, runLimitsOf } from "./policies.ts";
 import { protectedPaths } from "./rules-guard.ts";
+import { jobGuard } from "./job-guard.ts";
 import { runHook } from "./run-hook.ts";
 import { connectedStops } from "./run-stop.ts";
 import {
@@ -75,6 +76,9 @@ export function hookOptions(
     // A job's Claude Code session prompts nobody: the rules' allow stands.
     jobAllows: host === "claude-code" && !session?.event.copilot && !!job,
     jobAttempt: job,
+    // Only in a session the ledger shows as the job's running attempt,
+    // while the protected files match how they were when it started.
+    ...jobGuard(job, guards.setup),
     revision: revisionReader(paths),
     unmatched:
       values.unmatched === "allow" ? ("allow" as const) : ("deny" as const),

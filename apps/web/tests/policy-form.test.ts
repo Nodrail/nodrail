@@ -26,6 +26,12 @@ describe("condition values", () => {
     expect(parseConditionValue(op, text)).toEqual(expected);
   });
 
+  test("a pattern stays text, and several are a list", () => {
+    expect(parseConditionValue("matches", "1*")).toBe("1*");
+    expect(parseConditionValue("matches", "-*, *:*")).toEqual(["-*", "*:*"]);
+    expect(parseConditionValue("matches", "true")).toBe("true");
+  });
+
   test("round-trips through the form", () => {
     expect(formatConditionValue(["a", 2])).toBe("a, 2");
     expect(parseConditionValue("in", formatConditionValue(["a", 2]))).toEqual([

@@ -1,9 +1,10 @@
 // The hook never lets an agent change the rules it enforces. Rules in the
 // files can be wrong or missing; this holds whatever they say.
-import { readdirSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { CHANGING_FILE_OPERATIONS } from "./changes.ts";
+import { CHANGE_PATH } from "./job-changes.ts";
 import {
   canonicalPath,
   fullPath,
@@ -14,7 +15,12 @@ import {
 import { dataGlob, dataGlobReaches } from "./data-globs.ts";
 import { COPILOT_PLACES, SETUP_PLACES } from "./project-team.ts";
 import type { ActionDescriptor } from "./protocol.ts";
-import { programWords, shellWords } from "./commands.ts";
+import {
+  classifyCommand,
+  plainWords,
+  programWords,
+  shellWords,
+} from "./commands.ts";
 import { globSegment } from "./secrets.ts";
 import { GLOB, wildcardParts } from "./shell-globs.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
@@ -74,6 +80,64 @@ export function touchedRules(
   for (const target of targets(action))
     if (rules.some((rule) => isWithin(target, rule))) return target;
   return null;
+}
+
+/**
+ * The setup files a job's verified session may change (`changes`), as the
+ * guard compares paths: the project folder, and each listed file that is,
+ * on disk, a plain Markdown file at exactly that path, with no link on the
+ * way and no second name (a hard link), so lifting it can't reach another
+ * file. A listed path that isn't, or is a link, lifts nothing.
+ */
+export type SetupLift = { root: string; paths: string[] };
+
+export function setupLift(
+  root: string,
+  changes: readonly string[],
+): SetupLift | null {
+  const paths = changes.flatMap((change) => {
+    if (!CHANGE_PATH.test(change) || !change.endsWith(".md")) return [];
+    const path = join(root, ...change.split("/"));
+    return plainFile(path) && canonicalPath(path) === path ? [path] : [];
+  });
+  return paths.length > 0 ? { root, paths } : null;
+}
+
+function plainFile(path: string) {
+  try {
+    const stat = lstatSync(path);
+    return stat.isFile() && stat.nlink === 1;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a path as a call wrote it names a lifted file, and only by its
+ * own name: no `..` (which a link on the way would read differently), no
+ * `~`, and no link between the project folder and the file, the project
+ * folder itself included, so a link from elsewhere, or a listed name that
+ * now leads to another file, is never lifted.
+ */
+export function namesLifted(
+  raw: string,
+  cwd: string,
+  lift: SetupLift | null | undefined,
+) {
+  if (!lift || !pathWithinLimits(raw) || raw.startsWith("~")) return false;
+  if (raw.split(/[\\/]/).includes("..")) return false;
+  const absolute = resolve(cwd, raw);
+  const real = canonicalPath(absolute);
+  if (!lift.paths.includes(real) || !plainFile(real)) return false;
+  for (let at = absolute; ; at = dirname(at)) {
+    try {
+      if (lstatSync(at).isSymbolicLink()) return false;
+    } catch {
+      return false;
+    }
+    if (canonicalPath(at) === lift.root) return true;
+    if (dirname(at) === at) return false;
+  }
 }
 
 /**
@@ -363,14 +427,17 @@ function wildcardRoots(guard: SetupGuard) {
  * leniently (quotes and shell punctuation split them) and as the shell
  * joins them (`".git/nod""rail"`), so a quoted, joined or spliced path
  * still counts, and a wildcard that could reach git's folders, the ledger
- * or a setup dot folder counts too. A word naming the project folder
- * itself doesn't, or every command run on the whole project would be refused.
+ * or a setup dot folder counts too, as does one that names a setup path on
+ * disk now. A word naming the project folder itself doesn't, or every
+ * command run on the whole project would be refused.
  */
 export function touchedSetup(
   command: string,
   cwd: string,
   guard: SetupGuard,
+  lift: SetupLift | null = null,
 ): string | null {
+  if (liftedCommand(command, cwd, lift)) return null;
   const roots = wildcardRoots(guard);
   const words = namedWords(command);
   const oversized = words.find(
@@ -387,14 +454,52 @@ export function touchedSetup(
       return word;
     if (
       GLOB.test(word) &&
-      wildcardReaches(word, cwd, roots, (path) =>
-        namesSetupPath(path, { ...guard, paths: roots }),
-      )
+      // What it names on disk is judged as the literal paths would be:
+      // `agents/lea*.md` is agents/lead.md, a listed Skill's folder by
+      // `agents/skills/q*` is that folder.
+      wildcardReaches(word, cwd, roots, (path) => namesSetupPath(path, guard))
     )
       return word;
     if (namesSetupPath(wordPath(word, cwd), guard)) return word;
   }
   return null;
+}
+
+/**
+ * The only commands a job's lift lets name its listed files, each as one
+ * simple command naming one listed file by its own name: they read it or
+ * stage it, and none can move, link, copy or remove anything.
+ */
+const LIFTED_COMMANDS = [
+  ["cat"],
+  ["git", "add"],
+  ["git", "add", "--"],
+  ["git", "diff", "--"],
+];
+
+/**
+ * Whether a command is one of those, on a file the job lifts. Anything else,
+ * a chain or a command run through another included, is judged by the guard
+ * as in any session: one naming a listed file is refused.
+ */
+export function liftedCommand(
+  command: string,
+  cwd: string,
+  lift: SetupLift | null,
+) {
+  if (!lift) return false;
+  const shape = classifyCommand(command);
+  if (shape.operation !== "command.run" || shape.parts) return false;
+  const words = plainWords(command);
+  if (!words) return false;
+  return LIFTED_COMMANDS.some((start) => {
+    if (words.length !== start.length + 1) return false;
+    if (!start.every((word, at) => words[at] === word)) return false;
+    const path = words.at(-1)!;
+    return (
+      !path.startsWith("-") && !GLOB.test(path) && namesLifted(path, cwd, lift)
+    );
+  });
 }
 
 /** Git's options before its command that take the next word as their value. */

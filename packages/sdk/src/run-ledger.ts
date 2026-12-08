@@ -24,6 +24,7 @@ export { LEASE_REF, releaseLeases } from "./lease-store.ts";
 export { listLeases } from "./lease-list.ts";
 export { releaseAttempt, startRefusal } from "./job-limits.ts";
 export { sameAttempt } from "./run-lifecycle.ts";
+export { attemptGuard } from "./job-guard.ts";
 export { currentKeys, reportedKeys } from "./hook-keys.ts";
 export {
   lifecycleItem,

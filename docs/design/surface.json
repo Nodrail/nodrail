@@ -111,6 +111,8 @@
       "jobs.*.brief.inputs.*.since",
       "jobs.*.brief.inputs.*.source",
       "jobs.*.brief.template",
+      "jobs.*.changes",
+      "jobs.*.changes[]",
       "jobs.*.command",
       "jobs.*.command[]",
       "jobs.*.github",
@@ -765,7 +767,10 @@
     "run.started": [
       "at",
       "attempt",
+      "changes",
+      "changes[]",
       "deadline",
+      "guarded",
       "inputs",
       "inputs[]",
       "inputs[].count",
@@ -1054,6 +1059,20 @@
     "rule effects": [
       "deny",
       "allow"
+    ],
+    "rule condition operators": [
+      "eq",
+      "neq",
+      "gt",
+      "gte",
+      "lt",
+      "lte",
+      "in",
+      "contains",
+      "matches"
+    ],
+    "fields the engine reads from a call itself": [
+      "words"
     ],
     "budget metrics": [
       "tool_calls",

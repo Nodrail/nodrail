@@ -37,6 +37,10 @@ A rules file is a YAML list of `rule`, `list` and `macro` entries, plus `gate` a
 
 A rule only allows or denies. Every matching rule counts, in any order, and deny beats allow. If no rule matches, the outcome is `none`, and whatever calls the engine must treat that as blocked. Nothing waits for a person: a denied call comes back to the agent with its reason, so it can change course or, for a [gate or budget](runs.md), meet what is missing and try again. Irreversible actions, such as deploying to production, merging to main or deleting data, are for people to do themselves; write rules that deny them to agents.
 
+The hook ([`--unmatched`](cli.md)) denies `none` by default. With `unmatched: allow`, a call no rule covers goes to the host's own permissions, and so does every shell command the rules can't judge word by word: one run through a wrapper (`sudo`, `env`, `xargs`, `sh -c`), `git -C <dir>`, or one holding shell syntax (`$(…)`, `` `…` ``, `$VAR`, braces, `\`) is judged whole (a chain or pipe of simple commands is judged part by part), so a rule's `prefix` never allows it. Keep the default if those calls must be refused, or allow the exact commands you want.
+
+Apart from the rules, the hook refuses any call that names a setup file (the policy, `nodrail.yaml`, the lock, the hook's settings, a host's folders), in every session. A shell word with a wildcard that matches a setup path on disk counts as naming it: in the project folder, where `*` matches `nodrail.yaml`, `ls *` and `grep -r foo *` are refused. Search with `rg foo .`, list with `ls`, or name a folder that holds no setup file (`grep -r foo src/*`).
+
 ## Rule fields
 
 | Field                   | Meaning                                                                                        |
@@ -78,7 +82,7 @@ A prefix is literal text, so `acme/support` also matches `acme/support-extra`. E
   effect: allow
 ```
 
-Operators: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in` and `contains`. `contains` tests whether an array has a value. `field` can reach into objects with dots.
+Operators: `eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `in`, `contains` and `matches`. `contains` tests whether an array has a value. `matches` tests a text, or any text in an array, against a pattern or a list of patterns (see [patterns](#patterns-matches)). `field` can reach into objects with dots.
 
 Where a field lives depends on how the call was described. With `nodrail.run()` or `check()` it is the `params` you pass. A tool wrapped by `guard()` in [`@nodrail/sdk`](https://github.com/Nodrail/nodrail/tree/main/packages/sdk), or an MCP tool, carries its arguments under `input`, so the condition above reads `{ field: input.amount, op: lte, value: 1000 }`. File calls carry `path` and `path_parts`; see [Commands and tools](commands-and-tools.md).
 
@@ -275,8 +279,29 @@ A telemetry budget, at engine level 6, limits what the agents' own usage telemet
 
 Only the control plane counts measured usage, so a hook enforces telemetry budgets only on a project connected to one (`connect.decide: cloud`). Without one, the hook denies every call they cover and `nodrail plan` refuses to activate them. A file with a telemetry budget compiles to a version 5 document, whose `limits` hold it with source `telemetry`. How the hook asks where they stand, and what it sends: [telemetry budgets](../../cli/docs/budgets.md#telemetry-budgets).
 
+## Patterns: `matches`
+
+`{ field: words, op: matches, value: "*:*" }` holds when any item of the field (or the field itself, for a text) fits the pattern. `value` is one pattern or a list of up to 50, and `{ field: words, op: matches, list: name }` reads them from a list, as one condition (any word against any pattern), so a rule can use it more than once. A pattern has `*` (any run of characters, or none), `?` (one character) and `[…]` (one of a set, `[!…]` none of it, `a-z` a range); every other character, case included, stands for itself. It is matched in time proportional to both lengths, never by a regular expression. It needs `required_engine_version: 8`, so an older engine refuses the file rather than ignore the condition.
+
+For a shell command (`tool: shell`, `operation: command.run`), the field `words` is the command's words, as its program gets them: quotes joined, a wrapper such as `nohup` or `rtk` taken off. The engine reads them from the command itself, whatever a caller sends as `words`, and each part of a chain gets its own. A rule on a command's start (`command: { prefix: … }`) then judges a word anywhere after it, such as an option given last:
+
+```yaml
+- required_engine_version: 8
+
+- list: never_push_words
+  items: ["-*", "+*", "*:*", main, master]
+
+- rule: Push nothing but a named branch
+  command: { prefix: git push }
+  condition:
+    - { field: words, op: matches, list: never_push_words }
+  effect: deny
+```
+
+That denies `git push origin feat --force`, `git push origin feat:main` and `git push origin -d main`, and leaves `git push origin feat`. A rule reads the words, not what the program does with them: a program that takes its options in a form no pattern names, or a remote that does more than the words say, is outside it.
+
 ## Limits
 
 500 compiled rules, 20 conditions per rule, 1 MB per file. YAML aliases are limited, and duplicate keys are errors. Gates and budgets have [their own limits (preview)](runs.md#limits).
 
-Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Levels 4 and 5 add declared contracts, numeric budgets and evidence ([contracts](contracts.md)). Level 6 adds [loop guards](#loop-guards), up to 50 per policy, [run limits and path locks](#run-limits-and-path-locks), up to 20 of each, and [telemetry budgets](#telemetry-budgets). See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.
+Files declare the engine level they need with `required_engine_version`. A file that needs a newer engine is refused. Level 1 is the base format, level 2 adds `contains` with a list, and level 3 adds gates and budgets and describes starting a subagent as an `agent` resource. Levels 4 and 5 add declared contracts, numeric budgets and evidence ([contracts](contracts.md)). Level 6 adds [loop guards](#loop-guards), up to 50 per policy, [run limits and path locks](#run-limits-and-path-locks), up to 20 of each, and [telemetry budgets](#telemetry-budgets). Level 7 adds requirements with only `where` and receipts with no verdict role. Level 8 adds [`op: matches`](#patterns-matches). See [Versions (preview)](runs.md#versions) for how this relates to the compiled document's version.

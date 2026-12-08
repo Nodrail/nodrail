@@ -1,0 +1,56 @@
+- required_engine_version: 8
+
+# Opening the pull request is yours to allow, behind your own gate. What
+# follows it is for people: review, approval and merge happen in GitHub.
+# Git's credential comes from the job's workflow (gh auth setup-git runs
+# there, before the agent), never from the curator.
+
+- list: curator_never_gh_commands
+  items:
+    - gh pr merge
+    - gh pr review
+    - gh pr ready
+    - gh pr edit
+    - gh pr close
+    - gh api
+    - gh repo
+    - gh workflow
+    - gh run
+    - gh secret
+    - gh variable
+    - gh release
+    - gh auth
+
+- rule: The curator never merges, approves or reaches past the pull request
+  id: curator-no-gh
+  agent: curator
+  command: { list: curator_never_gh_commands, match: prefix }
+  effect: deny
+
+- rule: The curator never merges (pr.merge)
+  id: curator-no-merge
+  agent: curator
+  tool: github
+  operation: pr.merge
+  resource: { kind: repository, match: any }
+  effect: deny
+
+# A pull request from this repository's checked-out branch, in the
+# terminal: no other repository (-R, --repo), no other head branch
+# (-H, --head) and no browser (-w, --web), spelled alone, joined with a
+# value or run together with other short options.
+- list: curator_pr_create_never_words
+  items:
+    - "-[RHw]*"
+    - "-[!-]*[RHw]*"
+    - "--repo*"
+    - "--head*"
+    - "--web*"
+
+- rule: The curator's pull request names no other repository or branch
+  id: curator-pr-create-guard
+  agent: curator
+  command: { prefix: gh pr create }
+  condition:
+    - { field: words, op: matches, list: curator_pr_create_never_words }
+  effect: deny
