@@ -37,6 +37,11 @@ export function savedQueries(cwd: string): Record<string, StepQueryInput> {
   } catch {
     return {};
   }
+  return queriesIn(text);
+}
+
+/** The queries a nodrail.yaml's text saves, by name. */
+export function queriesIn(text: string): Record<string, StepQueryInput> {
   const queries = (parse(text) as { queries?: unknown } | null)?.queries;
   if (queries === undefined) return {};
   const checked = queriesField.safeParse(queries);
@@ -228,6 +233,15 @@ export function shown(value: MeasureValue): string {
   return share(value.count, value.of);
 }
 
+/** What a job's attempt read, as a listed step says it. */
+const readText = (inputs: { query: string; count: number }[] | undefined) =>
+  (inputs ?? [])
+    .map(
+      (input) =>
+        ` · read ${input.count} step${input.count === 1 ? "" : "s"} from query ${input.query}`,
+    )
+    .join("");
+
 export function answerText(answer: QueryAnswer) {
   const heading = [answer.group_by ?? "all", ...answer.measures];
   const rows = answer.rows.map((row) => [
@@ -242,7 +256,7 @@ export function answerText(answer: QueryAnswer) {
   lines.push(...(answer.notes ?? []));
   for (const { run, step, at, record, job } of answer.steps ?? [])
     lines.push(
-      `${at.slice(0, 16).replace("T", " ")}  ${record.agent}  ${record.verdict ?? "no verdict"}  ${run} · ${step}${job ? ` · job ${job.job} ${job.outcome.replace("_", " ")}` : ""}`,
+      `${at.slice(0, 16).replace("T", " ")}  ${record.agent}${record.revision ? ` (revision ${record.revision.slice(7, 19)})` : ""}  ${record.verdict ?? "no verdict"}  ${run} · ${step}${job ? ` · job ${job.job} ${job.outcome.replace("_", " ")}${readText(job.inputs)}` : ""}`,
       // As JSON, so a line break an agent wrote can't pass for another line.
       ...Object.entries(record.value ?? {}).map(
         ([name, value]) => `    ${name}: ${JSON.stringify(value)}`,

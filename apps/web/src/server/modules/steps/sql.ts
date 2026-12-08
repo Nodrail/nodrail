@@ -33,7 +33,8 @@ export class Params {
 /**
  * A step's record as the SDK's `StepRecord` names it. `value` only when the
  * step keeps nothing but what its contract shares; a fixed receipt's other
- * keys never reach Cloud.
+ * keys never reach Cloud. `revision`, the agent's definition digest, when
+ * the hook sent one.
  */
 export const connectedRecord = (s: string) => `jsonb_build_object(
   'agent', ${s}.agent, 'verdict', ${s}.verdict,
@@ -42,7 +43,8 @@ export const connectedRecord = (s: string) => `jsonb_build_object(
   'state', ${s}.receipt->'contract'->'state',
   'contract', ${s}.receipt->'contract'->'name',
   'value', CASE WHEN ${s}.receipt->>'text' = '${SHARED_ONLY}'
-                THEN ${s}.receipt->'contract'->'value' END)`;
+                THEN ${s}.receipt->'contract'->'value' END,
+  'revision', ${s}.revision)`;
 
 /** How far apart a step's two copies may finish and still be one step. */
 const SAME_FINISH = "interval '5 minutes'";
@@ -91,7 +93,8 @@ reported AS (
            'usage', jsonb_strip_nulls(jsonb_build_object(
              'tokens', f.details->'tokens', 'usd', f.details->'usd')),
            'state', f.details->'receiptState', 'contract', NULL,
-           'value', projection.payload) AS rec,
+           'value', projection.payload,
+           'revision', f.details->'revision') AS rec,
          f.details->>'receiptContract' AS digest
   FROM finishes f
   LEFT JOIN LATERAL (

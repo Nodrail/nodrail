@@ -5,8 +5,10 @@
 import type { Environment } from "@nodrail/sdk/ledger";
 import type { KeyValues } from "@nodrail/sdk";
 import {
+  CLOUD_INPUT_TOKEN,
   JOB_TOKEN,
   jobWorkflowPath,
+  readsCloud,
   triggerFor,
   triggerKind,
   type JobOutcome,
@@ -175,14 +177,27 @@ const RUNNER_ONLY = [
   "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
 ];
 
-/** The environment without a job token it came with, or GitHub's OIDC request. */
+/**
+ * The environment without a job token it came with, or GitHub's OIDC
+ * request; and, for a job whose inputs read Cloud, without the token they
+ * were read with, unless the job lists it under `secrets` for the agent.
+ */
 export function withoutToken(
   env: Environment,
   platform: NodeJS.Platform = process.platform,
+  job?: Pick<SetupJob, "brief" | "secrets">,
 ) {
+  const withheld = [
+    ...RUNNER_ONLY,
+    ...(job &&
+    readsCloud(job) &&
+    !(job.secrets ?? []).includes(CLOUD_INPUT_TOKEN)
+      ? [CLOUD_INPUT_TOKEN]
+      : []),
+  ];
   // Windows reads a variable's name in any case: each spelling goes.
   const token = (name: string) =>
-    RUNNER_ONLY.includes(platform === "win32" ? name.toUpperCase() : name);
+    withheld.includes(platform === "win32" ? name.toUpperCase() : name);
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !token(name)),
   ) as Environment;

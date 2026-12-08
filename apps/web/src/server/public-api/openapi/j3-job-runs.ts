@@ -5,6 +5,7 @@ import {
   runtimeLifecycleInput,
 } from "@/contracts/v1/job-lifecycle";
 import {
+  attemptInputRead,
   jobOutcomes,
   jobRunners,
   jobTriggers,
@@ -46,6 +47,11 @@ export const runJob = z
           .nullable()
           .describe(
             "runner: the host's nodrail job run; github: GitHub's result for the job that ran the agent; hint: that job's own report, kept as it agrees with GitHub's result",
+          ),
+        inputs: z
+          .array(attemptInputRead)
+          .describe(
+            "What the attempt's inputs read (saved queries in its brief): each one's query, where it read, how many steps, and the steps shown with their run here when known. Ids only",
           ),
         github: z
           .object({

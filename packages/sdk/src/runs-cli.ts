@@ -25,7 +25,10 @@ const describers: Describers = {
     const findings = event.findings.length
       ? ` (${event.findings.join(", ")})`
       : "";
-    return `${event.agent} finished: ${event.verdict ?? "no receipt"}${findings}`;
+    const revision = event.revision
+      ? ` [revision ${event.revision.slice(7, 19)}]`
+      : "";
+    return `${event.agent} finished: ${event.verdict ?? "no receipt"}${findings}${revision}`;
   },
   action: (event) =>
     `${event.agent} ${event.tool} ${event.operation}: ${event.outcome}`,
@@ -42,7 +45,14 @@ const describers: Describers = {
       ? `key ${event.name} ${event.value} from ${event.source} ignored: the run has another`
       : `key ${event.name} is ${event.value} (from ${event.source})`,
   "run.started": (event) =>
-    `job ${event.job} started (${event.trigger}, invocation ${event.invocation ?? "unnamed"}, attempt ${event.attempt})`,
+    `job ${event.job} started (${event.trigger}, invocation ${event.invocation ?? "unnamed"}, attempt ${event.attempt})${(
+      event.inputs ?? []
+    )
+      .map(
+        (input) =>
+          `; read ${input.count} step${input.count === 1 ? "" : "s"} from query ${input.query} (input ${input.name}, ${input.source}${input.steps.length ? `: ${input.steps.map((step) => `${step.run}#${step.step}`).join(", ")}` : ""})`,
+      )
+      .join("")}`,
   "run.finished": (event) =>
     `job ${event.job} ${event.outcome.replace("_", " ")} (invocation ${event.invocation ?? "unnamed"}, attempt ${event.attempt}${event.exit_code === null ? "" : `, exit ${event.exit_code}`})`,
   "run.session": (event) =>

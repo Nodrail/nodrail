@@ -13,6 +13,7 @@ import { parse } from "yaml";
 import { jobsField, type SetupJob } from "@nodrail/sdk/yaml";
 import { findOnPath } from "../src/setup/plan.ts";
 import {
+  gatesOf,
   HOST_PACKAGES,
   jobWorkflow,
   WORKFLOW_ACTIONS,
@@ -149,6 +150,25 @@ describe("a job's workflow", () => {
       );
     },
   );
+
+  test("a job whose inputs read Cloud passes NODRAIL_TOKEN to nodrail job run, and skips forks", () => {
+    const job = {
+      ...jobs.find((one) => one.name === "by-hand")!,
+      brief: {
+        template: "{{ inputs.card }}",
+        inputs: { card: { query: "q", limit: 0, source: "cloud" as const } },
+      },
+    } as SetupJob;
+    const run = parsed(job).jobs.run;
+    const step = run.steps.find((each) => each.run?.includes("job run"))!;
+    expect(step.env).toEqual({ NODRAIL_TOKEN: "${{ secrets.NODRAIL_TOKEN }}" });
+    expect(gatesOf(job).secrets).toBe(true);
+    // Listed under secrets, it is passed once.
+    const listed = parsed({ ...job, secrets: ["NODRAIL_TOKEN"] }).jobs.run;
+    expect(
+      listed.steps.find((each) => each.run?.includes("job run"))!.env,
+    ).toEqual({ NODRAIL_TOKEN: "${{ secrets.NODRAIL_TOKEN }}" });
+  });
 
   test("connected: the agent's job has no OIDC token; two reporting jobs around it hold one", async () => {
     const job = jobs.find((one) => one.name === "on-issue")!;

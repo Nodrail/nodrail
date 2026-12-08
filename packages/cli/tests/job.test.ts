@@ -29,8 +29,9 @@ import {
 } from "@nodrail/sdk/ledger";
 import { admitLeases } from "../../sdk/src/lease-store.ts";
 import { parse, parseAllDocuments } from "yaml";
-import { keysField } from "@nodrail/sdk";
-import { jobsField } from "@nodrail/sdk/yaml";
+import { keysField, queriesField } from "@nodrail/sdk";
+import { compilePolicies, jobsField } from "@nodrail/sdk/yaml";
+import { runRef } from "@nodrail/sdk/command-line";
 import { jobClock, OUTCOME_EXIT } from "../src/commands/job.ts";
 import { withoutToken } from "../src/jobs/runner.ts";
 import {
@@ -41,7 +42,15 @@ import {
   quietPipe,
 } from "../src/jobs/launch.ts";
 import { HELP } from "../src/cli.ts";
-import { locked, RESOURCES, tools, windows } from "./support/setup-project.ts";
+import {
+  fileOf,
+  locked,
+  planFor,
+  project,
+  RESOURCES,
+  tools,
+  windows,
+} from "./support/setup-project.ts";
 
 const GIT_TESTS = 60_000;
 
@@ -142,7 +151,11 @@ else process.exit(code);
 }
 
 /** A git project with jobs, locked, the fake host on PATH; applied unless not. */
-async function jobProject({ applied = true, jobs = JOBS } = {}) {
+async function jobProject({
+  applied = true,
+  jobs = JOBS,
+  files = {} as Record<string, string>,
+} = {}) {
   const bin = tools();
   fakeHost(bin);
   const p = await locked(
@@ -153,6 +166,7 @@ async function jobProject({ applied = true, jobs = JOBS } = {}) {
       "event.json": JSON.stringify({
         issue: { key: "ENG-7", title: "Login {{ fails }}" },
       }),
+      ...files,
     },
     bin,
   );
@@ -226,6 +240,7 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
         NODRAIL_JOB_TOKEN: "<random, per invocation>",
       },
       secrets: [],
+      inputs: [],
       brief: "Fix ENG-7: Login {{ fails }} (manual)",
     });
     expect(p.calls()).toEqual([]);
@@ -1677,4 +1692,283 @@ test("docs/jobs.md: its example declares valid jobs, and its exit codes are the 
     expect(page).toMatch(
       new RegExp(`^\\| \`${outcome}\` .*\\| ${code} +\\|$`, "m"),
     );
+});
+
+test("docs/jobs.md: its inputs example reads queries it saves", () => {
+  const page = readFileSync(
+    new URL("../docs/jobs.md", import.meta.url),
+    "utf8",
+  );
+  const [, example = ""] = [
+    ...page.matchAll(/```yaml fragment\n([\s\S]*?)```/g),
+  ].map((match) => match[1]);
+  const declared = parse(example) as { queries: unknown; jobs: unknown };
+  const queries = queriesField.parse(declared.queries);
+  const jobs = jobsField.parse(declared.jobs);
+  const inputs = Object.values(jobs).flatMap((job) =>
+    Object.values(job.brief.inputs ?? {}),
+  );
+  expect(inputs.length).toBeGreaterThan(0);
+  for (const input of inputs) expect(queries).toHaveProperty(input.query);
+});
+
+const INPUT_JOBS = `keys:
+  issue:
+    from: [env:NODRAIL_ISSUE]
+    pattern: "[A-Z]+-\\\\d+"
+queries:
+  lessons: { where: { verdict: fail } }
+  scorecard: { group_by: revision, measures: [count] }
+jobs:
+  learn:
+    on: [{ manual: {} }]
+    runs_on: local
+    team: release
+    host: claude-code
+    brief:
+      template: "Lessons:\\n{{ inputs.lessons }}\\nCite: {{ inputs.lessons.ids }} ({{ inputs.lessons.count }})\\n{{ inputs.card }}"
+      inputs:
+        lessons: { query: lessons, limit: 2 }
+        card: { query: scorecard, since: 7d, limit: 0 }
+  remote:
+    on: [{ manual: {} }]
+    runs_on: command
+    command: [./launch.sh]
+    team: release
+    host: claude-code
+    brief:
+      template: "{{ inputs.lessons }}"
+      inputs: { lessons: { query: lessons } }
+`;
+
+describe("a job's inputs", { timeout: GIT_TESTS }, () => {
+  /** Steps a qa agent finished earlier, in this machine's ledger. */
+  function seed(p: { cwd: string; env: Record<string, string | undefined> }) {
+    const ledger = ledgerDirectory(p.cwd, p.env);
+    const now = Date.now();
+    const finish = (run: string, step: string, ago: number, verdict: string) =>
+      record(ledger, run, {
+        type: "step.finished",
+        step,
+        agent: "qa",
+        at: new Date(now - ago).toISOString(),
+        verdict,
+        findings: [],
+        usage: {},
+        revision: `sha256:${(ago > 2000 ? "1" : "2").repeat(64)}`,
+        receipt: {
+          name: "qa",
+          contract: `sha256:${"c".repeat(64)}`,
+          state: "valid",
+          via: "stop",
+          value: { verdict, note: "kept on this machine {{ event.x }}" },
+          findings: 0,
+          issues: [],
+          reason: null,
+        },
+      } as never);
+    finish("feat/a", "qa-1", 3000, "fail");
+    finish("feat/b", "qa-2", 2000, "fail");
+    finish("feat/c", "qa-3", 1000, "fail");
+    finish("feat/c", "qa-4", 500, "pass");
+  }
+
+  test("reads its saved queries into the brief, and records what it read", async () => {
+    const p = await jobProject({ jobs: INPUT_JOBS });
+    seed(p);
+    const ran = await p.run("job", "run", "learn");
+    expect(ran.err).toBe("");
+    expect(ran.code).toBe(0);
+    const [call] = p.calls();
+    const brief = call!.brief;
+    expect(brief).toContain(
+      "[input lessons: query lessons, local, last 30d, 2 steps]",
+    );
+    // Untrusted text: as JSON, never read as a placeholder.
+    expect(brief).toContain('"note":"kept on this machine {{ event.x }}"');
+    // One id a line, each a JSON string.
+    expect(brief).toContain('Cite: "feat/c#qa-3"\n"feat/b#qa-2" (2)');
+    // The newest two it asked for, and the scorecard's rows alone.
+    expect(brief).not.toContain("qa-1");
+    expect(brief).toContain(
+      `[input card: query scorecard, local, last 7d, 0 steps, by revision]\n{"count":1,"group":"sha256:${"1".repeat(64)}"}\n{"count":3,"group":"sha256:${"2".repeat(64)}"}`,
+    );
+    const [started] = readRun(ledgerDirectory(p.cwd, p.env), call!.run).filter(
+      (event) => event.type === "run.started",
+    );
+    expect(started).toMatchObject({
+      inputs: [
+        {
+          name: "lessons",
+          query: "lessons",
+          source: "local",
+          count: 2,
+          steps: [
+            { run: "feat/c", step: "qa-3" },
+            { run: "feat/b", step: "qa-2" },
+          ],
+        },
+        { name: "card", query: "scorecard", count: 0, steps: [] },
+      ],
+    });
+    const digest = (started as { inputs: { digest: string }[] }).inputs[0]!
+      .digest;
+    expect(digest).toMatch(/^sha256:[0-9a-f]{64}$/);
+    // The same saved query, the same digest, run after run.
+    await p.run("job", "run", "learn");
+    const again = readRun(ledgerDirectory(p.cwd, p.env), p.calls()[1]!.run)
+      .filter((event) => event.type === "run.started")
+      .map((event) => (event as { inputs: { digest: string }[] }).inputs[0]!);
+    expect(again[0]!.digest).toBe(digest);
+    // The listing says what the attempt read.
+    const listed = await p.run("runs", "query", "--list", "5");
+    expect(listed.code).toBe(0);
+    const shown = await p.run("runs", "query", "--group-by", "revision");
+    expect(shown.out).toContain(`sha256:${"1".repeat(64)}`);
+  });
+
+  test("a job that runs elsewhere gets only what may leave this machine", async () => {
+    const p = await jobProject({ applied: false, jobs: INPUT_JOBS });
+    seed(p);
+    const dry = await p.run("job", "run", "remote", "--dry-run", "--json");
+    expect(dry.err).toBe("");
+    const shown = JSON.parse(dry.out) as {
+      brief: string;
+      inputs: { count: number }[];
+    };
+    // Its receipt's contract isn't one the locked policy declares: no value leaves.
+    expect(shown.brief).not.toContain("kept on this machine");
+    expect(shown.brief).toContain('"value":null');
+    expect(shown.inputs[0]).toMatchObject({ count: 3 });
+    const plan = await p.run("plan");
+    expect(plan.out).toContain(
+      "Job remote's input lessons reads query lessons on this machine and goes to its command runner with only what may leave it",
+    );
+  });
+
+  test("a command job gets a receipt's shared fields from values read under its contract now, its runs by ref", async () => {
+    const shapes = `shapes:
+  review:
+    properties:
+      verdict: { values: [pass, fail], role: verdict }
+      ticket: { type: integer, min: 0 }
+      lesson: { type: string, max: 200, share: cloud }
+      note: { type: string, max: 200 }
+receipts:
+  publisher: { shape: review }
+`;
+    const p = await jobProject({
+      applied: false,
+      jobs: `${INPUT_JOBS}${shapes}`,
+      files: {
+        "resources/agents.yaml": RESOURCES["resources/agents.yaml"].replace(
+          "kind: Agent\nmetadata: { name: publisher }",
+          "kind: Agent\nmetadata: { name: publisher }\nspec: { receipt: publisher }",
+        ),
+      },
+    });
+    const effective = fileOf(
+      planFor(p, "claude-code"),
+      ".nodrail/effective.yaml",
+    );
+    const compiled = compilePolicies([{ name: "effective", text: effective }]);
+    if (!compiled.ok) throw new Error("the effective policy doesn't compile");
+    const document = compiled.document as {
+      receipts: Record<string, { contract: string }>;
+    };
+    const now = document.receipts.publisher!.contract;
+    const ledger = ledgerDirectory(p.cwd, p.env);
+    const finish = (
+      run: string,
+      step: string,
+      contract: string,
+      value: Record<string, unknown>,
+    ) =>
+      record(ledger, run, {
+        type: "step.finished",
+        step,
+        agent: "publisher",
+        at: new Date().toISOString(),
+        verdict: "fail",
+        findings: [],
+        usage: {},
+        receipt: {
+          name: "publisher",
+          contract,
+          state: "valid",
+          via: "stop",
+          value,
+          findings: 0,
+          issues: [],
+          reason: null,
+        },
+      } as never);
+    finish("job:fix:ENG-7", "p-1", now, {
+      verdict: "fail",
+      ticket: 7,
+      lesson: "Run the tests first",
+      note: "the customer is Acme",
+    });
+    // Read when ticket was free text, under the contract of the same name then.
+    finish("job:fix:ENG-8", "p-2", `sha256:${"0".repeat(64)}`, {
+      verdict: "fail",
+      ticket: "call Ana on +34 600 000 000",
+      lesson: "old lesson",
+      note: "old note",
+    });
+    const dry = await p.run("job", "run", "remote", "--dry-run", "--json");
+    expect(dry.err).toBe("");
+    const { brief } = JSON.parse(dry.out) as { brief: string };
+    expect(brief).toContain('"lesson":"Run the tests first"');
+    expect(brief).toContain('"ticket":7');
+    expect(brief).not.toContain("Acme");
+    expect(brief).not.toContain("old lesson");
+    expect(brief).not.toContain("Ana");
+    // Runs by their ref: a run's name holds the issue, a key kept here.
+    expect(brief).not.toContain("ENG-");
+    expect(brief).toContain(runRef("job:fix:ENG-7"));
+  });
+
+  test("a Cloud input's token stays with nodrail job run", () => {
+    const job = {
+      brief: {
+        template: "x",
+        inputs: {
+          card: { query: "q", limit: 0, source: "cloud" as const },
+        },
+      },
+    };
+    const env = { NODRAIL_TOKEN: "ndp_x", HOME: "/h" };
+    expect(withoutToken(env, "linux", job)).toEqual({ HOME: "/h" });
+    expect(withoutToken({ nodrail_token: "x" }, "win32", job)).toEqual({});
+    // Listed under secrets, the agent gets it for its own use.
+    expect(
+      withoutToken(env, "linux", { ...job, secrets: ["NODRAIL_TOKEN"] }),
+    ).toEqual(env);
+    // A job that reads no Cloud keeps it, for the hook's remote evidence.
+    expect(withoutToken(env, "linux", { brief: { template: "x" } })).toEqual(
+      env,
+    );
+  });
+
+  test("an empty ledger is an empty input, said so", async () => {
+    const p = await jobProject({ applied: false, jobs: INPUT_JOBS });
+    const dry = await p.run("job", "run", "learn", "--dry-run");
+    expect(dry.code).toBe(0);
+    expect(dry.out).toContain("[nothing matched]");
+    expect(dry.out).toContain("Cite:  (0)");
+  });
+
+  test("lock refuses an input whose query nodrail.yaml doesn't save", async () => {
+    const p = project({
+      ...RESOURCES,
+      "nodrail.yaml": `${RESOURCES["nodrail.yaml"]}${INPUT_JOBS.replace("query: scorecard", "query: nothing")}`,
+      "policies/base.yaml": POLICY,
+    });
+    const lock = await p.run("policy", "lock");
+    expect(lock.code).not.toBe(0);
+    expect(lock.err).toContain(
+      "Input card reads query nothing, which nodrail.yaml doesn't save under queries:",
+    );
+  });
 });

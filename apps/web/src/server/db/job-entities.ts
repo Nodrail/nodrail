@@ -73,6 +73,10 @@ import { EvidenceVerifier } from "./evidence-entities";
   "run_attempts_github",
   `("github_run_id" IS NULL) = ("github_repository" IS NULL) AND ("github_run_id" IS NULL) = ("github_run_attempt" IS NULL) AND ("github_run_id" IS NULL OR ("verifier_id" IS NOT NULL AND "github_run_id" ~ '^[0-9]{1,20}$' AND "github_run_attempt" BETWEEN 1 AND 99999 AND "github_repository" ~ '^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$'))`,
 )
+@Check(
+  "run_attempts_inputs",
+  `"inputs" IS NULL OR (jsonb_typeof("inputs") = 'array' AND pg_column_size("inputs") <= 32768 AND "started_at" IS NOT NULL)`,
+)
 export class JobAttempt {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -111,6 +115,12 @@ export class JobAttempt {
   @OptionalText() githubRunId!: string | null;
   @Column({ type: "integer", nullable: true }) githubRunAttempt!: number | null;
   @Clock() receivedAt!: Date;
+  /**
+   * What the attempt's inputs read, from its start (`run.inputs`): each
+   * input's saved query, digest, source and count, and the steps it
+   * showed by run ref and step id. Never a value.
+   */
+  @Column({ type: "jsonb", nullable: true }) inputs!: object[] | null;
   /** One reporter: the host's installation, or the job workflow's verifier. */
   @Fk(() => EvidenceVerifier, inWorkspace("verifier_id"), { nullable: true })
   verifier!: Relation<EvidenceVerifier> | null;

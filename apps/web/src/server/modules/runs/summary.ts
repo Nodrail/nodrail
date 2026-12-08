@@ -29,7 +29,9 @@ import {
 import {
   JOB_ATTEMPT_JOIN,
   jobRunsFilter,
+  inputRunRefs,
   RUN_JOB_SQL,
+  runIdsOf,
   runJobJson,
   toRunJob,
 } from "@/server/modules/job-runs/reads";
@@ -147,24 +149,36 @@ async function summaries(
     keyRef: row.key_ref,
   }));
   const usage = await usageByRun(context, environmentId, runs);
+  const runIds = await runIdsOf(
+    context,
+    environmentId,
+    inputRunRefs(rows.map((row) => row.job)),
+  );
   const outcomes = await outcomesByRunKey(
     context,
     environmentId,
     rows.map((row) => row.key),
   );
   return rows.map((row, at) =>
-    toSummary(
-      row,
-      usage.get(connectedRunKey(runs[at]!)) ?? null,
-      outcomes.get(row.key) ?? null,
-    ),
+    toSummary(row, {
+      usage: usage.get(connectedRunKey(runs[at]!)) ?? null,
+      outcome: outcomes.get(row.key) ?? null,
+      runIds,
+    }),
   );
 }
 
 const toSummary = (
   row: SummaryRow,
-  usage: RunUsageDto | null,
-  outcome: PrOutcomeDto | null,
+  {
+    usage,
+    outcome,
+    runIds,
+  }: {
+    usage: RunUsageDto | null;
+    outcome: PrOutcomeDto | null;
+    runIds: ReadonlyMap<string, string>;
+  },
 ): RunSummaryDto => ({
   id: row.id,
   key: row.key,
@@ -189,7 +203,7 @@ const toSummary = (
   stop: toStop(row),
   active: row.active,
   outcome,
-  job: toRunJob(row.job),
+  job: toRunJob(row.job, runIds),
 });
 
 /** Runs with an action this outcome describes; the event list's outcomes. */

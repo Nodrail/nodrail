@@ -1,5 +1,6 @@
 // A job's brief: a template with `{{ path }}` placeholders, filled from the
-// event that started the job and the job itself. Substitution only: no
+// event that started the job, the job itself and its inputs (saved queries
+// read before it starts, job-inputs.ts). Substitution only: no
 // expressions, filters or code, and one pass, so a value that holds `{{`
 // stays text. Values are untrusted: control characters go, each value is
 // cut at MAX_BRIEF_VALUE characters, and a whole brief over MAX_BRIEF is
@@ -27,18 +28,31 @@ export const MAX_BRIEF_VALUE = 20_000;
 /** A rendered brief is at most this many characters. */
 export const MAX_BRIEF = 100_000;
 
-/** What a placeholder may name: the event's fields, or the job's own. */
-export const BRIEF_ROOTS = ["event", "job"] as const;
+/** What a placeholder may name: the event's fields, the job's own, or an input. */
+export const BRIEF_ROOTS = ["event", "job", "inputs"] as const;
 /** The job's own fields a brief can name. */
 export const JOB_PATHS = ["job.name", "job.trigger"] as const;
+/** What a brief can name of an input besides its results: `inputs.<name>.ids`. */
+export const INPUT_PARTS = ["ids", "count"] as const;
 
 const PLACEHOLDER = /\{\{([^{}]*)\}\}/g;
-const PATH = /^(?:event|job)(?:\.[A-Za-z0-9_-]{1,64}){1,8}$/;
+const PATH = /^(?:event|job|inputs)(?:\.[A-Za-z0-9_-]{1,64}){1,8}$/;
 
-/** What fills a brief: the event as given, and the job's name and trigger. */
+/**
+ * An input as a brief holds it (job-inputs.ts): its results as one block of
+ * text, the ids of the records shown in it, one a line, and how many the
+ * query returned.
+ */
+export type RenderedInput = { text: string; ids: string; count: number };
+
+/**
+ * What fills a brief: the event as given, the job's name and trigger, and
+ * each declared input, read before the brief is filled.
+ */
 export type BriefScope = {
   event: unknown;
   job: { name: string; trigger: string };
+  inputs?: Readonly<Record<string, RenderedInput>>;
 };
 
 /** The paths a template names, in order, or why one can't be a path. */
@@ -50,7 +64,17 @@ export function placeholders(
     const path = match[1]!.trim();
     if (!PATH.test(path))
       return {
-        problem: `{{${match[1]}}} isn't a path: write {{ event.<field> }} or {{ job.name }}, dot-separated, nothing else`,
+        problem: `{{${match[1]}}} isn't a path: write {{ event.<field> }}, {{ job.name }} or {{ inputs.<name> }}, dot-separated, nothing else`,
+      };
+    const parts = path.split(".");
+    if (
+      parts[0] === "inputs" &&
+      (parts.length > 3 ||
+        (parts.length === 3 &&
+          !(INPUT_PARTS as readonly string[]).includes(parts[2]!)))
+    )
+      return {
+        problem: `{{ ${path} }}: an input is {{ inputs.<name> }}, {{ inputs.<name>.ids }} or {{ inputs.<name>.count }}`,
       };
     if (
       path.startsWith("job.") &&
@@ -95,6 +119,19 @@ export class BriefError extends Error {}
 
 /** The value at a dotted path, own fields only; undefined when there is none. */
 function valueAt(scope: BriefScope, path: string): unknown {
+  const [root, name, part] = path.split(".");
+  if (root === "inputs") {
+    const input =
+      scope.inputs && Object.hasOwn(scope.inputs, name!)
+        ? scope.inputs[name!]
+        : undefined;
+    if (!input) return undefined;
+    return part === "ids"
+      ? input.ids
+      : part === "count"
+        ? input.count
+        : input.text;
+  }
   let value: unknown = scope;
   for (const part of path.split(".")) {
     if (Array.isArray(value)) {
@@ -130,7 +167,9 @@ function cutAt(text: string, max: number) {
 function valueText(path: string, value: unknown) {
   if (value === undefined)
     throw new BriefError(
-      `{{ ${path} }} names nothing in the ${path.split(".")[0]}`,
+      path.startsWith("inputs.")
+        ? `{{ ${path} }} names no input the job declares under brief.inputs`
+        : `{{ ${path} }} names nothing in the ${path.split(".")[0]}`,
     );
   if (typeof value === "number" && Number.isFinite(value)) return String(value);
   if (typeof value === "boolean") return String(value);

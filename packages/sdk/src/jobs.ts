@@ -9,6 +9,7 @@ import type { KeyDeclarations, KeyValues } from "./keys.ts";
 import { BriefError, renderBrief, type BriefScope } from "./job-brief.ts";
 import type { JobTrigger } from "./project-manifest.ts";
 import { filterText, githubEvents } from "./job-triggers.ts";
+import { CLOUD_INPUT_TOKEN, readsCloud } from "./job-inputs.ts";
 import type { ProjectSetup, SetupJob } from "./project-resources.ts";
 
 export {
@@ -25,9 +26,43 @@ export {
   placeholders,
   renderBrief,
   type BriefScope,
+  type RenderedInput,
   type JobOutcome,
   type JobTriggerKind,
 } from "./job-brief.ts";
+
+export {
+  INPUT_SOURCES,
+  JOB_INPUT_NAME,
+  MAX_INPUT_LIMIT,
+  MAX_INPUT_STRING,
+  MAX_INPUT_TEXT,
+  MAX_INPUTS_TEXT,
+  MAX_JOB_INPUTS,
+  MAX_PROVENANCE_IDS,
+  canonicalJson,
+  inputProblems,
+  inputQuery,
+  runsElsewhere,
+  CLOUD_INPUT_TOKEN,
+  readsCloud,
+  type InputSource,
+  type JobInput,
+} from "./job-inputs.ts";
+export {
+  ROWS_KEPT_HERE,
+  inputRoom,
+  leavingAnswer,
+  leavingRecord,
+  provenanceOf,
+  renderInput,
+  stepIdOf,
+  usageFieldShared,
+  type CurrentContract,
+  type InputProvenance,
+  type InputReading,
+  type LeavingContext,
+} from "./job-input-reading.ts";
 
 /** Run keys are at most this long, as runs take them. */
 const MAX_RUN_KEY = 200;
@@ -122,15 +157,39 @@ function triggerText(each: JobTrigger) {
   return `${events.join(" or ")}${github.if ? ` where ${filterText(github.if)}` : ""}`;
 }
 
+/**
+ * What plan says of a job's inputs: what each reads, and, for a job that
+ * runs elsewhere, that a local answer leaves with only what may leave.
+ */
+function inputNotes(job: SetupJob) {
+  const notes = Object.entries(job.brief.inputs ?? {}).map(([name, input]) =>
+    input.source === "local" && job.runs_on !== "local"
+      ? `Job ${job.name}'s input ${name} reads query ${input.query} on this machine and goes to its ${job.runs_on} runner with only what may leave it: runs by their ref, each receipt's fields its contract now declares share: cloud from values read under that contract, and no rows grouped or summed by a field kept here (a receipt's value, a key not shared, a usage field a contract keeps local).`
+      : input.source === "cloud" && job.runs_on !== "local"
+        ? `Job ${job.name}'s input ${name} reads query ${input.query} from the control plane (up to ${input.limit} steps, every project of the environment) and goes to its ${job.runs_on} runner with its runs by their ref.`
+        : `Job ${job.name}'s input ${name} reads query ${input.query} (${input.source}, up to ${input.limit} steps).`,
+  );
+  if (readsCloud(job))
+    notes.push(
+      job.runs_on === "github-actions"
+        ? `Job ${job.name} reads Cloud with the repository secret ${CLOUD_INPUT_TOKEN}, which its workflow passes to nodrail job run; the agent gets it only if the job lists it under secrets.`
+        : `Job ${job.name} reads Cloud with ${CLOUD_INPUT_TOKEN} or your login; the host doesn't get ${CLOUD_INPUT_TOKEN} unless the job lists it under secrets.`,
+    );
+  return notes;
+}
+
 /** What plan says of each job: where it runs, and what starts it there. */
 export function jobNotes(jobs: readonly SetupJob[]) {
-  return jobs.map((job) => {
-    if (job.runs_on === "github-actions")
-      return `Job ${job.name} runs on GitHub Actions, in ${jobWorkflowPath(job.name)}, on ${job.on.map(triggerText).join("; ")}.`;
-    if (job.runs_on === "command")
-      return `Job ${job.name} runs through its command (${job.command!.join(" ")}): nodrail job run ${job.name} hands it the brief, and the rules hold only where that side runs nodrail's hook.`;
-    return `Job ${job.name} runs here, when a person or CI runs nodrail job run ${job.name}.`;
-  });
+  return jobs.flatMap((job) => [runnerNote(job), ...inputNotes(job)]);
+}
+
+/** Where a job runs, and what starts it there. */
+function runnerNote(job: SetupJob) {
+  if (job.runs_on === "github-actions")
+    return `Job ${job.name} runs on GitHub Actions, in ${jobWorkflowPath(job.name)}, on ${job.on.map(triggerText).join("; ")}.`;
+  if (job.runs_on === "command")
+    return `Job ${job.name} runs through its command (${job.command!.join(" ")}): nodrail job run ${job.name} hands it the brief, and the rules hold only where that side runs nodrail's hook.`;
+  return `Job ${job.name} runs here, when a person or CI runs nodrail job run ${job.name}.`;
 }
 
 /** One run of a job, ready to launch. */

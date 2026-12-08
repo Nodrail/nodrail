@@ -55,6 +55,28 @@ export const jobName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 
 // ── Reads ──────────────────────────────────────────────────────────────────
 
+/**
+ * One input an attempt read, as kept and read (snake_case): its query,
+ * where it read, how many steps, and the steps shown with their run here.
+ */
+export const attemptInputRead = z.object({
+  name: z.string(),
+  query: z.string(),
+  source: z.enum(["local", "cloud"]),
+  count: z.number().int(),
+  steps: z.array(z.object({ step: z.string(), run_id: z.uuid().nullable() })),
+});
+
+/** One input an attempt read: its query, how many steps, and those shown. */
+export type AttemptInputDto = {
+  name: string;
+  query: string;
+  source: "local" | "cloud";
+  count: number;
+  /** The steps shown, each with this environment's run it was in, if known. */
+  steps: { step: string; runId: string | null }[];
+};
+
 /** One attempt of a job in a run, newest first in its run. */
 export type RunAttemptDto = {
   invocation: string;
@@ -68,6 +90,13 @@ export type RunAttemptDto = {
   exitCode: number | null;
   /** Whom the outcome is from; null while it runs. */
   outcomeBasis: OutcomeBasis | null;
+  /**
+   * What the attempt's inputs read, as its start reported (J5): each
+   * input's saved query, where it read and how many steps it returned, and
+   * the steps its brief showed, each with the run it maps to here, when
+   * one does. Empty when it read none or its host didn't say.
+   */
+  inputs: AttemptInputDto[];
   /** The GitHub Actions run, from its workflow's token; null elsewhere. */
   github: {
     repository: string;

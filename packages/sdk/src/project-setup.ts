@@ -12,6 +12,7 @@ import type { ProjectHost, ProjectInput, ProjectProblem } from "./project.ts";
 import type { ProjectManifest } from "./project-manifest.ts";
 import { declareAgent } from "./project-agents.ts";
 import { jobProblems } from "./jobs.ts";
+import { inputProblems } from "./job-inputs.ts";
 import {
   inProject,
   isWrittenPlace,
@@ -78,7 +79,10 @@ function readSettings(setup: ProjectSetup, manifest: ProjectManifest) {
   };
 }
 
-/** The jobs, each checked against the team, its agents and the hosts. */
+/**
+ * The jobs, each checked against the team, its agents and the hosts, and
+ * its inputs against the saved queries and the connection.
+ */
 function readJobs(
   context: SetupContext,
   manifest: ProjectManifest,
@@ -88,7 +92,10 @@ function readJobs(
   for (const [name, spec] of Object.entries(manifest.jobs ?? {})) {
     const job = { name, ...spec };
     setup.jobs.push(job);
-    for (const message of jobProblems(job, setup))
+    for (const message of [
+      ...jobProblems(job, setup),
+      ...inputProblems(job, manifest.queries, manifest.connect !== undefined),
+    ])
       context.problem(`jobs.${name}`, path, message);
   }
 }

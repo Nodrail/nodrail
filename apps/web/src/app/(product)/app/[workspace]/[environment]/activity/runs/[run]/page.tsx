@@ -67,7 +67,7 @@ export default async function RunPage({
           run={run}
           canManage={canManage}
         />
-        <RunJobPanel job={run.job} />
+        <RunJobPanel job={run.job} base={base} />
         <div data-tour="run-timeline">
           <Card
             title="Timeline"

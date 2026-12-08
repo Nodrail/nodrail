@@ -4,11 +4,18 @@
 // GitHub token) from a verifier an admin let send them. The same event
 // again is one row; the runs list shows and filters each run's job and how
 // its newest attempt stands; Insights counts each job's outcomes.
+import { randomBytes } from "node:crypto";
 import { NextRequest } from "next/server";
 import { describe, expect, test, vi } from "vitest";
 import { POST as actionsRoute } from "@/app/api/v1/runs/lifecycle/route";
 import { POST as runtimeRoute } from "@/app/api/v1/runtime/runs/lifecycle/route";
-import { MAX_LIFECYCLE_BODY_BYTES } from "@/contracts/v1/job-lifecycle";
+import {
+  MAX_ATTEMPT_INPUTS,
+  MAX_INPUT_STEP_ID,
+  MAX_INPUT_STEPS,
+  MAX_LIFECYCLE_BODY_BYTES,
+} from "@/contracts/v1/job-lifecycle";
+import { MAX_RUNTIME_BODY_BYTES } from "@/contracts/v1/runtime";
 import { JobAttempts9999997600000 } from "@/server/db/migrations/9999997600000-JobAttempts";
 import {
   asSystem,
@@ -35,6 +42,9 @@ import { getRun, listRuns } from "@/server/modules/runs";
 import { publishIntendedRevision } from "@/server/modules/inventory";
 import { createWebhook } from "@/server/modules/webhooks";
 import { lifecycleItem } from "@nodrail/sdk/ledger";
+import { forServer } from "@nodrail/sdk/command-line";
+import { CONTROL_PLANE_FEATURES } from "@nodrail/sdk/protocol";
+import { recordStep } from "@/server/modules/runs/steps";
 import {
   actionsClaims,
   ciPost,
@@ -302,6 +312,146 @@ describe("from a connected host", () => {
     expect(await attempts(w)).toMatchObject([
       { trigger: "github", runner: "command", host: true },
     ]);
+  });
+
+  test("a start's inputs are kept as ids, and each step links to its run here", async () => {
+    const { w, token } = await connected();
+    // A run this installation reported: the steps of an input name it.
+    await withRuntime(token, "actions:submit", (context) =>
+      recordStep(context, {
+        run: { key: "feat/source" },
+        step: { id: "qa-1", agent: "qa" },
+        event: "started",
+      }),
+    );
+    const item = lifecycleItem(
+      RUN,
+      {
+        type: "run.started",
+        at: minutesAgo(1),
+        job: JOB,
+        trigger: "manual",
+        invocation: "abcdef02",
+        attempt: 1,
+        deadline: minutesAgo(-61),
+        inputs: [
+          {
+            name: "lessons",
+            query: "held-gates",
+            digest: `sha256:${"3".repeat(64)}`,
+            source: "local",
+            count: 2,
+            steps: [
+              { run: "feat/source", step: "qa-1" },
+              { run: "feat/elsewhere", step: "qa-9" },
+            ],
+          },
+        ],
+      },
+      { runner: "local", trigger: "manual" },
+    );
+    // Runs go by their ref, never by name.
+    expect(JSON.stringify(item)).not.toContain("feat/source");
+    // A control plane that doesn't read run.inputs gets the start without them.
+    const bare = forServer(item!, new Set(["run.lifecycle"]));
+    expect(bare.lifecycle).not.toHaveProperty("inputs");
+    await withRuntime(token, "actions:submit", (context) =>
+      recordLifecycle(
+        context,
+        forServer(item!, new Set(CONTROL_PLANE_FEATURES)),
+      ),
+    );
+    const [run] = (await runs(w, { job: JOB })).runs;
+    const [source] = (await runs(w, { q: "feat/source" })).runs;
+    const page = (id: string) =>
+      withWorkspace(w.owner, w.id, (context) => getRun(context, ENV, id));
+    // The list and the run's own read alike.
+    expect(run!.job!.attempts[0]!.inputs).toEqual(
+      (await page(run!.id)).job!.attempts[0]!.inputs,
+    );
+    expect(run!.job!.attempts[0]!.inputs).toEqual([
+      {
+        name: "lessons",
+        query: "held-gates",
+        source: "local",
+        count: 2,
+        steps: [
+          { step: "qa-1", runId: source!.id },
+          { step: "qa-9", runId: null },
+        ],
+      },
+    ]);
+    const [kept]: { inputs: unknown }[] = await admin.query(
+      `SELECT inputs FROM nodrail.run_attempts WHERE workspace_id = $1`,
+      [w.id],
+    );
+    expect(JSON.stringify(kept!.inputs)).not.toContain("feat/");
+    // The end that follows keeps them; one with inputs is refused.
+    await record(token, finished({ invocation: "abcdef02" }));
+    expect((await page(run!.id)).job!.attempts[0]!.inputs).toHaveLength(1);
+    expect(
+      await outcomeOf(
+        record(token, finished({ invocation: "abcdef03", inputs: [] })),
+      ),
+    ).toBe("INVALID_INPUT");
+  });
+
+  test("the most a start can name fits what the column keeps", async () => {
+    const { w, token } = await connected();
+    // Random text compresses least: the largest the column ever stores.
+    const noise = (length: number) =>
+      randomBytes(length).toString("base64url").slice(0, length);
+    const inputs = Array.from({ length: MAX_ATTEMPT_INPUTS }, (_, index) => ({
+      name: `i${index}${"x".repeat(30)}`,
+      query: `q${index}${"y".repeat(61)}`,
+      digest: `sha256:${"3".repeat(64)}`,
+      source: "local" as const,
+      count: 1_000_000,
+      steps: Array.from({ length: MAX_INPUT_STEPS }, () => ({
+        run: randomBytes(16).toString("hex"),
+        step: noise(MAX_INPUT_STEP_ID),
+      })),
+    }));
+    const start = (invocation: string) =>
+      forServer(
+        lifecycleItem(
+          RUN,
+          {
+            type: "run.started",
+            at: minutesAgo(1),
+            job: JOB,
+            trigger: "manual",
+            invocation,
+            attempt: 1,
+            deadline: minutesAgo(-61),
+            inputs,
+          },
+          { runner: "local", trigger: "manual" },
+        )!,
+        new Set(CONTROL_PLANE_FEATURES),
+      );
+    const item = start("abcdef04");
+    expect(JSON.stringify(item).length).toBeLessThan(MAX_RUNTIME_BODY_BYTES);
+    await withRuntime(token, "actions:submit", (context) =>
+      recordLifecycle(context, item),
+    );
+    const [kept]: { size: number }[] = await admin.query(
+      `SELECT pg_column_size(inputs) AS size FROM nodrail.run_attempts
+       WHERE workspace_id = $1 AND invocation = 'abcdef04'`,
+      [w.id],
+    );
+    // Kept whole, with room to spare under the 32 KiB check.
+    expect(kept!.size).toBeLessThan(32_768 - 2_048);
+    // One step id longer is refused before it reaches the column.
+    const longer = start("abcdef05") as {
+      lifecycle: { inputs: typeof inputs };
+    };
+    longer.lifecycle.inputs[0]!.steps[0]!.step = noise(MAX_INPUT_STEP_ID + 1);
+    await expect(
+      withRuntime(token, "actions:submit", (context) =>
+        recordLifecycle(context, longer),
+      ),
+    ).rejects.toThrow("INVALID_INPUT");
   });
 
   test("a member who sees some agents sees only their runs' attempts", async () => {

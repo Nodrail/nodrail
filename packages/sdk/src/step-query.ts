@@ -267,6 +267,12 @@ export type ListedStep = {
   step: string;
   at: string;
   record: StepRecord;
+  /**
+   * The digest of the declared receipt's contract the step's value was
+   * read with (local only): what tells a value read under an older
+   * contract of the same name from one read under the agent's now.
+   */
+  contract_digest?: string;
   /** The job the run belongs to and how it stands, when a job ran in it (local only). */
   job?: JobState;
 };

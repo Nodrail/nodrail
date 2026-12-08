@@ -13,6 +13,7 @@ import { hookCredential } from "./hook-credential.ts";
 import type { JobTriggerKind } from "./job-brief.ts";
 import { withKeys, type KeyValues } from "./keys.ts";
 import type { JOB_RUNNERS } from "./project-manifest.ts";
+import { runRef } from "./reporting-spans.ts";
 import type { RunEvent } from "./runs.ts";
 import { enqueue, wakeSender } from "./telemetry.ts";
 
@@ -20,6 +21,38 @@ export type JobRunner = (typeof JOB_RUNNERS)[number];
 
 type Started = Extract<RunEvent, { type: "run.started" }>;
 type Finished = Extract<RunEvent, { type: "run.finished" }>;
+
+/** Steps of one input a start reports, at most: the ledger keeps more. */
+export const MAX_REPORTED_INPUT_STEPS = 20;
+
+/** A run as the control plane knows it: by its ref, which reports already are. */
+/**
+ * The longest step id a start reports; a longer one is left out, which
+ * keeps the most a start can carry under what the control plane keeps.
+ */
+export const MAX_REPORTED_STEP_ID = 100;
+
+/**
+ * What a start's inputs read, as the control plane takes it (`run.inputs`):
+ * each input's query, digest, where it read and how many steps, and up to
+ * MAX_REPORTED_INPUT_STEPS of the steps shown, each by its run's ref (a
+ * hash of the run's name, as reports name runs, always: a Cloud answer's
+ * run is a connected run's name, whose hash the control plane keeps as
+ * its `key_ref`) and its step id, up to MAX_REPORTED_STEP_ID characters. Never a
+ * value, and never a run's name, which can hold a key kept on the machine.
+ */
+const reportedInputs = (inputs: NonNullable<Started["inputs"]>) =>
+  inputs.map((input) => ({
+    name: input.name,
+    query: input.query,
+    digest: input.digest,
+    source: input.source,
+    count: input.count,
+    steps: input.steps
+      .filter((step) => step.step.length <= MAX_REPORTED_STEP_ID)
+      .slice(0, MAX_REPORTED_INPUT_STEPS)
+      .map((step) => ({ run: runRef(step.run), step: step.step })),
+  }));
 
 /** What every lifecycle item says of its attempt, besides the ledger event. */
 export type AttemptOf = {
@@ -32,7 +65,8 @@ export type AttemptOf = {
 /**
  * One attempt starting or ending, as the control plane takes it: the job,
  * what started it, which invocation and attempt, where it runs, and its
- * start's deadline or its end's outcome and exit code. The token digest a
+ * start's deadline and what its inputs read, or its end's outcome and
+ * exit code. The token digest a
  * start records stays in the ledger: it proves a session only here. Null
  * for an event without an invocation, which only a preview build wrote.
  */
@@ -58,6 +92,9 @@ export function lifecycleItem(
             ...common,
             event: "started",
             ...(event.deadline ? { deadline: event.deadline } : {}),
+            ...(event.inputs?.length
+              ? { inputs: reportedInputs(event.inputs) }
+              : {}),
           }
         : {
             ...common,

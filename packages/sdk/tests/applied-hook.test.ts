@@ -3,6 +3,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readdirSync,
+  readFileSync,
   statSync,
   rmSync,
   writeFileSync,
@@ -168,6 +169,48 @@ test("a corrupt apply record cannot authorize a previously verified session", ()
         starting: true,
       }),
     ).toBe(true);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("a record an older nodrail wrote, before revisions.json, holds while that file doesn't exist", () => {
+  const folder = mkdtempSync(join(tmpdir(), "nodrail-apply-older-"));
+  const project = join(folder, "project");
+  const home = join(folder, "home");
+  try {
+    mkdirSync(join(project, ".claude"), { recursive: true });
+    mkdirSync(join(project, ".nodrail"), { recursive: true });
+    writeFileSync(
+      join(project, ".claude", "settings.json"),
+      JSON.stringify(settings),
+    );
+    writeFileSync(join(project, ".nodrail", "effective.yaml"), "version: 2\n");
+    recordAppliedHook(home, project, settings);
+    // As the release before wrote it: one file fewer, the last.
+    const records = join(home, ".nodrail", "applied-hooks");
+    const name = readdirSync(records).find(
+      (entry) => !entry.startsWith("session-"),
+    )!;
+    const path = join(records, name);
+    const record = JSON.parse(readFileSync(path, "utf8")) as {
+      files: (string | null)[];
+    };
+    writeFileSync(
+      path,
+      JSON.stringify({ ...record, files: record.files.slice(0, -1) }),
+      { mode: 0o600 },
+    );
+    const allowed = () =>
+      deferToAppliedHook(home, project, project, { id: "old", starting: true });
+    expect(allowed()).toBe(true);
+    // A revisions file planted since doesn't match what was applied.
+    writeFileSync(join(project, ".nodrail", "revisions.json"), "{}");
+    expect(allowed()).toBe(false);
+    rmSync(join(project, ".nodrail", "revisions.json"));
+    // A file it did list still has to match.
+    writeFileSync(join(project, ".nodrail", "effective.yaml"), "version: 3\n");
+    expect(allowed()).toBe(false);
   } finally {
     rmSync(folder, { recursive: true, force: true });
   }

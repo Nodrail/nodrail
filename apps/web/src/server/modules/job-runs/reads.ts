@@ -77,7 +77,12 @@ export function jobRunsFilter(
   return [by(job, "job", "a.job"), by(outcome, "outcome", standing)].join("\n");
 }
 
-/** The run's job as JSON, its newest attempts with it; null for other runs. */
+/**
+ * The run's job as JSON, its newest attempts with it, each with its inputs
+ * as kept (`runIdsOf` maps their steps' run refs to runs, in a query of
+ * its own: a reference to the runs table here slows the whole summary's
+ * plan); null for other runs.
+ */
 export const RUN_JOB_SQL = (r: string) => `
   CASE WHEN job_attempt.job IS NULL THEN NULL ELSE json_build_object(
     'name', job_attempt.job, 'trigger', job_attempt.trigger,
@@ -89,7 +94,7 @@ export const RUN_JOB_SQL = (r: string) => `
                a.invocation, a.attempt, a.trigger, a.runner,
                a.started_at, a.finished_at, ${standing} AS outcome,
                a.exit_code, a.outcome_basis, a.github_repository, a.github_run_id,
-               a.github_run_attempt
+               a.github_run_attempt, a.inputs
         FROM nodrail.run_attempts a
         WHERE ${attemptsOf(r)}
         ORDER BY ${newestFirst}
@@ -98,6 +103,15 @@ export const RUN_JOB_SQL = (r: string) => `
   ) END`;
 
 const at = z.string().nullable();
+
+/** An input as `run_attempts.inputs` keeps it: its steps by run ref. */
+const keptInput = z.object({
+  name: z.string(),
+  query: z.string(),
+  source: z.enum(["local", "cloud"]),
+  count: z.number(),
+  steps: z.array(z.object({ run: z.string(), step: z.string() })),
+});
 
 /** The job column as the runs list reads it. */
 export const runJobJson = z
@@ -119,6 +133,7 @@ export const runJobJson = z
         github_repository: z.string().nullable(),
         github_run_id: z.string().nullable(),
         github_run_attempt: z.number().nullable(),
+        inputs: z.array(keptInput).nullish(),
       }),
     ),
   })
@@ -127,8 +142,46 @@ export const runJobJson = z
 const iso = (value: string | null) =>
   value === null ? null : new Date(value).toISOString();
 
+type RunJobRow = z.infer<typeof runJobJson>;
+
+/** The run refs the jobs' attempts' inputs name, each once. */
+export const inputRunRefs = (jobs: readonly RunJobRow[]) => [
+  ...new Set(
+    jobs.flatMap((job) =>
+      (job?.attempts ?? []).flatMap((a) =>
+        (a.inputs ?? []).flatMap((input) =>
+          input.steps.map((step) => step.run),
+        ),
+      ),
+    ),
+  ),
+];
+
+/**
+ * Each run ref's run in this environment (by `runs_key_ref`), the newest
+ * when two installations share a key; one indexed read for a whole list.
+ */
+export async function runIdsOf(
+  context: WorkspaceContext,
+  environmentId: string,
+  refs: readonly string[],
+): Promise<Map<string, string>> {
+  if (!refs.length) return new Map();
+  const rows: { key_ref: string; id: string }[] = await context.manager.query(
+    `SELECT DISTINCT ON (key_ref) key_ref, id FROM nodrail.runs
+     WHERE workspace_id = $1 AND environment_id = $2
+       AND key_ref = ANY($3::text[])
+     ORDER BY key_ref, last_activity_at DESC`,
+    [context.workspaceId, environmentId, refs],
+  );
+  return new Map(rows.map((row) => [row.key_ref, row.id]));
+}
+
 /** The run's job as its summary carries it, with a link to each GitHub run. */
-export function toRunJob(row: z.infer<typeof runJobJson>): RunJobDto | null {
+export function toRunJob(
+  row: RunJobRow,
+  runIds: ReadonlyMap<string, string> = new Map(),
+): RunJobDto | null {
   if (!row) return null;
   return {
     name: row.name,
@@ -144,6 +197,16 @@ export function toRunJob(row: z.infer<typeof runJobJson>): RunJobDto | null {
       outcome: a.outcome,
       exitCode: a.exit_code,
       outcomeBasis: a.outcome_basis,
+      inputs: (a.inputs ?? []).map((input) => ({
+        name: input.name,
+        query: input.query,
+        source: input.source,
+        count: input.count,
+        steps: input.steps.map((step) => ({
+          step: step.step,
+          runId: runIds.get(step.run) ?? null,
+        })),
+      })),
       github:
         a.github_repository && a.github_run_id && a.github_run_attempt
           ? {

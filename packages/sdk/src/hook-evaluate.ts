@@ -1,3 +1,4 @@
+import { revisionReader } from "./agent-revisions.ts";
 import { accessChecks, endDispatch } from "./hook-access.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { allowQuietly, type HookResult } from "./actions.ts";
@@ -74,6 +75,7 @@ export function hookOptions(
     // A job's Claude Code session prompts nobody: the rules' allow stands.
     jobAllows: host === "claude-code" && !session?.event.copilot && !!job,
     jobAttempt: job,
+    revision: revisionReader(paths),
     unmatched:
       values.unmatched === "allow" ? ("allow" as const) : ("deny" as const),
     ...identityOf(values),

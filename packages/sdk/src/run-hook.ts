@@ -90,6 +90,7 @@ function stepEntry(
     via: "stop",
     at,
     cwd: place.cwd,
+    revision: options.revision?.(step.agent) ?? null,
   });
 }
 
@@ -287,6 +288,7 @@ function handback(
           via: "handback",
           at: options.now.toISOString(),
           cwd: place.cwd,
+          revision: options.revision?.(step.agent) ?? null,
         });
     if (entry?.receipt && entry.receipt.state !== "valid")
       return resend(entry.receipt.reason ?? "it doesn't follow the contract");

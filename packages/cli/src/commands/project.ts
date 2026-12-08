@@ -343,6 +343,8 @@ export function frozenPolicy({
     text: plan.effective!.text,
     ...setupOf(plan),
     workspace: workspaceCheck(project.lock, plan.lock),
+    /** The nodrail.yaml checked against the lock, as it was read. */
+    manifest: project.manifest,
   };
 }
 

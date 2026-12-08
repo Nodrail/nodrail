@@ -11,7 +11,7 @@
 import { redact } from "../redact.ts";
 import { characters } from "./limits.ts";
 import type { ResolvedProperty, ResolvedShape } from "./types.ts";
-import type { ValueIssue } from "./validate.ts";
+import { scalarValid, type ValueIssue } from "./validate.ts";
 
 export type Share = "local" | "cloud";
 
@@ -162,7 +162,9 @@ function keptValue(
     return Array.isArray(value)
       ? value.map((item) => keptValue(property.of, item, budget))
       : undefined;
-  return value;
+  // Never a value the property doesn't take: a string where an integer
+  // is declared, say, which an older contract of the same name allowed.
+  return scalarValid(property, value) ? value : undefined;
 }
 
 function keptObject(

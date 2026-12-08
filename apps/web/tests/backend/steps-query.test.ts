@@ -605,6 +605,77 @@ describe("reported steps", () => {
     ]);
   });
 
+  test("groups by the agent's revision, connected and reported alike", async () => {
+    const before = `sha256:${"1".repeat(64)}`;
+    const after = `sha256:${"2".repeat(64)}`;
+    const { w, token } = await rig();
+    // Connected: the hook sends the revision with the finish.
+    const finish = async (id: string, verdict: string, revision?: string) => {
+      await step(token, {
+        run: { key: "feat/skill" },
+        step: { id, agent: "qa" },
+        event: "started",
+      });
+      await step(token, {
+        run: { key: "feat/skill" },
+        step: { id, agent: "qa" },
+        event: "finished",
+        receipt: { text: `\`\`\`nodrail-receipt\nverdict: ${verdict}\n\`\`\`` },
+        ...(revision ? { revision } : {}),
+      });
+    };
+    await finish("qa-1", "fail", before);
+    await finish("qa-2", "pass", after);
+    await finish("qa-3", "pass");
+    // A revision goes with a finish only.
+    await expect(
+      step(token, {
+        run: { key: "feat/skill" },
+        step: { id: "qa-4", agent: "qa" },
+        event: "started",
+        revision: after,
+      }),
+    ).rejects.toThrow("INVALID_INPUT");
+    // Reported: a local hook's span carries it as an attribute.
+    const attrs = receiptAttributes();
+    const sent = await send(
+      await reportingToken(w, w.owner),
+      [
+        span("nodrail.run.event", {
+          "nodrail.machine": attrs["nodrail.machine"],
+          "nodrail.host": attrs["nodrail.host"],
+          "nodrail.agent": "qa",
+          "nodrail.run": "f".repeat(32),
+          "nodrail.step": "qa-local",
+          "nodrail.run.event": "step.finished",
+          "nodrail.verdict": "pass",
+          "nodrail.agent.revision": after,
+        }),
+      ],
+      { protocol: "otlp-http/json", projectId: PROJECT_ID },
+    );
+    expect(sent.status).toBe(200);
+    expect(
+      await rowsOf(w, { agent: "qa", group_by: "revision", since: "7d" }),
+    ).toEqual([
+      { group: before, values: { count: 1 } },
+      { group: after, values: { count: 2 } },
+      { group: null, values: { count: 1 } },
+    ]);
+    // Filtered to one revision, and listed with it.
+    const answer = await query(w, {
+      where: { revision: after },
+      group_by: "verdict",
+      list: 5,
+      since: "7d",
+    });
+    expect(answer.rows).toEqual([{ group: "pass", values: { count: 2 } }]);
+    expect(answer.steps?.map((each) => each.record.revision)).toEqual([
+      after,
+      after,
+    ]);
+  });
+
   /** A connected step, and the same step as a local hook reports it. */
   async function twin(options: {
     enrolled: string | null;

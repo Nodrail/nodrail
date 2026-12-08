@@ -150,6 +150,8 @@ export const runEventAttributes = z.object({
    */
   "nodrail.receipt.state": z.enum(["valid", "invalid", "missing"]).optional(),
   "nodrail.receipt.contract": contractDigestAttribute.optional(),
+  /** The digest of the agent's definition that finished a step. */
+  "nodrail.agent.revision": contractDigestAttribute.optional(),
   /** The host session's hash, so its measured usage joins the run. */
   "nodrail.session": z
     .string()

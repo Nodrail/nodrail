@@ -29,6 +29,7 @@ import {
   JOB_MARKER,
   JOB_TOKEN,
   JOB_NAME,
+  type InputProvenance,
   type JobOutcome,
   type JobRun,
   type JobTriggerKind,
@@ -37,6 +38,7 @@ import {
 import type { Command } from "../context.ts";
 import { CliError, ExitStatus, UsageError } from "../io.ts";
 import { launch } from "../jobs/launch.ts";
+import { readJobInputs } from "../jobs/inputs.ts";
 import {
   lockedJob,
   notStarted,
@@ -144,9 +146,10 @@ async function blocker(command: Command, job: SetupJob) {
 function dryRun(
   command: Command,
   job: SetupJob,
-  prepared: Prepared,
+  prepared: Prepared & { inputs: InputProvenance[] },
   env: Record<string, string>,
 ) {
+  const { inputs } = prepared;
   const launched = starter(command, job);
   const line = [launched.command, ...launched.args];
   const what = job.runs_on === "command" ? "its command" : `${job.host}`;
@@ -160,6 +163,7 @@ function dryRun(
       command: line,
       env,
       secrets: job.secrets ?? [],
+      inputs,
       brief: prepared.brief,
     },
     () =>
@@ -170,6 +174,10 @@ function dryRun(
         ...(job.secrets?.length
           ? [`  secrets passed by name: ${job.secrets.join(", ")}`]
           : []),
+        ...inputs.map(
+          (input) =>
+            `  input ${input.name}: ${input.count} step${input.count === 1 ? "" : "s"} from query ${input.query} (${input.source})`,
+        ),
         "",
         prepared.brief,
       ].join("\n"),
@@ -184,9 +192,10 @@ function dryRun(
 function lifecycle(
   here: Here,
   job: SetupJob,
-  trigger: JobTriggerKind,
+  attempted: { trigger: JobTriggerKind; inputs: InputProvenance[] },
   reporter: JobReporter | null,
 ) {
+  const { trigger, inputs } = attempted;
   const invocation = randomUUID().slice(0, 8);
   // Its session carries it; the run holds only its digest. A launcher's
   // run records none: the token proves a session only to a hook that
@@ -216,6 +225,8 @@ function lifecycle(
         deadline: new Date(
           Date.now() + timeoutMs + DEADLINE_MARGIN_MS,
         ).toISOString(),
+        // What its inputs read: ids and counts, never a value.
+        ...(inputs.length ? { inputs } : {}),
       }),
     finished: (
       attempt: number,
@@ -239,6 +250,27 @@ function lifecycle(
 
 type Result = ReturnType<ReturnType<typeof lifecycle>["finished"]>;
 
+/** The host's environment: this one's, without what it never gets, and the run's. */
+const hostEnv = (
+  here: Environment,
+  job: SetupJob,
+  set: Record<string, string | undefined>,
+) => ({ ...withoutToken(here, process.platform, job), ...set });
+
+/** The job's inputs, read before its brief; one that can't be read starts nothing. */
+async function inputsOf(
+  command: Command,
+  job: SetupJob,
+  locked: Parameters<typeof readJobInputs>[2],
+) {
+  try {
+    return await readJobInputs(command, job, locked);
+  } catch (error) {
+    if (error instanceof CliError) throw notStarted(job.name, error.message);
+    throw error;
+  }
+}
+
 async function runJob(command: Command, name: string) {
   const { io, values } = command;
   let locked;
@@ -250,7 +282,9 @@ async function runJob(command: Command, name: string) {
   }
   const { job, setup, document } = locked;
   const keys = keysOf(document);
-  const prepared = prepare(command, job, keys);
+  const inputs = await inputsOf(command, job, locked);
+  const prepared = prepare(command, job, keys, inputs?.scope);
+  const provenance = inputs?.provenance ?? [];
   const launched = starter(command, job);
   const env = {
     ...prepared.env,
@@ -262,7 +296,7 @@ async function runJob(command: Command, name: string) {
     return dryRun(
       command,
       job,
-      prepared,
+      { ...prepared, inputs: provenance },
       handsOff
         ? { ...env, [JOB_INFO]: jobInfo(job, prepared, "<per invocation>") }
         : { ...env, [JOB_TOKEN]: "<random, per invocation>" },
@@ -274,7 +308,12 @@ async function runJob(command: Command, name: string) {
     trigger: prepared.trigger,
     document,
   });
-  const runs = lifecycle(here, job, prepared.trigger, reporter);
+  const runs = lifecycle(
+    here,
+    job,
+    { trigger: prepared.trigger, inputs: provenance },
+    reporter,
+  );
   const passed = runs.token
     ? { [JOB_TOKEN]: runs.token }
     : { [JOB_INFO]: jobInfo(job, prepared, runs.invocation) };
@@ -293,7 +332,7 @@ async function runJob(command: Command, name: string) {
           cwd: io.cwd,
           // A token the session's environment carries from elsewhere
           // isn't this run's: only the one set here is passed on.
-          env: { ...withoutToken(io.env), ...env, ...passed },
+          env: hostEnv(io.env, job, { ...env, ...passed }),
           stdin: prepared.brief,
           timeoutMs: job.timeout_minutes * jobClock.minuteMs,
           // Machine output keeps stdout to itself: the host's goes to stderr.

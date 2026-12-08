@@ -124,6 +124,20 @@ function checkList(
   );
 }
 
+/**
+ * Whether a value is one a scalar property (not text, a list or an
+ * object) takes: of its type, in its range, one of its values.
+ */
+export function scalarValid(property: ResolvedProperty, value: unknown) {
+  const check = scalarChecks[property.type];
+  if (!check) return false;
+  let valid = true;
+  check(property, value, () => {
+    valid = false;
+  });
+  return valid;
+}
+
 function checkProperty(
   property: ResolvedProperty,
   value: unknown,

@@ -96,10 +96,21 @@ export const stepInput = z
      * default) or the hand-back tool call. Recorded with a declared receipt.
      */
     via: z.enum(["stop", "handback"]).optional(),
+    /**
+     * The digest of the agent's definition that finished the step
+     * (`step.revision`), which step queries group by as `revision`.
+     */
+    revision: z
+      .string()
+      .regex(/^sha256:[0-9a-f]{64}$/)
+      .optional(),
   })
   .strict()
   .refine((input) => input.event === "finished" || !input.receipt, {
     path: ["receipt"],
+  })
+  .refine((input) => input.event === "finished" || !input.revision, {
+    path: ["revision"],
   })
   .refine((input) => input.event === "finished" || !input.via, {
     path: ["via"],
