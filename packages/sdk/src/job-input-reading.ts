@@ -19,6 +19,7 @@ import { validateValue } from "./shapes/validate.ts";
 import type { ResolvedShape } from "./shapes/types.ts";
 import {
   parseMeasure,
+  stepOrder,
   type ListedStep,
   type QueryAnswer,
   type StepQuery,
@@ -180,13 +181,7 @@ const stepLine = (step: ListedStep, runName: (run: string) => string) =>
   );
 
 /** Newest first, then by run and step: the same answer is the same text. */
-const inOrder = (steps: readonly ListedStep[]) =>
-  [...steps].sort(
-    (a, b) =>
-      Date.parse(b.at) - Date.parse(a.at) ||
-      (a.run < b.run ? -1 : a.run > b.run ? 1 : 0) ||
-      (a.step < b.step ? -1 : a.step > b.step ? 1 : 0),
-  );
+const inOrder = (steps: readonly ListedStep[]) => [...steps].sort(stepOrder);
 
 /** One input, rendered: its block of text and the steps shown in it. */
 export type InputReading = RenderedInput & {

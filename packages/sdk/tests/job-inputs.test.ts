@@ -3,7 +3,7 @@
 // the machine for a job that runs elsewhere; their provenance on the
 // attempt's start, reported as ids behind `run.inputs`; and the agent's
 // revision each finished step records, which queries group by.
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
@@ -37,6 +37,7 @@ import { runsCommand } from "../src/runs-cli";
 import { finishedEvent } from "../src/run-steps";
 import { queryRuns } from "../src/step-reducer";
 import {
+  newestSteps,
   stepQuery,
   type ListedStep,
   type QueryAnswer,
@@ -266,6 +267,29 @@ describe("an input in the brief", () => {
     expect(reading.ids).toBe('"run-b#s2"\n"run-a#s1"');
     expect(reading.count).toBe(2);
     expect(renderInput("lessons", answer, INPUT)).toEqual(reading);
+  });
+
+  test("steps finished at the same instant come out in one order: by run, then step", () => {
+    const at = "2026-12-01T10:00:00.000Z";
+    const steps = [
+      listed("run-b", "s1", at),
+      listed("run-a", "s2", at),
+      listed("run-a", "s1", at),
+    ];
+    const expected = [
+      { run: "run-a", step: "s1" },
+      { run: "run-a", step: "s2" },
+      { run: "run-b", step: "s1" },
+    ];
+    for (const order of [steps, [...steps].reverse()]) {
+      const reading = renderInput("lessons", answerOf({ steps: order }), INPUT);
+      expect(reading.shown).toEqual(expected);
+      expect(reading.ids).toBe('"run-a#s1"\n"run-a#s2"\n"run-b#s1"');
+      // The newest few a query lists are the same steps too.
+      expect(
+        newestSteps(order, 2).map(({ run, step }) => ({ run, step })),
+      ).toEqual(expected.slice(0, 2));
+    }
   });
 
   test("says when nothing matched", () => {
@@ -801,6 +825,16 @@ describe("the agent's revision on its steps", () => {
     expect(revisionReader([join(project, "rules.yaml")])("qa")).toBeNull();
     expect(revisionReader([policy, policy])("qa")).toBeNull();
     writeFileSync(join(project, ".nodrail", "revisions.json"), "{");
+    expect(revisionReader([policy])("qa")).toBeNull();
+    // Over 256 KiB, a folder in its place, or none at all: none either.
+    writeFileSync(
+      join(project, ".nodrail", "revisions.json"),
+      `${revisionsText({ qa: AFTER })}${" ".repeat(256 * 1024)}`,
+    );
+    expect(revisionReader([policy])("qa")).toBeNull();
+    rmSync(join(project, ".nodrail", "revisions.json"));
+    expect(revisionReader([policy])("qa")).toBeNull();
+    mkdirSync(join(project, ".nodrail", "revisions.json"));
     expect(revisionReader([policy])("qa")).toBeNull();
   });
 });

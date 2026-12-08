@@ -1889,6 +1889,7 @@ receipts:
     };
     const now = document.receipts.publisher!.contract;
     const ledger = ledgerDirectory(p.cwd, p.env);
+    const at = new Date().toISOString();
     const finish = (
       run: string,
       step: string,
@@ -1899,7 +1900,8 @@ receipts:
         type: "step.finished",
         step,
         agent: "publisher",
-        at: new Date().toISOString(),
+        // Finished at the same instant: the order breaks the tie by run.
+        at,
         verdict: "fail",
         findings: [],
         usage: {},
