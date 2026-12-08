@@ -17,9 +17,11 @@
 // registered projection; with neither, nothing is declared, so the value
 // keeps nothing. Rows go 500 at a time,
 // each batch in a transaction that waits at most 3 s for a lock and is
-// tried again a few times when it can't get one; counts are taken only
-// once a batch has committed. Running it again with the same cut-off
-// changes nothing: a scrubbed step is marked `shared-only`, which the new
+// tried again a few times when it can't get one or loses a deadlock;
+// counts are taken only once a batch has committed. The policy swap around
+// them waits far less: it locks four tables live writers use, and each of
+// their queries queues behind it while it waits. Running it again with the
+// same cut-off changes nothing: a scrubbed step is marked `shared-only`, which the new
 // server writes too, and a row is written only when its value changes. A
 // step already marked has only its shared text redacted and capped: an
 // earlier scrub kept that text whole.
@@ -182,12 +184,24 @@ const contended = (error: unknown) => {
   return RETRYABLE.has(failure?.driverError?.code ?? failure?.code ?? "");
 };
 
-/** One transaction that waits at most 3 s for a lock, tried a few times. */
-async function briefly<T>(runner: QueryRunner, work: () => Promise<T>) {
+/**
+ * How long the policy swap waits for each table's exclusive lock. Writers
+ * queue behind that wait, so it stays well under the app's own 3 s (or they
+ * fail BUSY), and under Postgres's deadlock_timeout (1 s), so in a lock
+ * cycle with a writer the swap gives way first and the writer goes on.
+ */
+const SWAP_WAIT = "200ms";
+
+/** One transaction that waits at most `wait` for a lock, tried a few times. */
+async function briefly<T>(
+  runner: QueryRunner,
+  work: () => Promise<T>,
+  wait = "3s",
+) {
   for (let attempt = 1; ; attempt += 1) {
     await runner.startTransaction();
     try {
-      await runner.query("SET LOCAL lock_timeout = '3s'");
+      await runner.query("SELECT set_config('lock_timeout', $1, true)", [wait]);
       const result = await work();
       await runner.commitTransaction();
       return result;
@@ -347,16 +361,19 @@ export async function scrubReceiptText(
   before: Date,
 ): Promise<ScrubCounts> {
   const tables = [steps, events, revisions, projections];
-  await briefly(runner, () =>
-    runner.query(
-      tables
-        .map(
-          (table) => `DROP POLICY IF EXISTS ${POLICY} ON ${table};
+  await briefly(
+    runner,
+    () =>
+      runner.query(
+        tables
+          .map(
+            (table) => `DROP POLICY IF EXISTS ${POLICY} ON ${table};
             CREATE POLICY ${POLICY} ON ${table}
               TO CURRENT_USER USING (true) WITH CHECK (true);`,
-        )
-        .join("\n"),
-    ),
+          )
+          .join("\n"),
+      ),
+    SWAP_WAIT,
   );
   try {
     const scrubbedSteps = await scrubSteps(runner);
@@ -368,12 +385,15 @@ export async function scrubReceiptText(
         scrubbedSteps.withoutRevision + scrubbedEvents.withoutRevision,
     };
   } finally {
-    await briefly(runner, () =>
-      runner.query(
-        tables
-          .map((table) => `DROP POLICY IF EXISTS ${POLICY} ON ${table};`)
-          .join("\n"),
-      ),
+    await briefly(
+      runner,
+      () =>
+        runner.query(
+          tables
+            .map((table) => `DROP POLICY IF EXISTS ${POLICY} ON ${table};`)
+            .join("\n"),
+        ),
+      SWAP_WAIT,
     );
   }
 }
