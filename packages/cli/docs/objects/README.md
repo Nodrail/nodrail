@@ -53,6 +53,25 @@ policies/<name>.yaml  # your rule files: rules, gates, budgets, guards, run limi
 skills/<name>/SKILL.md
 ```
 
+### JSON Schemas for editors and agents
+
+`@nodrail/cli` ships a JSON Schema for each file, generated from the schemas `nodrail` validates with, so an editor or an agent catches a wrong key or value as it writes:
+
+| File                                                          | Schema                          |
+| ------------------------------------------------------------- | ------------------------------- |
+| `nodrail.yaml`                                                | `schemas/nodrail.schema.json`   |
+| A resources file (`Agent`, `Team`, `Policy`, `PolicyBinding`) | `schemas/resources.schema.json` |
+| A rules file                                                  | `schemas/rules.schema.json`     |
+| A module's `module.yaml`                                      | `schemas/module.schema.json`    |
+
+Put the schema on the first line of the file, for the YAML language server (VS Code's YAML extension, and editors and agents that use it):
+
+```text
+# yaml-language-server: $schema=https://unpkg.com/@nodrail/cli/schemas/nodrail.schema.json
+```
+
+Or point at the installed package, `./node_modules/@nodrail/cli/schemas/nodrail.schema.json`, to match the `nodrail` you run. A schema checks each file alone; `nodrail policy lock` and `nodrail plan` still check what spans files, such as a receipt that names a shape, or an agent a rule names.
+
 ### The order to declare things
 
 1. **The project** (`kind`, `runtime` or `runtimes`, `imports`): start from a catalog [module](modules.md) such as `@nodrail/read-only`, so there are rules from the first lock.

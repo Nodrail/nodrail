@@ -40,7 +40,9 @@ Every object has a reference page with each field, a minimal and a full
 example checked against the real schema, how it is enforced and its commands:
 [Objects](docs/objects/README.md). [Authoring with an AI](docs/objects/README.md#authoring-with-an-ai)
 gives the file layout, the order to declare things, a complete annotated
-project and the commands that validate it.
+project and the commands that validate it. JSON Schemas for `nodrail.yaml`, resources, rules files and
+modules ship in `schemas/`, for editors and agents
+([how to use them](docs/objects/README.md#json-schemas-for-editors-and-agents)).
 
 | Object                                                                                                                                                                                   | What it is                                                                       | Declared in                   |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------- |
