@@ -506,7 +506,7 @@ Engine level 6 adds **telemetry budgets**: `spend: { source: telemetry }` in `us
 - **Measured budgets.** They count what was measured. A step with no reading (a background subagent, a failed call, a result without the path) is unknown, and unknown holds: "≥ N of L tokens, k steps unknown".
 - **Agent claims.** Nothing an agent reports (`usage: 0` in a receipt) touches these totals.
 
-Settlements need the hook on PostToolUse and PostToolUseFailure too. `@nodrail/sdk/ledger` exports `record`, `withRunLock`, `settleMediatedCall` and `reconcile` for connectors and the CLI.
+Settlements need the hook on PostToolUse and PostToolUseFailure too. `@nodrail/sdk/ledger` exports `record`, `withRunLock`, `settleMediatedCall` and `reconcile` for connectors and the CLI. A server that only reads where a budget stands imports `@nodrail/sdk/budgets` instead: `covers`, `limitState`, `explainLimit` and the `LimitState` type, with `dayWindow`, `isTimeZone` and `localDate` for the windows budgets count in. It loads no file, process or git code, so a bundler tracing it carries none; `@nodrail/sdk/ledger` walks the project and runs git.
 
 Hook timeouts still fail open on the host side. `hook-guard` exits 2 at 15 s, so a hook that never answers blocks the call.
 
