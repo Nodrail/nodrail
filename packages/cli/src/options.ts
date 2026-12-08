@@ -47,4 +47,5 @@ export const options = {
   copy: { type: "boolean" },
   "follow-links": { type: "boolean" },
   all: { type: "boolean" },
+  event: { type: "string" },
 } as const;

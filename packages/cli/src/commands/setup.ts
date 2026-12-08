@@ -8,7 +8,7 @@ import type { ProposedProject } from "../project/project.ts";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
 import { holdProject, writeInProgress, type Place } from "../project/store.ts";
-import { activation, policyRevisionPending } from "../setup/activation.ts";
+import { activation } from "../setup/activation.ts";
 import { applySetup } from "../setup/apply.ts";
 import { EFFECTIVE_FILE } from "../setup/claude-code.ts";
 import { connectionLine, startChecks } from "../setup/connections.ts";
@@ -25,11 +25,15 @@ import {
   setupChangesLabel,
 } from "../setup/connected-plan-text.ts";
 import { checkSetup } from "../setup/preflight.ts";
+import {
+  enforcement,
+  modeOf,
+  notEnforced,
+  WATCH_DETAIL,
+} from "../setup/enforced.ts";
 import { changesUserSettings, userSettingsOf } from "../setup/user-usage.ts";
 import { mark, planText } from "../setup/plan-text.ts";
 import { spawnSync } from "../spawn.js";
-
-const modeOf = (plan: SetupPlan) => plan.connect?.enforce ?? "on";
 
 /** The answer `--usage-telemetry` or `--no-usage-telemetry` gives, if either. */
 export function usageFlag(values: Command["values"]): boolean | undefined {
@@ -48,8 +52,6 @@ export function usageFlag(values: Command["values"]): boolean | undefined {
  */
 export const usageQuestion = (origin: string) =>
   `\nSend this machine's Claude Code usage (cost, tokens, model; no prompts) to ${origin}? This changes your personal Claude Code settings. [y/N] `;
-const WATCH_DETAIL =
-  "watch mode lets tool calls continue; set enforce: on, lock and apply again";
 
 /**
  * The project folder (the one given, else this one), the host `--runtime`
@@ -82,19 +84,19 @@ function target(command: Command, name: "plan" | "apply") {
 export async function plan(command: Command, proposed?: ProposedProject) {
   const { io, values } = command;
   const { root, runtime, again } = target(command, "plan");
-  const result = planSetup({
-    root,
-    home: io.home,
-    env: io.env,
-    runtime,
+  const { result, live, active, revisionPending } = await enforcement(
+    command,
+    {
+      root,
+      home: io.home,
+      env: io.env,
+      runtime,
+      proposed,
+      usageTelemetry: usageFlag(values),
+      strict: values.strict === true,
+    },
     proposed,
-    usageTelemetry: usageFlag(values),
-    strict: values.strict === true,
-  });
-  const live = await checkSetup(command, root, result, proposed);
-  const active = await activation(result, root, io);
-  const revisionPending =
-    policyRevisionPending(result) || live.changes?.publishes_policy === true;
+  );
   command.print(
     {
       runtime: result.runtime,
@@ -149,16 +151,10 @@ export async function plan(command: Command, proposed?: ProposedProject) {
   if (!isReady(result))
     throw new CliError("The plan can't be applied yet: see what is marked !.");
   // Opt-in, so plan's exit keeps meaning "apply could go ahead".
-  if (values["require-active"] && modeOf(result) === "watch")
-    throw new CliError(`The policy isn't enforced here yet: ${WATCH_DETAIL}.`);
-  if (values["require-active"] && enforced(active) && revisionPending)
-    throw new CliError(
-      "The locked policy revision is pending. Run nodrail apply.",
-    );
-  if (values["require-active"] && !enforced(active))
-    throw new CliError(
-      `The policy isn't enforced here yet (${active.state}): ${active.detail}.`,
-    );
+  const inactive = values["require-active"]
+    ? notEnforced(result, active, revisionPending)
+    : null;
+  if (inactive) throw new CliError(inactive);
 }
 
 /** `active` as plan always gave it: Codex's answer, null for Claude Code. */

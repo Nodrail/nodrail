@@ -58,11 +58,14 @@ describe("a file lock", () => {
       const held = readFileSync(log, "utf8")
         .trim()
         .split("\n")
-        .map((line) => line.split(" ").map(Number) as [number, number])
-        .sort((a, b) => a[0] - b[0]);
+        .map((line) => line.split(" ").map(BigInt) as [bigint, bigint])
+        .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0));
       expect(held).toHaveLength(6);
       for (let index = 1; index < held.length; index++)
-        expect(held[index]![0]).toBeGreaterThanOrEqual(held[index - 1]![1]);
+        expect(
+          held[index]![0],
+          `holding ${index} started before holding ${index - 1} ended (ns)`,
+        ).toBeGreaterThanOrEqual(held[index - 1]![1]);
     }
   }, 60_000);
 

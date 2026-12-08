@@ -24,12 +24,12 @@ import { LockTakenOver } from "../src/lock-holder.ts";
 import {
   RENEW_SECONDS,
   admitLeases,
-  listLeases,
   releaseLeases,
   renewLeases,
   type LeaseLimit,
 } from "../src/lease-store.ts";
 import { legacyGroup } from "../src/lease-carry.ts";
+import { listLeases } from "../src/lease-list.ts";
 import { sessionRef } from "../src/session-ref.ts";
 
 // The one local store a run limit counts in without a control plane: by

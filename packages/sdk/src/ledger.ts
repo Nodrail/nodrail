@@ -35,10 +35,30 @@ export function runFile(directory: string, run: string) {
   return join(directory, `${readable || "run"}.${hash}.jsonl`);
 }
 
+/** The event types this version reads. */
+const KNOWN = new Set<string>(
+  runEvent.options.map((option) => option.shape.type.value),
+);
+
+/**
+ * A run's own event of a type a later nodrail added (`run.*`): read past,
+ * so an older reader still reads the run. Any other unknown type, or a
+ * known type that doesn't parse, is a hole in the history.
+ */
+const laterRunEvent = (event: unknown) => {
+  const type = (event as { type?: unknown } | null)?.type;
+  return (
+    typeof type === "string" &&
+    /^run\.[a-z_.]{1,40}$/.test(type) &&
+    !KNOWN.has(type)
+  );
+};
+
 function parseLine(text: string, where: string) {
   try {
     const raw = JSON.parse(text) as { run?: unknown; event?: unknown };
     if (typeof raw.run !== "string") throw new Error("no run");
+    if (laterRunEvent(raw.event)) return null;
     return { run: raw.run, event: runEvent.parse(raw.event) };
   } catch {
     throw new Error(`${where}: this line of the run ledger can't be read.`);
@@ -54,12 +74,14 @@ function readFile(file: string) {
   const text = readFileSync(file, "utf8");
   const lines = text.split("\n");
   const torn = text.endsWith("\n") ? null : lines.pop();
-  const items = lines.flatMap((line, index) =>
-    line.trim() ? [parseLine(line, `${file}:${index + 1}`)] : [],
-  );
+  const items = lines.flatMap((line, index) => {
+    const item = line.trim() ? parseLine(line, `${file}:${index + 1}`) : null;
+    return item ? [item] : [];
+  });
   if (torn?.trim())
     try {
-      items.push(parseLine(torn, file));
+      const item = parseLine(torn, file);
+      if (item) items.push(item);
     } catch {
       // Cut off while it was written; it never counted.
     }
@@ -142,14 +164,29 @@ export function withRunLock<T>(directory: string, run: string, work: () => T) {
   });
 }
 
-/** Every run in the folder, by its key, read once each for listing and reports. */
-export function readRuns(directory: string) {
+/**
+ * Every run in the folder, by its key, read once each for listing and
+ * reports. A file that can't be read throws, unless `skipped` is given:
+ * then it is told why and left out, so one bad file doesn't hide every
+ * other run. Never pass it where a decision rests on the runs.
+ */
+export function readRuns(
+  directory: string,
+  skipped?: (file: string, why: string) => void,
+) {
   if (!existsSync(directory)) return [];
   return readdirSync(directory)
     .filter((name) => name.endsWith(".jsonl"))
     .sort()
     .flatMap((name) => {
-      const items = readFile(join(directory, name));
+      let items: ReturnType<typeof readFile>;
+      try {
+        items = readFile(join(directory, name));
+      } catch (error) {
+        if (!skipped) throw error;
+        skipped(join(directory, name), (error as Error).message);
+        return [];
+      }
       const run = items[0]?.run;
       if (run === undefined) return [];
       const events = items

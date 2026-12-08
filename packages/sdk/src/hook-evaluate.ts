@@ -1,6 +1,7 @@
 import { accessChecks, endDispatch } from "./hook-access.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { allowQuietly, type HookResult } from "./actions.ts";
+import { jobContext } from "./job-hook.ts";
 import type { HookIo, HookRun } from "./hook-command.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import type { HookPolicy } from "./hook-policy.ts";
@@ -52,15 +53,27 @@ const identityOf = (values: HookRun["values"]) => ({
   installation: values.installation,
 });
 
-export function hookOptions(run: HookRun, guards: Guards) {
+export function hookOptions(
+  run: HookRun,
+  guards: Guards,
+  session?: { env: Environment; event: Pick<HostEvent, "stdin" | "copilot"> },
+) {
   const { values, document, now, paths } = run;
+  const host =
+    values.host === "codex" ? ("codex" as const) : ("claude-code" as const);
+  // A job's session, as the ledger shows its attempt running.
+  const job = session
+    ? jobContext(session.event.stdin, session.env, now)
+    : null;
   return {
     document,
     now,
     protect: [...protectedPaths(paths), ...(guards.setup?.paths ?? [])],
     ...guards,
-    host:
-      values.host === "codex" ? ("codex" as const) : ("claude-code" as const),
+    host,
+    // A job's Claude Code session prompts nobody: the rules' allow stands.
+    jobAllows: host === "claude-code" && !session?.event.copilot && !!job,
+    jobAttempt: job,
     unmatched:
       values.unmatched === "allow" ? ("allow" as const) : ("deny" as const),
     ...identityOf(values),
@@ -83,7 +96,7 @@ export async function evaluateHook(
   const { evidence, digest, watch = false } = connected ?? {};
   const sink = reportingSink(run, io, input.settings, evidence?.token);
   const base = {
-    ...hookOptions(run, guards),
+    ...hookOptions(run, guards, input),
     ...reportingHooks(run, io, sink, input),
     keyHost: copilot ? "copilot" : undefined,
   };
@@ -231,7 +244,7 @@ function reportPatch(
 ) {
   for (const item of notices)
     observe?.(
-      result.stdout && told(item.judged) === "allow"
+      deniesCall(result) && told(item.judged) === "allow"
         ? deniedPatch(item, result)
         : item,
     );

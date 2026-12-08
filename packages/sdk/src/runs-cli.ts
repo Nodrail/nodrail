@@ -6,7 +6,7 @@ import {
   type Environment,
 } from "./ledger.ts";
 import { pinnedKeys } from "./run-keys.ts";
-import { isAgentEvent, type RunEvent } from "./runs.ts";
+import { isAgentEvent, jobState, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
 
@@ -41,6 +41,14 @@ const describers: Describers = {
     event.ignored
       ? `key ${event.name} ${event.value} from ${event.source} ignored: the run has another`
       : `key ${event.name} is ${event.value} (from ${event.source})`,
+  "run.started": (event) =>
+    `job ${event.job} started (${event.trigger}, invocation ${event.invocation ?? "unnamed"}, attempt ${event.attempt})`,
+  "run.finished": (event) =>
+    `job ${event.job} ${event.outcome.replace("_", " ")} (invocation ${event.invocation ?? "unnamed"}, attempt ${event.attempt}${event.exit_code === null ? "" : `, exit ${event.exit_code}`})`,
+  "run.session": (event) =>
+    `session ${event.session} joined the job's attempt ${event.attempt}`,
+  "run.limited": (event) =>
+    `a call${event.session ? ` of session ${event.session}` : ""} was refused by run limit ${event.limit}, so its attempt ends refused`,
   "connection.call": (event) => {
     const { connection, operation, execution, input, result } = event.call;
     const checks = [
@@ -141,7 +149,9 @@ export function runsCommand(
     show(run, events, out);
     return 0;
   }
-  const runs = readRuns(directory);
+  const runs = readRuns(directory, (file, why) =>
+    out.error(`Skipped ${file}: ${why}`),
+  );
   if (what === "report") return (report(runs, out), 0);
   if (!runs.length) out.log(`No runs recorded in ${directory}.`);
   for (const { run: key, events } of runs) {
@@ -152,8 +162,10 @@ export function runsCommand(
     const keys = Object.entries(pinnedKeys(events))
       .map(([name, value]) => `${name} ${value}, `)
       .join("");
+    const job = jobState(events);
+    const ran = job ? `job ${job.job} ${job.outcome.replace("_", " ")}, ` : "";
     out.log(
-      `${key}  ${keys}${steps} steps, ${events.length} events${last ? `, last ${time(last)}` : ""}`,
+      `${key}  ${ran}${keys}${steps} steps, ${events.length} events${last ? `, last ${time(last)}` : ""}`,
     );
   }
   return 0;

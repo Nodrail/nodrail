@@ -470,23 +470,6 @@ export function describeToolCall(
     : null;
 }
 
-export type HookResult = { stdout: string; stderr: string; exitCode: number };
-
-export const allowQuietly: HookResult = { stdout: "", stderr: "", exitCode: 0 };
-
-/** Claude Code's own deny answer to a PreToolUse hook. */
-export function deny(reason: string): HookResult {
-  return {
-    stdout: JSON.stringify({
-      hookSpecificOutput: {
-        hookEventName: "PreToolUse",
-        permissionDecision: "deny",
-        permissionDecisionReason: reason,
-      },
-    }),
-    stderr: "",
-    exitCode: 0,
-  };
-}
+export { allow, allowQuietly, deny, type HookResult } from "./hook-answer.ts";
 
 export { canonicalOrigin } from "./control-plane-origin.ts";

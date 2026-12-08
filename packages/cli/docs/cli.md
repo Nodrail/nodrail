@@ -465,6 +465,16 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 - A [loop guard](../../sdk/docs/rules.md#loop-guards) with `then: stop_run` stops a run the same way, as `guard`. `nodrail resume` resumes it too.
 - In a folder connected to a control plane, the control plane holds the run's stop: stop or resume the run in the console (**Activity → Runs**, from the run's row or its page), or with `PATCH /api/v1/runs/{id}/stop` and `/resume`. The commands say so and change nothing. The one exception: when a loop guard stopped the run and the control plane refused the stop (a control plane without the route yet, a token without the scope), the console never saw it and the ledger alone holds it, so `nodrail resume` lifts it there.
 
+## Running a job (preview)
+
+`nodrail job run <name>` runs a job declared under `jobs:` in `nodrail.yaml` on this machine: it fills the brief from an event file, names the run and sets the job's keys, starts the host headless with nothing to prompt (`claude -p --permission-mode dontAsk`, where the hook approves what the policy allows, or `codex exec` in its `workspace-write` sandbox with approvals `never`; the brief on stdin), ends it at the timeout and retries as declared. A person or CI runs it, never an agent: for example `nodrail job run fix-issue --event issue.json`, or with `--dry-run` to print the brief, run, environment and command line without starting anything. See [Jobs](jobs.md).
+
+| Command                                            | Does                                                                                                                                 |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `job run <name> [--event <file.json>] [--dry-run]` | Runs a `runs_on: local` job with a `manual` trigger; exits 0 succeeded, 1 failed or stopped, 3 refused, 4 not started, 124 timed out |
+
+It runs from the locked setup only, and only where the host enforces the locked policy (as `nodrail plan --require-active` reads it). Each attempt records `run.started` and `run.finished` in the run's ledger; `nodrail-policy runs` and `nodrail runs query --list` show the job and its outcome.
+
 ## Recipe: group work by issue key
 
 Nothing in Nodrail knows what an issue is. To add up runs, spend and PR outcomes by your tracker's key (`ENG-123`), declare it once in `nodrail.yaml`:

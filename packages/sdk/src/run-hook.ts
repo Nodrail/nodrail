@@ -26,6 +26,7 @@ import {
 } from "./run-calls.ts";
 import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { stopDenial } from "./host-denial.ts";
+import { limitedJob } from "./job-hook.ts";
 import { type RunEvent } from "./runs.ts";
 import {
   releaseDispatchOutcome,
@@ -473,6 +474,7 @@ export function runHook(
   }
   if (step)
     return options.accessRefusal ? quiet : recordStep(event, place, options);
+  limitedJob(options);
   const result = options.accessRefusal
     ? judgeToolCall(stdin, { ...options, pausedRun: place.run }).result
     : decideInRun(stdin, event, options, place);

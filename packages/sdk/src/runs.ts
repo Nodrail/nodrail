@@ -11,6 +11,16 @@ import {
   type Requirement,
 } from "./policies.ts";
 import { runKeyEvent } from "./run-keys.ts";
+import { lifecycleEvents } from "./run-lifecycle.ts";
+import { isAgentEvent, type AgentEvent } from "./run-lifecycle.ts";
+export {
+  isAgentEvent,
+  jobState,
+  jobStateAt,
+  type AgentEvent,
+  type JobState,
+  type RunStateEvent,
+} from "./run-lifecycle.ts";
 
 const stepId = z.string().min(1).max(200);
 const at = z.iso.datetime({ offset: true });
@@ -234,6 +244,8 @@ export const runEvent = z.discriminatedUnion("type", [
     .strict(),
   /** A declared key's value for the run (`issue` = `ENG-123`): see run-keys.ts. */
   runKeyEvent,
+  /** A job's attempt started, how it ended, a limit refused it: see run-lifecycle.ts. */
+  ...lifecycleEvents,
   /**
    * A call a connector mediated, as it recorded it, placed in the run like
    * an action: at the call's time, under the step and agent that made it
@@ -307,21 +319,6 @@ export const runEvent = z.discriminatedUnion("type", [
     .strict(),
 ]);
 export type RunEvent = z.infer<typeof runEvent>;
-
-/**
- * The run's own events, stopped and resumed and its keys, which belong to
- * no agent or step.
- */
-export type RunStateEvent = Extract<
-  RunEvent,
-  { type: "run.stopped" | "run.resumed" | "run.key" }
->;
-/** Everything an agent did in the run: every event but the run's own. */
-export type AgentEvent = Exclude<RunEvent, RunStateEvent>;
-export const isAgentEvent = (event: RunEvent): event is AgentEvent =>
-  event.type !== "run.stopped" &&
-  event.type !== "run.resumed" &&
-  event.type !== "run.key";
 
 /** The run an action belongs to, in recorded order, and the step taking it. */
 export const runContext = z

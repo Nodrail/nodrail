@@ -302,6 +302,7 @@ The management API is documented at
 | [Compatibility](docs/compatibility.md)      | What each host supports                                                   |
 | [Contracts](docs/contracts.md)              | Declared receipts, briefs and inputs                                      |
 | [Connectors](docs/connectors.md)            | Nodrail's built-in tool connections                                       |
+| [Jobs](docs/jobs.md)                        | `jobs:` and `nodrail job run`: declared work started here, headless       |
 
 ## License
 

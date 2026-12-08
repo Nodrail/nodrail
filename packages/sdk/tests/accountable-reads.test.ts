@@ -525,9 +525,14 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
     );
   });
 
-  test("evidence files skip unreadable lines and dedupe events", () => {
-    const repo = committed(VERIFIED);
-    const ledger = join(repo.repo, ".ledger");
+  // What is read back is the file, not git: a fixed revision, so a git
+  // reading that runs out of its time on a busy runner can't fail it.
+  test("evidence files skip unreadable lines and dedupe events", ({
+    onTestFinished,
+  }) => {
+    const folder = mkdtempSync(join(tmpdir(), "nodrail-evidence-"));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    const ledger = join(folder, ".ledger");
     const event = {
       type: "evidence.recorded" as const,
       event: randomUUID(),
@@ -537,7 +542,7 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
       producer: { class: "runtime-observed" as const, id: "cli" },
       subject: {
         kind: "revision" as const,
-        digest: revision.workRevision(repo.repo)!,
+        digest: `sha256:${"a".repeat(64)}`,
       },
       observed: { exit_code: 0, started_at: at, finished_at: at },
       validation: { state: "valid" as const, issues: [] },
@@ -817,10 +822,7 @@ describe("an unreadable revision in the hook", { timeout: GIT_TESTS }, () => {
     const rules = VERIFIED.replaceAll(
       "externally-verified, verifier: github-actions",
       "runtime-observed",
-    ).replace(
-      "authority: externally-verified",
-      "authority: runtime-observed",
-    );
+    ).replace("authority: externally-verified", "authority: runtime-observed");
     const { repo, file } = committed(rules);
     spawnSync("git", ["config", "include.path", "elsewhere"], { cwd: repo });
     const { stdout } = await cli(["hook", file], pushEvent(repo));

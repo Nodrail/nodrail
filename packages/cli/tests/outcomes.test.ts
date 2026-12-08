@@ -253,9 +253,13 @@ function script(): History {
 }
 
 let history: History;
+// The history is about a hundred git processes run one after another (each
+// push and clone starts more), 1.5 s on a laptop. On a Windows runner, beside
+// the slowest files, it once took over the default 30 s: it is set up, not
+// checked, so it gets the time a slow machine needs.
 beforeAll(() => {
   history = script();
-});
+}, 120_000);
 afterAll(() => rmSync(history.root, { recursive: true, force: true }));
 
 const pullsFor = async (sha: string) => history.pulls.get(sha) ?? [];

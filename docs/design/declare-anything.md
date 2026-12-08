@@ -55,6 +55,16 @@ top-level `nodrail.yaml` key, ledger event type, public API route and MCP tool.
 Adding to it changes `docs/design/surface.json`, which needs a maintainer's
 review against this document.
 
+Ledger readers skip `run.*` event types they don't know, so an older reader
+can still read a newer run. That makes a new `run.*` type safe only when
+skipping it can't change a decision. An event that a hook or gate decides on
+must not be a skippable `run.*` type. Give it a name outside `run.*`, which
+older readers refuse, or add a must-understand flag that makes readers fail
+closed. The job events (`run.started`, `run.finished`, `run.session`,
+`run.limited`) are records and decide no call. The hook's job checks fail
+closed without them: a hook that can't find a running attempt gives no
+`allow`.
+
 Released surfaces that predate this rule, such as gate `verdicts:`, the
 fixed receipt fields and the budget measures, keep working as sugar over the
 general forms.

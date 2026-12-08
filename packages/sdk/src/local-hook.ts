@@ -1,4 +1,5 @@
 import {
+  allow,
   allowQuietly,
   deny,
   describeToolCall,
@@ -9,6 +10,7 @@ import {
 import { connectionCall, type ConnectionCalls } from "./connections.ts";
 import { checkContracts } from "./contract-calls.ts";
 import type { Observed } from "./hook-telemetry.ts";
+import type { JobAttempt } from "./job-hook.ts";
 import type { BudgetAuthority } from "./budget-ledger.ts";
 import type { Descriptor } from "./evaluator.ts";
 import type { EvidenceReader } from "./run-evidence.ts";
@@ -64,6 +66,15 @@ export type LocalHookOptions = Identity & {
   dispatchClaims?: string[];
   pausedRun?: string | null;
   watch?: boolean;
+  /**
+   * A job's Claude Code session (`nodrail job run`), which runs with
+   * `--permission-mode dontAsk`: Claude Code refuses whatever isn't
+   * approved, so a call the rules allow is answered `allow`, and Nodrail
+   * alone decides. Anything else, an uncovered call included, isn't.
+   */
+  jobAllows?: boolean;
+  /** The job's attempt the session belongs to, as the ledger shows it running. */
+  jobAttempt?: JobAttempt | null;
   /**
    * The control plane holds this run's stop (a connected call): the access
    * check already refused a stopped run, so the ledger's stops aren't read.
@@ -249,6 +260,12 @@ function readView(
 }
 
 const STRICTNESS: Record<string, number> = { deny: 2, allow: 1 };
+/**
+ * In a job's session, nothing outranks an allow too: an allow is answered
+ * `allow` there, so a call that also reads what no rule covers stays
+ * unanswered, and Claude Code refuses it.
+ */
+const JOB_STRICTNESS: Record<string, number> = { deny: 3, none: 2, allow: 1 };
 
 type View = { view: ActionDescriptor; decision: SimulationResult };
 
@@ -257,9 +274,10 @@ type View = { view: ActionDescriptor; decision: SimulationResult };
  * allow over nothing. The call's own wins a tie, so its rules
  * keep the meaning they had.
  */
-function stricter(call: View, read: View | null): View {
+function stricter(call: View, read: View | null, job = false): View {
   if (!read) return call;
-  const rank = (view: View) => STRICTNESS[view.decision.outcome] ?? 0;
+  const ranks = job ? JOB_STRICTNESS : STRICTNESS;
+  const rank = (view: View) => ranks[view.decision.outcome] ?? 0;
   return rank(read) > rank(call) ? read : call;
 }
 
@@ -390,7 +408,11 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   const reads = readView(action, input, event) ?? [];
   const { view, decision } = reads.reduce(
     (strictest, read) =>
-      stricter(strictest, { view: read, decision: judge(read) }),
+      stricter(
+        strictest,
+        { view: read, decision: judge(read) },
+        options.jobAllows,
+      ),
     { view: action, decision: judge(action) },
   );
   const subject = `${view.tool} ${view.operation} on ${view.resource.id}`;
@@ -404,8 +426,13 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   });
   switch (decision.outcome) {
     case "allow":
-      // Silence defers to Claude Code's permissions: a rule can only narrow them.
-      return judged(allowQuietly);
+      // Silence defers to Claude Code's permissions: a rule can only narrow
+      // them. A job's session has no one to ask, so the rules' allow stands.
+      return judged(
+        options.jobAllows
+          ? allow(`Nodrail: ${subject} is allowed by the policy.`)
+          : allowQuietly,
+      );
     case "deny":
       return judged(deny(denied(decision, subject)));
     default:

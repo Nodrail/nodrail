@@ -34,6 +34,22 @@ test("the setup guard recognizes a direct Node invocation of the CLI bundle", ()
   ).toBe("./tools/dist/nodrail.mjs");
 });
 
+// A job is a person's or CI's to start: an agent that tries, by any spelling,
+// is refused like every other nodrail command.
+test.each([
+  ["nodrail job run fix-issue --event event.json", "nodrail"],
+  ["npx nodrail job run fix-issue", "nodrail"],
+  ["env NODRAIL_RUN=x nodrail job run fix-issue", "nodrail"],
+  [
+    "node node_modules/@nodrail/cli/dist/nodrail.mjs job run fix",
+    "node_modules/@nodrail/cli/dist/nodrail.mjs",
+  ],
+])("the setup guard refuses an agent's %j", (command, word) => {
+  expect(
+    touchedSetup(command, process.cwd(), { paths: [], root: process.cwd() }),
+  ).toBe(word);
+});
+
 const now = new Date("2026-11-09T12:00:00.000Z");
 
 // The project has an identity on disk, even when the paths under it are new.

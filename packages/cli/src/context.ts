@@ -56,6 +56,7 @@ export type Values = {
   copy?: boolean;
   "follow-links"?: boolean;
   all?: boolean;
+  event?: string;
 };
 
 /** What one command gets: its arguments, the terminal and the API. */

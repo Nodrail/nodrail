@@ -1,6 +1,8 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { keysOf, type PolicyDocument } from "@nodrail/sdk";
 import {
+  jobKeyProblems,
   resolveProject,
   type Catalog,
   type ProjectHost,
@@ -99,6 +101,24 @@ export function resolveWithContracts(input: {
   };
 }
 
+/**
+ * Each job's brief fields against the keys the compiled policy declares,
+ * the very set the hook reads (`keysOf`): nodrail.yaml's and any a
+ * contract or rule file adds. The setup schema never sees them.
+ */
+function jobKeyChecks(resolution: ProjectResolution, document: PolicyDocument) {
+  failOn({
+    ...resolution,
+    problems: resolution.setup.jobs.flatMap((job) =>
+      jobKeyProblems(job, keysOf(document)).map((message) => ({
+        ref: `jobs.${job.name}`,
+        from: MANIFEST_FILE,
+        message,
+      })),
+    ),
+  });
+}
+
 /** What the project would be with this manifest: resolved, compiled, locked. */
 export function planProject(input: {
   root: string;
@@ -124,11 +144,14 @@ export function planProject(input: {
   // What is in effect must compile. While a module waits for values, the
   // whole project is checked with stand-ins, so a file that layers over the
   // module is checked against it already.
-  if (pending.length > 0) effectivePolicy(withEntry(resolution.checking));
+  const checking =
+    pending.length > 0 ? effectivePolicy(withEntry(resolution.checking)) : null;
   const compiled =
     pending.length === 0 && resolution.sources.length > 0
       ? effectivePolicy(withEntry(resolution.sources))
       : null;
+  const document = (compiled ?? checking)?.document;
+  if (document) jobKeyChecks(resolution, document);
   if (pending.length === 0 && compiled === null)
     throw new CliError(
       "The project has no rules yet. Add a module or a rules file.",
