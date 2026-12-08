@@ -1,4 +1,4 @@
-import type { LimitState } from "@nodrail/sdk/ledger";
+import type { LimitState } from "@nodrail/sdk/budgets";
 import { z } from "zod";
 import {
   idempotencyKey,

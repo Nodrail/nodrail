@@ -56,6 +56,7 @@
     "./files": "./src/files/index.ts",
     "./revision": "./src/revision.ts",
     "./ledger": "./src/run-ledger.ts",
+    "./budgets": "./src/budgets.ts",
     "./langchain": "./src/client/langchain.ts",
     "./setup": "./src/client/setup.ts",
     "./hooks": "./src/client/hooks.ts"
@@ -176,6 +177,10 @@
       "./ledger": {
         "types": "./dist/run-ledger.d.ts",
         "default": "./dist/run-ledger.js"
+      },
+      "./budgets": {
+        "types": "./dist/budgets.d.ts",
+        "default": "./dist/budgets.js"
       },
       "./langchain": {
         "types": "./dist/client/langchain.d.ts",
