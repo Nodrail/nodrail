@@ -41,6 +41,16 @@ only to a server that lists `notifications.webhook` in the `features` of
 says so. Upgrade the server, run its migrations, and set
 `WEBHOOK_SECRETS_KEY` before adding webhooks.
 
+## Job inputs and agent revisions
+
+A hook or CLI from this revision sends a finished step's agent `revision`
+only to a server that lists `step.revision` in the `features` of
+`GET /api/v1/runtime/capabilities`, and a job attempt's `inputs` only to one
+that lists `run.inputs`; to an older one it sends neither, and Cloud can't
+group steps by revision or show what a job read. A reported span's
+`nodrail.agent.revision` is sent to any server; an older one drops it. Run
+the `InputsAndRevisions` migration before upgrading the server.
+
 ## Evidence pinned to a local producer
 
 A project that declares `checks:` in nodrail.yaml locks a policy with a

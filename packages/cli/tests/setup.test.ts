@@ -89,9 +89,10 @@ describe("nodrail plan", () => {
       "+ .claude/skills/release-notes/template.md",
       "+ .nodrail/effective.yaml",
       "+ .nodrail/protected.txt",
+      "+ .nodrail/revisions.json",
       "+ .claude/settings.json",
       "Agent loner isn't on team release; it isn't set up.",
-      "Setup: 7 setup changes on this machine.",
+      "Setup: 8 setup changes on this machine.",
     ])
       expect(out).toContain(line);
   });
@@ -457,7 +458,7 @@ describe("nodrail apply", () => {
     const first = await p.run("apply", "--yes");
     expect(first.err).toBe("");
     expect(first.code).toBe(0);
-    expect(first.out).toContain("Applied 7 setup changes on this machine.");
+    expect(first.out).toContain("Applied 8 setup changes on this machine.");
     expect(first.out).toContain(
       "Run `claude` in this folder: it starts as lead",
     );
@@ -530,6 +531,8 @@ describe("nodrail apply", () => {
     expect(applied(p).map((step) => [step.path, step.action])).toEqual([
       [".claude/agents/lead.md", "update"],
       [".nodrail/effective.yaml", "update"],
+      // The lead's instructions changed, and the publisher left: new revisions.
+      [".nodrail/revisions.json", "update"],
       [".claude/agents/publisher.md", "remove"],
     ]);
     const second = await p.run("apply", "--yes");
@@ -910,6 +913,7 @@ describe.skipIf(windows)("Codex", () => {
       [".codex/hooks.json", "create"],
       [".nodrail/effective.yaml", "create"],
       [".nodrail/protected.txt", "create"],
+      [".nodrail/revisions.json", "create"],
     ]);
     expect(plan.checks).toContainEqual({
       name: "codex",
@@ -977,7 +981,7 @@ enabled = true
       expect((await p.run("plan")).code).toBe(0);
       const result = await p.run("apply", "--yes");
       expect(result.code).toBe(0);
-      expect(result.out).toContain("Applied 7 setup changes on this machine.");
+      expect(result.out).toContain("Applied 8 setup changes on this machine.");
       expect(result.out).toContain("Codex won't run the policy yet:");
       expect(result.out).toContain(detail);
       expect(existsSync(join(p.cwd, ".codex/hooks.json"))).toBe(true);

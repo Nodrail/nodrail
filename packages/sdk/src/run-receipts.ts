@@ -25,6 +25,8 @@ export type StepRecord = {
   /** The declared receipt's name. */
   contract: string | null;
   value: Record<string, unknown> | null;
+  /** The digest of the agent's definition that ran the step, when recorded. */
+  revision: string | null;
 };
 
 export const stepRecord = (event: Finished): StepRecord => ({
@@ -35,6 +37,7 @@ export const stepRecord = (event: Finished): StepRecord => ({
   state: event.receipt?.state ?? null,
   contract: event.receipt?.name ?? null,
   value: event.receipt?.value ?? null,
+  revision: event.revision ?? null,
 });
 
 /** A requirement as conditions on the step's record: its verdicts, then its `where`. */

@@ -432,6 +432,8 @@ describe("GET /runtime/capabilities", () => {
         "decision.recorded",
         "run.lifecycle",
         "notifications.webhook",
+        "step.revision",
+        "run.inputs",
       ],
     });
   });

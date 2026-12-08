@@ -141,6 +141,10 @@ function runEventOf(span: Span, schema: string): Event | null {
       usd: a["nodrail.usage.usd"],
       outcome: a["nodrail.outcome"],
       change: a["nodrail.change"],
+      revision:
+        a["nodrail.run.event"] === "step.finished"
+          ? a["nodrail.agent.revision"]
+          : undefined,
       ...stopDetails(a),
       ...budgetDetails(a),
       ...(contracts

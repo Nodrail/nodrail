@@ -166,6 +166,13 @@ export const runEvent = z.discriminatedUnion("type", [
       receipt: receiptRecord.optional(),
       /** The revision the work was at when the step finished, when a gate needs it. */
       subject: z.string().max(200).nullable().optional(),
+      /**
+       * The digest of the agent's definition that ran the step (its Agent
+       * resource, instructions and skills, as `nodrail apply` installed
+       * them): what queries group by as `revision`. Missing when the hook
+       * had none.
+       */
+      revision: digest.optional(),
     })
     .strict(),
   z

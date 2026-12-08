@@ -1,6 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ProjectSetup } from "@nodrail/sdk/yaml";
+import type { ProjectSetup, SetupAgent } from "@nodrail/sdk/yaml";
 
 /** A file of the reviewed workspace, by project path, hashed as bytes. */
 export type Hashed = { path: string; sha256: string };
@@ -22,7 +22,7 @@ export const declaresSetup = (setup: ProjectSetup) =>
  */
 export function contentFiles(
   root: string,
-  setup: ProjectSetup,
+  setup: Pick<ProjectSetup, "agents" | "plugins">,
   hash: (bytes: Uint8Array) => string,
 ): Hashed[] {
   const found = new Map<string, string>();
@@ -55,6 +55,56 @@ export function contentFiles(
   // A plugin's code and skills, which the hosts load from its folder.
   for (const plugin of setup.plugins) walk(plugin.folder);
   return [...found].map(([path, sha256]) => ({ path, sha256 })).sort(byPath);
+}
+
+/**
+ * Each agent's definition digest (`revision`): the workspace digest over the
+ * agent's own part of the lock's files (its instructions, its host file
+ * and every file of its skills), the plugins' files the host loads for
+ * every agent, each hashed as the lock hashes them, its Agent resource as
+ * resolved, and what nodrail composes into its file (`composed`: its
+ * receipt contract's digest, the briefs of the agents it starts). The same
+ * definition gives the same digest on any machine and host; an edit to
+ * any of it, a new one. `sha256:<hex>`.
+ */
+export function agentRevisions(
+  root: string,
+  setup: Pick<ProjectSetup, "plugins"> & { agents: readonly SetupAgent[] },
+  hash: (data: string | Uint8Array) => string,
+  composed: (agent: SetupAgent) => unknown = () => null,
+): Record<string, string> {
+  return Object.fromEntries(
+    setup.agents.map((agent) => {
+      const definition = {
+        name: agent.name,
+        description: agent.description,
+        instructions: agent.instructions,
+        source: agent.source?.path ?? null,
+        skills: agent.skills,
+        model: agent.model,
+        tools: agent.tools,
+        disallowedTools: agent.disallowedTools,
+        effort: agent.effort,
+      };
+      const files = contentFiles(
+        root,
+        { agents: [agent], plugins: setup.plugins },
+        hash,
+      );
+      const digest = workspaceDigest(
+        [
+          { path: "<agent>", sha256: hash(JSON.stringify(definition)) },
+          {
+            path: "<composed>",
+            sha256: hash(JSON.stringify(composed(agent))),
+          },
+          ...files,
+        ],
+        hash,
+      );
+      return [agent.name, `sha256:${digest}`];
+    }),
+  );
 }
 
 /** Paths in byte order of their UTF-8, the same on every machine. */

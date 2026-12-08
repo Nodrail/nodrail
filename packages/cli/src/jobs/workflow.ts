@@ -14,6 +14,8 @@ import {
   githubEvents,
   jobGates,
   jobWorkflowPath,
+  CLOUD_INPUT_TOKEN,
+  readsCloud,
   workflowMinutes,
   type EventFilter,
   type FilterValue,
@@ -73,7 +75,8 @@ const anyOf = (each: string[]) =>
 /** A job's built-in gates, from what it declares. */
 export const gatesOf = (job: SetupJob): JobGates => ({
   outsiders: job.github?.outsiders === true,
-  secrets: (job.secrets ?? []).length > 0,
+  // The token a Cloud input is read with is a secret too.
+  secrets: (job.secrets ?? []).length > 0 || readsCloud(job),
 });
 
 /**
@@ -299,7 +302,14 @@ const writes = (job: SetupJob) =>
  * a private repository on GitHub's free plan doesn't have.
  */
 const secretLines = (job: SetupJob) =>
-  (job.secrets ?? []).map(
+  [
+    ...(job.secrets ?? []),
+    // What a `source: cloud` input is read with: `nodrail job run` keeps
+    // it from the agent unless the job lists it under secrets.
+    ...(readsCloud(job) && !(job.secrets ?? []).includes(CLOUD_INPUT_TOKEN)
+      ? [CLOUD_INPUT_TOKEN]
+      : []),
+  ].map(
     (name) =>
       `          ${name}: \${{ secrets.${name} }} # zizmor: ignore[secrets-outside-env]`,
   );

@@ -20,6 +20,7 @@ const inputs = [
   ".nodrail/connections.json",
   ".nodrail/telemetry.json",
   ".nodrail/evidence.json",
+  ".nodrail/revisions.json",
 ];
 const hash = (value: string | Buffer) =>
   createHash("sha256").update(value).digest("hex");
@@ -59,6 +60,22 @@ function privatePath(
     (directory ? stat.isDirectory() : stat.isFile()) &&
     (owner.getuid === undefined ||
       (stat.uid === owner.getuid() && (stat.mode & writable) === 0))
+  );
+}
+
+/**
+ * Whether the files are as apply recorded them. A record an older nodrail
+ * wrote lists fewer files (inputs are only ever added at the end): the
+ * files it doesn't list match only while they don't exist, as they didn't
+ * then, so upgrading needs no apply, and a file planted since still breaks
+ * the match.
+ */
+function sameFiles(recorded: unknown, now: (string | null)[]) {
+  if (!Array.isArray(recorded) || recorded.length > now.length) return false;
+  return (
+    JSON.stringify(recorded) ===
+      JSON.stringify(now.slice(0, recorded.length)) &&
+    now.slice(recorded.length).every((file) => file === null)
   );
 }
 
@@ -187,7 +204,7 @@ function appliedHook(
           (actual) => JSON.stringify(actual) === JSON.stringify(group),
         ),
       ) &&
-      JSON.stringify(record.files) === JSON.stringify(snapshot(root));
+      sameFiles(record.files, snapshot(root));
     return verified && typeof record.generation === "string"
       ? record.generation
       : null;

@@ -66,11 +66,12 @@ spec: { entry: lead, members: [lead] }
 | `host`            | `claude-code` or `codex`, one of the project's `runtimes`                                                                                                                                                                                                                                                                                          |
 | `brief.template`  | The prompt the host gets, with `{{ path }}` placeholders. See [the brief](#the-brief)                                                                                                                                                                                                                                                              |
 | `brief.fields`    | Values for declared keys, each a template, by the key's name. See [keys and run limits](#keys-and-run-limits)                                                                                                                                                                                                                                      |
+| `brief.inputs`    | Saved queries read before the brief is filled, by the name `{{ inputs.<name> }}` places them with. See [inputs](#inputs-saved-queries-in-the-brief)                                                                                                                                                                                                |
 | `secrets`         | Environment variables the job needs, by name only. `nodrail job run` refuses to start when one isn't set. Values never go in `nodrail.yaml`, and `--dry-run` shows names only                                                                                                                                                                      |
 | `timeout_minutes` | 1 to 1440, 60 by default. At the timeout the host and every process it started are ended                                                                                                                                                                                                                                                           |
 | `retry`           | `max` (0 to 3) more attempts, `on` the outcomes that start one: `failed`, `timed_out`                                                                                                                                                                                                                                                              |
 
-`nodrail policy lock` refuses a job with an unknown field, a template that isn't one, an agent or team that isn't declared, a host the project doesn't set up, or a field that names no declared key, or a key whose first source isn't `env:`. The keys are the ones the compiled policy declares, the same set the hook reads. Every message names the job and the fix.
+`nodrail policy lock` refuses a job with an unknown field, a template that isn't one, an agent or team that isn't declared, a host the project doesn't set up, or a field that names no declared key, or a key whose first source isn't `env:`, and an input as [below](#inputs-saved-queries-in-the-brief). The keys are the ones the compiled policy declares, the same set the hook reads. Every message names the job and the fix.
 
 ### Who the session is
 
@@ -82,10 +83,74 @@ The template is filled by plain substitution, in one pass:
 
 - `{{ event.<path> }}` reads the event file given with `--event`, by dot-separated field names and list positions (`{{ event.labels.0.name }}`).
 - `{{ job.name }}` and `{{ job.trigger }}` (`manual`, `github` or `schedule`: what started this run) are the job's own.
+- `{{ inputs.<name> }}`, `{{ inputs.<name>.ids }}` and `{{ inputs.<name>.count }}` are what an [input](#inputs-saved-queries-in-the-brief) read. A field (`brief.fields`) can't name one: it gives a key its value before any input is read.
 - Nothing else: no expressions, filters, defaults or code. A placeholder that isn't a path is refused at lock time.
 - A path that leads nowhere, or to an object, a list or null, stops the run before anything starts, with the path named. It never becomes an empty string.
 - Values are untrusted text. What a value holds is never read as a placeholder, so `{{` in an issue title stays text. Control characters, the byte order mark, bidirectional overrides and isolates (U+202A to U+202E, U+2066 to U+2069) and tag characters (U+E0000 to U+E007F) are removed; tabs and line breaks stay. Each value is cut at 20,000 characters, never inside a character, with a note saying how much was cut, and a brief over 100,000 characters is refused.
 - The event file is a JSON object of at most 1 MiB.
+
+## Inputs: saved queries in the brief
+
+An input is a [saved query](cli.md#querying-steps) (`queries:` in `nodrail.yaml`) that `nodrail job run` reads before it fills the brief, the way `nodrail runs query <name>` reads it. The query is the one the locked `nodrail.yaml` saves, read from the same bytes the lock was checked against: like the job, an edit since `nodrail policy lock` starts nothing until it is locked. Any saved query can be one: Nodrail gives none a meaning. A job that writes up lessons, for example:
+
+```yaml fragment
+queries:
+  held-gates: { where: { state: invalid }, since: 30d }
+  qa-by-revision:
+    { agent: qa, group_by: revision, measures: [count, first_pass] }
+
+jobs:
+  lessons:
+    on: [{ manual: {} }]
+    runs_on: local
+    team: crew
+    host: claude-code
+    brief:
+      template: |
+        Read what went wrong and propose one change to the qa Skill.
+
+        {{ inputs.held }}
+
+        {{ inputs.card }}
+
+        Cite each step you use, from this list:
+        {{ inputs.held.ids }}
+      inputs:
+        held: { query: held-gates, limit: 50 }
+        card: { query: qa-by-revision, limit: 0, since: 14d }
+```
+
+| Field    | What it says                                                                                                                                   |
+| -------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `query`  | The saved query, by name                                                                                                                       |
+| `limit`  | The newest this many matching steps are listed, 0 to 200 (50 by default); 0 lists none, for a scorecard's rows alone. Over its `list`          |
+| `since`  | Its window, over the saved query's: `24h`, `7d`, up to `90d`                                                                                   |
+| `source` | `local` (the default): this machine's run ledger. `cloud`: the control plane, as `nodrail runs query --source cloud` reads it, up to 100 steps |
+
+A job has at most 8 inputs, each named with lowercase letters, digits and `_`. `nodrail policy lock` refuses an input whose query `nodrail.yaml` doesn't save, a placeholder that names an input the job doesn't declare, `source: cloud` in a project that isn't connected (`connect:`) or with a `limit` over 100, and `source: local` in a `runs_on: github-actions` job: its runner starts each run with an empty ledger, so the job would always read nothing. `nodrail plan` says what each input reads.
+
+**Cloud's token.** `nodrail job run` reads a `source: cloud` input with `NODRAIL_TOKEN` (or your `nodrail login`), a token the control plane takes for `GET /api/v1/runs/steps`; one that only reads is enough. That token is the runner's: the host it starts doesn't get `NODRAIL_TOKEN` in its environment (as it never gets the job's own token), unless the job lists it under `secrets` for the agent's own use, such as the hook's [remote evidence](../../sdk/docs/runs.md); `nodrail plan` says so when the hook asks Cloud about evidence and a job reading Cloud doesn't list it. Withholding it is environment hygiene, not isolation: the host runs as the same user as `nodrail job run`, and a process of that user can read its parent's environment. Use a token that only reads. A `github-actions` job's workflow passes the repository secret named `NODRAIL_TOKEN` to `nodrail job run` without listing it under `secrets` (a fixed name: a lock can't see a repository's secrets, so there is nothing to check there), and, as with any secret, skips forks' pull requests. Add that secret before the job runs; without it the input can't be read and the run ends `not_started`, saying so.
+
+**An environment's steps.** A Cloud input reads the whole environment the project is connected to, as `nodrail runs query --source cloud` does: every project and machine there, not only this one's. The control plane has no per-project filter for the step query yet; to read one project's steps, connect it to an environment of its own, or narrow the saved query by agent or a key.
+
+**Where an input reads.** Where you say, never chosen for you: an input reads the same place each run, so the same query over the same records gives the same brief. Locally it reads everything this machine's ledger keeps; from Cloud, only what the control plane keeps, which is what each contract shares (`share: cloud`).
+
+**In the brief.** `{{ inputs.<name> }}` is one block of text: a heading line (the input, its query, where it read, its window, how many steps it lists and its grouping), any note the answer has, then each row and each listed step as one line of JSON with its keys in order, newest step first. A step's line holds its run, step, time and record (`agent`, `verdict`, `state`, `contract`, `revision`, `findings`, `usage` and a declared receipt's `value`). It is [untrusted text](#the-brief), as an event's values are: what an agent wrote is never read as a placeholder or an instruction, and control, bidirectional and tag characters are removed from every string, keys included. Each string is cut at 2,000 characters, saying how much was cut. An input's block is at most 20,000 characters, and all inputs' together 60,000: lines past the room are left out, the last line says how many, and an input after the room is spent gets its heading alone. With nothing matched, the block says `[nothing matched]`; it is never an error.
+
+`{{ inputs.<name>.ids }}` lists the steps shown in the block, one a line, each `<run>#<step>` as a JSON string (a run's name can hold anything, so it is quoted and escaped), so the agent can cite its sources (a pull request body, for one); `{{ inputs.<name>.count }}` is how many steps it listed.
+
+**A job that runs elsewhere.** A `command` job's launcher, and whatever it starts, may be on another machine, so it gets only what may leave this one, as the control plane would keep it:
+
+- Each step's line and `{{ inputs.<name>.ids }}` name its run by its ref (the first 32 hex characters of the SHA-256 of the run's name, as reports name runs), never the name, which can hold a key kept here; the same for a Cloud input's steps. The attempt's provenance keeps the names: this machine's ledger shows them, and a report to the control plane hashes each once, so its steps link there.
+- A declared receipt's value only when it was read with the contract the agent has now: the step records that contract's digest, and a value read under an older contract of the same name (a field that was free text and is an integer now, or one that was local and is shared now) keeps nothing, nor does a step from before the digest was recorded. A value read under the contract now is checked against it again, and one that isn't one of its values keeps nothing. Then only the fields that contract shares (`share: cloud`, free text local unless it says so, classified fields never, a value of the wrong type never), and its verdict, findings and usage read from those. A receipt the agent's contract now doesn't read keeps no value, verdict, findings or usage.
+- A fixed receipt's verdict, its findings as a count, and its usage.
+- Rows only when grouped by what may leave, a plain field (`agent`, `state`, `contract`, `revision`) or a key declared `share: cloud`, and measuring only counts. Rows grouped or summed by a receipt's value, a key kept here, or usage (`usage.tokens`, `usage.usd`: a row adds up steps whose contract may keep usage local, then or now, which it can't tell apart) are left out, and the block says so. A listed step's own usage goes when its contract shares it.
+
+Nodrail drops these rather than refusing such a job at lock time: a lock can only see declarations, while the drop applies to each record actually sent, including ones recorded under an older contract, and keeps nothing it can't vouch for. `nodrail plan` says so for each such input. A `local` job gets everything its inputs read, with the runs' names.
+
+**Provenance.** Each attempt's `run.started` records what its inputs read: each input's name, its query, the query's digest (SHA-256 of the saved query as `nodrail runs query` checks it, so a changed query is another digest), where it read, how many steps it listed, and the run and step of up to 50 of those shown. Ids and counts only, never a value. `nodrail-policy runs show <run>` and `nodrail runs query --list` show them; in the control plane, see [below](#in-the-control-plane).
+
+An input that can't be read (the ledger, the control plane, a token) ends the run `not_started` with the input named, before anything is recorded.
 
 ## Keys and run limits
 
@@ -234,7 +299,7 @@ On an interrupt (Ctrl-C, `SIGTERM`, `SIGHUP`) the host's whole process tree gets
 
 Each attempt adds events to the run in this machine's ledger:
 
-- `run.started` (`job`, `trigger`, `invocation`, `attempt`, the token's `token` digest, which a `command` job's start doesn't have, and its `deadline`, past which nothing runs it) when the host or launcher starts.
+- `run.started` (`job`, `trigger`, `invocation`, `attempt`, the token's `token` digest, which a `command` job's start doesn't have, its `deadline`, past which nothing runs it, and, for a job with inputs, what they read: `inputs`, see [provenance](#inputs-saved-queries-in-the-brief)) when the host or launcher starts.
 - `run.session` (`invocation`, `attempt`, `session`) for each session the hook finds carrying the attempt's token.
 - `run.limited` (`limit`, `invocation`, `attempt`, `session`) when a run limit refuses one of its calls.
 - `run.finished` (`job`, `invocation`, `attempt`, `outcome`, `exit_code`) when it ends.
@@ -250,9 +315,11 @@ From this release on, a reader skips a ledger line whose event type it doesn't k
 
 In a project connected with `decide: cloud`, each attempt's start and end reach the control plane. The Activity runs list then shows each run's job and how its newest attempt stands, filtered by job and by outcome (`nodrail runs --job fix-issue --job-outcome failed`, `GET /api/v1/runs?job=…&job_outcome=…`); a run's page shows what started it and each attempt with its outcome, exit code, whom the outcome is from and its GitHub Actions run; `GET /api/v1/insights/jobs?days=7` counts each job's attempts by outcome. An attempt sent a start and no end that is past its deadline shows `unknown`.
 
-What reaches the control plane, per event: the run's key (`job:<name>:<field values>`), the job's name, what started it (`manual`, `github` or `schedule`), where it runs (`local`, `github-actions` or `command`), the invocation and attempt numbers, when it started and its deadline, or when it ended, its outcome and exit code. From a machine, the run's keys declared `share: cloud` come with it, as with the hook's steps; from a workflow, the GitHub repository, run id and run attempt, which the control plane takes from the OIDC token, never from the body, and GitHub's result for the job that ran the agent.
+What reaches the control plane, per event: the run's key (`job:<name>:<field values>`), the job's name, what started it (`manual`, `github` or `schedule`), where it runs (`local`, `github-actions` or `command`), the invocation and attempt numbers, when it started and its deadline, or when it ended, its outcome and exit code. From a machine, a start also carries what its inputs read, to a control plane that lists `run.inputs`: each input's name, query, digest, source and count, and up to 20 of the steps shown, each by its run's ref (the hash reports name runs by, always: never the run's name, which can hold a key kept on this machine) and its step id (one over 100 characters is left out; the count still says how many). A step of a connected run links because the control plane keeps the same hash of each run's key. A run's page says "Read: 12 steps from query held-gates" under the attempt, each step linked to its run when the run is one the control plane has. From a machine, the run's keys declared `share: cloud` come with it, as with the hook's steps; from a workflow, the GitHub repository, run id and run attempt, which the control plane takes from the OIDC token, never from the body, and GitHub's result for the job that ran the agent.
 
-What never does: the brief, the event, the job's `fields` values other than through the run key and the keys you share, the environment, secrets, the token or its digest that tells the job's sessions apart, and the host's output.
+The run's key is how the control plane names a connected run, so it is sent whole, as a connected hook sends every run's key ([keys](../../sdk/docs/runs.md#keys)): a job's field values in it leave whatever their key's `share`. Name a connected job's runs by keys you share, or by none (its run is then `job:<name>:<id>`), when a value must stay on the machine. Everywhere else a run leaves by its ref: inputs' steps, reports, and what a job that runs elsewhere reads.
+
+What never does: the brief, the event, what an input read (only its ids and counts), the job's `fields` values other than through the run key and the keys you share, the environment, secrets, the token or its digest that tells the job's sessions apart, and the host's output. A `github-actions` job's inputs are read in the job that runs the agent, which reports nothing ([below](#from-a-github-actions-jobs-workflow)): their provenance stays in that runner's ledger and in what the agent writes with `{{ inputs.<name>.ids }}`.
 
 To hear about an attempt's end in your own systems (a failed job, say), declare a notification on `job.attempt.finished` that goes to a [webhook](webhooks.md).
 

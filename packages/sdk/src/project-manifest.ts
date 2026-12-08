@@ -6,6 +6,7 @@ import { telemetryField } from "./telemetry-schema.ts";
 import { queriesField } from "./step-query.ts";
 import { JOB_NAME, placeholders, type JobTriggerKind } from "./job-brief.ts";
 import { KEY_NAME, MAX_KEYS } from "./keys.ts";
+import { briefIssues, jobInputs } from "./job-inputs.ts";
 import { githubTrigger, outsiderProblems } from "./job-triggers.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
@@ -311,6 +312,11 @@ export const jobSpec = z
           `At most ${MAX_KEYS} fields, one per declared key`,
         )
         .optional(),
+      /**
+       * Saved queries read before the brief is filled, by the name
+       * `{{ inputs.<name> }}` places them with.
+       */
+      inputs: jobInputs.optional(),
     }),
     /** Environment variables the job needs, by name only, never a value. */
     secrets: z
@@ -381,6 +387,9 @@ export const jobSpec = z
             message,
           });
       });
+    briefIssues(job.brief).forEach(([path, message]) =>
+      context.addIssue({ code: "custom", path: ["brief", ...path], message }),
+    );
     if ((job.agent === undefined) === (job.team === undefined))
       context.addIssue({
         code: "custom",

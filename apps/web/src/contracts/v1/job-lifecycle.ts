@@ -31,9 +31,52 @@ const common = {
   at: instant,
 };
 
-/** An attempt starting, with when its runner ends it at the latest. */
+/** Steps of one input a start names, at most. */
+export const MAX_INPUT_STEPS = 20;
+/** A step id a start names, at most; the SDK leaves a longer one out. */
+export const MAX_INPUT_STEP_ID = 100;
+/** Inputs a start names, at most: what a job declares. */
+export const MAX_ATTEMPT_INPUTS = 8;
+
+/**
+ * What one of the attempt's inputs read (`run.inputs`): the saved query,
+ * its digest, where it read, how many steps it returned, and the steps
+ * shown in the brief, each by its run's ref (the hash reports name runs
+ * by) and its step id. Ids only: never a value, and never a run's name.
+ */
+export const attemptInput = z
+  .object({
+    name: z.string().regex(/^[a-z][a-z0-9_]{0,31}$/),
+    query: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
+    digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+    source: z.enum(["local", "cloud"]),
+    count: z.number().int().min(0).max(1_000_000),
+    steps: z
+      .array(
+        z
+          .object({
+            run: z.string().regex(/^[0-9a-f]{32}$/),
+            step: z.string().min(1).max(MAX_INPUT_STEP_ID),
+          })
+          .strict(),
+      )
+      .max(MAX_INPUT_STEPS),
+  })
+  .strict();
+export type AttemptInput = z.infer<typeof attemptInput>;
+
+/**
+ * An attempt starting, with when its runner ends it at the latest, and,
+ * from a host whose job declares inputs, what they read.
+ */
 const started = z
-  .object({ ...common, event: z.literal("started"), deadline: instant })
+  .object({
+    ...common,
+    event: z.literal("started"),
+    deadline: instant,
+    // At most about 30 KB as stored, under the column's 32 KiB check.
+    inputs: z.array(attemptInput).max(MAX_ATTEMPT_INPUTS).optional(),
+  })
   .strict();
 
 /** An attempt ending, with how, and the host's (or launcher's) exit code. */

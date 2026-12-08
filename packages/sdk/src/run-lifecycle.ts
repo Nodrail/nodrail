@@ -5,6 +5,12 @@
 import { z } from "zod";
 import { DENIAL_ID } from "./host-denial.ts";
 import { JOB_NAME, JOB_OUTCOMES, JOB_TRIGGERS } from "./job-brief.ts";
+import {
+  INPUT_SOURCES,
+  JOB_INPUT_NAME,
+  MAX_JOB_INPUTS,
+  MAX_PROVENANCE_IDS,
+} from "./job-inputs.ts";
 import type { RunEvent } from "./runs.ts";
 
 const at = z.iso.datetime({ offset: true });
@@ -26,7 +32,10 @@ const session = z.string().regex(/^[0-9a-f]{12}$/);
  * A declared job started an attempt: which job, what started it, which
  * attempt; the digest of the token its session carries (NODRAIL_JOB_TOKEN),
  * which the hook matches before it treats the session as the job's; and
- * when the runner ends it at the latest (its timeout and grace).
+ * when the runner ends it at the latest (its timeout and grace); and what
+ * its inputs read (provenance): each input's saved query, that query's
+ * digest, how many steps it returned and the ids of those its brief showed,
+ * never a value.
  */
 export const runStartedEvent = z
   .object({
@@ -41,6 +50,30 @@ export const runStartedEvent = z
       .regex(/^[0-9a-f]{64}$/)
       .optional(),
     deadline: at.optional(),
+    inputs: z
+      .array(
+        z
+          .object({
+            name: z.string().regex(JOB_INPUT_NAME),
+            query: z.string().regex(/^[a-z][a-z0-9_-]{0,62}$/),
+            digest: z.string().regex(/^sha256:[0-9a-f]{64}$/),
+            source: z.enum(INPUT_SOURCES),
+            count: z.number().int().min(0),
+            steps: z
+              .array(
+                z
+                  .object({
+                    run: z.string().min(1).max(200),
+                    step: z.string().min(1).max(200),
+                  })
+                  .strict(),
+              )
+              .max(MAX_PROVENANCE_IDS),
+          })
+          .strict(),
+      )
+      .max(MAX_JOB_INPUTS)
+      .optional(),
   })
   .strict();
 
@@ -140,6 +173,8 @@ export type JobState = {
   job: string;
   attempt: number;
   outcome: (typeof JOB_OUTCOMES)[number] | "running" | "unknown";
+  /** What its inputs read, when it had any: each input's query and count. */
+  inputs?: { name: string; query: string; count: number }[];
 };
 
 type Started = Extract<RunEvent, { type: "run.started" }>;
@@ -172,6 +207,15 @@ function attemptState(
     job: start.job,
     attempt: start.attempt,
     outcome: finish?.outcome ?? (stale ? "unknown" : "running"),
+    ...(start.inputs?.length
+      ? {
+          inputs: start.inputs.map(({ name, query, count }) => ({
+            name,
+            query,
+            count,
+          })),
+        }
+      : {}),
   };
 }
 

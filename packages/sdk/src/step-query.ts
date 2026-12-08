@@ -267,15 +267,34 @@ export type ListedStep = {
   step: string;
   at: string;
   record: StepRecord;
+  /**
+   * The digest of the declared receipt's contract the step's value was
+   * read with (local only): what tells a value read under an older
+   * contract of the same name from one read under the agent's now.
+   */
+  contract_digest?: string;
   /** The job the run belongs to and how it stands, when a job ran in it (local only). */
   job?: JobState;
 };
 
-/** Newest first; at most `limit`. */
+/** Code-unit order: the same on every machine, whatever its locale. */
+const byText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+
+/**
+ * Listed steps in one total order: newest first, then by run, then by
+ * step, so steps finished at the same instant always come out alike.
+ */
+export const stepOrder = (
+  a: Pick<ListedStep, "at" | "run" | "step">,
+  b: Pick<ListedStep, "at" | "run" | "step">,
+) =>
+  Date.parse(b.at) - Date.parse(a.at) ||
+  byText(a.run, b.run) ||
+  byText(a.step, b.step);
+
+/** Newest first (`stepOrder`); at most `limit`. */
 export const newestSteps = (steps: ListedStep[], limit: number) =>
-  [...steps]
-    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at))
-    .slice(0, limit);
+  [...steps].sort(stepOrder).slice(0, limit);
 
 /** Sums to the nano-unit, so adding cents never shows a float's tail. */
 export const tidy = (value: number | null) =>

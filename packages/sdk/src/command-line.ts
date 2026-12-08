@@ -24,7 +24,8 @@ export { readHookConnection } from "./hook-connection.ts";
 export { hookCredential, controlPlaneOrigin } from "./hook-credential.ts";
 export { sendDecisionQueue } from "./decision-sender.ts";
 export type { SpanRecord } from "./otlp.ts";
-export { runEventSpan } from "./reporting-spans.ts";
+export { runEventSpan, runRef } from "./reporting-spans.ts";
+export { REVISIONS_FILE, revisionsText } from "./agent-revisions.ts";
 export {
   enrollmentId,
   saveMachineId,

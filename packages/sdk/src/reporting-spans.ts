@@ -79,6 +79,8 @@ function finishedAttributes(
     attributes["nodrail.usage.tokens"] = String(usage.tokens);
   if (usage.usd !== undefined)
     attributes["nodrail.usage.usd"] = String(usage.usd);
+  // The agent's definition digest; a control plane that doesn't read it drops it.
+  if (event.revision) attributes["nodrail.agent.revision"] = event.revision;
   return attributes;
 }
 

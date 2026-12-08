@@ -316,7 +316,7 @@ function done(groups: CallGroups, truncated: boolean, cut: boolean) {
   return { rows: rows as Row[], truncated, cut };
 }
 
-/** The newest matching steps, with what Cloud keeps of each. */
+/** The newest matching steps, with what Cloud keeps of each; ties by run, then step, as the SDK orders them. */
 async function listed(context: WorkspaceContext, scope: Scope, limit: number) {
   const { params, query, agent } = scope;
   const where = filtersOf(params, query, agent);
@@ -324,7 +324,8 @@ async function listed(context: WorkspaceContext, scope: Scope, limit: number) {
     await context.manager.query(
       `WITH ${STEPS}
        SELECT run_name, step, at, rec FROM steps WHERE ${where}
-       ORDER BY at DESC, step LIMIT ${params.add(limit)}`,
+       ORDER BY at DESC, run_name COLLATE "C", step COLLATE "C"
+       LIMIT ${params.add(limit)}`,
       params.values,
     );
   return rows.map((row) => ({

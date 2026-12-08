@@ -26,9 +26,11 @@ groups by a field path or `key.<name>` (`group_by`), and measures:
 | `per_merged(<path>)` | The sum over the steps each merged pull request's run did before it merged, and how many pull requests (`sum`, `merged`); Cloud only |
 
 A step's record is `agent`, `verdict`, `findings`, `usage` (`tokens`, `usd`),
-`state`, `contract` (the declared receipt's name) and `value` (a declared
-receipt's value), so `group_by: "value.team"` groups by a receipt's own
-field. Only scalar values group; a list, such as a fixed receipt's
+`state`, `contract` (the declared receipt's name), `value` (a declared
+receipt's value) and `revision` (the digest of the definition of the agent
+that ran it, see [by the agent's revision](cli.md#by-the-agents-revision)),
+so `group_by: "value.team"` groups by a receipt's own field, and
+`group_by: "revision"` compares an agent before and after a Skill change. Only scalar values group; a list, such as a fixed receipt's
 `findings`, groups as no value. `where` compares values as text, so `3` and
 `"3"` match. `list` (1 to 100) also returns the newest matching steps with
 their records. `query` names a saved query (`queries:` in nodrail.yaml, see

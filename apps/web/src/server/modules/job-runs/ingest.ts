@@ -128,12 +128,14 @@ async function keepAttempt(
        (workspace_id, environment_id, run_key, installation_id, verifier_id,
         reporter_id, job, trigger, runner, invocation, attempt, started_at,
         deadline_at, finished_at, outcome, exit_code, github_repository,
-        github_run_id, github_run_attempt, outcome_basis)
+        github_run_id, github_run_attempt, outcome_basis, inputs)
      VALUES ($1, $2, $3, $4::uuid, $5::uuid, COALESCE($4::uuid, $5::uuid),
              $6, $7, $8, $9, $10, $11::timestamptz, $12::timestamptz,
-             $13::timestamptz, $14, $15::integer, $16, $17, $18::integer, $19)
+             $13::timestamptz, $14, $15::integer, $16, $17, $18::integer, $19,
+             $20::jsonb)
      ON CONFLICT ON CONSTRAINT run_attempts_once DO UPDATE SET
        started_at = COALESCE(kept.started_at, EXCLUDED.started_at),
+       inputs = COALESCE(kept.inputs, EXCLUDED.inputs),
        deadline_at = COALESCE(kept.deadline_at, EXCLUDED.deadline_at),
        finished_at = COALESCE(kept.finished_at, EXCLUDED.finished_at),
        outcome = COALESCE(kept.outcome, EXCLUDED.outcome),
@@ -163,6 +165,9 @@ async function keepAttempt(
       ...eventColumns(event),
       ...github,
       event.event === "started" ? null : (attempt.basis ?? "runner"),
+      event.event === "started" && event.inputs?.length
+        ? JSON.stringify(event.inputs)
+        : null,
     ],
   );
   return kept ?? null;

@@ -94,8 +94,11 @@ const reads = (features: Features, feature: ControlPlaneFeature) =>
  * verdict, findings and usage), or none, unless it reads `receipt.checked`;
  * a decision without `recorded`, unless it reads `decision.recorded`; a
  * job attempt's start or end without its `lifecycle`, unless it reads
- * `run.lifecycle`: what is left of it then isn't sent at all; a published
- * revision without its webhook `notifications`, unless it reads
+ * `run.lifecycle`: what is left of it then isn't sent at all; a job
+ * attempt's start without what its inputs read (`lifecycle.inputs`),
+ * unless it reads `run.inputs`; a finished step without its agent's
+ * `revision`, unless it reads `step.revision`; a published revision
+ * without its webhook `notifications`, unless it reads
  * `notifications.webhook`.
  */
 export function forServer(
@@ -113,22 +116,36 @@ export function forServer(
     const { receipt: _checked, ...rest } = sent;
     sent = reading ? { ...rest, receipt: reading } : rest;
   }
-  if (!reads(features, "run.lifecycle") && "lifecycle" in sent) {
-    const { lifecycle: _lifecycle, ...rest } = sent;
-    sent = rest;
-  }
-  if (!reads(features, "notifications.webhook") && "notifications" in sent) {
-    const { notifications: _notifications, ...rest } = sent;
-    sent = rest;
-  }
-  if (!reads(features, "decision.recorded") && "recorded" in sent) {
-    const { recorded: _recorded, ...rest } = sent;
-    sent = rest;
-  }
-  const run = sent.run;
-  if (!reads(features, "run.keys") && isRecord(run) && "keys" in run) {
-    const { keys: _keys, ...bare } = run;
-    sent = { ...sent, run: bare };
-  }
+  for (const [feature, field] of TOP_LEVEL)
+    if (!reads(features, feature)) sent = without(sent, field);
+  // A step's revision; `revision` means something else on other items.
+  if (!reads(features, "step.revision") && isRecord(sent.step))
+    sent = without(sent, "revision");
+  for (const [feature, parent, field] of NESTED)
+    if (!reads(features, feature) && isRecord(sent[parent]))
+      sent = {
+        ...sent,
+        [parent]: without(sent[parent] as Record<string, unknown>, field),
+      };
   return sent;
+}
+
+/** Fields an item carries for one feature, left out for a server without it. */
+const TOP_LEVEL: [ControlPlaneFeature, string][] = [
+  ["run.lifecycle", "lifecycle"],
+  ["notifications.webhook", "notifications"],
+  ["decision.recorded", "recorded"],
+];
+
+/** Fields of an item's part, left out for a server without the feature. */
+const NESTED: [ControlPlaneFeature, string, string][] = [
+  ["run.inputs", "lifecycle", "inputs"],
+  ["run.keys", "run", "keys"],
+];
+
+/** The record without one field, or the same record when it hasn't it. */
+function without(record: Record<string, unknown>, field: string) {
+  if (!(field in record)) return record;
+  const { [field]: _dropped, ...rest } = record;
+  return rest;
 }

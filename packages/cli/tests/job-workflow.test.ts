@@ -10,9 +10,12 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { jobsField, type SetupJob } from "@nodrail/sdk/yaml";
+import { jobsField, type ProjectSetup, type SetupJob } from "@nodrail/sdk/yaml";
+import { EVIDENCE_FILE } from "../src/setup/accountable.ts";
 import { findOnPath } from "../src/setup/plan.ts";
+import { withheldTokenNotes } from "../src/jobs/token-notes.ts";
 import {
+  gatesOf,
   HOST_PACKAGES,
   jobWorkflow,
   WORKFLOW_ACTIONS,
@@ -149,6 +152,25 @@ describe("a job's workflow", () => {
       );
     },
   );
+
+  test("a job whose inputs read Cloud passes NODRAIL_TOKEN to nodrail job run, and skips forks", () => {
+    const job = {
+      ...jobs.find((one) => one.name === "by-hand")!,
+      brief: {
+        template: "{{ inputs.card }}",
+        inputs: { card: { query: "q", limit: 0, source: "cloud" as const } },
+      },
+    } as SetupJob;
+    const run = parsed(job).jobs.run;
+    const step = run.steps.find((each) => each.run?.includes("job run"))!;
+    expect(step.env).toEqual({ NODRAIL_TOKEN: "${{ secrets.NODRAIL_TOKEN }}" });
+    expect(gatesOf(job).secrets).toBe(true);
+    // Listed under secrets, it is passed once.
+    const listed = parsed({ ...job, secrets: ["NODRAIL_TOKEN"] }).jobs.run;
+    expect(
+      listed.steps.find((each) => each.run?.includes("job run"))!.env,
+    ).toEqual({ NODRAIL_TOKEN: "${{ secrets.NODRAIL_TOKEN }}" });
+  });
 
   test("connected: the agent's job has no OIDC token; two reporting jobs around it hold one", async () => {
     const job = jobs.find((one) => one.name === "on-issue")!;
@@ -536,4 +558,30 @@ describe("the workflow as a setup file", { timeout: 60_000 }, () => {
     expect((await p.run("apply", "--yes")).code).toBe(0);
     expect(existsSync(join(p.cwd, path))).toBe(false);
   });
+});
+
+test("plan says when a job reading Cloud keeps NODRAIL_TOKEN from a hook that asks Cloud about evidence", () => {
+  const reading = {
+    ...jobs.find((one) => one.name === "by-hand")!,
+    name: "reader",
+    brief: {
+      template: "{{ inputs.card }}",
+      inputs: { card: { query: "q", limit: 0, source: "cloud" as const } },
+    },
+  } as SetupJob;
+  const setup = { jobs: [reading] } as ProjectSetup;
+  const evidence = [{ path: EVIDENCE_FILE }];
+  expect(withheldTokenNotes(setup, evidence)).toEqual([
+    expect.stringContaining(
+      "Job reader reads Cloud, so its host doesn't get NODRAIL_TOKEN",
+    ),
+  ]);
+  // No evidence asked of Cloud, or the token listed for the agent: nothing to say.
+  expect(withheldTokenNotes(setup, [])).toEqual([]);
+  expect(
+    withheldTokenNotes(
+      { jobs: [{ ...reading, secrets: ["NODRAIL_TOKEN"] }] } as ProjectSetup,
+      evidence,
+    ),
+  ).toEqual([]);
 });

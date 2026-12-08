@@ -95,6 +95,11 @@ export type LocalHookOptions = Identity & {
   run?: RunContext | null;
   /** Reads the revision the work is at, for requirements with `subject: revision`. */
   subject?: Subject | null;
+  /**
+   * The digest of an agent's definition, as `nodrail apply` installed it
+   * (agent-revisions.ts), which its finished steps record; null when unknown.
+   */
+  revision?: ((agent: string) => string | null) | null;
   /** Reads evidence for evidence requirements (version 4). */
   evidence?: EvidenceReader | null;
   /** Who counts numeric budgets (version 4): `local` is the run ledger. */

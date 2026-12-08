@@ -88,6 +88,8 @@ export function stepItem(
       event: "finished",
       via: details?.via,
       ...(receipt ? { receipt } : {}),
+      // A digest of the agent's definition: no value of the work in it.
+      ...(event.revision ? { revision: event.revision } : {}),
     },
     ...(receipt && "checked" in receipt
       ? { reading: readingOf(event, shape) }

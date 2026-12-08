@@ -3,10 +3,13 @@ import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { accountableFiles } from "./accountable.ts";
 import { connectionsFile, telemetrySettings } from "./connections.ts";
 import { launcher } from "./launcher.ts";
+import { REVISIONS_FILE, revisionsText } from "@nodrail/sdk/command-line";
+import { sha256 } from "../project/lockfile.ts";
+import { agentRevisions } from "../project/workspace.ts";
 import type { Env } from "../config.ts";
 import type { CompiledContracts } from "../contracts/engine.ts";
 import { briefSection } from "../contracts/brief.ts";
-import { receiptSection, withSection } from "../contracts/render.ts";
+import { receiptOf, receiptSection, withSection } from "../contracts/render.ts";
 import {
   COPILOT_PLACES,
   jobWorkflowPath,
@@ -97,6 +100,7 @@ export function teamFiles(input: {
       why: "the setup's files, which the hook keeps from agents",
     },
   );
+  if (members.length) files.push(revisionsFile(input, team, members));
   const connections = connectionsFile(input.setup, input.contracts ?? null);
   if (connections) files.push(connections);
   const telemetry = telemetrySettings(root, input.setup);
@@ -115,6 +119,40 @@ export function teamFiles(input: {
       .map((agent) => agent.name),
   };
 }
+
+/**
+ * Each member's definition digest, which the hook records on its steps:
+ * with what nodrail composes into its agent file, its receipt contract's
+ * digest and the briefs of the agents it starts.
+ */
+const revisionsFile = (
+  input: {
+    root: string;
+    setup: ProjectSetup;
+    contracts?: CompiledContracts | null;
+  },
+  team: SetupTeam,
+  members: SetupAgent[],
+): DesiredFile => ({
+  path: REVISIONS_FILE,
+  content: Buffer.from(
+    revisionsText(
+      agentRevisions(
+        input.root,
+        { agents: members, plugins: input.setup.plugins },
+        sha256,
+        (agent) => ({
+          receipt: input.contracts
+            ? (receiptOf(input.contracts, agent.name)?.compiled.contract ??
+              null)
+            : null,
+          briefs: briefSection(input.contracts ?? null, team, agent.name),
+        }),
+      ),
+    ),
+  ),
+  why: "each agent's definition digest, which its finished steps record as revision",
+});
 
 /**
  * An agent file's body: its instructions, then the briefs of the agents it

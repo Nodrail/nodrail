@@ -4,6 +4,7 @@ import { launcherCheck } from "./launcher.ts";
 import { HOST_NAMES } from "./state.ts";
 import type { ProjectSetup, SetupConnection } from "@nodrail/sdk/yaml";
 import { jobNotes } from "@nodrail/sdk/yaml";
+import { withheldTokenNotes } from "../jobs/token-notes.ts";
 import { frozenPolicy, setupOf } from "../commands/project.ts";
 import type { Preview } from "../api.ts";
 import type { Env } from "../config.ts";
@@ -216,7 +217,7 @@ export function planSetup(input: SetupInput): SetupPlan {
     problems: [sources, host, level5, losses].flatMap((each) => each.problems),
     notes: [
       ...sources.notes,
-      ...notesFor(input, setup, host.skipped),
+      ...notesFor(input, { setup, files }, host.skipped),
       ...losses.notes,
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
       ...stateNotes({ ...base, runtime }, reviewed.steps),
@@ -357,7 +358,7 @@ function stateNotes(
 /** What the plan says beside its steps: who is left out, and telemetry. */
 function notesFor(
   { root, home, env }: { root: string; home: string; env: Env },
-  setup: ProjectSetup,
+  { setup, files }: { setup: ProjectSetup; files: readonly { path: string }[] },
   skipped: string[],
 ) {
   const telemetry = telemetryNote(home, root, setup);
@@ -370,6 +371,7 @@ function notesFor(
     ...(telemetry ? [telemetry] : []),
     ...connectNotes(setup),
     ...jobNotes(setup.jobs),
+    ...withheldTokenNotes(setup, files),
     ...(hasLegacySetup(root, home, env) ? [LEGACY_HINT] : []),
   ];
 }

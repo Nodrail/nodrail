@@ -20,6 +20,7 @@ const job: RunJobDto = {
       outcome: "succeeded",
       exitCode: 0,
       outcomeBasis: "hint",
+      inputs: [],
       github: {
         repository: "acme/app",
         runId: "9001",
@@ -37,6 +38,7 @@ const job: RunJobDto = {
       outcome: "unknown",
       exitCode: null,
       outcomeBasis: null,
+      inputs: [],
       github: null,
     },
   ],
@@ -65,8 +67,59 @@ const summary = (overrides: Partial<RunSummaryDto>): RunSummaryDto => ({
 });
 
 describe("a job's run", () => {
+  test("says what each input read, linking the steps to runs it knows", () => {
+    const attempt = job.attempts[0]!;
+    render(
+      <RunJobPanel
+        base="/app/w/dev"
+        job={{
+          ...job,
+          attempts: [
+            {
+              ...attempt,
+              inputs: [
+                {
+                  name: "lessons",
+                  query: "held-gates",
+                  source: "cloud",
+                  count: 12,
+                  steps: [
+                    { step: "toolu_1", runId: "6a1f9c1e" },
+                    { step: "toolu_2", runId: null },
+                  ],
+                },
+                {
+                  name: "empty",
+                  query: "rework",
+                  source: "local",
+                  count: 0,
+                  steps: [],
+                },
+              ],
+            },
+          ],
+        }}
+      />,
+    );
+    const inputs = within(
+      screen.getByRole("list", { name: "Inputs read" }),
+    ).getAllByRole("listitem");
+    expect(inputs[0]).toHaveTextContent("Read: 12 steps from query held-gates");
+    expect(
+      within(inputs[0]!).getByRole("link", { name: "toolu_1" }),
+    ).toHaveAttribute("href", "/app/w/dev/activity/runs/6a1f9c1e");
+    // A step whose run isn't one here is named, not linked.
+    expect(
+      within(inputs[0]!).queryByRole("link", { name: "toolu_2" }),
+    ).toBeNull();
+    expect(inputs[0]).toHaveTextContent("toolu_2");
+    expect(inputs[1]).toHaveTextContent(
+      "Read: 0 steps from query rework (on the machine that ran it)",
+    );
+  });
+
   test("shows what started it, how it stands, and each attempt with its exit code and GitHub run", () => {
-    render(<RunJobPanel job={job} />);
+    render(<RunJobPanel job={job} base="/app/w/dev" />);
     const panel = screen.getByRole("region", { name: "Job" });
     expect(panel).toHaveTextContent("Job fix-issue");
     expect(panel).toHaveTextContent("A GitHub event");
@@ -97,7 +150,7 @@ describe("a job's run", () => {
   });
 
   test("a run that isn't a job's shows nothing", () => {
-    const { container } = render(<RunJobPanel job={null} />);
+    const { container } = render(<RunJobPanel job={null} base="/app/w/dev" />);
     expect(container).toBeEmptyDOMElement();
   });
 

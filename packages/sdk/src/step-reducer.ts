@@ -64,6 +64,7 @@ const emptyRecord: StepRecord = {
   state: null,
   contract: null,
   value: null,
+  revision: null,
 };
 
 /** Denied by a gate, as the hook recorded it. */
@@ -163,6 +164,7 @@ class Reduction {
           step: event.step,
           at: event.at,
           record,
+          ...(event.receipt ? { contract_digest: event.receipt.contract } : {}),
           ...(job ? { job } : {}),
         });
       const tally = this.tallyOf(record, keys);

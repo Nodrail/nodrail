@@ -80,6 +80,8 @@ export type Finishing = {
   via: Capture;
   at: string;
   cwd: string;
+  /** The digest of the agent's definition, as apply installed it; null when unknown. */
+  revision?: string | null;
 };
 
 /** The step.finished event for a step that ended with `message`. */
@@ -90,6 +92,7 @@ export function finishedEvent(input: Finishing): Finished {
     step: step.id,
     agent: step.agent,
     at,
+    ...(input.revision ? { revision: input.revision } : {}),
   };
   const subject = needsSubject(document, step.agent)
     ? { subject: workRevision(cwd) }

@@ -474,7 +474,7 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 | `job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]` | Runs a job; exits 0 succeeded, 1 failed or stopped, 3 refused, 4 not started, 124 timed out                                                                                       |
 | `job report started\|finished <name>`                                      | In a connected job's workflow, its reporting jobs send the attempt's start, and its end with GitHub's result (see [jobs](jobs.md#in-the-control-plane)); exits 0 whatever is sent |
 
-It runs from the locked setup only, and, unless the host runs on a launcher's side, only where the host enforces the locked policy (as `nodrail plan --require-active` reads it). Without `--github-event` the job needs a `manual` trigger. `--github-event` is for the workflow `nodrail apply` writes for a `runs_on: github-actions` job (`.github/workflows/nodrail-job-<name>.yml`, which `plan`, `status` and `destroy` treat like any setup file): it names the GitHub event, which must start one of the job's triggers. Each attempt records `run.started` and `run.finished` in the run's ledger; `nodrail-policy runs` and `nodrail runs query --list` show the job and its outcome.
+It runs from the locked setup only, and, unless the host runs on a launcher's side, only where the host enforces the locked policy (as `nodrail plan --require-active` reads it). Without `--github-event` the job needs a `manual` trigger. `--github-event` is for the workflow `nodrail apply` writes for a `runs_on: github-actions` job (`.github/workflows/nodrail-job-<name>.yml`, which `plan`, `status` and `destroy` treat like any setup file): it names the GitHub event, which must start one of the job's triggers. Each attempt records `run.started` and `run.finished` in the run's ledger; `nodrail-policy runs` and `nodrail runs query --list` show the job and its outcome, and what its [inputs](jobs.md#inputs-saved-queries-in-the-brief) read.
 
 ## Recipe: group work by issue key
 
@@ -535,7 +535,7 @@ nodrail runs query --agent qa --list 20 --json
 
 | Option                        | Meaning                                                                                                                  |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `--group-by <path\|key.name>` | One row per value: `agent`, `verdict`, `state`, `value.<field>`, `usage.<field>`, `key.<name>`                           |
+| `--group-by <path\|key.name>` | One row per value: `agent`, `verdict`, `state`, `revision`, `value.<field>`, `usage.<field>`, `key.<name>`               |
 | `--measure <m>`               | Repeat for more; `count` when none                                                                                       |
 | `--where <path>=<value>`      | Only steps whose field has this value, compared as text; repeat the path for more values, another path for another field |
 | `--agent <name>`              | One agent's steps, by any spelling of its name                                                                           |
@@ -562,6 +562,28 @@ queries:
 ```
 
 Nothing a local query reads is sent to Nodrail. A connected hook sends a step's verdict, findings and usage, and for a declared receipt its state and what its contract shares: each field's `share`, where free text is local unless it says `share: cloud`, and shared text is redacted and capped at 500 characters a field and 2 KB a value. A hook from this release never sends the receipt block as written. The control plane keeps only what the contract shares, whatever a hook sends, and `--source cloud` reads only what it keeps. See [what leaves the machine](../../sdk/docs/contracts.md#what-leaves-the-machine-share).
+
+### By the agent's revision
+
+Each finished step records `revision`: the digest of the definition of the agent that ran it (`sha256:<hex>`): its Agent resource with its instructions and every file of its skills and of the project's plugins (which the host loads for every agent), hashed as the lock hashes them, and what nodrail composes into its agent file: its receipt contract's digest and the briefs of the agents it starts. `nodrail apply` installs each team member's in `.nodrail/revisions.json`, beside the effective policy, and the hook records it when the agent's step finishes. The same definition gives the same revision on any machine; editing a Skill, a plugin, the instructions, the Agent resource, its receipt's contract or a brief it hands on gives a new one, after `nodrail policy lock` and `nodrail apply`. Steps recorded before, or by a policy read from elsewhere, have none (`(none)` in a grouping). Upgrading nodrail needs no `apply` for the hook to go on trusting what was applied: a folder applied by an earlier release records no revision until the next `apply` writes `.nodrail/revisions.json`.
+
+Group or filter by it like any field, to compare an agent before and after a change to its Skill:
+
+```yaml
+queries:
+  qa-by-revision:
+    agent: qa
+    group_by: revision
+    since: 30d
+    measures: [count, first_pass, sum(usage.usd)]
+```
+
+```sh
+nodrail runs query qa-by-revision
+nodrail runs query --agent qa --where revision=sha256:3f0c… --list 10
+```
+
+A revision is a digest and says nothing of the work, so a connected hook sends it with the step (`nodrail.agent.revision` on a reported step, `revision` on a connected one, to a control plane that lists `step.revision` in `GET /api/v1/runtime/capabilities`), and `--source cloud` groups by it too.
 
 **Migrating.** `nodrail runs receipts` is `nodrail runs query --list <n>` (`--verdict fail` is `--where verdict=fail`; steps without a verdict group as no value under `--group-by verdict`). An agent scorecard is the saved query above.
 

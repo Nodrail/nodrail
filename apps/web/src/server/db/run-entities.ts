@@ -89,6 +89,10 @@ export class Run {
   "run_steps_finished",
   `("finished_at" IS NULL) = ("finished_seq" IS NULL)`,
 )
+@Check(
+  "run_steps_revision",
+  `"revision" IS NULL OR ("revision" ~ '^sha256:[0-9a-f]{64}$' AND "finished_at" IS NOT NULL)`,
+)
 export class RunStep {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -103,6 +107,11 @@ export class RunStep {
   @OptionalText() verdict!: string | null;
   /** Findings and usage, as reported: `{ findings, usage }`. */
   @Json("{}") receipt!: object;
+  /**
+   * The digest of the agent's definition that finished it (`step.revision`):
+   * what step queries group by as `revision`. Null when the hook sent none.
+   */
+  @OptionalText() revision!: string | null;
   @Fk(() => Run, inWorkspace("run_id")) run!: Relation<Run>;
   @Fk(() => Installation, inWorkspace("installation_id"))
   installation!: Relation<Installation>;

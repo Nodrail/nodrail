@@ -23,6 +23,8 @@ export const CONTROL_PLANE_FEATURES = [
   "decision.recorded",
   "run.lifecycle",
   "notifications.webhook",
+  "step.revision",
+  "run.inputs",
 ] as const;
 export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
 

@@ -10,12 +10,14 @@ import {
   compilePolicies,
   prepareJob,
   type JobOutcome,
+  type RenderedInput,
   type SetupJob,
 } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
 import { CliError, ExitStatus } from "../io.ts";
 import { readBounded } from "../read-bounded.ts";
 import { frozenPolicy } from "../commands/project.ts";
+import { queriesIn } from "../commands/query.ts";
 import { triggerOf } from "./runner.ts";
 
 /** An event file is read up to this size. */
@@ -74,7 +76,14 @@ export function lockedJob(command: Command, name: string) {
     throw new CliError(
       `The locked policy doesn't compile: ${compiled.issues.map((issue) => issue.message).join("; ")}`,
     );
-  return { job, setup: frozen.setup, document: compiled.document };
+  return {
+    job,
+    setup: frozen.setup,
+    document: compiled.document,
+    // From the nodrail.yaml the lock was checked against, as it was read:
+    // never one read again, which may have changed since.
+    queries: queriesIn(frozen.manifest),
+  };
 }
 
 /**
@@ -100,18 +109,38 @@ export const notStarted = (name: string, why: string) =>
     OUTCOME_EXIT.not_started,
   );
 
-/** What started the run, and the run, its brief and keys from the event. */
+/**
+ * Each input as empty: what fills the brief where only the run is named
+ * (`nodrail job report`), which reads no input.
+ */
+const unread = (job: SetupJob): Record<string, RenderedInput> =>
+  Object.fromEntries(
+    Object.keys(job.brief.inputs ?? {}).map((name) => [
+      name,
+      { text: "", ids: "", count: 0 },
+    ]),
+  );
+
+/**
+ * What started the run, and the run, its brief and keys from the event and
+ * the inputs read (job-inputs.ts); without them, each input is empty.
+ */
 export function prepare(
   command: Command,
   job: SetupJob,
   keys: KeyDeclarations,
+  inputs?: Record<string, RenderedInput>,
 ) {
   try {
     const event = readEvent(command);
     const trigger = triggerOf(command, job, event);
     const prepared = prepareJob(
       job,
-      { event, job: { name: job.name, trigger } },
+      {
+        event,
+        job: { name: job.name, trigger },
+        inputs: inputs ?? unread(job),
+      },
       keys,
       runIdOf(command.io.env),
     );

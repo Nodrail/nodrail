@@ -322,13 +322,13 @@ const sameFinish = (first: Stored, read: Read) => {
 async function writeFinish(
   context: RuntimeContext,
   where: unknown[],
-  read: Read,
+  { read, revision }: { read: Read; revision: string | null },
   replace: boolean,
 ) {
   const [, written]: [unknown, number] = await context.manager.query(
     `UPDATE nodrail.run_steps
      SET finished_at = clock_timestamp(), finished_seq = ${nextSeq},
-         verdict = $4, receipt = $5::jsonb
+         verdict = $4, receipt = $5::jsonb, revision = $6
      WHERE workspace_id = $1 AND run_id = $2 AND step_key = $3
        AND ${
          replace
@@ -337,7 +337,7 @@ async function writeFinish(
                    OR receipt->>'stale' = 'true')`
            : "finished_at IS NULL"
        }`,
-    [...where, read.verdict, JSON.stringify(read.receipt)],
+    [...where, read.verdict, JSON.stringify(read.receipt), revision],
   );
   return written > 0;
 }
@@ -407,14 +407,16 @@ export async function recordStep(
     input.via ?? "stop",
   );
   // Only the first finish writes; a repeat, even a concurrent one, compares.
+  const revision = input.revision ?? null;
   let written =
-    !current.finished_at && (await writeFinish(context, where, read, false));
+    !current.finished_at &&
+    (await writeFinish(context, where, { read, revision }, false));
   if (!written) {
     const first = await ensureStep(context, place.runId, input.step);
     if (!sameFinish(first, read)) {
       written =
         replaceable(first, read) &&
-        (await writeFinish(context, where, read, true));
+        (await writeFinish(context, where, { read, revision }, true));
       if (!written) throw new AppError("IDEMPOTENCY_CONFLICT");
     }
   }
