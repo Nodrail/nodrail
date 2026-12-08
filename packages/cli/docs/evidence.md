@@ -2,6 +2,8 @@
 
 A gate can wait for **evidence**: the declared result of a check (tests, a QA pass, a scan) about the exact revision of the work. The grammar and the order of checks are the engine's ([`docs/contracts.md`](../../sdk/docs/contracts.md#evidence-requirements-enforced-engine-level-5), S05 on C01). This page covers the commands that produce evidence and what `plan` says about it.
 
+> Every field, with examples: [Evidence](objects/evidence.md) and [Check](objects/checks.md). This page explains producers, the check runner and CI.
+
 ```yaml
 - required_engine_version: 5
 - contracts:

@@ -2,6 +2,8 @@
 
 A numeric budget is an **operational limit** a team declares on what agents do: calls of an operation, an amount in the calls' input, a field of a measured result or subagent tokens, whatever the team's own contracts name. It is not your Nodrail bill. The grammar is the engine's ([`docs/contracts.md`](../../sdk/docs/contracts.md#numeric-budgets-enforced-engine-level-5), C03):
 
+> Every field of a budget, with examples: [Budget](objects/budgets.md).
+
 ```yaml
 - required_engine_version: 5
 - rule: Publish

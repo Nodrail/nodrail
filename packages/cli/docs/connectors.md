@@ -2,6 +2,8 @@
 
 > **Preview.** A connection whose operations declare `input` or `output` in `nodrail.yaml` is started mediated: `apply` writes its compiled contracts into `.nodrail/connections.json`, and `nodrail connection run`, which every host starts each connection with, checks each call on its way to the provider and back. The policy hook also checks a declared `input` on the host's tool call, before any rule judges it, and rules read the checked arguments with `where` on `input.` (see [contracts.md](./contracts.md#what-the-hook-reads)); a result is checked only here, in the connection.
 
+> Every field of a connection, with examples: [Connection](objects/connections.md).
+
 How `nodrail connection run` serves a mediated connection: a Nodrail connector (`command: nodrail`, `args: [connector, …]`) runs in the same process, its tools wrapped; any other command is started as an MCP server on stdio and proxied. Either way the provider gets exactly the environment the connection declares (`env:`, its secrets resolved) and the few variables every program needs, never the host's whole environment, and runs in the project folder. Records go to `.nodrail/records/<connection>/calls.jsonl`: the project's data, kept from agents like the rest of `.nodrail`, never locked, and left by `destroy`.
 
 A connection's operation can declare the shape of its arguments and of its result (see [contracts.md](./contracts.md) and the engine's `docs/contracts.md`, S03 and S04):

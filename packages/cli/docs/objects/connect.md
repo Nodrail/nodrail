@@ -1,0 +1,70 @@
+# Connect
+
+`connect` points the project at a Nodrail server, self-hosted or Nodrail Cloud: which workspace and environment, whether the policy is decided from the server's published copy (`decide: cloud`) or the repository's (`decide: local`), and whether it blocks (`enforce: on`) or only records (`watch`). With `decide: cloud`, `apply` publishes the locked policy to the environment and enrolls the machine; the hook then fetches the policy, checks its SHA-256 against the lock and decides on the machine, reports each decision and step, and reads what only the server holds: shared run limits, externally verified evidence, telemetry budgets.
+
+- **Declared in:** `nodrail.yaml`, under `connect:`, usually written by `nodrail connect <url> --workspace <slug> --environment <slug>`.
+- **Written to:** `.nodrail/connect.json`, which the hook verifies against the lock before using the machine's credential. Machine credentials live in `~/.nodrail/hosts/`, never in the project.
+
+## Minimal example
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+id: 6a1f0c2e-1b3d-4e5f-8a9b-0c1d2e3f4a5b
+imports:
+  - "@nodrail/read-only"
+connect:
+  workspace: acme
+  environment: development
+  decide: cloud
+```
+
+## Full example
+
+A self-hosted server, watch mode while the team tries it, a CI credential by reference, and decision reports with their redacted arguments.
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+id: 6a1f0c2e-1b3d-4e5f-8a9b-0c1d2e3f4a5b
+imports:
+  - "@nodrail/read-only"
+connect:
+  url: https://nodrail.internal.example
+  workspace: acme
+  environment: production
+  decide: cloud
+  enforce: watch
+  credential: { fromEnv: NODRAIL_CREDENTIAL }
+  report_arguments: true
+```
+
+## Fields
+
+| Field                                     | Type                           | Default                   | Meaning                                                                                                                                                                       |
+| ----------------------------------------- | ------------------------------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `connect.url`                             | `https://` URL                 | `https://app.nodrail.com` | The server's address. Nodrail Cloud when left out.                                                                                                                            |
+| `connect.workspace`                       | slug                           | required with `cloud`     | The workspace, from the console.                                                                                                                                              |
+| `connect.environment`                     | slug                           | required with `cloud`     | The environment, such as `development` or `production`. An environment serves one project's live policy.                                                                      |
+| `connect.decide`                          | `cloud` or `local`             | required                  | `cloud`: fetch the locked policy the project published, report decisions and read server state. `local`: use the repository's policy; publish, pull, read and report nothing. |
+| `connect.enforce`                         | `on` or `watch`                | `on`                      | `watch` records what the policy would block and blocks nothing; the setup guard still protects the hook's own files.                                                          |
+| `connect.credential`                      | a secret reference             | the enrolled machine's    | An agent installation credential (`ndr_…`) for CI and unattended hosts, never written anywhere.                                                                               |
+| `connect.credential.fromEnv`              | an environment variable's name | none                      | Read it from this variable, such as `NODRAIL_CREDENTIAL` from the CI secret store.                                                                                            |
+| `connect.credential.fromKeychain.service` | text                           | required                  | Or from a macOS Keychain generic password.                                                                                                                                    |
+| `connect.credential.fromKeychain.account` | text                           | none                      | Its account.                                                                                                                                                                  |
+| `connect.report_arguments`                | boolean                        | `false`                   | Include each call's redacted descriptor and the policy's explanation in decision reports.                                                                                     |
+
+## How it is enforced
+
+- `plan` compares the environment's live policy with the lock: in sync, apply publishes, drift, or takeover (another project owns the environment; `--replace-live` confirms).
+- During an outage the hook decides with a verified cached copy whose digest matches the lock. With no cache, a mismatched live policy or a rejected credential, it blocks in enforcement mode.
+- The first enrollment claims the project id in the workspace for the person who enrolls; another person needs `projects:apply` from an admin.
+
+## Commands
+
+- `nodrail connect <url> --workspace <slug> --environment <slug>`: write `connect`, sign in, lock and plan.
+- `nodrail login --url <url>`: sign in for management commands; `--token-stdin` for CI.
+- `nodrail apply`: publish and enroll this machine. `nodrail status`: the last connected policy check.
+
+## See also
+
+- [Connect to Nodrail](../playbooks.md#connect-to-nodrail), [Upgrade to connect](../cli.md#upgrade-to-connect).
+- [How Nodrail works](../concepts.md#what-nodrail-is-made-of): what runs on the machine and what on the server.

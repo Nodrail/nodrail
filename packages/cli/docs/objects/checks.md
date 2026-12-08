@@ -1,0 +1,88 @@
+# Check
+
+A check is a command your team declares once, such as the tests or the type checker, that agents may ask Nodrail to run but never change. Its result is recorded as runtime-observed [evidence](evidence.md) about the exact revision it ran on, so a [gate](gates.md) can wait for "the tests passed on this code". The agent supplies only the check's name: the command, its setup and how its result is read are in the committed, locked `nodrail.yaml`.
+
+- **Declared in:** `nodrail.yaml`, under `checks:`, each with an `evidence` entry of the same name declared `runtime-observed`.
+- **Run by:** `nodrail mcp --allow-checks` (the `nodrail_run_check` tool), or a [job](jobs.md) whose rules allow `tool: checks`. Each run happens in a fresh copy of the work outside the repository, never in the live checkout.
+- **Pinned by:** `plan`, which writes a `sources` entry pinning each check's evidence to the producer `runtime:check`.
+
+## Minimal example
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - "@nodrail/read-only"
+shapes:
+  check-run:
+    properties:
+      exit_code: { type: integer }
+evidence:
+  typecheck:
+    shape: check-run
+    producers: [{ class: runtime-observed }]
+    subject: revision
+checks:
+  typecheck:
+    command: [pnpm, check]
+```
+
+## Full example
+
+A check that installs dependencies offline first, runs on the commit alone, and records a `status` the team's contract asks for.
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - "@nodrail/read-only"
+shapes:
+  test-run:
+    properties:
+      status: { values: [passed, failed], report: true }
+      exit_code: { type: integer }
+evidence:
+  release-tests:
+    shape: test-run
+    producers: [{ class: runtime-observed }]
+    subject: revision
+checks:
+  release-tests:
+    command: [pnpm, test]
+    timeout_seconds: 600
+    subject: commit
+    setup:
+      command: [pnpm, install, --frozen-lockfile, --offline]
+      timeout_seconds: 900
+    record:
+      status: { from: exit_code, map: { "0": passed, "*": failed } }
+```
+
+## Fields
+
+| Field                                      | Type                                     | Default  | Meaning                                                                                                                                                                                 |
+| ------------------------------------------ | ---------------------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checks.<name>`                            | object                                   | none     | One check: lowercase letters, digits and `-`. At most 50.                                                                                                                               |
+| `checks.<name>.command[]`                  | argument list, 1 to 64                   | required | The program and its arguments; no shell reads it. Use `[sh, -c, "…"]` for pipes.                                                                                                        |
+| `checks.<name>.timeout_seconds`            | 1 to 900                                 | `120`    | How long the command may run before its process group is killed (`timed_out`).                                                                                                          |
+| `checks.<name>.setup.command[]`            | argument list, 1 to 64                   | none     | Run in the copy first, to get what git doesn't track, such as dependencies. If it fails, the check doesn't run and nothing is recorded.                                                 |
+| `checks.<name>.setup.timeout_seconds`      | 1 to 1800                                | `300`    | The setup's time limit.                                                                                                                                                                 |
+| `checks.<name>.subject`                    | `work` or `commit`                       | `work`   | `work`: HEAD with the tracked changes and untracked files git doesn't ignore. `commit`: HEAD alone; the check refuses to run on a tree with changes. Use `commit` for a gate on a push. |
+| `checks.<name>.record.<field>`             | object, at most 20                       | none     | A field derived from what the runner observed, for a contract that asks for it in its own words.                                                                                        |
+| `checks.<name>.record.<field>.from`        | `exit_code`                              | required | The observed field it is derived from.                                                                                                                                                  |
+| `checks.<name>.record.<field>.map.<value>` | text, number or boolean, 1 to 50 entries | required | The observed value, written as text (`"0"`), to the recorded value; `"*"` for any other. A value with no entry and no `"*"` records nothing.                                            |
+
+The runner observes `exit_code`, `started_at`, `finished_at` and `definition` (the sha256 of the check as declared); the evidence's value holds each of them its shape declares, plus the `record` fields.
+
+## How it is enforced
+
+- The MCP server registers no check when `nodrail.yaml` or the lock is a link, differs from what HEAD has, or doesn't match the lock: a check changes only through a reviewed commit.
+- The copy is written from git's objects, hashed against the revision before and after, and run with a minimal environment; a check that changes a tracked file records nothing.
+- Only the check runner's own events count for a check's evidence.
+
+## Commands
+
+- `nodrail mcp --allow-checks`: expose `nodrail_run_check` to an MCP client.
+- `nodrail evidence show <name>`: the latest results and whether each gate is met.
+
+## See also
+
+- [Run a project-declared check through MCP](../evidence.md#run-a-project-declared-check-through-mcp), [Contracts for a check](../evidence.md#contracts-for-a-check).

@@ -2,6 +2,8 @@
 
 A run's real cost is what the model provider charged for it. The coding agents measure that themselves: Claude Code counts the cost and tokens of every API request, by model and by agent. With your yes, `nodrail apply` turns that telemetry on and points it at the Nodrail the project uses, so every run in the console shows what it cost, measured, next to anything an agent reported about itself.
 
+> The `telemetry:` fields, with examples: [Telemetry](objects/telemetry.md).
+
 ## It is opt-in, and it changes your own settings
 
 Claude Code ignores the telemetry switches in a repository's settings: `CLAUDE_CODE_ENABLE_TELEMETRY`, the `OTEL_*` exporters, endpoints and content switches have no effect in `.claude/settings.json` or `.claude/settings.local.json`, so a repository can't turn telemetry on or choose where it goes. They work only in your own Claude Code **user settings**, in managed settings, or in your shell. So `apply` writes them to your user settings, which every project on this machine shares, and only after you say yes:

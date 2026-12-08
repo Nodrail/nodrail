@@ -2,6 +2,8 @@
 
 A job is work your project declares to start on its own terms: what starts it, who does the work, with what brief, where it runs, and how long it may take. You declare jobs under `jobs:` in `nodrail.yaml`, lock them with the rest of the setup, and start one with `nodrail job run <name>`.
 
+> Every field of a job, with examples: [Job](objects/jobs.md). This page explains how jobs run.
+
 Nodrail doesn't schedule compute or manage machines. A job runs where you already run agents, through a runner that is only an adapter:
 
 - `runs_on: local`: the machine you run `nodrail job run` on, started by a person or a CI step (`manual`).
