@@ -1827,7 +1827,8 @@ process.stdout.write(JSON.stringify(ended));`,
       );
       let out = "";
       child.stdout.on("data", (chunk: Buffer) => (out += chunk.toString()));
-      const exited = new Promise((done) => child.on("exit", done));
+      // "close", not "exit": "exit" can come before the last of stdout.
+      const exited = new Promise((done) => child.on("close", done));
       const started = Date.now();
       while (!existsSync(join(folder, "UP"))) {
         expect(Date.now() - started).toBeLessThan(15_000);
