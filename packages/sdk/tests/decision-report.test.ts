@@ -875,12 +875,14 @@ describe("end to end, detached", () => {
     const restore = homeAt(home);
     process.env.NODRAIL_CREDENTIAL = "ndr_000000000000_secret";
     process.env.NODRAIL_URL = url;
+    let warned = "";
     try {
       const result = await cli(
         ["hook", rules, "--report", file],
         pre("toolu_9"),
       );
       expect(result.code).toBe(0);
+      warned = result.stderr;
     } finally {
       restore();
       delete process.env.NODRAIL_CREDENTIAL;
@@ -889,13 +891,19 @@ describe("end to end, detached", () => {
     // The sender is a detached process: on a busy Windows runner it can take
     // well over ten seconds to start, so wait until shortly before the
     // test's own deadline rather than a fixed count.
-    const deadline = Date.now() + 25_000;
+    const waited = Date.now();
+    const deadline = waited + 25_000;
     const sent = () => got.filter(({ url }) => url.endsWith("/decisions"));
     while (sent().length === 0 && Date.now() < deadline)
       await new Promise((done) => setTimeout(done, 100));
+    // When nothing arrived, say whether the hook warned (it never queued)
+    // or the sender never reached the server in the time waited.
+    const seen = `after ${Date.now() - waited} ms the server saw ${JSON.stringify(got.map(({ url }) => url))}; the hook warned: ${JSON.stringify(warned)}`;
     // It asks what the control plane reads first, and keeps the answer.
-    expect(got[0]).toMatchObject({ url: "/api/v1/runtime/capabilities" });
-    expect(sent()[0]).toMatchObject({
+    expect(got[0], seen).toMatchObject({
+      url: "/api/v1/runtime/capabilities",
+    });
+    expect(sent()[0], seen).toMatchObject({
       url: "/api/v1/runtime/decisions",
       auth: "Bearer ndr_000000000000_secret",
       body: { decisions: [{ verdict: "allow", tool: "files" }] },

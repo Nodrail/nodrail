@@ -76,7 +76,7 @@ export function codexReadOnly(cwd: string, home: string, env: Env) {
 
 /** How one attempt ended. */
 export type Attempt = {
-  /** The host's exit code, or null when a signal ended it or it never ran. */
+  /** The host's exit code; null when a signal or nodrail ended it, or it never ran. */
   exitCode: number | null;
   timedOut: boolean;
   /** The runner was interrupted (SIGINT, SIGTERM, SIGHUP) and ended it. */
@@ -183,8 +183,12 @@ export function launch(input: Launch): Promise<Attempt> {
     });
     const tree = { platform, env: input.env };
     let killer: NodeJS.Timeout | undefined;
+    // Whether nodrail ended the host: on Windows `taskkill /F` ends it with
+    // exit code 1, which is taskkill's, not the host's.
+    let ended = false;
     const kill = () => endTree(child, "SIGKILL", tree);
     const end = () => {
+      ended = true;
       if (killer) return kill();
       endTree(child, "SIGTERM", tree);
       killer = setTimeout(kill, input.graceMs ?? GRACE_MS);
@@ -228,7 +232,10 @@ export function launch(input: Launch): Promise<Attempt> {
       // What it left running ends with it (POSIX; on Windows the tree is
       // gone with its root unless it was ended above).
       if (platform !== "win32") kill();
-      const result = { exitCode: code, timedOut, interrupted };
+      // Ended by nodrail on Windows, it had no exit code of its own: as on
+      // POSIX, where a signal leaves it null.
+      const exitCode = ended && platform === "win32" ? null : code;
+      const result = { exitCode, timedOut, interrupted };
       const drained = setTimeout(() => {
         child.stdout!.destroy();
         child.stderr!.destroy();
