@@ -32,6 +32,7 @@ import { parse, parseAllDocuments } from "yaml";
 import { keysField } from "@nodrail/sdk";
 import { jobsField } from "@nodrail/sdk/yaml";
 import { jobClock, OUTCOME_EXIT } from "../src/commands/job.ts";
+import { withoutToken } from "../src/jobs/runner.ts";
 import {
   codexReadOnly,
   endTree,
@@ -66,14 +67,14 @@ jobs:
     host: claude-code
     brief: { template: "Tidy up" }
   ci:
-    on: [{ github: { issues: [labeled] } }]
+    on: [{ github: { issues: [labeled], if: { label.name: agent } } }]
     runs_on: github-actions
     team: release
     host: claude-code
     brief: { template: "x" }
   nightly:
-    on: [{ schedule: { cron: "0 3 * * *" } }]
-    runs_on: local
+    on: [{ schedule: { cron: "0 3 * * *" } }, { manual: {} }]
+    runs_on: github-actions
     team: release
     host: claude-code
     secrets: [NIGHTLY_TOKEN]
@@ -213,6 +214,8 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     expect(JSON.parse(dry.out)).toEqual({
       job: "fix",
       run: "job:fix:ENG-7",
+      trigger: "manual",
+      runs_on: "local",
       host: "claude-code",
       command: ["claude", "-p", "--permission-mode", "dontAsk"],
       env: {
@@ -445,12 +448,25 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     ],
     [
       ["job", "run", "ci"],
-      "Job ci runs on github-actions; this nodrail runs only runs_on: local jobs.",
+      "Job ci wasn't started: Job ci runs on GitHub Actions, in .github/workflows/nodrail-job-ci.yml: start it there, or see it here with --dry-run.",
       4,
     ],
     [
       ["job", "run", "nightly"],
-      "Job nightly has no manual trigger, so nodrail job run doesn't start it; add - manual: {} to its on.",
+      "Job nightly runs on GitHub Actions, in .github/workflows/nodrail-job-nightly.yml: start it there (gh workflow run nodrail-job-nightly.yml), or see it here with --dry-run.",
+      4,
+    ],
+    [
+      [
+        "job",
+        "run",
+        "fix",
+        "--event",
+        "event.json",
+        "--github-event",
+        "issues",
+      ],
+      "--github-event is for a runs_on: github-actions job's workflow; job fix runs on local.",
       4,
     ],
     [
@@ -500,7 +516,7 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
       const used = await p.run(...argv);
       expect(used.code, argv.join(" ")).toBe(2);
       expect(used.err).toContain(
-        "Usage: nodrail job run <name> [--event <file.json>] [--dry-run]",
+        "Usage: nodrail job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]",
       );
     }
     expect((await p.run("job", "run", "Fix")).err).toContain(
@@ -583,14 +599,17 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     ]);
   });
 
-  test("plan says what it doesn't run, and a field must name a declared key", async () => {
+  test("plan says where each job runs, and a field must name a declared key", async () => {
     const p = await jobProject({ applied: false });
     const plan = await p.run("plan");
     expect(plan.out).toContain(
-      "Job ci runs on github-actions, which this nodrail doesn't set up yet; nodrail job run refuses it.",
+      "Job fix runs here, when a person or CI runs nodrail job run fix.",
     );
     expect(plan.out).toContain(
-      "Job nightly: its schedule trigger needs runs_on: github-actions; here only nodrail job run starts it.",
+      "Job ci runs on GitHub Actions, in .github/workflows/nodrail-job-ci.yml, on issues (labeled) where label.name is agent.",
+    );
+    expect(plan.out).toContain(
+      "Job nightly runs on GitHub Actions, in .github/workflows/nodrail-job-nightly.yml, on schedule 0 3 * * *; workflow_dispatch.",
     );
     p.write(
       "nodrail.yaml",
@@ -608,6 +627,419 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     );
   });
 });
+
+describe("a job in its GitHub Actions workflow", { timeout: GIT_TESTS }, () => {
+  const LABELED = `
+  labeled:
+    on:
+      - github: { issues: [labeled], if: { label.name: agent } }
+      - manual: {}
+    runs_on: github-actions
+    team: release
+    host: claude-code
+    brief:
+      template: "{{ job.trigger }}: {{ event.issue.title }}"
+      fields: { issue: "{{ event.issue.key }}" }
+`;
+
+  test("runs on the event GitHub names, as its github trigger, and checks the if again", async () => {
+    const p = await jobProject({ jobs: `${JOBS}${LABELED}` });
+    p.write(
+      "labeled.json",
+      JSON.stringify({
+        action: "labeled",
+        label: { name: "agent" },
+        issue: { key: "ENG-8", title: "$(touch pwned) `id`" },
+      }),
+    );
+    p.write(
+      "bug.json",
+      JSON.stringify({
+        action: "labeled",
+        label: { name: "bug" },
+        issue: { key: "ENG-8", title: "x" },
+      }),
+    );
+    const args = ["job", "run", "labeled", "--event"];
+    // Outside a workflow it isn't run, but --dry-run shows it.
+    const outside = await p.run(...args, "labeled.json");
+    expect(outside.code).toBe(4);
+    const dry = await p.run(
+      ...args,
+      "labeled.json",
+      "--github-event",
+      "issues",
+      "--dry-run",
+    );
+    expect(dry.code).toBe(0);
+    expect(dry.out).toContain("github: $(touch pwned) `id`");
+    p.env.GITHUB_ACTIONS = "true";
+    const ran = await p.run(
+      ...args,
+      "labeled.json",
+      "--github-event",
+      "issues",
+    );
+    expect(ran.code).toBe(0);
+    expect(p.calls()).toEqual([
+      {
+        argv: ["-p", "--permission-mode", "dontAsk"],
+        brief: "github: $(touch pwned) `id`",
+        run: "job:labeled:ENG-8",
+        issue: "ENG-8",
+        job: "labeled",
+      },
+    ]);
+    expect(existsSync(join(p.cwd, "pwned"))).toBe(false);
+    expect(
+      p.events("job:labeled:ENG-8").find((each) => each.type === "run.started"),
+    ).toEqual({
+      type: "run.started",
+      job: "labeled",
+      trigger: "github",
+      attempt: 1,
+    });
+    const other = await p.run(...args, "bug.json", "--github-event", "issues");
+    expect(other.code).toBe(4);
+    expect(other.err).toContain(
+      "Job labeled wasn't started: The issues event doesn't start job labeled: the issues event doesn't match its if: label.name is agent.",
+    );
+    const manual = await p.run(
+      ...args,
+      "labeled.json",
+      "--github-event",
+      "workflow_dispatch",
+    );
+    expect(manual.code).toBe(0);
+    expect(p.calls().at(-1)!.brief).toBe("manual: $(touch pwned) `id`");
+    expect(p.calls()).toHaveLength(2);
+  });
+
+  test("a workflow_run is taken only from this repository, as GITHUB_REPOSITORY names it", async () => {
+    const p = await jobProject({
+      jobs: `${JOBS}  after-ci:
+    on: [{ github: { workflow_run: [completed], workflows: [CI] } }]
+    runs_on: github-actions
+    team: release
+    host: claude-code
+    brief: { template: "CI on {{ event.workflow_run.head_branch }}" }
+`,
+    });
+    p.env.GITHUB_ACTIONS = "true";
+    p.env.GITHUB_REPOSITORY = "acme/app";
+    const runOf = (head: unknown) => {
+      p.write(
+        "run.json",
+        JSON.stringify({
+          action: "completed",
+          workflow: { name: "CI" },
+          workflow_run: {
+            event: "push",
+            head_branch: "main",
+            head_repository: head,
+          },
+        }),
+      );
+      return p.run(
+        "job",
+        "run",
+        "after-ci",
+        "--event",
+        "run.json",
+        "--github-event",
+        "workflow_run",
+      );
+    };
+    // This repository is itself a fork: its own branches say fork: true.
+    expect((await runOf({ full_name: "acme/app", fork: true })).code).toBe(0);
+    const deleted = await runOf(null);
+    expect(deleted.code).toBe(4);
+    expect(deleted.err).toContain(
+      "its workflow_run.head_repository.full_name is missing, not acme/app.",
+    );
+    expect((await runOf({ full_name: "mallory/app", fork: true })).code).toBe(
+      4,
+    );
+    expect(p.calls()).toHaveLength(1);
+  });
+
+  test("in a workflow, the hook must still enforce the policy, or nothing starts", async () => {
+    const p = await jobProject({ applied: false, jobs: `${JOBS}${LABELED}` });
+    p.env.GITHUB_ACTIONS = "true";
+    p.write(
+      "labeled.json",
+      JSON.stringify({
+        action: "labeled",
+        label: { name: "agent" },
+        issue: { key: "ENG-8", title: "x" },
+      }),
+    );
+    const ran = await p.run(
+      "job",
+      "run",
+      "labeled",
+      "--event",
+      "labeled.json",
+      "--github-event",
+      "issues",
+    );
+    expect(ran.code).toBe(4);
+    expect(ran.err).toContain("The policy isn't enforced here yet");
+    expect(p.calls()).toEqual([]);
+  });
+});
+
+/**
+ * A launcher, run by its argument list: it logs its arguments, stdin and
+ * what it was told of the run, then exits with the next of LAUNCHER_EXITS
+ * (after LAUNCHER_SLEEP_MS).
+ */
+function fakeLauncher(folder: string) {
+  const script = join(folder, "launcher.cjs");
+  writeFileSync(
+    script,
+    `const fs = require("node:fs");
+const log = process.env.LAUNCHER_LOG;
+fs.appendFileSync(log, JSON.stringify({
+  argv: process.argv.slice(2),
+  brief: fs.readFileSync(0, "utf8"),
+  run: process.env.NODRAIL_RUN,
+  job: process.env.NODRAIL_JOB,
+  issue: process.env.NODRAIL_ISSUE ?? null,
+  token: process.env.NODRAIL_JOB_TOKEN ?? null,
+  info: JSON.parse(process.env.NODRAIL_JOB_INFO),
+}) + "\\n");
+const exits = (process.env.LAUNCHER_EXITS || "0").split(",");
+const calls = fs.readFileSync(log, "utf8").trim().split("\\n").length;
+const code = Number(exits[Math.min(calls, exits.length) - 1]);
+setTimeout(() => process.exit(code), Number(process.env.LAUNCHER_SLEEP_MS || 0));
+`,
+  );
+  return script;
+}
+
+/** Arguments no shell or cmd.exe may read: each must arrive as it is. */
+const TRICKY = [
+  "two words",
+  'say "hi"',
+  "a&b|c>d",
+  "%PATH%",
+  "^caret",
+  "$(id)",
+  "back\\slash\\",
+  "naïve ✓",
+];
+
+describe("a job run through its command", { timeout: GIT_TESTS }, () => {
+  async function commandProject(extra = "") {
+    const launcherDir = mkdtempSync(join(tmpdir(), "nodrail-launcher-"));
+    const script = fakeLauncher(launcherDir);
+    const command = JSON.stringify([process.execPath, script, ...TRICKY]);
+    const p = await jobProject({
+      applied: false,
+      jobs: `${JOBS}  remote:
+    on: [{ manual: {} }]
+    runs_on: command
+    command: ${command}
+    agent: lead
+    host: claude-code
+    secrets: [REMOTE_TOKEN]
+    brief:
+      template: "Fix {{ event.issue.key }}: {{ event.issue.title }}"
+      fields: { issue: "{{ event.issue.key }}" }
+    timeout_minutes: 1
+${extra}`,
+    });
+    const log = join(launcherDir, "launcher.log");
+    p.env.LAUNCHER_LOG = log;
+    p.env.REMOTE_TOKEN = "s3cret";
+    // A token from elsewhere is never passed on.
+    p.env.NODRAIL_JOB_TOKEN = "a".repeat(64);
+    const calls = () =>
+      existsSync(log)
+        ? readFileSync(log, "utf8")
+            .trim()
+            .split("\n")
+            .map((line) => JSON.parse(line) as Record<string, unknown>)
+        : [];
+    const raw = (run: string) => readRun(ledgerDirectory(p.cwd, p.env), run);
+    return { ...p, launcherCalls: calls, raw };
+  }
+
+  test("hands off the brief on stdin and the run in its env, argv intact, with no token", async () => {
+    const p = await commandProject();
+    const dry = await p.run(
+      "job",
+      "run",
+      "remote",
+      "--event",
+      "event.json",
+      "--dry-run",
+      "--json",
+    );
+    const shown = JSON.parse(dry.out) as { command: string[]; env: object };
+    expect(shown.command.slice(2)).toEqual(TRICKY);
+    expect(shown.env).not.toHaveProperty("NODRAIL_JOB_TOKEN");
+    expect(shown.env).toHaveProperty("NODRAIL_JOB_INFO");
+    // The host doesn't run here, so nothing here must enforce it.
+    const ran = await p.run("job", "run", "remote", "--event", "event.json");
+    expect(ran.err).toBe("");
+    expect(ran.code).toBe(0);
+    const [call] = p.launcherCalls();
+    expect(call).toEqual({
+      argv: TRICKY,
+      brief: "Fix ENG-7: Login {{ fails }}",
+      run: "job:remote:ENG-7",
+      job: "remote",
+      issue: "ENG-7",
+      token: null,
+      info: {
+        job: "remote",
+        run: "job:remote:ENG-7",
+        trigger: "manual",
+        invocation: expect.stringMatching(/^[0-9a-f]{8}$/),
+        host: "claude-code",
+        agent: "lead",
+        keys: { issue: "ENG-7" },
+        timeout_minutes: 1,
+      },
+    });
+    const events = p.raw("job:remote:ENG-7");
+    const started = events.find((each) => each.type === "run.started")!;
+    // No session can prove it is this run's: its start records no token.
+    expect(started).not.toHaveProperty("token");
+    expect(started).toMatchObject({ job: "remote", trigger: "manual" });
+    expect(events.at(-1)).toMatchObject({
+      type: "run.finished",
+      outcome: "succeeded",
+      exit_code: 0,
+    });
+    // Its launcher's files are kept from agents.
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+  });
+
+  test.each([
+    ["0", 0, "succeeded"],
+    ["3", 3, "refused"],
+    ["4", 4, "not_started"],
+    ["124", 124, "timed_out"],
+    ["7", 1, "failed"],
+  ] as const)(
+    "the launcher's exit %s is the job's outcome",
+    async (exit, code, outcome) => {
+      const p = await commandProject();
+      p.env.LAUNCHER_EXITS = exit;
+      const ran = await p.run("job", "run", "remote", "--event", "event.json");
+      expect(ran.code).toBe(code);
+      expect(p.raw("job:remote:ENG-7").at(-1)).toMatchObject({
+        type: "run.finished",
+        outcome,
+        exit_code: Number(exit),
+      });
+      if (outcome === "failed")
+        expect(ran.err).toContain("the launcher exited with 7");
+    },
+  );
+
+  test("its retries and timeout are the job's", async () => {
+    const p = await commandProject(
+      "    retry: { max: 1, on: [failed, timed_out] }\n",
+    );
+    p.env.LAUNCHER_EXITS = "1,0";
+    const retried = await p.run(
+      "job",
+      "run",
+      "remote",
+      "--event",
+      "event.json",
+    );
+    expect(retried.code).toBe(0);
+    expect(retried.out).toContain(
+      "Job remote failed (attempt 1 of 2): the launcher exited with 1. Trying again.",
+    );
+    expect(p.launcherCalls()).toHaveLength(2);
+    p.env.LAUNCHER_EXITS = "0";
+    p.env.LAUNCHER_SLEEP_MS = "60000";
+    jobClock.minuteMs = 1500;
+    try {
+      const ran = await p.run("job", "run", "remote", "--event", "event.json");
+      expect(ran.code).toBe(124);
+      expect(ran.err).toContain("it ran past 1 min and was ended");
+    } finally {
+      jobClock.minuteMs = 60_000;
+    }
+  });
+
+  test("a secret it names must be set before its launcher starts", async () => {
+    const p = await commandProject();
+    delete p.env.REMOTE_TOKEN;
+    const missing = await p.run(
+      "job",
+      "run",
+      "remote",
+      "--event",
+      "event.json",
+    );
+    expect(missing.code).toBe(4);
+    expect(missing.err).toContain(
+      "it needs REMOTE_TOKEN, which isn't set here.",
+    );
+    expect(p.launcherCalls()).toEqual([]);
+  });
+});
+
+test("a token from elsewhere never reaches a launcher, in any case on Windows", () => {
+  const env = { PATH: "/bin", NODRAIL_JOB_TOKEN: "a", nodrail_job_token: "b" };
+  expect(withoutToken(env, "win32")).toEqual({ PATH: "/bin" });
+  expect(withoutToken(env, "linux")).toEqual({
+    PATH: "/bin",
+    nodrail_job_token: "b",
+  });
+});
+
+test.skipIf(windows)(
+  "a launcher named from the project folder runs there, and agents can't change it",
+  { timeout: GIT_TESTS },
+  async () => {
+    const launcherDir = mkdtempSync(join(tmpdir(), "nodrail-launcher-"));
+    const script = fakeLauncher(launcherDir);
+    const p = await jobProject({
+      applied: false,
+      jobs: `${JOBS}  remote:
+    on: [{ manual: {} }]
+    runs_on: command
+    command: [ops/launch.sh, '.\\ops\\conf.json', ../outside.sh, --queue, agents, missing.sh]
+    agent: lead
+    host: claude-code
+    brief: { template: "Tidy" }
+`,
+    });
+    mkdirSync(join(p.cwd, "ops"));
+    p.write("ops/conf.json", "{}");
+    p.write(
+      "ops/launch.sh",
+      `#!/bin/sh\nexec "${process.execPath}" "${script}" "$@"\n`,
+    );
+    chmodSync(join(p.cwd, "ops/launch.sh"), 0o755);
+    p.env.LAUNCHER_LOG = join(launcherDir, "launcher.log");
+    const ran = await p.run("job", "run", "remote");
+    expect(ran.code).toBe(0);
+    expect(JSON.parse(readFileSync(p.env.LAUNCHER_LOG, "utf8")).argv).toEqual([
+      ".\\ops\\conf.json",
+      "../outside.sh",
+      "--queue",
+      "agents",
+      "missing.sh",
+    ]);
+    expect((await p.run("apply", "--yes")).code).toBe(0);
+    // Each argument that is a file in the project, however it is written.
+    const listed = p.read(".nodrail/protected.txt").split("\n");
+    expect(listed).toContain("ops/launch.sh");
+    expect(listed).toContain("ops/conf.json");
+    for (const other of ["../outside.sh", "outside.sh", "missing.sh", "agents"])
+      expect(listed).not.toContain(other);
+  },
+);
 
 /**
  * A `claude` that, with -p, sends its calls through the policy hook as

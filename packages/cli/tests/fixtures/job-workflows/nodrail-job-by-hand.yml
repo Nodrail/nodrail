@@ -1,0 +1,48 @@
+# Written by nodrail apply for job by-hand in nodrail.yaml. Don't edit it:
+# change the job, run nodrail policy lock, then nodrail apply.
+name: "nodrail job by-hand"
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  run:
+    name: "nodrail job run by-hand"
+    concurrency:
+      group: "nodrail-job-by-hand"
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read # the repository's files: checked out
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install nodrail and the host
+        # Only @nodrail/cli and the host are pinned; what they depend on
+        # resolves now. npm audit signatures checks every package's
+        # registry signature before any package's script runs.
+        run: | # zizmor: ignore[adhoc-packages]
+          mkdir -p "$RUNNER_TEMP/nodrail"/bin && cd "$RUNNER_TEMP/nodrail"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @nodrail/cli@1.2.3 @anthropic-ai/claude-code@2.1.328
+          npm audit signatures
+          npm rebuild @anthropic-ai/claude-code
+          ln -s ../node_modules/.bin/nodrail bin/nodrail
+          ln -s ../node_modules/.bin/claude bin/claude
+      - name: Set up the team
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail apply --runtime claude-code --yes
+      - name: Run the job
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail job run by-hand --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"

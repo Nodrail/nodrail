@@ -38,8 +38,8 @@ import type { UsageOwned } from "./claude-usage-settings.ts";
 import { claudeUsageSettings, type UserUsagePlan } from "./user-usage.ts";
 import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
-import { byPath } from "./team-files.ts";
-import { connectFile, connectNotes } from "./connect.ts";
+import { connectNotes } from "./connect.ts";
+import { setupFiles } from "./project-files.ts";
 import {
   planFileSteps,
   type Owner,
@@ -262,19 +262,6 @@ function reviewFiles(
       if (each.usage) usage = each.usage;
     }
   return { steps, merged, usage };
-}
-
-function setupFiles(
-  files: DesiredFile[],
-  { connect, id }: Pick<ProjectSetup, "connect" | "id">,
-  revision: Revision,
-  locked: boolean,
-) {
-  // Without a locked policy there is none to write.
-  if (!locked)
-    return files.filter((file) => !file.path.startsWith(".nodrail/"));
-  const connection = connectFile(connect, revision, id ?? undefined);
-  return connection ? [...files, connection].sort(byPath) : files;
 }
 
 /** What the host needs, and whether its program is there. */

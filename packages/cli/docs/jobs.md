@@ -2,9 +2,13 @@
 
 A job is work your project declares to start on its own terms: what starts it, who does the work, with what brief, where it runs, and how long it may take. You declare jobs under `jobs:` in `nodrail.yaml`, lock them with the rest of the setup, and start one with `nodrail job run <name>`.
 
-Nodrail doesn't schedule compute or manage machines. A job runs where you already run agents. In this release that is the machine you run the command on (`runs_on: local`), started by a person or a CI step (`manual`).
+Nodrail doesn't schedule compute or manage machines. A job runs where you already run agents, through a runner that is only an adapter:
 
-**What is coming.** `runs_on: github-actions` (a workflow `nodrail apply` writes), `runs_on: command` (your own launcher), and the `github:` and `schedule:` triggers are accepted and checked now, so you can declare them. `nodrail plan` notes each one as not run yet, and `nodrail job run` refuses a job that doesn't run locally. Job lifecycle is recorded in this machine's run ledger only; the control plane doesn't show it yet.
+- `runs_on: local`: the machine you run `nodrail job run` on, started by a person or a CI step (`manual`).
+- `runs_on: github-actions`: a GitHub Actions workflow that `nodrail apply` writes. GitHub is the event engine: the job's `github`, `schedule` and `manual` triggers become the workflow's own `on:`. See [GitHub Actions](#runs_on-github-actions).
+- `runs_on: command`: your own launcher (your Kubernetes Job, your sandbox's CLI), which `nodrail job run` hands the brief to. See [your own launcher](#runs_on-command).
+
+Nodrail runs no webhook receiver and no GitHub App, and nothing in a job waits for a person. Job lifecycle is recorded in the run ledger of the machine that runs `nodrail job run` (for a workflow, the runner's); the control plane doesn't show it yet.
 
 ## Declare a job
 
@@ -20,8 +24,9 @@ jobs:
   fix-issue:
     on:
       - manual: {}
-      - github: { issues: [labeled] } # not run yet: needs runs_on: github-actions
-    runs_on: local
+      - github: { issues: [labeled], if: { label.name: agent } }
+    runs_on: github-actions
+    github: { permissions: { contents: write, pull-requests: write } }
     agent: lead
     host: claude-code
     brief:
@@ -34,6 +39,8 @@ jobs:
     timeout_minutes: 60
     retry: { max: 1, on: [failed, timed_out] }
 ```
+
+Here `event.issue.key` is a field your own event carries; a GitHub `issues` event has `issue.number`, `issue.title` and `issue.body`.
 
 And in the folder `resources:` names, the agent and the Team that starts as it:
 
@@ -49,17 +56,19 @@ metadata: { name: fixers }
 spec: { entry: lead, members: [lead] }
 ```
 
-| Field             | What it says                                                                                                                                                                                                                                                 |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `on`              | What starts it, one per entry: `manual: {}` (a person or CI runs `nodrail job run`), `github: { <event>: [<activity types>] }` for `issues`, `issue_comment`, `pull_request`, `pull_request_review` and `workflow_run`, or `schedule: { cron: "0 6 * * 1" }` |
-| `runs_on`         | `local`, `github-actions` or `command`. Only `local` runs in this release                                                                                                                                                                                    |
-| `agent` or `team` | Who does the work, one of the two. See [who the session is](#who-the-session-is)                                                                                                                                                                             |
-| `host`            | `claude-code` or `codex`, one of the project's `runtimes`                                                                                                                                                                                                    |
-| `brief.template`  | The prompt the host gets, with `{{ path }}` placeholders. See [the brief](#the-brief)                                                                                                                                                                        |
-| `brief.fields`    | Values for declared keys, each a template, by the key's name. See [keys and run limits](#keys-and-run-limits)                                                                                                                                                |
-| `secrets`         | Environment variables the job needs, by name only. `nodrail job run` refuses to start when one isn't set. Values never go in `nodrail.yaml`, and `--dry-run` shows names only                                                                                |
-| `timeout_minutes` | 1 to 1440, 60 by default. At the timeout the host and every process it started are ended                                                                                                                                                                     |
-| `retry`           | `max` (0 to 3) more attempts, `on` the outcomes that start one: `failed`, `timed_out`                                                                                                                                                                        |
+| Field             | What it says                                                                                                                                                                                                                                                                                                                                       |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `on`              | What starts it, one per entry: `manual: {}` (a person or CI runs `nodrail job run`), `github: { <event>: [<activity types>] }` for `issues`, `issue_comment`, `pull_request`, `pull_request_review` and `workflow_run`, or `schedule: { cron: "0 6 * * 1" }`. `github` and `schedule` start only a `github-actions` job. See [triggers](#triggers) |
+| `runs_on`         | `local`, `github-actions` or `command`                                                                                                                                                                                                                                                                                                             |
+| `command`         | A `command` job's launcher, as an argument list: `[./ops/launch.sh, --queue, agents]`. No shell reads it                                                                                                                                                                                                                                           |
+| `github`          | A `github-actions` job's workflow: `permissions`, what its token may do beyond reading the code: `contents`, `issues` and `pull-requests`, each `read` or `write`; and `outsiders: true`, to let people the repository doesn't trust start it (see [who can start it](#triggers))                                                                  |
+| `agent` or `team` | Who does the work, one of the two. See [who the session is](#who-the-session-is)                                                                                                                                                                                                                                                                   |
+| `host`            | `claude-code` or `codex`, one of the project's `runtimes`                                                                                                                                                                                                                                                                                          |
+| `brief.template`  | The prompt the host gets, with `{{ path }}` placeholders. See [the brief](#the-brief)                                                                                                                                                                                                                                                              |
+| `brief.fields`    | Values for declared keys, each a template, by the key's name. See [keys and run limits](#keys-and-run-limits)                                                                                                                                                                                                                                      |
+| `secrets`         | Environment variables the job needs, by name only. `nodrail job run` refuses to start when one isn't set. Values never go in `nodrail.yaml`, and `--dry-run` shows names only                                                                                                                                                                      |
+| `timeout_minutes` | 1 to 1440, 60 by default. At the timeout the host and every process it started are ended                                                                                                                                                                                                                                                           |
+| `retry`           | `max` (0 to 3) more attempts, `on` the outcomes that start one: `failed`, `timed_out`                                                                                                                                                                                                                                                              |
 
 `nodrail policy lock` refuses a job with an unknown field, a template that isn't one, an agent or team that isn't declared, a host the project doesn't set up, or a field that names no declared key, or a key whose first source isn't `env:`. The keys are the ones the compiled policy declares, the same set the hook reads. Every message names the job and the fix.
 
@@ -72,7 +81,7 @@ spec: { entry: lead, members: [lead] }
 The template is filled by plain substitution, in one pass:
 
 - `{{ event.<path> }}` reads the event file given with `--event`, by dot-separated field names and list positions (`{{ event.labels.0.name }}`).
-- `{{ job.name }}` and `{{ job.trigger }}` (`manual` here) are the job's own.
+- `{{ job.name }}` and `{{ job.trigger }}` (`manual`, `github` or `schedule`: what started this run) are the job's own.
 - Nothing else: no expressions, filters, defaults or code. A placeholder that isn't a path is refused at lock time.
 - A path that leads nowhere, or to an object, a list or null, stops the run before anything starts, with the path named. It never becomes an empty string.
 - Values are untrusted text. What a value holds is never read as a placeholder, so `{{` in an issue title stays text. Control characters, the byte order mark, bidirectional overrides and isolates (U+202A to U+202E, U+2066 to U+2069) and tag characters (U+E0000 to U+E007F) are removed; tabs and line breaks stay. Each value is cut at 20,000 characters, never inside a character, with a note saying how much was cut, and a brief over 100,000 characters is refused.
@@ -88,6 +97,89 @@ Before each attempt, `nodrail job run` reads this clone's run limit leases with 
 
 Before a retry, `nodrail job run` gives back the leases of the sessions the ended attempt started (on its run, between its start and its end), so the retry isn't refused on its own account while a dead session's lease runs out.
 
+## Triggers
+
+Each entry under `on` is one trigger:
+
+- `manual: {}`: a person or a CI step runs `nodrail job run <name>`. In a `github-actions` job, it is the workflow's `workflow_dispatch`, so you start it from the Actions tab or with `gh workflow run nodrail-job-<name>.yml`.
+- `github: { <event>: [<activity types>] }`: a GitHub event, by GitHub's own names: `issues`, `issue_comment`, `pull_request`, `pull_request_review` and `workflow_run`, each with the activity types that start it (`issues: [opened, labeled]`). `nodrail policy lock` refuses a type GitHub doesn't send for that event. `workflow_run` also names the workflows whose runs start it, by their exact names (no patterns): `{ workflow_run: [completed], workflows: [CI] }`. Each `workflow_run` trigger takes only the runs of the workflows it names, even when another trigger of the job names others.
+- `schedule: { cron: "0 6 * * 1" }`: five cron fields, which GitHub reads in UTC.
+
+A `github` trigger can add `if`, which event fields must hold, by dot-separated names: `if: { label.name: agent }`. A value is text, a whole number or `true`/`false`; a list means any of them (`if: { comment.author_association: [OWNER, MEMBER, COLLABORATOR] }`); every field listed must match. There are no expressions, and a value can't hold `${{`. A field is read and compared as GitHub's expressions read and compare it, so `nodrail job run` takes the events GitHub's filter let through: field names ignoring case, text ignoring case, a missing field as null, and values of different types as numbers (`null` and `false` are 0, `"5"` is 5), so `if: { pull_request.draft: false }` also takes an event without the field. An object or a list equals nothing.
+
+The workflow turns these into GitHub's own `on:` and a job `if:`, so GitHub doesn't even start a runner for an event the job doesn't take. The job `if:` holds each trigger's `if`, the workflows each `workflow_run` trigger names, the built-in gates below, and, when the job has `secrets`, a skip of pull requests and reviews from other repositories (`github.event.pull_request.head.repo.full_name == github.repository`): GitHub gives a fork's runs no secrets, so the job couldn't start. `nodrail job run` then checks the event again (`--github-event` names it, `--event` is its file) and runs only when a trigger takes it, else it exits 4 and starts nothing.
+
+**Who can start it.** On a public repository anyone can open an issue, comment, review a pull request, or start a run of your workflows from a fork, and the job would run with the repository's secrets and token on a brief they wrote. So `nodrail policy lock` refuses a trigger anyone can fire, unless its `if` keeps it to people the repository chose:
+
+| Event                 | Kept to people the repository chose by                                                                                                                                                   |
+| --------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `issues`              | `if: { issue.author_association: [OWNER, MEMBER, COLLABORATOR] }` (or fewer of them), or `issues: [labeled]` alone with a `label.name` in its `if`: only people with triage rights label |
+| `issue_comment`       | `if: { comment.author_association: [OWNER, MEMBER, COLLABORATOR] }` (or fewer)                                                                                                           |
+| `pull_request_review` | `if: { review.author_association: [OWNER, MEMBER, COLLABORATOR] }` (or fewer): anyone can review a pull request, even one from this repository's own branches                            |
+
+What those values mean is GitHub's: `OWNER` owns the repository, `MEMBER` is a member of the organization that owns it, whatever their access to this repository, and `COLLABORATOR` is someone invited to it, who may only be able to read it. They are people the repository chose, not necessarily people who can push; keep the list to `OWNER` or `OWNER` and `MEMBER` where that matters.
+
+A label counts because only people with triage rights add one. Don't let an issue template apply the label that starts a job (`labels:` in `.github/ISSUE_TEMPLATE`): then anyone who opens an issue from that template adds it.
+
+Two triggers have their gate built in, with no `if` to write:
+
+- **`pull_request`**: a pull request from this repository's own branches is from someone who can push to it; one from a fork gets no secrets and a read-only token, and a job with `secrets` skips it, as above.
+- **`workflow_run`**: the run it follows must be of this repository's own branches (`workflow_run.head_repository.full_name` is the repository the workflow runs in, `github.repository`) and started by `push`, `pull_request`, `schedule`, `workflow_dispatch` or `merge_group`. A fork's run is refused, and so is a deleted fork's, whose head repository is null. A repository that is itself a fork works: its own branches are its own. A workflow that runs on an issue, a comment or `pull_request_target` runs on this repository's branch for whoever sent the event, so a run of it would pass the repository check; that is why the starting event is checked too.
+
+`nodrail job run` checks these gates strictly, not with `==`: a missing or null head repository is refused, and it must be the repository `GITHUB_REPOSITORY` names.
+
+To let anyone start a job anyway, for example in a private repository where everyone who can open an issue is trusted, or for a `workflow_run` of a workflow started by other events, say so: `github: { outsiders: true }` lifts the lock's refusal and the `workflow_run` gate (a job with `secrets` still skips other repositories' pull requests). GitHub runs `issue_comment` and `workflow_run` workflows with the repository's secrets, even for an outsider's comment or a fork's run; the workflow checks out your default branch and runs no code the event brings, but the brief is still the event's. The policy hook holds the agent to your rules whatever the brief says.
+
+**Pull request events check out the pull request.** For `pull_request` and `pull_request_review`, `actions/checkout` checks out the pull request's merge commit, so `nodrail.yaml`, `nodrail.lock.yaml` and the policy the job runs under are the pull request's, not your default branch's. Whoever can push to that branch chooses the rules the agent runs under; keep such jobs to branches people you trust push to, and review changes to the setup files in pull requests.
+
+## runs_on: github-actions
+
+`nodrail apply` writes `.github/workflows/nodrail-job-<name>.yml` for each `github-actions` job, and owns it like the other files it writes: `plan` shows it (`+`, `~`, `-`), `status` reports it edited or removed, `destroy` takes it out, and a file you edited is yours (`!`) until you put it back. Commit it: GitHub runs workflows from the repository. `nodrail plan` says, for each job, where it runs and what starts it there.
+
+The workflow:
+
+- **Starts** on the job's triggers, as above, in one job named `nodrail job run <name>` on `ubuntu-latest`.
+- **Asks for the least access.** The workflow's own `permissions` are empty; the job's token reads the code (`contents: read`) and gets only what `github.permissions` declares. When it may write anything, the token is in the agent's environment as `GH_TOKEN`, for `gh` (`gh auth setup-git` lets `git push` use it). The checkout keeps no credentials. No `id-token` is asked for until lifecycle reporting uses one. With `contents: write`, protect your default branch (a ruleset or branch protection that requires a pull request and its review), so the agent's token can push branches but not change what you ship.
+- **Runs one at a time per key.** Its `concurrency` group, set on the job under its `if:` so that an event the filter skips never takes the place of a run waiting in the group, is the job and its `brief.fields` values, as GitHub has them (`nodrail-job-fix-issue-${{ github.event.issue.number }}`), and never cancels a run in progress: two runs for one issue wait for each other. Each runner has its own run ledger, so this is what holds runs on one key apart across runners; a key's [run limits](#keys-and-run-limits) count only within one runner, unless the project decides in the control plane (`decide: cloud`). A field template that isn't text and placeholders, or a job without fields, makes the group the job alone. GitHub keeps one run waiting per group: a newer one replaces it.
+- **Ends in time.** `timeout-minutes` is every attempt (`timeout_minutes` × (1 + `retry.max`)) plus 15 minutes to set up; `nodrail policy lock` refuses a job that would need more than GitHub-hosted runners' 360.
+- **Passes secrets by name.** Each of `secrets` is the repository's (or organization's) secret of that name, in the environment of the two nodrail steps only. The workflow names no GitHub environment.
+- **Uses pinned actions only**: `actions/checkout` and `actions/setup-node`, each by full commit. Nothing from the event is ever written into a script: the event reaches `nodrail job run` as the file GitHub writes (`$GITHUB_EVENT_PATH`). The generated workflows pass [zizmor](https://docs.zizmor.sh) with the auditor persona. It notes, in the file, why it ignores each of its findings: `issue_comment` and `workflow_run` (no event code runs), secrets outside an environment (see above) and the npm install without a lockfile (see below).
+- **Sets the host up as on your machine, then runs the job:**
+  1. Node, `tested: node` when you declare it, else Node 22.
+  2. Installs `@nodrail/cli@<this nodrail's version>` and `@anthropic-ai/claude-code@<version>` into a folder of their own (`$RUNNER_TEMP/nodrail`), before any secret is in the environment: `npm install --ignore-scripts`, then `npm audit signatures`, which checks the registry signature of every package installed (npm can't for a global install, hence the folder), then `npm rebuild @anthropic-ai/claude-code`, Claude Code's own install script, which places its native binary from the platform package just checked (Claude Code doesn't run without it). Then `$RUNNER_TEMP/nodrail/bin` gets links to `nodrail` and `claude` alone, and only that folder goes first on `PATH`, so no other command the packages install can stand in for `git`, `gh` or anything else the agent runs. Only these two packages are pinned: what they depend on resolves when the workflow runs, as a workflow has no lockfile of its own. The host's version is `tested: claude-code` when you declare it, else 2.1.328, the version this release was checked with. The nodrail version is the one that ran `apply`; a newer nodrail rewrites the workflow (`~` in `plan`).
+  3. `nodrail apply --runtime claude-code --yes`, with that folder first on `PATH`: no terminal, so `--yes`, and nothing else is asked (usage telemetry is skipped).
+  4. `nodrail job run <name> --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"`.
+
+`nodrail job run` in the workflow is the same command as on your machine: it refuses unless the host enforces the locked policy there (as `plan --require-active` reads it) and `apply` would change nothing, and the setup guard still refuses `nodrail` to the agent. Run outside a workflow (`GITHUB_ACTIONS` isn't `true`), it refuses a `github-actions` job and says how to start it; `--dry-run` shows it anywhere.
+
+What the checkout needs, for `apply` to set the host up in it:
+
+- `nodrail.yaml`, `nodrail.lock.yaml`, everything they name, and the workflow, committed.
+- What `apply` writes for the host (`.claude/`, `.agents/`, `.nodrail/`) holds paths of the machine it ran on, such as where nodrail is installed, so on a fresh runner it differs. Either don't commit it (list it in `.gitignore`), or commit `.nodrail/setup-state.json` with it, so `apply` knows the files are its own to update. A file there that nodrail didn't write stops `apply` (`!`).
+- A connected project (`connect:`) needs the credential the hook uses, from a secret: `credential: { fromEnv: NODRAIL_CREDENTIAL }` and `NODRAIL_CREDENTIAL` in the job's `secrets`. See [CI and unattended hosts](playbooks.md#ci-and-unattended-hosts).
+- `ANTHROPIC_API_KEY` (or what your Claude Code signs in with) in `secrets`.
+
+Codex isn't a `github-actions` job's host yet: Codex runs a project's hooks only once a person trusts them, and nobody has on a fresh runner, so the policy wouldn't hold. `nodrail policy lock` refuses it; run Codex jobs with `runs_on: local` or `command`.
+
+**Workflows the agent writes.** The job workflows are on the list of setup files the hook keeps from agents. A job with `contents: write` could still add another workflow; keep `.github/workflows` out of reach with your rules if the agent shouldn't.
+
+## runs_on: command
+
+A `command` job's runner is yours: `command: [./ops/launch.sh, --queue, agents]` is the argument list of a program `nodrail job run` starts in the project folder, with no shell (on Windows, a bare name is looked for on `PATH` only). One exception: Windows starts a `.cmd` or `.bat` file through `cmd.exe`, which reads its command line; nodrail escapes each argument for it, but prefer an `.exe`, `node` with a script, or `powershell -File`. It is how a job runs in your own Kubernetes Job, sandbox or remote machine; isolation, resources and where the agent runs stay with that platform.
+
+`nodrail job run` fills the brief and names the run as for any job, checks the job's `secrets` are set, then starts the launcher:
+
+- **stdin:** the brief.
+- **Environment:** this one's, with `NODRAIL_JOB` (the job), `NODRAIL_RUN` (the run), each key's variable (`NODRAIL_ISSUE=ENG-123`), and `NODRAIL_JOB_INFO`, JSON with `job`, `run`, `trigger`, `invocation`, `host`, `agent` or `team`, `keys` and `timeout_minutes`. Your launcher passes on what the other side needs, by name: `NODRAIL_RUN` keeps the run's name there.
+- **Bounds:** the timeout ends the launcher and everything it started here, and `retry` starts it again, as for a local job. What it started elsewhere is your platform's to end; pass the timeout on.
+- **Outcome:** its exit code. 0 is `succeeded`, 3 `refused`, 4 `not_started` and 124 `timed_out`, the codes `nodrail job run` exits with, so a launcher whose other side runs `nodrail job run` passes the outcome on; any other code is `failed`.
+
+Each of its arguments that is a file in the project, however it is written (`./ops/launch.sh`, `ops/launch.sh`, `.\ops\launch.cmd`, `tools/run.mjs`), is on the list of setup files the hook keeps from agents. What those files read or run in turn (a script the launcher sources, a config it loads) isn't known to nodrail and isn't on the list: protect it with your rules, or name it in `command`.
+
+**What Nodrail guarantees, and what it can't.** Nodrail can't enforce anything on a machine it doesn't run on. On the other side, the rules apply only when the host runs there with nodrail's hook: run `nodrail apply` there first, from the same locked setup. Nodrail checks nothing about that side: it doesn't check the hook enforces the policy there, and its run ledger, run limits and lifecycle there are that machine's. Here it guarantees the brief and run (from the locked setup only), the secrets check, the timeout of what it started, the retries, and the lifecycle in this ledger. The launcher itself isn't judged by any hook: it is your program, run by a person or CI, like `nodrail job run`.
+
+**No job token is passed on.** A local job's token turns the policy's allow into Claude Code's allow, and only for a session whose hook finds the attempt running in its own ledger. The other side has its own ledger, where this run's attempt isn't, so the token would prove nothing there; and handing a live token to a launcher would put it where Nodrail can't see who reads it (a pod spec's environment shows it to whoever can describe the pod). So a `command` job's `run.started` records no token, its launcher gets none (one already in this environment is removed), and no session anywhere is the job's. On the other side, a host started headless (`claude -p`) runs with Claude Code's own permissions, and the hook still denies what the policy denies; a later release may let that side start its own job attempt.
+
 ## Run a job
 
 ```sh
@@ -95,7 +187,9 @@ nodrail job run fix-issue --event issue.json
 nodrail job run fix-issue --event issue.json --dry-run
 ```
 
-A person or a CI step runs it, never an agent: the setup guard refuses every `nodrail` command to agents. It runs in the project folder, from the locked setup only, and only once the host enforces the locked policy there, read the same way as `nodrail plan --require-active`. It refuses otherwise, and nothing starts.
+A person or a CI step runs it, never an agent: the setup guard refuses every `nodrail` command to agents. It runs in the project folder, from the locked setup only, and, for a `local` or `github-actions` job, only once the host enforces the locked policy there, read the same way as `nodrail plan --require-active`. It refuses otherwise, and nothing starts. A `command` job's host runs on the launcher's side (see [above](#runs_on-command)).
+
+`--github-event <name>` is for a `github-actions` job's workflow: the event GitHub started it on, which must start one of the job's triggers (see [triggers](#triggers)). Without it, the job needs a `manual` trigger.
 
 It starts the host headless, with the brief on stdin rather than in the command line, so no shell reads it and no length limit cuts it. Nobody is there to answer a permission prompt, so the host is started so that nothing prompts and Nodrail's hook is the authority on every call. These are flags on this launch only: no settings file is written.
 
@@ -123,14 +217,14 @@ The host's output streams through; with `--json` it goes to stderr and stdout ge
 
 Each attempt ends in one outcome:
 
-| Outcome       | When                                                                                                                                                                                         | Exit code |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `succeeded`   | The host exited 0                                                                                                                                                                            | 0         |
-| `failed`      | The host exited with another code                                                                                                                                                            | 1         |
-| `stopped`     | The run was stopped (`nodrail stop`, a loop guard) before or while it ran, or the command was interrupted                                                                                    | 1         |
-| `refused`     | A run limit on the job's key was full: before the host started, or for a call while it ran                                                                                                   | 3         |
-| `not_started` | It couldn't start: the job isn't one the locked setup runs here, a secret isn't set, the host doesn't enforce the policy here, the host isn't on `PATH`, or the brief or event can't be read | 4         |
-| `timed_out`   | It ran past `timeout_minutes`; the host and every process it started were ended                                                                                                              | 124       |
+| Outcome       | When                                                                                                                                                                                                                                            | Exit code |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
+| `succeeded`   | The host exited 0 (a `command` job: [its launcher's exit code](#runs_on-command) says the outcome)                                                                                                                                              | 0         |
+| `failed`      | The host exited with another code                                                                                                                                                                                                               | 1         |
+| `stopped`     | The run was stopped (`nodrail stop`, a loop guard) before or while it ran, or the command was interrupted                                                                                                                                       | 1         |
+| `refused`     | A run limit on the job's key was full: before the host started, or for a call while it ran                                                                                                                                                      | 3         |
+| `not_started` | It couldn't start: the job isn't one the locked setup runs here, the event starts none of its triggers, a secret isn't set, the host doesn't enforce the policy here, the host or launcher isn't on `PATH`, or the brief or event can't be read | 4         |
+| `timed_out`   | It ran past `timeout_minutes`; the host and every process it started were ended                                                                                                                                                                 | 124       |
 
 A `retry` starts another attempt after an outcome it lists, up to `max` times; the command exits with the last attempt's outcome. A stopped, refused or not started run is never retried.
 
@@ -140,7 +234,7 @@ On an interrupt (Ctrl-C, `SIGTERM`, `SIGHUP`) the host's whole process tree gets
 
 Each attempt adds events to the run in this machine's ledger:
 
-- `run.started` (`job`, `trigger`, `invocation`, `attempt`, the token's `token` digest, and its `deadline`, past which nothing runs it) when the host starts.
+- `run.started` (`job`, `trigger`, `invocation`, `attempt`, the token's `token` digest, which a `command` job's start doesn't have, and its `deadline`, past which nothing runs it) when the host or launcher starts.
 - `run.session` (`invocation`, `attempt`, `session`) for each session the hook finds carrying the attempt's token.
 - `run.limited` (`limit`, `invocation`, `attempt`, `session`) when a run limit refuses one of its calls.
 - `run.finished` (`job`, `invocation`, `attempt`, `outcome`, `exit_code`) when it ends.

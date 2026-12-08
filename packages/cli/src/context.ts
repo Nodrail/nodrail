@@ -57,6 +57,7 @@ export type Values = {
   "follow-links"?: boolean;
   all?: boolean;
   event?: string;
+  "github-event"?: string;
 };
 
 /** What one command gets: its arguments, the terminal and the API. */

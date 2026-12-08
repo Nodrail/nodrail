@@ -39,6 +39,20 @@ import {
 import { readRun, readRuns, record, runFile } from "../src/ledger";
 import { runsCommand } from "../src/runs-cli";
 import { resolveProject, type SetupJob } from "../src/yaml";
+import {
+  filterMatches,
+  githubEquals,
+  outsiderProblems,
+  triggerFor as gatedTriggerFor,
+} from "../src/job-triggers";
+
+/** The gates a job without secrets in acme/app has, unless a test says. */
+const GATES = { outsiders: false, secrets: false, repository: "acme/app" };
+const triggerFor = (
+  on: Parameters<typeof gatedTriggerFor>[0],
+  delivery: Parameters<typeof gatedTriggerFor>[1],
+  gates: Parameters<typeof gatedTriggerFor>[2] = GATES,
+) => gatedTriggerFor(on, delivery, gates);
 import { memoryHost } from "./support/project-host";
 
 const api = "apiVersion: nodrail.com/v1alpha1";
@@ -78,11 +92,28 @@ describe("the jobs: declaration", () => {
       jobs: {
         "fix-issue": {
           ...JOB,
+          runs_on: "github-actions",
           on: [
-            { github: { issues: ["labeled"], issue_comment: ["created"] } },
+            {
+              github: {
+                issues: ["labeled"],
+                issue_comment: ["created"],
+                if: {
+                  "label.name": "agent",
+                  "comment.author_association": ["OWNER", "MEMBER"],
+                },
+              },
+            },
+            {
+              github: {
+                workflow_run: ["completed"],
+                workflows: ["CI"],
+              },
+            },
             { schedule: { cron: "0 6 * * 1" } },
             { manual: {} },
           ],
+          github: { permissions: { issues: "write" } },
           brief: {
             template: "Fix {{ event.issue.title }} ({{ job.trigger }})",
             fields: { issue: "{{ event.issue.number }}" },
@@ -133,6 +164,117 @@ describe("the jobs: declaration", () => {
     [
       { fix: { ...JOB, on: [{ github: { push: ["created"] } }] } },
       "jobs.fix.on.0.github.push: unknown key",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          on: [{ github: { issues: ["created"] } }],
+        },
+      },
+      "jobs.fix.on.0.github.issues.0: Invalid option",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          on: [{ github: { workflow_run: ["completed"] } }],
+        },
+      },
+      "jobs.fix.on.0.github.workflows: workflow_run needs the workflows whose runs start it",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          on: [{ github: { issues: ["opened"], workflows: ["CI"] } }],
+        },
+      },
+      "jobs.fix.on.0.github.workflows: workflows names what starts a workflow_run trigger",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          on: [{ github: { issues: ["labeled"], if: { "labels[0]": "x" } } }],
+        },
+      },
+      "jobs.fix.on.0.github.if.labels[0]: Invalid key in record",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          on: [
+            { github: { issues: ["labeled"], if: { "label.name": "a\nb" } } },
+          ],
+        },
+      },
+      "jobs.fix.on.0.github.if.label.name: Text on one line",
+    ],
+    [
+      { fix: { ...JOB, on: [{ github: { issues: ["labeled"] } }] } },
+      "jobs.fix.on: A github trigger starts only a runs_on: github-actions job",
+    ],
+    [
+      { fix: { ...JOB, on: [{ schedule: { cron: "0 6 * * 1" } }] } },
+      "jobs.fix.on: A schedule trigger starts only a runs_on: github-actions job",
+    ],
+    [
+      { fix: { ...JOB, runs_on: "command" } },
+      "jobs.fix.command: A runs_on: command job names its launcher",
+    ],
+    [
+      { fix: { ...JOB, command: ["./launch.sh"] } },
+      "jobs.fix.command: command is the launcher of a runs_on: command job",
+    ],
+    [
+      { fix: { ...JOB, runs_on: "command", command: [] } },
+      "jobs.fix.command: Too small",
+    ],
+    [
+      { fix: { ...JOB, github: { permissions: { issues: "write" } } } },
+      "jobs.fix.github: github sets up a runs_on: github-actions job",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          github: { permissions: { actions: "write" } },
+        },
+      },
+      "jobs.fix.github.permissions.actions",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          github: { permissions: { issues: "admin" } },
+        },
+      },
+      "jobs.fix.github.permissions.issues: Invalid option",
+    ],
+    [
+      { fix: { ...JOB, runs_on: "github-actions", host: "codex" } },
+      "jobs.fix.host: Codex runs a project's hooks only once a person trusts them",
+    ],
+    [
+      {
+        fix: {
+          ...JOB,
+          runs_on: "github-actions",
+          timeout_minutes: 120,
+          retry: { max: 2, on: ["failed"] },
+        },
+      },
+      "jobs.fix.timeout_minutes: Its attempts and 15 minutes of setup come to 375 minutes; GitHub-hosted runners end a job at 360",
     ],
     [
       { fix: { ...JOB, retry: { max: 4, on: ["failed"] } } },
@@ -298,25 +440,37 @@ describe("a job against the rest of the setup", () => {
     ]);
   });
 
-  test("plan says which triggers and runners this nodrail doesn't run", () => {
+  test("plan says where each job runs, and what starts it there", () => {
     const of = (spec: object) =>
       ({ name: "fix", ...JOB, timeout_minutes: 60, ...spec }) as SetupJob;
-    expect(jobNotes([of({})])).toEqual([]);
     expect(
       jobNotes([
+        of({}),
         of({
+          name: "triage",
+          runs_on: "github-actions",
           on: [
+            {
+              github: {
+                issues: ["opened", "labeled"],
+                issue_comment: ["created"],
+                if: {
+                  "label.name": "agent",
+                  "sender.type": ["User", "Bot"],
+                },
+              },
+            },
+            { github: { workflow_run: ["completed"], workflows: ["CI"] } },
+            { schedule: { cron: " 0 6 * * 1 " } },
             { manual: {} },
-            { github: { issues: ["labeled"] } },
-            { schedule: { cron: "0 6 * * 1" } },
           ],
         }),
-        of({ name: "nightly", runs_on: "github-actions" }),
+        of({ name: "remote", runs_on: "command", command: ["./go", "a b"] }),
       ]),
     ).toEqual([
-      "Job fix: its github trigger needs runs_on: github-actions; here only nodrail job run starts it.",
-      "Job fix: its schedule trigger needs runs_on: github-actions; here only nodrail job run starts it.",
-      "Job nightly runs on github-actions, which this nodrail doesn't set up yet; nodrail job run refuses it.",
+      "Job fix runs here, when a person or CI runs nodrail job run fix.",
+      "Job triage runs on GitHub Actions, in .github/workflows/nodrail-job-triage.yml, on issues (opened, labeled) or issue_comment (created) where label.name is agent and sender.type is one of User, Bot; workflow_run (completed) of CI; schedule 0 6 * * 1; workflow_dispatch.",
+      "Job remote runs through its command (./go a b): nodrail job run remote hands it the brief, and the rules hold only where that side runs nodrail's hook.",
     ]);
   });
 });
@@ -744,5 +898,358 @@ describe("the leases on one key's value", () => {
     expect(on("other", "ENG-1")).toEqual([]);
     expect(listLeases(directory, now)).toHaveLength(6);
     expect(readFileSync(file, "utf8")).toBe(JSON.stringify({ leases }));
+  });
+});
+
+describe("which trigger a GitHub event starts", () => {
+  const on: Parameters<typeof triggerFor>[0] = [
+    {
+      github: {
+        issues: ["labeled"],
+        if: { "label.name": "agent" },
+      },
+    },
+    {
+      github: {
+        issue_comment: ["created"],
+        if: { "comment.author_association": ["OWNER", "MEMBER"] },
+      },
+    },
+    { schedule: { cron: "0 6 * * 1" } },
+    { manual: {} },
+  ];
+
+  test("workflow_dispatch is manual and schedule is schedule, when the job has them", () => {
+    expect(triggerFor(on, { name: "workflow_dispatch", event: {} })).toEqual({
+      kind: "manual",
+    });
+    expect(triggerFor(on, { name: "schedule", event: {} })).toEqual({
+      kind: "schedule",
+    });
+    expect(
+      triggerFor([on[0]!], { name: "workflow_dispatch", event: {} }),
+    ).toEqual({
+      problem: "it has no manual trigger, which workflow_dispatch is",
+    });
+  });
+
+  test("a GitHub event needs its activity type and its if", () => {
+    const labeled = { action: "labeled", label: { name: "Agent" } };
+    // Text matches ignoring case, as GitHub compares it.
+    expect(triggerFor(on, { name: "issues", event: labeled })).toEqual({
+      kind: "github",
+    });
+    expect(
+      triggerFor(on, {
+        name: "issues",
+        event: { action: "labeled", label: { name: "bug" } },
+      }),
+    ).toEqual({
+      problem: "the issues event doesn't match its if: label.name is agent",
+    });
+    expect(
+      triggerFor(on, { name: "issues", event: { action: "opened" } }),
+    ).toEqual({ problem: "no trigger of it starts on issues opened" });
+    expect(
+      triggerFor(on, {
+        name: "issue_comment",
+        event: {
+          action: "created",
+          comment: { author_association: "NONE" },
+        },
+      }),
+    ).toEqual({
+      problem:
+        "the issue_comment event doesn't match its if: comment.author_association is one of OWNER, MEMBER",
+    });
+    expect(
+      triggerFor(on, {
+        name: "issue_comment",
+        event: {
+          action: "created",
+          comment: { author_association: "MEMBER" },
+        },
+      }),
+    ).toEqual({ kind: "github" });
+    expect(triggerFor(on, { name: "push", event: {} })).toEqual({
+      problem: "no trigger of it starts on push",
+    });
+    expect(triggerFor(on, { name: "pull_request", event: {} })).toEqual({
+      problem: "no trigger of it starts on pull_request",
+    });
+  });
+
+  test("a filter compares as GitHub's == does, so nodrail takes what GitHub let through", () => {
+    expect(filterMatches({ "issue.number": 7 }, { issue: { number: 7 } })).toBe(
+      true,
+    );
+    // Values of different types compare as numbers: '7' is 7, null is false.
+    expect(
+      filterMatches({ "issue.number": 7 }, { issue: { number: "7" } }),
+    ).toBe(true);
+    expect(filterMatches({ "pr.draft": false }, { pr: {} })).toBe(true);
+    expect(filterMatches({ "pr.draft": false }, { pr: { draft: null } })).toBe(
+      true,
+    );
+    expect(
+      filterMatches({ "pr.draft": false }, { pr: { draft: "false" } }),
+    ).toBe(false);
+    expect(filterMatches({ "pr.draft": true }, { pr: { draft: 1 } })).toBe(
+      true,
+    );
+    expect(filterMatches({ n: 0 }, { n: "" })).toBe(true);
+    expect(filterMatches({ n: "x" }, { n: 0 })).toBe(false);
+    // An object or a list equals nothing; a missing field is null.
+    expect(filterMatches({ "a.b": "x" }, { a: [{ b: "x" }] })).toBe(false);
+    expect(filterMatches({ a: "x" }, { a: { x: 1 } })).toBe(false);
+    expect(filterMatches({ "a.constructor": "x" }, { a: {} })).toBe(false);
+    expect(githubEquals(undefined, "x")).toBe(false);
+    expect(githubEquals("AGENT", "agent")).toBe(true);
+  });
+
+  test("a workflow_run trigger takes only the runs of the workflows it names", () => {
+    const two: Parameters<typeof triggerFor>[0] = [
+      {
+        github: {
+          workflow_run: ["completed"],
+          workflows: ["CI"],
+          if: { "workflow_run.conclusion": "failure" },
+        },
+      },
+      {
+        github: {
+          workflow_run: ["completed"],
+          workflows: ["Release"],
+          if: { "workflow_run.conclusion": "success" },
+        },
+      },
+    ];
+    const run = (workflow: string, conclusion: string) =>
+      triggerFor(two, {
+        name: "workflow_run",
+        event: {
+          action: "completed",
+          workflow: { name: workflow },
+          workflow_run: {
+            conclusion,
+            event: "push",
+            head_repository: { full_name: "acme/app", fork: false },
+          },
+        },
+      });
+    expect(run("CI", "failure")).toEqual({ kind: "github" });
+    expect(run("Release", "success")).toEqual({ kind: "github" });
+    // GitHub's on: takes both workflows' runs; each trigger only its own.
+    expect(run("CI", "success")).toEqual({
+      problem:
+        "the workflow_run event doesn't match its if: workflow_run.conclusion is failure",
+    });
+    expect(run("Release", "failure")).toEqual({
+      problem:
+        "the workflow_run event doesn't match its if: workflow_run.conclusion is success",
+    });
+    expect(run("Deploy", "failure")).toEqual({
+      problem: "no trigger of it starts on a run of Deploy",
+    });
+  });
+
+  const ci: Parameters<typeof triggerFor>[0] = [
+    { github: { workflow_run: ["completed"], workflows: ["CI"] } },
+  ];
+  const runOf = (workflowRun: object) =>
+    triggerFor(ci, {
+      name: "workflow_run",
+      event: {
+        action: "completed",
+        workflow: { name: "CI" },
+        workflow_run: { event: "push", ...workflowRun },
+      },
+    });
+
+  test("a workflow_run is taken only from this repository's own branches, strictly", () => {
+    // A repository that is itself a fork: its own branches say fork: true.
+    expect(
+      runOf({ head_repository: { full_name: "Acme/App", fork: true } }),
+    ).toEqual({ kind: "github" });
+    // A fork's run, and a deleted fork's, whose head repository is null.
+    expect(
+      runOf({ head_repository: { full_name: "mallory/app", fork: true } }),
+    ).toEqual({
+      problem:
+        "its workflow_run.head_repository.full_name is mallory/app, not acme/app",
+    });
+    expect(runOf({ head_repository: null })).toEqual({
+      problem:
+        "its workflow_run.head_repository.full_name is missing, not acme/app",
+    });
+    expect(runOf({})).toEqual({
+      problem:
+        "its workflow_run.head_repository.full_name is missing, not acme/app",
+    });
+    // Without the repository it runs in, nothing can be compared.
+    expect(
+      triggerFor(
+        ci,
+        {
+          name: "workflow_run",
+          event: {
+            action: "completed",
+            workflow: { name: "CI" },
+            workflow_run: { head_repository: { full_name: "acme/app" } },
+          },
+        },
+        { ...GATES, repository: null },
+      ),
+    ).toEqual({
+      problem:
+        "GITHUB_REPOSITORY isn't set, so where its code came from can't be checked",
+    });
+  });
+
+  test("a workflow_run of a workflow that runs on outsiders' events isn't taken", () => {
+    const own = { head_repository: { full_name: "acme/app" } };
+    for (const event of ["push", "pull_request", "schedule", "merge_group"])
+      expect(runOf({ ...own, event }), event).toEqual({ kind: "github" });
+    for (const event of ["issues", "issue_comment", "pull_request_target"])
+      expect(runOf({ ...own, event }), event).toEqual({
+        problem: `the run it follows was started by ${event}, not push, pull_request, schedule, workflow_dispatch, merge_group`,
+      });
+    // outsiders: true lifts both.
+    expect(
+      triggerFor(
+        ci,
+        {
+          name: "workflow_run",
+          event: {
+            action: "completed",
+            workflow: { name: "CI" },
+            workflow_run: { event: "issues", head_repository: null },
+          },
+        },
+        { ...GATES, outsiders: true },
+      ),
+    ).toEqual({ kind: "github" });
+  });
+
+  test("a job with secrets takes a pull request only from this repository", () => {
+    const on: Parameters<typeof triggerFor>[0] = [
+      { github: { pull_request: ["opened"] } },
+    ];
+    const pr = (head: unknown) => ({
+      name: "pull_request",
+      event: { action: "opened", pull_request: { head: { repo: head } } },
+    });
+    const secrets = { ...GATES, secrets: true };
+    expect(
+      triggerFor(on, pr({ full_name: "acme/app", fork: true }), secrets),
+    ).toEqual({ kind: "github" });
+    expect(triggerFor(on, pr(null), secrets)).toEqual({
+      problem: "its pull_request.head.repo.full_name is missing, not acme/app",
+    });
+    expect(triggerFor(on, pr({ full_name: "mallory/app" }), secrets)).toEqual({
+      problem:
+        "its pull_request.head.repo.full_name is mallory/app, not acme/app",
+    });
+    // Without secrets a fork's pull request is taken: it runs with none.
+    expect(triggerFor(on, pr(null))).toEqual({ kind: "github" });
+  });
+
+  test("field names are read ignoring case, as GitHub reads properties", () => {
+    expect(filterMatches({ "label.name": "x" }, { Label: { NAME: "x" } })).toBe(
+      true,
+    );
+    expect(
+      filterMatches({ "label.name": "x" }, { label: { name: "x" }, Label: {} }),
+    ).toBe(true);
+  });
+});
+
+describe("who can start a job on GitHub", () => {
+  const job = (github: object, extra: object = {}) => ({
+    fix: {
+      ...JOB,
+      runs_on: "github-actions",
+      on: [{ github }],
+      ...extra,
+    },
+  });
+
+  test.each([
+    [
+      { issues: ["opened"] },
+      "if: { issue.author_association: [OWNER, MEMBER, COLLABORATOR] }",
+    ],
+    [
+      { issue_comment: ["created"] },
+      "if: { comment.author_association: [OWNER, MEMBER, COLLABORATOR] }",
+    ],
+    // A review on a pull request from this repository can be anyone's.
+    [
+      { pull_request_review: ["submitted"] },
+      "if: { review.author_association: [OWNER, MEMBER, COLLABORATOR] }",
+    ],
+    // A label alone doesn't gate who opened the issue.
+    [
+      { issues: ["labeled", "opened"], if: { "label.name": "agent" } },
+      "if: { issue.author_association",
+    ],
+    [{ issues: ["labeled"] }, "or start it on labeled with a label.name"],
+    // Anyone outside the trusted three is still anyone.
+    [
+      {
+        issue_comment: ["created"],
+        if: { "comment.author_association": ["MEMBER", "CONTRIBUTOR"] },
+      },
+      "comment.author_association",
+    ],
+  ])("refuses %j unless its if keeps it to trusted people", (github, fix) => {
+    const problem = manifestProblem(job(github));
+    expect(problem).toContain("jobs.fix.on.0.github: Anyone can send");
+    expect(problem).toContain(fix);
+    expect(problem).toContain("or say github: { outsiders: true }");
+  });
+
+  test.each([
+    [{ issues: ["labeled"], if: { "label.name": "agent" } }],
+    [{ issues: ["opened"], if: { "issue.author_association": "owner" } }],
+    [
+      {
+        issue_comment: ["created"],
+        if: { "comment.author_association": ["OWNER", "MEMBER"] },
+      },
+    ],
+    [
+      {
+        pull_request_review: ["submitted"],
+        if: { "review.author_association": ["OWNER", "MEMBER"] },
+      },
+    ],
+    // Its gate is built in: this repository's own branches and events.
+    [{ workflow_run: ["completed"], workflows: ["CI"] }],
+    // Only people who can push open one from this repository; a fork's
+    // pull request runs get no secrets.
+    [{ pull_request: ["opened"] }],
+  ])("takes %j", (github) => {
+    expect(manifestProblem(job(github))).toBeNull();
+  });
+
+  test("outsiders: true says anyone may start it", () => {
+    expect(
+      manifestProblem(
+        job({ issues: ["opened"] }, { github: { outsiders: true } }),
+      ),
+    ).toBeNull();
+    expect(outsiderProblems({ issues: ["opened"] })).toHaveLength(1);
+  });
+
+  test("a workflow_run trigger's workflows are names, matched exactly", () => {
+    expect(
+      manifestProblem(
+        job({
+          workflow_run: ["completed"],
+          workflows: ["CI-*"],
+        }),
+      ),
+    ).toContain("matched exactly: no * ? [ ]");
   });
 });

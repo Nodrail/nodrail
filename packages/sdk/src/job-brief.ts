@@ -6,7 +6,7 @@
 // refused. A path that leads nowhere is an error, never an empty string.
 // Pure: no Node modules.
 
-/** A job's name: it names its runs (`job:<name>:…`) and, later, its workflow file. */
+/** A job's name: it names its runs (`job:<name>:…`) and its workflow file. */
 export const JOB_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** What can start a job: a person, a GitHub event, a schedule. */
 export const JOB_TRIGGERS = ["manual", "github", "schedule"] as const;

@@ -267,7 +267,7 @@ const commands: Record<string, Entry> = {
   leases: leasesEntry,
   job: {
     run: jobCommand,
-    options: ["event", "dry-run"],
+    options: ["event", "github-event", "dry-run"],
     validate: checkJobArgs,
   },
 };

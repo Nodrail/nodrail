@@ -1,10 +1,12 @@
-// `nodrail job run <name>`: runs a declared job on this machine, as a person
-// or CI starts it (an agent never may: the setup guard refuses nodrail to
-// every agent). Only from the locked setup, only where the host enforces
-// the locked policy. It fills the brief from the event, names the run and
-// gives the job's keys their values, so the keys' run limits apply; starts
-// the host headless; ends it at the timeout; retries as declared; and
-// records each attempt's start and outcome in the run's ledger.
+// `nodrail job run <name>`: runs a declared job, as a person or CI starts
+// it (an agent never may: the setup guard refuses nodrail to every agent).
+// Only from the locked setup. It fills the brief from the event, names the
+// run and gives the job's keys their values, so the keys' run limits apply;
+// then, for a `local` job and in a `github-actions` job's workflow, starts
+// the host headless where it enforces the locked policy, or, for a
+// `command` job, hands the brief to the team's own launcher. It ends what
+// it started at the timeout, retries as declared, and records each
+// attempt's start and outcome in the run's ledger.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import {
@@ -31,25 +33,29 @@ import {
   JOB_TOKEN,
   JOB_NAME,
   prepareJob,
-  triggerKind,
   type JobOutcome,
   type JobRun,
+  type JobTriggerKind,
   type SetupJob,
 } from "@nodrail/sdk/yaml";
 import type { Command } from "../context.ts";
 import { CliError, ExitStatus, UsageError } from "../io.ts";
+import { launch } from "../jobs/launch.ts";
 import {
-  codexReadOnly,
-  hostCommand,
-  launch,
-  type Attempt,
-} from "../jobs/launch.ts";
+  JOB_INFO,
+  jobInfo,
+  outcomeOf,
+  starter,
+  triggerOf,
+  whyOf,
+  withoutToken,
+} from "../jobs/runner.ts";
 import { readBounded } from "../read-bounded.ts";
 import { frozenPolicy } from "./project.ts";
 import { hostNotEnforced } from "../setup/enforced.ts";
 
 export const JOB_USAGE =
-  "Usage: nodrail job run <name> [--event <file.json>] [--dry-run]";
+  "Usage: nodrail job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]";
 
 /** An event file is read up to this size. */
 const MAX_EVENT_BYTES = 1024 * 1024;
@@ -114,14 +120,6 @@ function lockedJob(command: Command, name: string) {
         ? `nodrail.yaml declares no job ${name}; it declares ${frozen.setup.jobs.map((each) => each.name).join(", ")}.`
         : `nodrail.yaml declares no jobs; add one under jobs:.`,
     );
-  if (job.runs_on !== "local")
-    throw new CliError(
-      `Job ${name} runs on ${job.runs_on}; this nodrail runs only runs_on: local jobs.`,
-    );
-  if (!job.on.some((each) => triggerKind(each) === "manual"))
-    throw new CliError(
-      `Job ${name} has no manual trigger, so nodrail job run doesn't start it; add - manual: {} to its on.`,
-    );
   const compiled = compilePolicies([
     { name: "the locked policy", text: frozen.text },
   ]);
@@ -170,38 +168,6 @@ function limitedIn(here: Here, of: { invocation: string; attempt: number }) {
   );
 }
 
-const outcomeOf = (
-  attempt: Attempt,
-  seen: { stopped: boolean; limited: boolean },
-): JobOutcome =>
-  attempt.error !== undefined && attempt.exitCode === null && !attempt.timedOut
-    ? "not_started"
-    : attempt.timedOut
-      ? "timed_out"
-      : attempt.interrupted || seen.stopped
-        ? "stopped"
-        : seen.limited
-          ? "refused"
-          : attempt.exitCode === 0
-            ? "succeeded"
-            : "failed";
-
-/** Why an attempt ended as it did, for a person. */
-function whyOf(ended: Attempt, outcome: JobOutcome, minutes: number) {
-  if (ended.error) return ended.error;
-  if (outcome === "timed_out")
-    return `it ran past ${minutes} min and was ended`;
-  if (outcome === "failed")
-    return `the host exited with ${ended.exitCode ?? "a signal"}`;
-  if (outcome === "refused")
-    return "a run limit refused its calls while it ran (see nodrail-policy runs show)";
-  if (outcome === "stopped")
-    return ended.interrupted
-      ? "interrupted, so the host was ended"
-      : "the run was stopped while it ran";
-  return "";
-}
-
 /** What to say of a run's end. */
 function ending(name: string, run: string, outcome: JobOutcome, why: string) {
   const said = outcome.replace("_", " ");
@@ -215,15 +181,18 @@ const notStarted = (name: string, why: string) =>
     OUTCOME_EXIT.not_started,
   );
 
-/** The run, its brief and keys from the event. */
+/** What started the run, and the run, its brief and keys from the event. */
 function prepare(command: Command, job: SetupJob, keys: KeyDeclarations) {
   try {
-    return prepareJob(
+    const event = readEvent(command);
+    const trigger = triggerOf(command, job, event);
+    const prepared = prepareJob(
       job,
-      { event: readEvent(command), job: { name: job.name, trigger: "manual" } },
+      { event, job: { name: job.name, trigger } },
       keys,
       randomUUID(),
     );
+    return { ...prepared, trigger };
   } catch (error) {
     if (error instanceof BriefError)
       throw notStarted(
@@ -235,30 +204,38 @@ function prepare(command: Command, job: SetupJob, keys: KeyDeclarations) {
   }
 }
 
-/** Why the job can't start here, or null: a missing secret, a host that doesn't enforce. */
+/**
+ * Why the job can't start here, or null: a missing secret, or a host that
+ * doesn't enforce the policy here. A `command` job's host runs on the
+ * launcher's side, which nodrail can't check from here.
+ */
 async function blocker(command: Command, job: SetupJob) {
   const { io } = command;
   const missing = (job.secrets ?? []).filter((secret) => !io.env[secret]);
   if (missing.length)
     return `it needs ${missing.join(", ")}, which ${missing.length > 1 ? "aren't" : "isn't"} set here.`;
+  if (job.runs_on === "command") return null;
   return hostNotEnforced(command, io.cwd, job.host);
 }
+
+type Prepared = ReturnType<typeof prepare>;
 
 /** What `--dry-run` shows: the run, its command line and env, and the brief. */
 function dryRun(
   command: Command,
   job: SetupJob,
-  prepared: JobRun,
+  prepared: Prepared,
   env: Record<string, string>,
 ) {
-  const launched = hostCommand(job.host, {
-    readOnly: codexReadOnly(command.io.cwd, command.io.home, command.io.env),
-  });
+  const launched = starter(command, job);
   const line = [launched.command, ...launched.args];
+  const what = job.runs_on === "command" ? "its command" : `${job.host}`;
   command.print(
     {
       job: job.name,
       run: prepared.run,
+      trigger: prepared.trigger,
+      runs_on: job.runs_on,
       host: job.host,
       command: line,
       env,
@@ -267,7 +244,7 @@ function dryRun(
     },
     () =>
       [
-        `Job ${job.name} would run ${job.host} as run ${prepared.run}, the brief on stdin:`,
+        `Job ${job.name} would run ${what} as run ${prepared.run}, the brief on stdin:`,
         `  ${line.join(" ")}`,
         ...Object.entries(env).map(([name, value]) => `  ${name}=${value}`),
         ...(job.secrets?.length
@@ -279,25 +256,34 @@ function dryRun(
   );
 }
 
-/** One invocation's lifecycle lines, and its result. */
-function lifecycle(here: Here, job: SetupJob) {
+/**
+ * One invocation's lifecycle lines, and its result. Each goes to this
+ * machine's ledger only. J3 sends the same events to a connected control
+ * plane, from a workflow with the job's OIDC token (`actionsToken`), once
+ * a route takes them; here is where they would go out.
+ */
+function lifecycle(here: Here, job: SetupJob, trigger: JobTriggerKind) {
   const invocation = randomUUID().slice(0, 8);
-  // Its session carries it; the run holds only its digest.
+  // Its session carries it; the run holds only its digest. A launcher's
+  // run records none: the token proves a session only to a hook that
+  // reads this ledger, and a launcher's host may be anywhere, so it isn't
+  // passed on, and no session is the job's (see jobs.md).
   const token = randomBytes(32).toString("hex");
   const digest = createHash("sha256").update(token, "utf8").digest("hex");
+  const handsOff = job.runs_on === "command";
   const at = () => new Date().toISOString();
   return {
     invocation,
-    token,
+    token: handsOff ? null : token,
     started: (attempt: number, timeoutMs: number) =>
       note(here, {
         type: "run.started",
         at: at(),
         job: job.name,
-        trigger: "manual",
+        trigger,
         invocation,
         attempt,
-        token: digest,
+        ...(handsOff ? {} : { token: digest }),
         // Past this, nothing runs it: the runner was killed if it didn't end it.
         deadline: new Date(
           Date.now() + timeoutMs + DEADLINE_MARGIN_MS,
@@ -337,21 +323,27 @@ async function runJob(command: Command, name: string) {
   const { job, setup, document } = locked;
   const keys = keysOf(document);
   const prepared = prepare(command, job, keys);
-  const launched = hostCommand(job.host, {
-    readOnly: codexReadOnly(command.io.cwd, command.io.home, command.io.env),
-  });
+  const launched = starter(command, job);
   const env = {
     ...prepared.env,
     NODRAIL_RUN: prepared.run,
     [JOB_MARKER]: job.name,
   };
+  const handsOff = job.runs_on === "command";
   if (values["dry-run"])
-    return dryRun(command, job, prepared, {
-      ...env,
-      [JOB_TOKEN]: "<random, per invocation>",
-    });
+    return dryRun(
+      command,
+      job,
+      prepared,
+      handsOff
+        ? { ...env, [JOB_INFO]: jobInfo(job, prepared, "<per invocation>") }
+        : { ...env, [JOB_TOKEN]: "<random, per invocation>" },
+    );
   const here: Here = { cwd: io.cwd, env: io.env, run: prepared.run };
-  const runs = lifecycle(here, job);
+  const runs = lifecycle(here, job, prepared.trigger);
+  const passed = runs.token
+    ? { [JOB_TOKEN]: runs.token }
+    : { [JOB_INFO]: jobInfo(job, prepared, runs.invocation) };
   const blocked = await blocker(command, job);
   const result: Result = blocked
     ? runs.finished(1, "not_started", null, blocked)
@@ -365,7 +357,9 @@ async function runJob(command: Command, name: string) {
         launch: {
           ...launched,
           cwd: io.cwd,
-          env: { ...io.env, ...env, [JOB_TOKEN]: runs.token },
+          // A token the session's environment carries from elsewhere
+          // isn't this run's: only the one set here is passed on.
+          env: { ...withoutToken(io.env), ...env, ...passed },
           stdin: prepared.brief,
           timeoutMs: job.timeout_minutes * jobClock.minuteMs,
           // Machine output keeps stdout to itself: the host's goes to stderr.
@@ -393,10 +387,10 @@ async function attempts(
     here: Here;
     runs: ReturnType<typeof lifecycle>;
     document: PolicyDocument;
-    prepared: JobRun;
+    prepared: Prepared;
     connected: boolean;
     launch: Omit<Parameters<typeof launch>[0], "command" | "args"> &
-      ReturnType<typeof hostCommand>;
+      ReturnType<typeof starter>;
   },
 ): Promise<Result> {
   const { here, runs } = input;
@@ -426,8 +420,9 @@ async function attempts(
     const outcome = outcomeOf(ended, {
       stopped: latestStop(readRun(ledger, here.run)) !== null,
       limited: limitedIn(here, { invocation: runs.invocation, attempt }),
+      launcher: job.runs_on === "command",
     });
-    const why = whyOf(ended, outcome, job.timeout_minutes);
+    const why = whyOf(ended, outcome, job);
     const result = runs.finished(attempt, outcome, ended.exitCode, why);
     const again =
       attempt < last &&

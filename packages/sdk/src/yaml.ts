@@ -45,10 +45,12 @@ export {
   RUNTIMES,
   CHECK_OBSERVATION,
   declaredChecks,
+  JOB_GITHUB_PERMISSIONS,
   JOB_HOSTS,
   JOB_RUNNERS,
   jobsField,
   triggerKind,
+  workflowMinutes,
   type JobSpec,
   type JobTrigger,
   type ModuleManifest,
@@ -77,6 +79,28 @@ export {
 } from "./project-resources.ts";
 export { bindingsUsed, renameAgents } from "./project-bind.ts";
 export * from "./jobs.ts";
+export {
+  GITHUB_MANUAL,
+  GITHUB_SCHEDULE,
+  JOB_GITHUB_ACTIVITIES,
+  JOB_GITHUB_EVENTS,
+  AUTHOR_GATES,
+  filterMatches,
+  filterText,
+  githubEquals,
+  githubEvents,
+  jobGates,
+  outsiderProblems,
+  SAME_REPOSITORY,
+  TRUSTED_AUTHORS,
+  WORKFLOW_RUN_EVENTS,
+  type JobGates,
+  triggerFor,
+  type EventFilter,
+  type FilterValue,
+  type GithubTrigger,
+  type JobGithubEvent,
+} from "./job-triggers.ts";
 export { COPILOT_PLACES, SETUP_PLACES, teamRules } from "./project-team.ts";
 export {
   connectionCall,

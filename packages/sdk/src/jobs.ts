@@ -7,7 +7,8 @@
 import { keySourceOf, keyValueOf, matchesPattern } from "./keys.ts";
 import type { KeyDeclarations, KeyValues } from "./keys.ts";
 import { BriefError, renderBrief, type BriefScope } from "./job-brief.ts";
-import { triggerKind } from "./project-manifest.ts";
+import type { JobTrigger } from "./project-manifest.ts";
+import { filterText, githubEvents } from "./job-triggers.ts";
 import type { ProjectSetup, SetupJob } from "./project-resources.ts";
 
 export {
@@ -105,20 +106,30 @@ const envSources = (from: readonly string[]) =>
     return "problem" in source || source.kind !== "env" ? [] : [source.name];
   });
 
-/** What plan says of each job this version of nodrail doesn't run here. */
+/** Where `nodrail apply` writes the workflow of a `runs_on: github-actions` job. */
+export const jobWorkflowPath = (name: string) =>
+  `.github/workflows/nodrail-job-${name}.yml`;
+
+/** A trigger as GitHub's workflow starts on it, for a person. */
+function triggerText(each: JobTrigger) {
+  if (each.manual) return "workflow_dispatch";
+  if (each.schedule) return `schedule ${each.schedule.cron.trim()}`;
+  const github = each.github!;
+  const events = githubEvents(github).map(
+    (event) =>
+      `${event} (${github[event]!.join(", ")})${event === "workflow_run" ? ` of ${github.workflows!.join(", ")}` : ""}`,
+  );
+  return `${events.join(" or ")}${github.if ? ` where ${filterText(github.if)}` : ""}`;
+}
+
+/** What plan says of each job: where it runs, and what starts it there. */
 export function jobNotes(jobs: readonly SetupJob[]) {
-  return jobs.flatMap((job) => {
-    if (job.runs_on !== "local")
-      return [
-        `Job ${job.name} runs on ${job.runs_on}, which this nodrail doesn't set up yet; nodrail job run refuses it.`,
-      ];
-    const remote = [
-      ...new Set(job.on.map(triggerKind).filter((kind) => kind !== "manual")),
-    ];
-    return remote.map(
-      (kind) =>
-        `Job ${job.name}: its ${kind} trigger needs runs_on: github-actions; here only nodrail job run starts it.`,
-    );
+  return jobs.map((job) => {
+    if (job.runs_on === "github-actions")
+      return `Job ${job.name} runs on GitHub Actions, in ${jobWorkflowPath(job.name)}, on ${job.on.map(triggerText).join("; ")}.`;
+    if (job.runs_on === "command")
+      return `Job ${job.name} runs through its command (${job.command!.join(" ")}): nodrail job run ${job.name} hands it the brief, and the rules hold only where that side runs nodrail's hook.`;
+    return `Job ${job.name} runs here, when a person or CI runs nodrail job run ${job.name}.`;
   });
 }
 

@@ -6,6 +6,7 @@ import { telemetryField } from "./telemetry-schema.ts";
 import { queriesField } from "./step-query.ts";
 import { JOB_NAME, placeholders, type JobTriggerKind } from "./job-brief.ts";
 import { KEY_NAME, MAX_KEYS } from "./keys.ts";
+import { githubTrigger, outsiderProblems } from "./job-triggers.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -191,30 +192,24 @@ const template = (max: number) =>
         context.addIssue({ code: "custom", message: found.problem });
     });
 
-const activity = z
-  .string()
-  .regex(/^[a-z][a-z_]{0,39}$/, "An activity type, such as labeled");
-const activities = z.array(activity).min(1).max(20);
-
-/** The GitHub events a job can start on, as GitHub names them. */
-export const JOB_GITHUB_EVENTS = [
+/** The GitHub permissions a job's workflow can ask for, beyond reading the code. */
+export const JOB_GITHUB_PERMISSIONS = [
+  "contents",
   "issues",
-  "issue_comment",
-  "pull_request",
-  "pull_request_review",
-  "workflow_run",
+  "pull-requests",
 ] as const;
 
-/**
- * GitHub events that start the job (run by `runs_on: github-actions`,
- * coming): each event with the activity types it starts on.
- */
-const githubTrigger = z
-  .partialRecord(z.enum(JOB_GITHUB_EVENTS), activities)
-  .refine(
-    (trigger) => Object.keys(trigger).length >= 1,
-    "Name a GitHub event, such as issues: [labeled]",
-  );
+/** GitHub-hosted runners end a job at this many minutes. */
+export const GITHUB_HOSTED_MINUTES = 360;
+/** What a job's workflow gives setting the host up, beyond its attempts. */
+export const WORKFLOW_SETUP_MINUTES = 15;
+
+/** A job's workflow's `timeout-minutes`: every attempt, and setting up. */
+export const workflowMinutes = (job: {
+  timeout_minutes: number;
+  retry?: { max: number };
+}) =>
+  job.timeout_minutes * (1 + (job.retry?.max ?? 0)) + WORKFLOW_SETUP_MINUTES;
 
 /** Five cron fields, as GitHub's `schedule` reads them (UTC). */
 const cron = z
@@ -240,6 +235,57 @@ export type JobTrigger = z.infer<typeof trigger>;
 /** A trigger's kind, as `job.trigger` and the run's events name it. */
 export const triggerKind = (each: JobTrigger) =>
   Object.keys(each)[0] as JobTriggerKind;
+
+/**
+ * What's wrong with where a job runs, given what starts it, by field:
+ * GitHub runs `github` and `schedule` triggers, so only a workflow's job
+ * has them; a launcher is a `command` job's alone; and a workflow's job
+ * fits in a GitHub-hosted runner's time, on a host that enforces the
+ * policy there without a person.
+ */
+function runnerIssues(job: {
+  on: JobTrigger[];
+  runs_on: (typeof JOB_RUNNERS)[number];
+  host: (typeof JOB_HOSTS)[number];
+  command?: string[];
+  github?: object;
+  timeout_minutes: number;
+  retry?: { max: number };
+}): [string, string][] {
+  const issues: [string, string][] = [];
+  const github = job.runs_on === "github-actions";
+  const remote = [
+    ...new Set(job.on.map(triggerKind).filter((kind) => kind !== "manual")),
+  ];
+  if (!github && remote.length)
+    issues.push([
+      "on",
+      `A ${remote.join(" or ")} trigger starts only a runs_on: github-actions job, whose workflow GitHub runs; here only nodrail job run starts it, with - manual: {}`,
+    ]);
+  if (job.runs_on === "command" && !job.command)
+    issues.push([
+      "command",
+      "A runs_on: command job names its launcher: command: [./launch.sh]",
+    ]);
+  if (job.runs_on !== "command" && job.command)
+    issues.push([
+      "command",
+      "command is the launcher of a runs_on: command job",
+    ]);
+  if (!github && job.github)
+    issues.push(["github", "github sets up a runs_on: github-actions job"]);
+  if (github && job.host === "codex")
+    issues.push([
+      "host",
+      "Codex runs a project's hooks only once a person trusts them, which nobody has on a fresh GitHub Actions runner, so the policy wouldn't hold there: use host: claude-code, or runs_on: command",
+    ]);
+  if (github && workflowMinutes(job) > GITHUB_HOSTED_MINUTES)
+    issues.push([
+      "timeout_minutes",
+      `Its attempts and ${WORKFLOW_SETUP_MINUTES} minutes of setup come to ${workflowMinutes(job)} minutes; GitHub-hosted runners end a job at ${GITHUB_HOSTED_MINUTES}`,
+    ]);
+  return issues;
+}
 
 /** One job: when it starts, who works, with what brief, where, and within what bounds. */
 export const jobSpec = z
@@ -279,6 +325,38 @@ export const jobSpec = z
       .max(20)
       .refine(unique, "Lists a secret twice")
       .optional(),
+    /**
+     * `runs_on: command`: the team's own launcher, as an argument list
+     * (no shell reads it). It gets the brief on stdin.
+     */
+    command: z
+      .array(
+        z
+          .string()
+          .min(1)
+          .max(4096)
+          // eslint-disable-next-line no-control-regex
+          .regex(/^[^\u0000]*$/, "No NUL characters"),
+      )
+      .min(1)
+      .max(64)
+      .optional(),
+    /**
+     * `runs_on: github-actions`: what its workflow's token may write,
+     * beyond reading; and `outsiders: true`, that people the repository
+     * doesn't trust may start it with an event (see `outsiderProblems`).
+     */
+    github: z
+      .strictObject({
+        permissions: z
+          .partialRecord(
+            z.enum(JOB_GITHUB_PERMISSIONS),
+            z.enum(["read", "write"]),
+          )
+          .optional(),
+        outsiders: z.boolean().optional(),
+      })
+      .optional(),
     timeout_minutes: z.number().int().min(1).max(1440).default(60),
     retry: z
       .strictObject({
@@ -291,6 +369,18 @@ export const jobSpec = z
       .optional(),
   })
   .superRefine((job, context) => {
+    runnerIssues(job).forEach(([path, message]) =>
+      context.addIssue({ code: "custom", path: [path], message }),
+    );
+    if (job.runs_on === "github-actions" && job.github?.outsiders !== true)
+      job.on.forEach((each, index) => {
+        for (const message of each.github ? outsiderProblems(each.github) : [])
+          context.addIssue({
+            code: "custom",
+            path: ["on", index, "github"],
+            message,
+          });
+      });
     if ((job.agent === undefined) === (job.team === undefined))
       context.addIssue({
         code: "custom",
