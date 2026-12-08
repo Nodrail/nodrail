@@ -228,7 +228,7 @@ To let anyone start a job anyway, for example in a private repository where ever
 
 ## runs_on: github-actions
 
-`nodrail apply` writes `.github/workflows/nodrail-job-<name>.yml` for each `github-actions` job, and owns it like the other files it writes: `plan` shows it (`+`, `~`, `-`), `status` reports it edited or removed, `destroy` takes it out, and a file you edited is yours (`!`) until you put it back. Commit it: GitHub runs workflows from the repository. `nodrail plan` says, for each job, where it runs and what starts it there.
+`nodrail apply` writes `.github/workflows/nodrail-job-<name>.yml` for each `github-actions` job, and owns it like the other files it writes: `plan` shows it (`+`, `~`, `-`), `status` reports it edited or removed, `destroy` takes it out, and a file you edited is yours (`!`) until you put it back. A workflow that is already there as `apply` would write it, but that this clone's `apply` didn't write (one committed from another clone, or one `destroy` left as yours), stays yours: `plan` marks it `=` and says so, and `destroy` leaves it. Commit it: GitHub runs workflows from the repository. `nodrail plan` says, for each job, where it runs and what starts it there.
 
 The workflow:
 
@@ -249,7 +249,7 @@ The workflow:
 What the checkout needs, for `apply` to set the host up in it:
 
 - `nodrail.yaml`, `nodrail.lock.yaml`, everything they name, and the workflow, committed.
-- What `apply` writes for the host (`.claude/`, `.agents/`, `.nodrail/`) holds paths of the machine it ran on, such as where nodrail is installed, so on a fresh runner it differs. Either don't commit it (list it in `.gitignore`), or commit `.nodrail/setup-state.json` with it, so `apply` knows the files are its own to update. A file there that nodrail didn't write stops `apply` (`!`).
+- What `apply` writes for the host (`.claude/`, `.agents/`, `.nodrail/`) holds paths of the machine it ran on, such as where nodrail is installed, so on a fresh runner it differs. Either don't commit it (list it in `.gitignore`), or commit `.nodrail/setup-state.json` with it, so `apply` knows the files are its own to update. A file there that nodrail didn't write stops `apply` (`!`), unless it already holds what `apply` would write: that one stays yours, and `destroy` leaves it.
 - A connected project (`connect:`) needs the credential the hook uses, from a secret: `credential: { fromEnv: NODRAIL_CREDENTIAL }` and `NODRAIL_CREDENTIAL` in the job's `secrets`. See [CI and unattended hosts](playbooks.md#ci-and-unattended-hosts).
 - `ANTHROPIC_API_KEY` (or what your Claude Code signs in with) in `secrets`.
 
