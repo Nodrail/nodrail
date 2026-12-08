@@ -10,23 +10,28 @@ import {
   type SetupLift,
 } from "./rules-guard.ts";
 
+/** The lone call to suggest, and the listed file it names. */
+export type LoneLift = { command: string; file: string };
+
 /**
  * When a chain was refused only for how it was run: one of its parts is a
  * command the lift takes on its own, and no other part names the setup,
  * a lone `cd` aside. Returns that command as it would be run alone, from
- * `cwd`, so the refusal can say so; null for anything else.
+ * `cwd`, and the file it names, so the refusal can say so; null for
+ * anything else, and when that command run alone would be refused too (a
+ * `cd` out of the session's folder makes it `../…`).
  */
 export function loneLiftedCommand(
   command: string,
   cwd: string,
   guard: SetupGuard,
   lift: SetupLift | null,
-): string | null {
+): LoneLift | null {
   if (!lift) return null;
   const { parts } = classifyCommand(command);
   if (!parts) return null;
   let at = cwd;
-  let lone: string | null = null;
+  let lone: LoneLift | null = null;
   for (const part of parts) {
     const words = plainWords(part);
     if (words?.[0] === "cd" && words.length === 2) {
@@ -35,11 +40,11 @@ export function loneLiftedCommand(
     }
     if (words && liftedCommand(part, at, lift)) {
       const path = relative(cwd, resolve(at, words.at(-1)!));
-      const shown = /^[\w./-]+$/.test(path) ? path : `'${path}'`;
-      lone ??= [...words.slice(0, -1), shown].join(" ");
+      const file = /^[\w./-]+$/.test(path) ? path : `'${path}'`;
+      lone ??= { command: [...words.slice(0, -1), file].join(" "), file };
       continue;
     }
     if (touchedSetup(part, at, guard) !== null) return null;
   }
-  return lone;
+  return lone && liftedCommand(lone.command, cwd, lift) ? lone : null;
 }

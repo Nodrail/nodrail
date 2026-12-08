@@ -268,15 +268,28 @@ describe("the guard's lift", () => {
       root,
       paths: [join(root, "agents/skills/qa"), join(root, "nodrail.yaml")],
     };
-    const lone = (command: string) =>
-      loneLiftedCommand(command, root, guard, lift);
+    const lone = (command: string, cwd = root) =>
+      loneLiftedCommand(command, cwd, guard, lift)?.command ?? null;
     expect(
-      lone(`git checkout -b learn && git add ${SKILL} && git commit -m "a b"`),
-    ).toBe(`git add ${SKILL}`);
+      loneLiftedCommand(
+        `git checkout -b learn && git add ${SKILL} && git commit -m "a b"`,
+        root,
+        guard,
+        lift,
+      ),
+    ).toEqual({ command: `git add ${SKILL}`, file: SKILL });
     expect(lone(`git diff -- ${SKILL}; echo done`)).toBe(
       `git diff -- ${SKILL}`,
     );
     expect(lone("cd agents/skills/qa && cat SKILL.md")).toBe(`cat ${SKILL}`);
+    // From a subfolder, the lone call would be `cat ../agents/…`, which the
+    // lift refuses too: nothing to suggest, so the refusal stays generic.
+    mkdirSync(join(root, "sub"));
+    const qa = join(root, "agents/skills/qa");
+    expect(lone(`cd ${qa} && cat SKILL.md`, join(root, "sub"))).toBeNull();
+    expect(liftedCommand(`cat ../${SKILL}`, join(root, "sub"), lift)).toBe(
+      false,
+    );
     // Nothing to suggest: a part that names the setup otherwise, a lone
     // command, no lift, or no lifted part at all.
     for (const command of [

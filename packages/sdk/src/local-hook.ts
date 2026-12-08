@@ -266,7 +266,7 @@ function guardRefusal(
     options.lift ?? null,
   );
   return lone
-    ? `Nodrail: this command names ${word}, a file this job may change, but only by a lone cat, git add or git diff -- of it: run \`${lone}\` as a call of its own, not chained and not after cd, and the rest separately.`
+    ? `Nodrail: this command names ${lone.file}, a file this job may change, but only by a lone cat, git add or git diff -- of it: run \`${lone.command}\` as a call of its own, not chained and not after cd, and the rest separately.`
     : `Nodrail: this command names ${word}, part of the setup this hook enforces or Nodrail itself, so it is denied. Change the setup yourself, outside the agent.`;
 }
 
