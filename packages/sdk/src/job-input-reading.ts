@@ -14,8 +14,8 @@ import {
 } from "./job-inputs.ts";
 import { KEY_REFERENCE, type KeyDeclarations } from "./keys.ts";
 import { sharedRoles } from "./shapes/receipt.ts";
-import { cloudValue, isShared } from "./shapes/share.ts";
-import { roleProperty, validateValue } from "./shapes/validate.ts";
+import { cloudValue } from "./shapes/share.ts";
+import { validateValue } from "./shapes/validate.ts";
 import type { ResolvedShape } from "./shapes/types.ts";
 import {
   parseMeasure,
@@ -34,51 +34,20 @@ const PLAIN_GROUPS = new Set(["agent", "state", "contract", "revision"]);
 export type CurrentContract = { shape: ResolvedShape; contract: string };
 
 /**
- * Whether a usage field (`tokens`, `usd`) may leave the machine under a
- * receipt's contract: it has no usage role, or the role's object and that
- * field are shared. A usage role kept local keeps its fields here.
- */
-export function usageFieldShared(shape: ResolvedShape, field: string) {
-  const [, usage] = roleProperty(shape, "usage") ?? [];
-  if (!usage) return true;
-  if (!isShared(usage)) return false;
-  if (usage.type !== "object" || !Object.hasOwn(usage.properties, field))
-    return true;
-  return isShared(usage.properties[field]!);
-}
-
-/**
- * Whether a record path's values may leave the machine in a row: a plain
- * record path, or a usage field every current contract shares.
- */
-function pathLeaves(path: string, usageShared: (field: string) => boolean) {
-  if (PLAIN_GROUPS.has(path)) return true;
-  return path.startsWith("usage.") && usageShared(path.slice(6));
-}
-
-/**
  * Whether a query's rows may leave the machine: grouped by nothing, by a
- * record path that holds no receipt's data, by a usage field every
- * contract shares, or by a key declared `share: cloud`; and measuring only
- * counts and such usage fields.
+ * record path that holds no receipt's data, or by a key declared
+ * `share: cloud`; and measuring only counts. A row grouped or summed by
+ * usage stays: it adds up steps whose usage a receipt's contract may keep
+ * local, or did when the step was recorded, which a row can't tell apart.
  */
-function rowsLeave(
-  query: StepQuery,
-  context: Pick<LeavingContext, "keys" | "usageShared">,
-) {
+function rowsLeave(query: StepQuery, keys: Readonly<KeyDeclarations>) {
   const by = query.group_by;
   const group =
     by === undefined ||
-    pathLeaves(by, context.usageShared) ||
-    (KEY_REFERENCE.test(by) && context.keys[by.slice(4)]?.share === "cloud");
+    PLAIN_GROUPS.has(by) ||
+    (KEY_REFERENCE.test(by) && keys[by.slice(4)]?.share === "cloud");
   return (
-    group &&
-    query.measures.every((text) => {
-      const measure = parseMeasure(text)!;
-      return (
-        !("path" in measure) || pathLeaves(measure.path, context.usageShared)
-      );
-    })
+    group && query.measures.every((text) => !("path" in parseMeasure(text)!))
   );
 }
 
@@ -130,43 +99,23 @@ export type LeavingContext = {
   /** The receipt contract the agent has now, by agent and receipt name. */
   contracts: (agent: string, receipt: string) => CurrentContract | null;
   keys: Readonly<KeyDeclarations>;
-  /** Whether every current contract shares this usage field. */
-  usageShared: (field: string) => boolean;
-  /** A run's name as it leaves: its ref, the hash reports name runs by. */
-  refOf: (run: string) => string;
 };
 
 /**
- * An answer as a job that runs elsewhere gets it, from this machine's
- * ledger or from Cloud: each listed step named by its run's ref, never
- * the run's name, which can hold a key kept here. A local answer's
- * records keep only what `leavingRecord` keeps, and its rows go only when
- * `rowsLeave`, else a note says they were left out. A Cloud answer holds
- * only what the control plane keeps already.
+ * A local answer as a job that runs elsewhere gets it: each listed step's
+ * record as `leavingRecord` keeps it, and the rows only when `rowsLeave`,
+ * else a note says they were left out. Runs keep their names here, for
+ * the attempt's provenance; `renderInput` names them by their ref in what
+ * it writes for such a job. A Cloud answer holds only what the control
+ * plane keeps already.
  */
 export function leavingAnswer(
   answer: QueryAnswer,
   query: StepQuery,
   context: LeavingContext,
 ): QueryAnswer {
-  const named = (step: ListedStep) => ({
-    run: context.refOf(step.run),
-    step: step.step,
-    at: step.at,
-  });
-  if (answer.source === "cloud")
-    return {
-      ...answer,
-      ...(answer.steps
-        ? {
-            steps: answer.steps.map((step) => ({
-              ...named(step),
-              record: step.record,
-            })),
-          }
-        : {}),
-    };
-  const keep = rowsLeave(query, context);
+  if (answer.source === "cloud") return answer;
+  const keep = rowsLeave(query, context.keys);
   return {
     ...answer,
     rows: keep ? answer.rows : [],
@@ -174,7 +123,9 @@ export function leavingAnswer(
     ...(answer.steps
       ? {
           steps: answer.steps.map((step) => ({
-            ...named(step),
+            run: step.run,
+            step: step.step,
+            at: step.at,
             record: leavingRecord(
               step.record,
               step.record.contract === null
@@ -217,11 +168,11 @@ function cleaned(value: unknown): unknown {
 export const stepIdOf = (step: Pick<ListedStep, "run" | "step">) =>
   `${step.run}#${step.step}`;
 
-/** A listed step as one line: its run, step, time and record. */
-const stepLine = (step: ListedStep) =>
+/** A listed step as one line: its run (as `runName` names it), step, time and record. */
+const stepLine = (step: ListedStep, runName: (run: string) => string) =>
   canonicalJson(
     cleaned({
-      run: step.run,
+      run: runName(step.run),
       step: step.step,
       at: step.at,
       ...step.record,
@@ -254,9 +205,16 @@ export type InputReading = RenderedInput & {
 export function renderInput(
   name: string,
   answer: QueryAnswer,
-  input: Pick<JobInput, "query">,
+  input: Pick<JobInput, "query"> & {
+    /**
+     * How the text and ids name a run: its ref for a job that runs
+     * elsewhere. `shown`, and so provenance, keep the run's name.
+     */
+    runName?: (run: string) => string;
+  },
   max = MAX_INPUT_TEXT,
 ): InputReading {
+  const runName = input.runName ?? ((run: string) => run);
   const steps = inOrder(answer.steps ?? []);
   const lines = [
     `[input ${name}: query ${input.query}, ${answer.source}, last ${answer.since}, ${steps.length} step${steps.length === 1 ? "" : "s"}${answer.group_by ? `, by ${answer.group_by}` : ""}]`,
@@ -268,7 +226,7 @@ export function renderInput(
   if (answer.truncated) lines.push("[note: more groups than shown]");
   const body = [
     ...rows.map((line) => ({ line, step: null as ListedStep | null })),
-    ...steps.map((step) => ({ line: stepLine(step), step })),
+    ...steps.map((step) => ({ line: stepLine(step, runName), step })),
   ];
   const shown: InputReading["shown"] = [];
   let size = lines.join("\n").length;
@@ -286,7 +244,11 @@ export function renderInput(
   return {
     text: lines.join("\n"),
     // One id a line, each a JSON string: a run's name can hold anything.
-    ids: shown.map((step) => JSON.stringify(stepIdOf(step))).join("\n"),
+    ids: shown
+      .map((step) =>
+        JSON.stringify(stepIdOf({ run: runName(step.run), step: step.step })),
+      )
+      .join("\n"),
     count: steps.length,
     shown,
   };

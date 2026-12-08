@@ -32,6 +32,7 @@ import { parse, parseAllDocuments } from "yaml";
 import { keysField, queriesField } from "@nodrail/sdk";
 import { compilePolicies, jobsField } from "@nodrail/sdk/yaml";
 import { runRef } from "@nodrail/sdk/command-line";
+import { lifecycleItem } from "@nodrail/sdk/ledger";
 import { jobClock, OUTCOME_EXIT } from "../src/commands/job.ts";
 import { withoutToken } from "../src/jobs/runner.ts";
 import {
@@ -1857,9 +1858,19 @@ describe("a job's inputs", { timeout: GIT_TESTS }, () => {
 receipts:
   publisher: { shape: review }
 `;
+    const relay = `  relay:
+    on: [{ manual: {} }]
+    runs_on: command
+    command: ${JSON.stringify([process.execPath, "-e", "0"])}
+    team: release
+    host: claude-code
+    brief:
+      template: "{{ inputs.held }}"
+      inputs: { held: { query: lessons } }
+`;
     const p = await jobProject({
       applied: false,
-      jobs: `${INPUT_JOBS}${shapes}`,
+      jobs: `${INPUT_JOBS}${relay}${shapes}`,
       files: {
         "resources/agents.yaml": RESOURCES["resources/agents.yaml"].replace(
           "kind: Agent\nmetadata: { name: publisher }",
@@ -1927,6 +1938,31 @@ receipts:
     // Runs by their ref: a run's name holds the issue, a key kept here.
     expect(brief).not.toContain("ENG-");
     expect(brief).toContain(runRef("job:fix:ENG-7"));
+    // Run for real: the ledger keeps the names, and the start the control
+    // plane gets names each run by its ref, once.
+    const ran = await p.run("job", "run", "relay", "--json");
+    expect(ran.code).toBe(0);
+    const { run } = JSON.parse(ran.out) as { run: string };
+    const [started] = readRun(ledger, run).filter(
+      (event) => event.type === "run.started",
+    );
+    const steps = (started as { inputs: { steps: object[] }[] }).inputs[0]!
+      .steps;
+    expect(steps).toEqual([
+      { run: "job:fix:ENG-7", step: "p-1" },
+      { run: "job:fix:ENG-8", step: "p-2" },
+    ]);
+    const item = lifecycleItem(run, started!, {
+      runner: "command",
+      trigger: "manual",
+    })!;
+    expect(
+      (item.lifecycle as { inputs: { steps: { run: string }[] }[] }).inputs[0]!
+        .steps,
+    ).toEqual([
+      { run: runRef("job:fix:ENG-7"), step: "p-1" },
+      { run: runRef("job:fix:ENG-8"), step: "p-2" },
+    ]);
   });
 
   test("a Cloud input's token stays with nodrail job run", () => {

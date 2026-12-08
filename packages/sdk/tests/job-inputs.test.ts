@@ -24,7 +24,6 @@ import {
   renderBrief,
   renderInput,
 } from "../src/jobs";
-import { usageFieldShared } from "../src/job-input-reading";
 import { jobInput } from "../src/job-inputs";
 import { invalidField, projectManifest } from "../src/project-manifest";
 import {
@@ -537,13 +536,11 @@ describe("an input for a job that runs elsewhere", () => {
     ).toMatchObject({ verdict: "pass", findings: 2, value: null });
   });
 
-  const contextOf = (usage = true) => ({
+  const context = {
     contracts: (agent: string, receipt: string) =>
       agent === "qa" && receipt === "qa" ? current : null,
     keys: { team: { from: ["env:TEAM"], share: "cloud" as const } },
-    usageShared: () => usage,
-    refOf: runRef,
-  });
+  };
 
   test("rows go only when grouped and measured by what may leave", () => {
     const steps = [
@@ -556,78 +553,47 @@ describe("an input for a job that runs elsewhere", () => {
       },
     ];
     const rows = [{ group: "kept here", values: { count: 1 } }];
-    const kept = (query: object, usage = true) =>
-      leavingAnswer(
-        answerOf({ rows, steps }),
-        stepQuery.parse(query),
-        contextOf(usage),
-      );
+    const kept = (query: object) =>
+      leavingAnswer(answerOf({ rows, steps }), stepQuery.parse(query), context);
     expect(kept({ group_by: "value.note" }).rows).toEqual([]);
     expect(kept({ group_by: "value.note" }).notes).toEqual([ROWS_KEPT_HERE]);
     expect(kept({ measures: ["sum(value.ticket)"] }).rows).toEqual([]);
     expect(kept({ group_by: "key.other" }).rows).toEqual([]);
     expect(kept({ group_by: "revision" }).rows).toEqual(rows);
+    expect(kept({ group_by: "key.team" }).rows).toEqual(rows);
+    // Usage adds up steps whose contract kept it local, then or now: it stays.
+    expect(kept({ group_by: "usage.usd" }).rows).toEqual([]);
     expect(
       kept({ group_by: "key.team", measures: ["sum(usage.usd)"] }).rows,
-    ).toEqual(rows);
-    // A usage field a contract keeps local stays here too.
-    expect(kept({ group_by: "usage.usd" }, false).rows).toEqual([]);
-    expect(
-      kept({ group_by: "key.team", measures: ["sum(usage.usd)"] }, false).rows,
     ).toEqual([]);
     const answer = kept({ group_by: "value.note" });
-    // The run by its ref: its name holds a key kept here.
-    expect(answer.steps?.[0]?.run).toBe(runRef("job:fix:ENG-7"));
-    const text = renderInput("lessons", answer, INPUT).text;
-    expect(text).not.toContain("ENG-7");
-    expect(text).not.toContain("kept here");
-    expect(text).not.toContain("s3cret");
-    expect(text).toContain("Run the tests first");
+    // The run keeps its name here, for provenance.
+    expect(answer.steps?.[0]?.run).toBe("job:fix:ENG-7");
+    const reading = renderInput("lessons", answer, {
+      ...INPUT,
+      runName: runRef,
+    });
+    // What the job gets names it by its ref: the name holds a key kept here.
+    expect(reading.text).not.toContain("ENG-7");
+    expect(reading.text).toContain(runRef("job:fix:ENG-7"));
+    expect(reading.ids).toBe(JSON.stringify(`${runRef("job:fix:ENG-7")}#s`));
+    expect(reading.shown).toEqual([{ run: "job:fix:ENG-7", step: "s" }]);
+    expect(reading.text).not.toContain("kept here");
+    expect(reading.text).not.toContain("s3cret");
+    expect(reading.text).toContain("Run the tests first");
   });
 
-  test("a Cloud answer keeps what Cloud keeps, its runs by their ref", () => {
+  test("a Cloud answer keeps what Cloud keeps", () => {
     const steps = [listed("job:fix:ENG-7", "s", "2026-12-01T10:00:00.000Z")];
     const rows = [{ group: "x", values: { count: 1 } }];
-    const answer = leavingAnswer(
-      answerOf({ source: "cloud", rows, steps }),
-      stepQuery.parse({ group_by: "value.note" }),
-      contextOf(),
-    );
-    expect(answer.rows).toEqual(rows);
-    expect(answer.steps?.[0]?.run).toBe(runRef("job:fix:ENG-7"));
-  });
-
-  test("a usage field leaves when its contract shares it", () => {
-    const usage = (share: "cloud" | "local" | undefined): ResolvedShape => ({
-      for: null,
-      properties: {
-        usage: {
-          type: "object",
-          optional: true,
-          for: null,
-          report: null,
-          classification: null,
-          role: "usage",
-          ...(share ? { share } : {}),
-          properties: {
-            usd: {
-              type: "number",
-              min: 0,
-              max: null,
-              unit: null,
-              optional: true,
-              for: null,
-              report: null,
-              classification: null,
-              role: null,
-            },
-          },
-        },
-      },
-    });
-    expect(usageFieldShared(usage(undefined), "usd")).toBe(true);
-    expect(usageFieldShared(usage("local"), "usd")).toBe(false);
-    expect(usageFieldShared(shape, "usd")).toBe(true);
+    const cloud = answerOf({ source: "cloud", rows, steps });
+    expect(
+      leavingAnswer(
+        cloud,
+        stepQuery.parse({ group_by: "value.note" }),
+        context,
+      ),
+    ).toBe(cloud);
   });
 });
 

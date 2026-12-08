@@ -57,7 +57,6 @@ export {
   provenanceOf,
   renderInput,
   stepIdOf,
-  usageFieldShared,
   type CurrentContract,
   type InputProvenance,
   type InputReading,
@@ -164,7 +163,7 @@ function triggerText(each: JobTrigger) {
 function inputNotes(job: SetupJob) {
   const notes = Object.entries(job.brief.inputs ?? {}).map(([name, input]) =>
     input.source === "local" && job.runs_on !== "local"
-      ? `Job ${job.name}'s input ${name} reads query ${input.query} on this machine and goes to its ${job.runs_on} runner with only what may leave it: runs by their ref, each receipt's fields its contract now declares share: cloud from values read under that contract, and no rows grouped or summed by a field kept here (a receipt's value, a key not shared, a usage field a contract keeps local).`
+      ? `Job ${job.name}'s input ${name} reads query ${input.query} on this machine and goes to its ${job.runs_on} runner with only what may leave it: runs by their ref, each receipt's fields its contract now declares share: cloud from values read under that contract, and no rows grouped or summed by a field kept here (a receipt's value, a key not shared, usage).`
       : input.source === "cloud" && job.runs_on !== "local"
         ? `Job ${job.name}'s input ${name} reads query ${input.query} from the control plane (up to ${input.limit} steps, every project of the environment) and goes to its ${job.runs_on} runner with its runs by their ref.`
         : `Job ${job.name}'s input ${name} reads query ${input.query} (${input.source}, up to ${input.limit} steps).`,

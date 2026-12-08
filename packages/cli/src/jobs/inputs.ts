@@ -22,7 +22,6 @@ import {
   provenanceOf,
   renderInput,
   runsElsewhere,
-  usageFieldShared,
   type InputProvenance,
   type LeavingContext,
   type RenderedInput,
@@ -45,8 +44,7 @@ export const queryDigest = (query: unknown) =>
 
 /**
  * What decides what leaves for a job that runs elsewhere, from the locked
- * policy: each agent's receipt contract now, by its digest; the keys; and
- * whether every contract shares a usage field.
+ * policy: each agent's receipt contract now, by its digest, and the keys.
  */
 function leavingContext(document: PolicyDocument): LeavingContext {
   const receipts = hasContracts(document) ? document.receipts : {};
@@ -60,11 +58,6 @@ function leavingContext(document: PolicyDocument): LeavingContext {
         : null;
     },
     keys: keysOf(document),
-    usageShared: (field) =>
-      Object.values(receipts).every((receipt) =>
-        usageFieldShared(receipt.shape, field),
-      ),
-    refOf: runRef,
   };
 }
 
@@ -85,6 +78,7 @@ export async function readJobInputs(
   if (!declared.length) return null;
   const { io } = command;
   const { document, queries: saved } = locked;
+  const elsewhere = runsElsewhere(job.runs_on);
   const scope: JobInputs["scope"] = {};
   const provenance: InputProvenance[] = [];
   let used = 0;
@@ -110,9 +104,16 @@ export async function readJobInputs(
       );
     }
     // Only what may leave this machine goes to a job that runs elsewhere.
-    if (runsElsewhere(job.runs_on))
+    if (elsewhere)
       answer = leavingAnswer(answer, query, leavingContext(document));
-    const reading = renderInput(name, answer, input, inputRoom(used));
+    // Its text names runs by their ref for a job that runs elsewhere; its
+    // provenance keeps their names, which the ledger and reports read.
+    const reading = renderInput(
+      name,
+      answer,
+      { ...input, ...(elsewhere ? { runName: runRef } : {}) },
+      inputRoom(used),
+    );
     used += reading.text.length;
     scope[name] = {
       text: reading.text,
