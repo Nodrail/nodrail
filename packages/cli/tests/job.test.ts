@@ -6,6 +6,7 @@
 // Claude Code or Codex.
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import {
   chmodSync,
   existsSync,
@@ -36,6 +37,7 @@ import {
   endTree,
   hostCommand,
   launch,
+  quietPipe,
 } from "../src/jobs/launch.ts";
 import { HELP } from "../src/cli.ts";
 import { locked, RESOURCES, tools, windows } from "./support/setup-project.ts";
@@ -1070,6 +1072,27 @@ writeFileSync(${JSON.stringify(join(folder, "RESULT"))}, JSON.stringify(ended));
     },
     30_000,
   );
+
+  test("each way a pipe says its reader has gone is dropped; any other error still ends nodrail", () => {
+    const pipe = new EventEmitter();
+    quietPipe(pipe);
+    const failure = (code: string) =>
+      Object.assign(new Error(`write ${code}`), { code });
+    // Which one a write sees depends on the platform and on timing: EPIPE,
+    // ENOTCONN or ECONNRESET on a POSIX socket pair, EPIPE or EOF on a
+    // Windows pipe, then the destroyed stream's own codes.
+    for (const code of [
+      "EPIPE",
+      "ENOTCONN",
+      "ECONNRESET",
+      "EOF",
+      "ERR_STREAM_DESTROYED",
+      "ERR_STREAM_WRITE_AFTER_END",
+    ])
+      expect(() => pipe.emit("error", failure(code))).not.toThrow();
+    expect(() => pipe.emit("error", failure("ENOSPC"))).toThrow("write ENOSPC");
+    expect(() => pipe.emit("error", new Error("no code"))).toThrow("no code");
+  });
 
   test("on Windows the tree is ended by taskkill from the system folder, never PATH's", () => {
     const ran: { command: string; args: readonly string[] }[] = [];

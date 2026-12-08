@@ -135,27 +135,45 @@ export function endTree(
   });
 }
 
-/** What a pipe nodrail writes to says once its reader has gone. */
-const GONE = new Set([
+/**
+ * What a write says once the reader of nodrail's output has gone. Which one
+ * depends on the platform and on timing, not on anything nodrail did: on
+ * POSIX Node's stdio pipes are socket pairs, so a closed reader is EPIPE,
+ * or ENOTCONN (macOS, once the socket is shut down) or ECONNRESET; on
+ * Windows a pipe with no reader is EPIPE, or EOF once it is broken. After
+ * the first of these Node destroys the stream, so later writes say
+ * ERR_STREAM_DESTROYED or ERR_STREAM_WRITE_AFTER_END.
+ */
+const READER_GONE = new Set([
   "EPIPE",
+  "ENOTCONN",
+  "ECONNRESET",
+  "EOF",
   "ERR_STREAM_DESTROYED",
   "ERR_STREAM_WRITE_AFTER_END",
 ]);
+
+/**
+ * Drops what `pipe` can't write because its reader has gone, for the rest
+ * of the command; any other error is thrown as it would be unhandled.
+ */
+export function quietPipe(pipe: NodeJS.EventEmitter) {
+  pipe.on("error", (error: NodeJS.ErrnoException) => {
+    if (!READER_GONE.has(error.code ?? "")) throw error;
+  });
+}
+
 let pipesQuiet = false;
 
 /**
  * Once a job's host is started, a reader of nodrail's own output that goes
  * away (`nodrail job run … | head`) must not end nodrail: the host would be
- * left without its timeout, and its attempt unrecorded. What can't be
- * written is dropped, for the rest of the command; any other error stands.
+ * left without its timeout, and its attempt unrecorded.
  */
 function quietOwnPipes() {
   if (pipesQuiet) return;
   pipesQuiet = true;
-  for (const pipe of [process.stdout, process.stderr])
-    pipe.on("error", (error: NodeJS.ErrnoException) => {
-      if (!GONE.has(error.code ?? "")) throw error;
-    });
+  for (const pipe of [process.stdout, process.stderr]) quietPipe(pipe);
 }
 
 /** Starts the host and resolves once it has ended, within the timeout. */
