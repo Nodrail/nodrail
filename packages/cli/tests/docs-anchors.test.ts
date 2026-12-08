@@ -2,13 +2,14 @@
 // names, under both slug rules it is read with: GitHub's (lower case,
 // punctuation but `-` and `_` dropped, spaces to `-`) and the site's,
 // which also turns `_` into `-`. A heading such as "runs_on: command"
-// slugs differently in each, so a link to it breaks in one of them.
-import { readdirSync, readFileSync } from "node:fs";
+// slugs differently in each, so a link to it breaks in one of them. And
+// every relative link points at a file that exists.
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { describe, expect, test } from "vitest";
 
 const packages = join(import.meta.dirname, "../..");
-const folders = ["cli/docs", "sdk/docs"].map((folder) =>
+const folders = ["cli/docs", "cli/docs/objects", "sdk/docs"].map((folder) =>
   join(packages, folder),
 );
 const pages = folders.flatMap((folder) =>
@@ -77,6 +78,14 @@ describe.each(pages.map((page) => [relative(packages, page), page]))(
           broken.push(`${file || basename(page)}#${anchor}`);
       }
       expect(broken).toEqual([]);
+    });
+
+    test("each relative link points at a file that exists", () => {
+      const text = prose(readFileSync(page, "utf8"));
+      const missing = [...text.matchAll(/\]\((?!https?:|mailto:|#)([^)#\s]+)/g)]
+        .map(([, file = ""]) => file)
+        .filter((file) => !existsSync(resolve(dirname(page), file)));
+      expect(missing).toEqual([]);
     });
   },
 );

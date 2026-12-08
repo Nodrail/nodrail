@@ -34,6 +34,29 @@ agent fixes it and tries again. Nothing waits for a person, and what can't be
 undone (a production deploy, a merge to main, deleting data) stays with
 people, outside the agents.
 
+## What you can declare
+
+Every object has a reference page with each field, a minimal and a full
+example checked against the real schema, how it is enforced and its commands:
+[Objects](docs/objects/README.md). [Authoring with an AI](docs/objects/README.md#authoring-with-an-ai)
+gives the file layout, the order to declare things, a complete annotated
+project and the commands that validate it.
+
+| Object                                                                                                                                                                                   | What it is                                                                       | Declared in                   |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- | ----------------------------- |
+| [Project](docs/objects/project.md), [modules](docs/objects/modules.md)                                                                                                                   | Imports, hosts, resource files; reusable bundles from the catalog                | `nodrail.yaml`, `module.yaml` |
+| [Agent](docs/objects/agent.md), [Team](docs/objects/team.md), [Skill](docs/objects/skill.md)                                                                                             | Who the agents are, who starts, who hands work to whom, what they load           | resources file                |
+| [Connections](docs/objects/connections.md), [plugins](docs/objects/plugins.md)                                                                                                           | MCP tool servers and every operation agents may call                             | `nodrail.yaml`                |
+| [Shapes](docs/objects/shapes.md), [receipts](docs/objects/receipts.md), [evidence](docs/objects/evidence.md), [checks](docs/objects/checks.md), [keys](docs/objects/keys.md)             | Your own data: what agents end with, what checks prove, what runs are grouped by | `nodrail.yaml`                |
+| [Rules](docs/objects/rules.md)                                                                                                                                                           | What each agent may do, call by call; a rules file is a policy                   | rule files                    |
+| [Gates](docs/objects/gates.md), [budgets](docs/objects/budgets.md), [guards](docs/objects/guards.md), [run limits](docs/objects/run-limits.md), [path locks](docs/objects/path-locks.md) | What must happen first, how much, how often, how many at once                    | rule files                    |
+| [Jobs](docs/objects/jobs.md), [queries](docs/objects/queries.md), [notifications](docs/objects/notifications.md)                                                                         | Work started on a trigger, saved reads of runs, webhooks                         | `nodrail.yaml`                |
+| [Telemetry](docs/objects/telemetry.md), [observe](docs/objects/observe.md), [connect](docs/objects/connect.md)                                                                           | Where spans go, what is observed, which Nodrail server                           | `nodrail.yaml`                |
+
+[How Nodrail works](docs/concepts.md) says what runs where: this CLI, the
+`@nodrail/sdk` engine and the hook `apply` installs, the agent plugins,
+`nodrail mcp` and the server, and what works offline.
+
 ## Jobs: work that starts on its own
 
 A job (preview) says what starts an agent, with what brief, where it runs and
@@ -110,10 +133,11 @@ today, cost per surviving PR and the active, stuck and stopped runs;
 **Activity → Live** the active runs, idle sessions, conflicts and a merge
 order; each run's page everything about it in one place.
 
-## A project's policy (offline, no account)
+## Rules (offline, no account)
 
-A repository describes its policy in `nodrail.yaml`: catalog modules and its
-own rules files, in the order they apply. The catalog ships inside this
+A repository's rules (its policy) come from `nodrail.yaml`: catalog modules
+and its own rules files, in the order they apply. Each entry's fields are in
+[Rules](docs/objects/rules.md). The catalog ships inside this
 package, so nothing is downloaded.
 
 ```sh
@@ -151,7 +175,7 @@ names and supplies the run's evidence; their guarantee covers the calls that
 adapter mediates. Adding a module installs no hook and runs nothing; agents
 follow a policy once you activate an export for them.
 
-## Policies (offline, no account)
+### Test a rules file
 
 `nodrail policy` is
 [`nodrail-policy`](https://www.npmjs.com/package/@nodrail/sdk), the
@@ -171,6 +195,8 @@ For `nodrail policy test rules.yaml --cases cases.yaml`, use both files from
 
 Hooks and plugins that already run `nodrail-policy` keep working; both
 answer Claude Code byte for byte alike.
+
+### Stop a run
 
 To stop a run on this machine, so every call in it is denied until you
 resume it (a person runs these, never an agent):
@@ -245,7 +271,7 @@ nodrail insights --days 7
 `--range` (`24h`, `7d`, `30d`) and `--run`. Lists show 50 items; `--limit`
 (up to 100) and `--cursor` page through more.
 
-### Rules
+### Pull and push the published rules
 
 ```sh
 nodrail rules pull rules.yaml       # or to stdout without a file
@@ -308,6 +334,8 @@ The management API is documented at
 
 | Guide                                       |                                                                           |
 | ------------------------------------------- | ------------------------------------------------------------------------- |
+| [How Nodrail works](docs/concepts.md)       | The components, what runs where, what works offline                       |
+| [Objects](docs/objects/README.md)           | Every object you can declare, each field, with examples                   |
 | [CLI reference](docs/cli.md)                | Every `nodrail` command, including `stop`, `resume` and `otel-headers`    |
 | [Recipes](docs/recipes.md)                  | Common team needs as `nodrail.yaml`, each one compiled by the tests       |
 | [Bring your existing setup](docs/import.md) | `nodrail import`: your agents, skills and MCP servers into `nodrail.yaml` |

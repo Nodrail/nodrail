@@ -7,6 +7,8 @@ primitives (shapes, sources, keys, gates, limits, budgets and saved
 queries). Every name in them, `ticket`, `inspector`, `lane`, `health`, is
 the team's own; rename anything.
 
+> Every field the recipes use: [Objects](objects/README.md).
+
 Each example shows the files of a project in one block:
 
 - `nodrail.yaml` is the manifest, as you would commit it;

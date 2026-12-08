@@ -2,6 +2,8 @@
 
 The control plane can tell your own systems when something happens: a job attempt ended, a gate or a budget held a call, a run was stopped. You say which events, which of their fields, and where they go under `notifications:` in `nodrail.yaml`; an admin adds the receiving URL in the console; each event arrives as a signed HTTPS `POST`. Nothing you didn't declare leaves.
 
+> Every field of a notification, with examples: [Notification](objects/notifications.md).
+
 This needs a project connected with `decide: cloud` and a control plane that sends webhook notifications (`notifications.webhook` in the `features` of `GET /api/v1/rules/live`). `nodrail plan` says when the server doesn't, and sends it none.
 
 ## Declare a notification

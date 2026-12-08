@@ -2,6 +2,8 @@
 
 > **Preview.** Playbooks need `@nodrail/cli` 0.1.0 or later. Modules with gates need engine feature level 3: see [Runs, gates and budgets (preview)](../../sdk/docs/runs.md).
 
+> Every object and field this page uses, with examples checked against the schema: [Objects](objects/README.md). [How Nodrail works](concepts.md) says what runs where.
+
 A team's `nodrail.yaml` declares its agents, data and rules; a playbook is a reusable part of those rules. It is a policy for one way of working, packaged so a repository can add it by name: "a publisher agent may open a draft pull request once QA and review passed", or "a triage agent may label issues and nothing else". You add it with `nodrail`, give it your values, review what it permits, and commit the result. Your agents follow it once you activate an export of it.
 
 Everything on this page works offline, with no account. It needs the [`nodrail` command line](cli.md).
