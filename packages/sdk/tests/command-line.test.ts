@@ -433,6 +433,32 @@ describe("hook", () => {
       timeout,
     );
 
+    // A line read from where it runs: moved up first, it still names the
+    // setup; moved somewhere the hook can't know, it is denied as such.
+    test(
+      "denies a move out of a subfolder onto the setup, and a move it can't follow",
+      async () => {
+        mkdirSync(join(project, "sub"), { recursive: true });
+        const from = (command: string) =>
+          cli(
+            ["hook", anyCommand, "--protect-list", list],
+            JSON.stringify({
+              hook_event_name: "PreToolUse",
+              tool_name: "Bash",
+              tool_input: { command },
+              cwd: join(project, "sub"),
+            }),
+          );
+        const up = await from("cd .. && rm -r resources");
+        expect(up.stdout).toContain('"deny"');
+        expect(up.stdout).toContain("part of the setup this hook enforces");
+        const unknown = await from('cd "$X" && ls');
+        expect(unknown.stdout).toContain('"deny"');
+        expect(unknown.stdout).toContain("changes folder by cd");
+      },
+      timeout,
+    );
+
     // Codex loads a skill by reading it through its shell: a read in a shape
     // known exactly changes nothing, so the file rules decide it.
     test.each([

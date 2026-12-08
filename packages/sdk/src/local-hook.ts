@@ -22,6 +22,7 @@ import { HANDBACK_ACTION } from "./hook-runs.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
 import { loneLiftedCommand } from "./lone-lift.ts";
+import { shellDirectories } from "./shell-directories.ts";
 import {
   namesLifted,
   touchedData,
@@ -257,6 +258,9 @@ function guardRefusal(
   // nothing: the file rules decide it, as they decide the Read tool. Codex
   // loads a skill this way.
   if (readView(action, input, event)) return null;
+  const moved = shellDirectories(command, cwd).unknown;
+  if (moved !== null)
+    return `Nodrail: this command changes folder by ${moved}, and the hook can't tell before it runs which folder its paths are in, so it is denied. Use cd with a plain path, or run the command from the folder it is for.`;
   const word = touchedSetup(command, cwd, options.setup, options.lift);
   if (!word) return null;
   const lone = loneLiftedCommand(
