@@ -1,3 +1,4 @@
+import { deliverSoon } from "@/server/notifications/deliver-soon";
 import { NextResponse, type NextRequest } from "next/server";
 import { MAX_LIFECYCLE_BODY_BYTES } from "@/contracts/v1/job-lifecycle";
 import { answer } from "@/server/http/api";
@@ -17,6 +18,8 @@ export async function POST(request: NextRequest) {
     const stored = await ingestLifecycle(
       token,
       await jsonBody(request, MAX_LIFECYCLE_BODY_BYTES),
+      undefined,
+      { onQueued: deliverSoon },
     );
     return NextResponse.json(stored, {
       headers: { "Cache-Control": "no-store" },

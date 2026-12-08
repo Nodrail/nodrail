@@ -1,6 +1,7 @@
 // Declared contracts in a project (dialect 1; receipts, briefs, operation
-// inputs and evidence enforced by the hook):
-// `shapes:`, `receipts:`, `evidence:` and `keys:` in nodrail.yaml, `spec.receipt` and `spec.brief`
+// inputs and evidence enforced by the hook, event notifications sent by the
+// control plane): `shapes:`, `receipts:`, `evidence:`, `keys:` and
+// `notifications:` in nodrail.yaml, `spec.receipt` and `spec.brief`
 // on Agent resources. The engine's setup schema is strict and doesn't know
 // these keys, so the resolver reads the files without them, and the
 // contracts compiler reads them whole. Nothing else may slip past: every
@@ -26,12 +27,13 @@ import {
   type CompiledContracts,
 } from "./engine.ts";
 
-/** What nodrail.yaml may declare, for now: the registry, receipts, evidence and keys. */
+/** What nodrail.yaml may declare, for now: the registry, receipts, evidence, keys and notifications. */
 export const MANIFEST_KEYS = [
   "shapes",
   "receipts",
   "evidence",
   "keys",
+  "notifications",
 ] as const;
 /** What a connection's operation may declare: its arguments and its result. */
 export const CONNECTION_SLOTS = ["input", "output"] as const;
@@ -465,7 +467,24 @@ export function projectContracts(
     policy: items,
   });
   const named = agents.map((each) => each.agent);
-  if (!result.ok)
+  // Only the control plane sends notifications, and only to a webhook yet:
+  // one to a role would compile and never reach anyone.
+  for (const [name, note] of Object.entries(
+    (declared.manifest?.notifications ?? {}) as Record<string, unknown>,
+  ))
+    if (
+      isRecord(note) &&
+      isRecord(note.to) &&
+      "role" in note.to &&
+      !(isRecord(note.source) && "event" in note.source)
+    )
+      result.issues.push({
+        code: "unsupported",
+        path: ["nodrail.yaml", "notifications", name, "to"],
+        message:
+          "Nodrail sends notifications to a webhook only, for now: to: { webhook: <name> }",
+      });
+  if (!result.ok || result.issues.length)
     throw new CliError(
       [
         "The declared contracts (preview) don't compile:",

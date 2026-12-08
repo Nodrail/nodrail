@@ -14,6 +14,10 @@ import { authorizeProject } from "@/server/modules/agents/project-access";
 import { recordAudit } from "@/server/modules/audit";
 import { pinContracts } from "@/server/modules/contracts/registry";
 import { pinEvidence } from "@/server/modules/evidence/verifiers";
+import {
+  pinNotifications,
+  validateNotifications,
+} from "@/server/modules/webhooks";
 import { lockEnvironment } from "@/server/modules/policies/environment-lock";
 import { findEnvironment } from "@/server/modules/workspaces";
 
@@ -97,6 +101,7 @@ export async function publishIntendedRevision(
   const input = parseInput(publishRevisionInput, rawInput);
   const environmentId = await lockEnvironment(context, environmentSlug);
   await authorizeProject(context, input.project_id, { claim: false });
+  await validateNotifications(context, input.notifications);
   const before = await intendedRevisions(
     context,
     environmentId,
@@ -132,6 +137,11 @@ export async function publishIntendedRevision(
   };
   if (input.contracts) await pinContracts(context, pinned, input.contracts);
   if (input.evidence) await pinEvidence(context, pinned, input.evidence);
+  await pinNotifications(
+    context,
+    { environmentId, projectId: input.project_id, revision: input.revision },
+    input.notifications,
+  );
   const previous = before.get(input.project_id)?.revision ?? null;
   await recordAudit(context, {
     eventType: "workspace.revision_published",

@@ -14,6 +14,7 @@ import type { Lock } from "../project/lockfile.ts";
 import { revisionBindings } from "../project/revision-bindings.ts";
 import { revisionBody } from "../commands/workspace.ts";
 import { connectUrl } from "./connect.ts";
+import { servedSubmission } from "./connect-notifications.ts";
 import type { AppliedEnrollment } from "./applied-enrollment.ts";
 import { EFFECTIVE_FILE } from "./claude-code.ts";
 import { planEnrollment } from "./plan-enrollment.ts";
@@ -181,7 +182,7 @@ export function declarationsOf(
 
 async function reviewPolicy(
   { api, binding }: Destination,
-  { intended, yaml, declarations }: Submission,
+  declared: Submission,
 ) {
   const { workspace } = binding;
   const me = await api.me();
@@ -192,14 +193,20 @@ async function reviewPolicy(
       ),
     };
   const live = await api.liveRules();
+  const served = servedSubmission(declared, live);
+  const { intended, yaml, declarations } = served.submission;
   const writer =
     me.effective_scopes?.includes("rules:write") ?? me.can.rules_write;
   const inSync = await canReadPublishedLock(api, live, intended, writer);
-  if ((!inSync || intended.contracts || intended.evidence) && !writer)
+  const hasBindings = !!(
+    intended.contracts ||
+    intended.evidence ||
+    intended.notifications
+  );
+  if ((!inSync || hasBindings) && !writer)
     return {
       failure: fail(needsWriter("Previewing and publishing this lock")),
     };
-  const hasBindings = !!(intended.contracts || intended.evidence);
   const preview =
     inSync && !hasBindings
       ? null
@@ -222,12 +229,12 @@ async function reviewPolicy(
         preview,
       ),
     };
-  return { live, inSync, preview, writer };
+  return { live, inSync, preview, writer, ...served };
 }
 
 async function compare(
   where: Destination,
-  submission: Submission,
+  declared: Submission,
   {
     home,
     runtime,
@@ -240,14 +247,17 @@ async function compare(
     replaceLive: boolean;
   },
 ): Promise<PolicyState> {
-  const reviewed = await reviewPolicy(where, submission);
+  const reviewed = await reviewPolicy(where, declared);
   if (reviewed.failure) return reviewed.failure;
-  const { live, inSync, preview, writer } = reviewed;
+  const { live, inSync, preview, writer, submission } = reviewed;
   const { intended } = submission;
-  const checks = policyChecks(
-    { live, preview, intended, environment: where.binding.environment },
-    replaceLive,
-  );
+  const checks = [
+    ...policyChecks(
+      { live, preview, intended, environment: where.binding.environment },
+      replaceLive,
+    ),
+    ...reviewed.notifications,
+  ];
   const machineCheck = enroll
     ? planEnrollment(where, runtime, home).catch((error: unknown) => ({
         failure: describeFailure(error),
@@ -299,8 +309,9 @@ function publication(
   },
 ): Publication | null {
   const { live, preview, machine, replaceLive, needed } = options;
-  const { contracts, evidence } = submission.intended;
-  const needsPins = !!(contracts || evidence) && !preview?.pins_current;
+  const { contracts, evidence, notifications } = submission.intended;
+  const needsPins =
+    !!(contracts || evidence || notifications) && !preview?.pins_current;
   if (!needed && !needsPins) return null;
   return {
     ...where,

@@ -138,3 +138,14 @@ export {
   ruleCondition,
 } from "../contract-document.ts";
 export { checkContracts, type ContractCall } from "../contract-calls.ts";
+export { webhookName, whereDecl } from "./grammar.ts";
+export {
+  EVENT_TYPES,
+  compileEventNotification,
+  eventData,
+  eventShape,
+  keysRead,
+  type EventFacts,
+  type EventNotification,
+  type EventType,
+} from "./events.ts";

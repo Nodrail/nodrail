@@ -33,6 +33,14 @@ run or a full run limit, so neither holds until the server is upgraded, and
 usage telemetry exports are refused, so runs show no measured cost. Upgrade
 the server, and run its migrations, before applying a policy that uses level 6.
 
+## Webhook notifications
+
+A CLI from this revision publishes a revision's webhook `notifications`
+only to a server that lists `notifications.webhook` in the `features` of
+`GET /api/v1/rules/live`; to an older one it sends none, and `nodrail plan`
+says so. Upgrade the server, run its migrations, and set
+`WEBHOOK_SECRETS_KEY` before adding webhooks.
+
 ## Evidence pinned to a local producer
 
 A project that declares `checks:` in nodrail.yaml locks a policy with a

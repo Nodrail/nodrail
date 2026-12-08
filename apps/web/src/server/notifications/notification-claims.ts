@@ -7,20 +7,27 @@ import type {
 import { asNotifier } from "@/server/db/context";
 import type { SendEmail } from "./mailer";
 import { renderNotification } from "./render";
+import { WebhookError } from "./webhook-sender";
 
 const MAX_ATTEMPTS = 5;
 const LEASE_SECONDS = 60;
-const SEND_SECONDS = 20;
+export const SEND_SECONDS = 20;
 /** Minutes before each retry. */
 const BACKOFF = [1, 5, 30, 120];
 
 type Claim = { id: string; lease: string };
-type Claimed = Claim & {
+export type Claimed = Claim & {
   kind: NotificationKind;
   recipient_email: string;
   payload_safe: NotificationPayloads[NotificationKind];
   attempts: number;
+  workspace_id: string;
+  endpoint_id: string | null;
+  created_at: Date;
 };
+
+/** An email to a member, or a webhook delivery to an endpoint. */
+export type Channel = "email" | "webhook";
 
 // Keep the database's full timestamp precision in the claim.
 const ownsClaim =
@@ -32,9 +39,13 @@ const ownsClaim =
  */
 export type DeliveryScope = { workspaceId?: string };
 
-function beginDelivery({ workspaceId }: DeliveryScope) {
+export function beginDelivery(
+  { workspaceId }: DeliveryScope,
+  channel: Channel = "email",
+) {
   const scoped = (at: number) =>
-    workspaceId === undefined ? "" : `AND workspace_id = $${at}::uuid`;
+    `AND channel = '${channel}'` +
+    (workspaceId === undefined ? "" : ` AND workspace_id = $${at}::uuid`);
   const scope = workspaceId === undefined ? [] : [workspaceId];
   return asNotifier(async (manager) => {
     await manager.query(
@@ -57,9 +68,11 @@ function beginDelivery({ workspaceId }: DeliveryScope) {
              ${scoped(3)}
            ORDER BY available_at, id LIMIT 1 FOR UPDATE SKIP LOCKED
          )
-         RETURNING id, kind, recipient_email, payload_safe, attempts, lease_until
+         RETURNING id, kind, recipient_email, payload_safe, attempts, lease_until,
+                   workspace_id, endpoint_id, created_at
        ) SELECT id, kind, recipient_email, payload_safe, attempts,
-                lease_until::text AS lease FROM claimed`,
+                lease_until::text AS lease, workspace_id, endpoint_id,
+                created_at FROM claimed`,
       [LEASE_SECONDS, MAX_ATTEMPTS, ...scope],
     );
     if (!item) return null;
@@ -76,7 +89,7 @@ function beginDelivery({ workspaceId }: DeliveryScope) {
   });
 }
 
-const settle = (
+export const settle = (
   manager: EntityManager,
   claim: Claim,
   sql: string,
@@ -96,8 +109,14 @@ function retryOrFail(
   attempts: number,
   error: unknown,
 ) {
-  // Provider messages can quote addresses, so only the type is kept.
-  const reason = error instanceof Error ? error.name : "Error";
+  // Provider messages can quote addresses, so only the type is kept; a
+  // webhook's failure keeps its code (`http_500`, `timeout`), never a body.
+  const reason =
+    error instanceof WebhookError
+      ? error.code
+      : error instanceof Error
+        ? error.name
+        : "Error";
   const delay = BACKOFF[attempts - 1];
   return delay === undefined
     ? settle(manager, claim, "state = 'failed', last_error = $3", [reason])
@@ -124,7 +143,30 @@ export async function deliverNextNotification(
 ) {
   const item = await beginDelivery(scope);
   if (!item || item === "dropped") return item;
-  const ready = await asNotifier(async (manager) => {
+  const ready = await readyToSend(item);
+  if (ready !== "ready") return ready;
+  return sendClaimed(item, () =>
+    send(
+      {
+        ...renderNotification(item.kind, item.payload_safe, origin),
+        to: item.recipient_email,
+        messageId: item.id,
+      },
+      AbortSignal.timeout(SEND_SECONDS * 1000),
+    ),
+  );
+}
+
+/**
+ * Whether the claimed row may be sent now: its lease still has time, and
+ * it isn't past its moment. `check` may drop it for its channel's own
+ * reason (a deleted webhook) under the same row lock.
+ */
+export function readyToSend(
+  item: Claimed,
+  check?: (manager: EntityManager) => Promise<boolean>,
+) {
+  return asNotifier(async (manager) => {
     // Test remaining time after the row lock is acquired. Leave a margin for
     // the deadline to fire before the lease could be reclaimed on connection loss.
     const [active]: { enough_time: boolean }[] = await manager.query(
@@ -135,25 +177,26 @@ export async function deliverNextNotification(
          FROM locked`,
       [item.id, item.lease, SEND_SECONDS + 5],
     );
-    if (!active?.enough_time) return "superseded";
+    if (!active?.enough_time) return "superseded" as const;
     const { expiresAt } = item.payload_safe;
-    if (expiresAt && Date.parse(expiresAt) <= Date.now()) {
+    if (
+      (expiresAt && Date.parse(expiresAt) <= Date.now()) ||
+      (check && !(await check(manager)))
+    ) {
       await settle(manager, item, "state = 'dropped'");
-      return "dropped";
+      return "dropped" as const;
     }
-    return "ready";
+    return "ready" as const;
   });
-  if (ready !== "ready") return ready;
+}
 
+/**
+ * Sends outside any transaction, then settles: delivered, or retried with
+ * backoff and failed after the last attempt.
+ */
+export async function sendClaimed(item: Claimed, deliver: () => Promise<void>) {
   try {
-    await send(
-      {
-        ...renderNotification(item.kind, item.payload_safe, origin),
-        to: item.recipient_email,
-        messageId: item.id,
-      },
-      AbortSignal.timeout(SEND_SECONDS * 1000),
-    );
+    await deliver();
   } catch (error) {
     const retried = await asNotifier((manager) =>
       retryOrFail(manager, item, item.attempts, error),

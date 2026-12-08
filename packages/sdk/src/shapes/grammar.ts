@@ -291,11 +291,30 @@ const insightDecl = z
     path: ["path"],
     message: "sum, and only sum, takes a path",
   });
+/** What the control plane observes and a notification can send (events.ts). */
+export const EVENT_TYPES = [
+  "job.attempt.finished",
+  "gate.held",
+  "budget.reached",
+  "run.stopped",
+] as const;
+/** A webhook endpoint's name, as an admin configured it in the workspace. */
+export const webhookName = z
+  .string()
+  .regex(/^[a-z][a-z0-9-]{0,62}$/, "A webhook's name, such as ops-alerts");
 const notificationDecl = z.strictObject({
-  source: sourceDecl,
+  /** A binding's projection, or one of the control plane's own events. */
+  source: z.union([
+    ...sourceDecl.options,
+    z.strictObject({ event: z.enum(EVENT_TYPES) }),
+  ]),
   where: whereDecl.optional(),
   fields: paths(0).default([]),
-  to: z.strictObject({ role: z.enum(SERVER_ROLES) }),
+  /** People in a role, or a webhook configured in the workspace, by name. */
+  to: z.union([
+    z.strictObject({ role: z.enum(SERVER_ROLES) }),
+    z.strictObject({ webhook: webhookName }),
+  ]),
 });
 
 /** A connection operation's contract slots; the rest belongs to connections.ts. */

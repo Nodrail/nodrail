@@ -32,7 +32,7 @@ import {
 } from "./decide";
 import {
   insertRequest,
-  noteHold,
+  holdNoted,
   observe,
   observedOutcome,
   placeWhenAhead,
@@ -163,7 +163,7 @@ export async function submitAction(
   await recordSubject(context, id, "submit", declared?.subject);
 
   await consumeIntent(context);
-  const held = noteHold(context, id, hold);
+  const held = await holdNoted(context, { id, hold }, caller.agent, place);
   const unmatched = verdict.outcome === "none";
 
   if (evaluation === "denied")

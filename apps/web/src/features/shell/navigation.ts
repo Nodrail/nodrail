@@ -98,6 +98,14 @@ export const settingsPages = [
     shown: managesSettings,
   },
   {
+    slug: "webhooks",
+    tour: "settings-webhooks",
+    label: "Webhooks",
+    purpose:
+      "Where nodrail.yaml's notifications send signed events, and how each delivery went.",
+    shown: managesSettings,
+  },
+  {
     slug: "data",
     tour: "settings-data",
     label: "Data",

@@ -431,6 +431,7 @@ describe("GET /runtime/capabilities", () => {
         "receipt.checked",
         "decision.recorded",
         "run.lifecycle",
+        "notifications.webhook",
       ],
     });
   });

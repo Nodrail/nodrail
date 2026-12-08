@@ -7,6 +7,7 @@ import { digestSecret } from "@/server/security/secrets";
 import { changeOf } from "@/server/modules/runs/change";
 import type { Place } from "@/server/modules/runs/history";
 import { nextSeq } from "@/server/modules/runs/steps";
+import { holdEvent } from "@/server/notifications/webhook-events";
 import type { InitialEvaluation } from "./decide";
 
 // What a submitted action leaves behind: its request, and what was seen.
@@ -79,6 +80,20 @@ export function noteHold(
   const hold = { kind: held.kind, id: held.id, name: held.name };
   console.info("Run hold", { workspaceId, actionId, ...hold });
   return { hold };
+}
+
+/**
+ * A hold as `noteHold` keeps it, and its `gate.held` or `budget.reached`
+ * event queued for the webhooks that want it.
+ */
+export async function holdNoted(
+  context: RuntimeContext,
+  { id, hold }: { id: string; hold: RunHoldDto | null },
+  agent: string,
+  place: Pick<Place, "key"> | null,
+) {
+  if (hold) await holdEvent(context, hold, { agent, run: place?.key });
+  return noteHold(context, id, hold);
 }
 
 /**

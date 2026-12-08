@@ -491,5 +491,10 @@ describe("capabilities", () => {
     });
     const plain = { run: { key: "r" }, receipt: reading };
     expect(forServer(plain, new Set())).toEqual(plain);
+    const revision = { revision: "sha", notifications: [{ name: "n" }] };
+    expect(forServer(revision, all)).toBe(revision);
+    expect(forServer(revision, new Set(["run.keys"]))).toEqual({
+      revision: "sha",
+    });
   });
 });

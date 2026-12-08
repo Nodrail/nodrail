@@ -2,6 +2,7 @@ import "server-only";
 import { fingerprint } from "@nodrail/sdk/protocol";
 import type { ProjectApply } from "@/contracts/v1/project-apply";
 import { AppError, type WorkspaceContext } from "@/server/db/context";
+import { notificationsCurrent } from "@/server/modules/webhooks";
 
 type Intended = ProjectApply["intended"];
 type Contract = NonNullable<Intended["contracts"]>["bindings"][number];
@@ -18,7 +19,16 @@ export async function projectPinsCurrent(
   environmentId: string,
   intended: Intended,
 ) {
-  if (!intended.contracts && !intended.evidence) return true;
+  const notifications = await notificationsCurrent(
+    context,
+    {
+      environmentId,
+      projectId: intended.project_id,
+      revision: intended.revision,
+    },
+    intended.notifications,
+  );
+  if (!intended.contracts && !intended.evidence) return notifications;
 
   const [stored]: Pins[] = await context.manager.query(
     `SELECT
@@ -57,7 +67,7 @@ export async function projectPinsCurrent(
     intended.evidence?.requirements,
     (pin) => `${pin.gate}#${pin.index}`,
   );
-  return contracts && evidence && requirements;
+  return contracts && evidence && requirements && notifications;
 }
 
 function match<T>(

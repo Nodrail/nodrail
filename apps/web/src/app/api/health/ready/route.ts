@@ -8,6 +8,7 @@ import {
   scheduledRuns,
   schedulerAuthorized,
 } from "@/server/operations/scheduler";
+import { webhookKeyState } from "@/server/notifications/webhook-secrets";
 
 export const dynamic = "force-dynamic";
 
@@ -67,6 +68,9 @@ export async function GET(request: NextRequest) {
     email: configured("SMTP_URL", "NOTIFICATIONS_FROM")
       ? "configured"
       : "missing",
+    // Optional, as email is: "invalid" (a short key in the ring) turns
+    // webhooks off until fixed, and is said here, not by readiness itself.
+    webhooks: webhookKeyState(),
     scheduler:
       lastSuccess === null
         ? "never run"

@@ -12,6 +12,7 @@ import { spendOperations } from "./m2-spend";
 import { outcomeOperations } from "./m3-outcomes";
 import { dashboardOperations } from "./m6-dashboard";
 import { jobRunOperations } from "./j3-job-runs";
+import { webhookOperations } from "./j4-webhooks";
 
 const jsonSchema = (schema: z.ZodType, io: "input" | "output" = "input") => {
   const { $schema: _dialect, ...body } = z.toJSONSchema(schema, {
@@ -233,6 +234,7 @@ export function openApiDocument() {
     ...outcomeOperations,
     ...dashboardOperations,
     ...jobRunOperations,
+    ...webhookOperations,
     operation("get", "/openapi.json", "Read this OpenAPI document", {
       auth: "public",
     }),

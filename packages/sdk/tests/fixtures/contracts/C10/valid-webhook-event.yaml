@@ -1,0 +1,20 @@
+description: >-
+  A signed webhook when a job's attempt fails or times out, carrying the
+  job, its outcome and the issue key the run shares, and none of the
+  attempt's other facts.
+nodrail.yaml:
+  keys:
+    issue:
+      from: [env:NODRAIL_ISSUE]
+      pattern: "[A-Z]+-[0-9]+"
+      share: cloud
+  notifications:
+    job-failed:
+      source: { event: job.attempt.finished }
+      where: { outcome: { in: [failed, timed_out] }, trigger: github }
+      fields: [job, outcome, run, keys.issue]
+      to: { webhook: ops-alerts }
+    gate-held:
+      source: { event: gate.held }
+      fields: [gate, agent]
+      to: { webhook: ops-alerts }

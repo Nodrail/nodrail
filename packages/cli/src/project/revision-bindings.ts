@@ -1,6 +1,7 @@
 import { isAccountable } from "@nodrail/sdk";
 import { evidencePins } from "@nodrail/sdk/command-line";
 import { compilePolicies } from "@nodrail/sdk/yaml";
+import type { EventNotification } from "@nodrail/sdk/contracts";
 import type { CompiledContracts, ResolvedShape } from "../contracts/engine.ts";
 import { CliError } from "../io.ts";
 
@@ -24,6 +25,38 @@ type Revision = {
   shape: ResolvedShape;
 };
 type Binding = { surface: Surface; target: string; contract_digest: string };
+
+const NOTIFICATION_AT = "nodrail.yaml.notifications.";
+
+/**
+ * The webhook notifications the control plane sends for this revision: each
+ * event notification as declared (its `where` uncompiled, so the server
+ * checks it with its own engine), by name.
+ */
+export function webhookNotifications(
+  contracts: CompiledContracts | null,
+): EventNotification[] {
+  return (contracts?.consumers ?? [])
+    .filter(
+      ({ consumer, at, detail }) =>
+        consumer === "C10" &&
+        at.startsWith(NOTIFICATION_AT) &&
+        typeof detail.event === "string",
+    )
+    .map(({ at, detail }) => {
+      const to = detail.to as { webhook: string };
+      return {
+        name: at.slice(NOTIFICATION_AT.length),
+        event: detail.event as EventNotification["event"],
+        ...(detail.where
+          ? { where: detail.where as EventNotification["where"] }
+          : {}),
+        fields: detail.fields as string[],
+        webhook: to.webhook,
+      };
+    })
+    .sort((a, b) => (a.name < b.name ? -1 : 1));
+}
 
 export function revisionBindings(
   contracts: CompiledContracts | null,
@@ -67,6 +100,7 @@ export function revisionBindings(
         });
     }
   }
+  const notifications = webhookNotifications(contracts);
   return {
     ...(bindings.size
       ? {
@@ -77,5 +111,6 @@ export function revisionBindings(
         }
       : {}),
     ...(evidence ? { evidence } : {}),
+    ...(notifications.length ? { notifications } : {}),
   };
 }

@@ -69,6 +69,7 @@ export const productRoutes = [
   "/app/[workspace]/settings/general",
   "/app/[workspace]/settings/members",
   "/app/[workspace]/settings/billing",
+  "/app/[workspace]/settings/webhooks",
   "/app/[workspace]/settings/data",
   "/app/[workspace]/account",
   "/app/[workspace]/account/notifications",

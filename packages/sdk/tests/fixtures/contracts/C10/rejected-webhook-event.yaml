@@ -1,0 +1,32 @@
+description: >-
+  An event notification reads only the event's facts and declared keys, as
+  conditions that can hold, and goes to a webhook; a receipt notification
+  doesn't go to a webhook yet.
+nodrail.yaml:
+  keys:
+    ticket: { from: [env:NODRAIL_ISSUE], pattern: "[A-Z]+-[0-9]+" }
+  shapes:
+    qa-result:
+      properties:
+        verdict: { values: [pass, fail], role: verdict, report: true }
+  receipts:
+    qa: { shape: qa-result }
+  notifications:
+    unknown-fact:
+      source: { event: job.attempt.finished }
+      where: { outcome: exploded }
+      fields: [brief, keys.issue, keys.ticket]
+      to: { webhook: ops-alerts }
+    to-people:
+      source: { event: run.stopped }
+      to: { role: admin }
+    receipt-hook:
+      source: { receipt: qa }
+      to: { webhook: ops-alerts }
+expect:
+  - { code: path-type, path: nodrail.yaml.notifications.unknown-fact.where.outcome }
+  - { code: path, path: nodrail.yaml.notifications.unknown-fact.fields.0 }
+  - { code: path, path: nodrail.yaml.notifications.unknown-fact.fields.1 }
+  - { code: not-reported, path: nodrail.yaml.notifications.unknown-fact }
+  - { code: unsupported, path: nodrail.yaml.notifications.to-people.to }
+  - { code: unsupported, path: nodrail.yaml.notifications.receipt-hook.to }

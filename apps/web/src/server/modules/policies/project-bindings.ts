@@ -6,6 +6,10 @@ import type { Declarations, ProjectApply } from "@/contracts/v1/project-apply";
 import { AppError, type WorkspaceContext } from "@/server/db/context";
 import { pinContracts } from "@/server/modules/contracts/registry";
 import { pinEvidence } from "@/server/modules/evidence/verifiers";
+import {
+  pinNotifications,
+  validateNotifications,
+} from "@/server/modules/webhooks";
 import { managedOf } from "@/contracts/v1/project-apply";
 import { sourceColumns } from "./managed";
 
@@ -43,6 +47,7 @@ export async function validateProjectBindings(
 
   validateContracts(intended.contracts, evidence);
   await validateVerifiers(context, environment, evidence);
+  await validateNotifications(context, intended.notifications);
 }
 
 function validateContracts(
@@ -108,4 +113,13 @@ export async function pinProjectBindings(
   if (intended.contracts)
     await pinContracts(context, where, intended.contracts);
   if (intended.evidence) await pinEvidence(context, where, intended.evidence);
+  await pinNotifications(
+    context,
+    {
+      environmentId,
+      projectId: intended.project_id,
+      revision: intended.revision,
+    },
+    intended.notifications,
+  );
 }

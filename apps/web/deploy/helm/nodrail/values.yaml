@@ -25,7 +25,8 @@ migration:
   activeDeadlineSeconds: 300
 
 # Must exist before installation. Keys: DATABASE_URL and AUTH_DATABASE_URL.
-# Optional keys include DATABASE_CA, SMTP_URL and NOTIFICATIONS_FROM.
+# Optional keys include DATABASE_CA, SMTP_URL, NOTIFICATIONS_FROM and
+# WEBHOOK_SECRETS_KEY (32+ random characters; seals webhook signing secrets).
 appSecret: nodrail-app
 # Existing Secret containing NOTIFICATIONS_SECRET. Shared by app and scheduler.
 schedulerSecret: nodrail-scheduler

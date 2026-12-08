@@ -437,6 +437,8 @@ export {
 
 export { canonicalOrigin } from "./control-plane-origin.ts";
 export { evidencePins } from "./evidence-pins.ts";
+// What a control plane reads, so a publish sends only that.
+export { forServer, type Features } from "./capabilities.ts";
 export { recordAppliedHook, removeAppliedHook } from "./applied-hook.ts";
 export { POLICY_CHECK_FILE } from "./hook-policy-status.ts";
 

@@ -118,6 +118,8 @@ export type LiveRules = {
   source_digest: string | null;
   managed_agent_keys?: string[] | null;
   workspace_lock_current?: boolean;
+  /** What the server reads beyond 0.12.0 (CONTROL_PLANE_FEATURES); absent from older ones. */
+  features?: string[];
 };
 
 export type Published = {

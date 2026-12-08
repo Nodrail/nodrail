@@ -15,7 +15,7 @@ import type {
   ProjectApply,
 } from "../src/api.ts";
 import { fakeIo } from "./support/fake-io.ts";
-import { locked, RESOURCES } from "./support/setup-project.ts";
+import { locked, project, RESOURCES } from "./support/setup-project.ts";
 
 const ID = "6f1c2a8e-5b7d-4e0f-9a6c-1d2e3f405162";
 const ORIGIN = "http://localhost:3100";
@@ -41,8 +41,12 @@ function machineStatus(
   });
 }
 
-async function connected(overrides: Record<string, string> = {}) {
+async function connected(
+  overrides: Record<string, string> = {},
+  manifestTail = "",
+) {
   const state = {
+    features: undefined as string[] | undefined,
     revision: 1,
     additions: ["agent lead", "Never read secrets (.env)", "Project rule"],
     agentChanges: undefined as ProjectApplyPreview["agent_changes"],
@@ -140,6 +144,7 @@ async function connected(overrides: Record<string, string> = {}) {
           managed: state.managed,
           source_digest: state.managed?.policy_revision ?? null,
           workspace_lock_current: state.workspaceLockCurrent,
+          ...(state.features ? { features: state.features } : {}),
         });
       case "/api/v1/rules/preview":
         return Response.json({
@@ -240,7 +245,7 @@ connect:
   workspace: acme
   environment: development
   decide: cloud
-`,
+${manifestTail}`,
     },
     undefined,
     fetcher,
@@ -932,6 +937,92 @@ connect: { url: ${ORIGIN}, workspace: acme, environment: development, decide: cl
       "refreshes this machine's agent keys and credential scopes",
     );
     expect(state.applies[1]?.machine?.credential).toBe(credential);
+  });
+
+  describe("webhook notifications", () => {
+    const notifications = `keys:
+  issue: { from: [env:NODRAIL_ISSUE], share: cloud }
+notifications:
+  job-failed:
+    source: { event: job.attempt.finished }
+    where: { outcome: failed }
+    fields: [job, outcome, keys.issue]
+    to: { webhook: ops }
+`;
+    const declared = {
+      name: "job-failed",
+      event: "job.attempt.finished",
+      where: { outcome: "failed" },
+      fields: ["job", "outcome", "keys.issue"],
+      webhook: "ops",
+    };
+
+    /** Plans and applies the manifest's tail against a server that sends webhooks. */
+    async function sentBy(tail: string) {
+      const { p, state } = await connected({}, tail);
+      state.features = ["run.keys", "notifications.webhook"];
+      const plan = await p.run("plan");
+      expect(plan.code, plan.err).toBe(0);
+      expect((await p.run("apply", "--yes")).code).toBe(0);
+      return { plan: plan.out, sent: state.applies[0]?.intended.notifications };
+    }
+
+    test("go with the revision to a server that sends them, and plan names them", async () => {
+      const { plan, sent } = await sentBy(notifications);
+      expect(plan).toContain(
+        "The control plane sends job-failed (job.attempt.finished → ops).",
+      );
+      expect(sent).toEqual([declared]);
+    });
+
+    test("are left out for a server that doesn't, and plan says so", async () => {
+      const { p, state } = await connected({}, notifications);
+      const plan = await p.run("plan");
+      expect(plan.code, plan.err).toBe(0);
+      expect(plan.out).toContain(
+        "doesn't send webhook notifications; upgrade it to send job-failed",
+      );
+      expect((await p.run("apply", "--yes")).code).toBe(0);
+      expect(state.applies[0]?.intended).not.toHaveProperty("notifications");
+    });
+
+    test("docs/webhooks.md: its example goes with the revision", async () => {
+      const page = readFileSync(
+        new URL("../docs/webhooks.md", import.meta.url),
+        "utf8",
+      );
+      const [, example = ""] =
+        /```yaml fragment\n([\s\S]*?)```/.exec(page) ?? [];
+      const { plan, sent } = await sentBy(example);
+      expect(plan).toContain("failed-jobs (job.attempt.finished → ops-alerts)");
+      expect(sent?.map(({ name }: { name: string }) => name)).toEqual([
+        "failed-jobs",
+        "held",
+      ]);
+    });
+
+    test("to a role are refused: nothing would send them", async () => {
+      const p = project({
+        ...RESOURCES,
+        "nodrail.yaml": `${RESOURCES["nodrail.yaml"]}shapes:
+  qa-result:
+    properties:
+      verdict: { values: [pass, fail], role: verdict, report: true }
+receipts:
+  qa: { shape: qa-result }
+notifications:
+  qa-failed:
+    source: { receipt: qa }
+    where: { verdict: fail }
+    to: { role: admin }
+`,
+      });
+      const lock = await p.run("policy", "lock");
+      expect(lock.code).toBe(1);
+      expect(lock.err).toContain(
+        "notifications.qa-failed.to: Nodrail sends notifications to a webhook only",
+      );
+    });
   });
 
   test("offline and missing publish scope block both commands", async () => {
