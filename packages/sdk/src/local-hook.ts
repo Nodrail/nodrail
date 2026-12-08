@@ -22,11 +22,13 @@ import { HANDBACK_ACTION } from "./hook-runs.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
 import {
+  namesLifted,
   touchedData,
   touchedRules,
   touchedSetup,
   type DataGuard,
   type SetupGuard,
+  type SetupLift,
 } from "./rules-guard.ts";
 import { shellReadAction } from "./shell-reads.ts";
 import { simulate, type SimulationResult } from "./simulator.ts";
@@ -113,6 +115,17 @@ export type LocalHookOptions = Identity & {
   protect?: readonly string[];
   /** A setup no shell command may name, whatever the rules say. */
   setup?: SetupGuard | null;
+  /**
+   * The setup files this job's verified session may change (`changes`):
+   * neither guard refuses a call for naming one of them. The rules still
+   * decide the call.
+   */
+  lift?: SetupLift | null;
+  /**
+   * Why a job's session lost its lift: the protected files no longer match
+   * how they were when its attempt started. Every call is then refused.
+   */
+  tampered?: string | null;
   /** The setup's tool connections: how to read a call to each. */
   connections?: ConnectionCalls | null;
   /** The data the connections keep, which agents reach only through them. */
@@ -200,6 +213,25 @@ function denied(decision: SimulationResult, subject: string) {
     : `Nodrail: ${decision.explanation} Until then, ${subject} is denied; meet the gate, then try again.`;
 }
 
+/** What a job's listed files may get from a file tool: Write, Edit, MultiEdit. */
+const LIFTED_FILE_OPERATIONS = new Set(["file.write", "file.edit"]);
+
+/**
+ * A job's verified session may write or edit the files its job lists,
+ * named as they are, when the call reaches that very file. Never a
+ * delete, a notebook or a patch (which names its files in its text).
+ */
+const liftedFile = (
+  action: ActionDescriptor,
+  input: ToolInput,
+  cwd: string,
+  lift: SetupLift | null | undefined,
+) =>
+  action.tool === "files" &&
+  LIFTED_FILE_OPERATIONS.has(action.operation) &&
+  lift?.paths.includes(action.resource.id) === true &&
+  namesLifted(nonEmptyText(input.file_path) ?? "", cwd, lift);
+
 /**
  * What the hook refuses whatever the rules say: a file tool changing the
  * rules or the setup, and a shell command naming the setup or Nodrail.
@@ -210,7 +242,12 @@ function guardRefusal(
   event: { cwd?: unknown },
   options: LocalHookOptions,
 ) {
-  const rules = touchedRules(action, options.protect ?? []);
+  if (options.tampered)
+    return `Nodrail: this job's setup changed while it ran (${options.tampered}), so every call is denied and the job ends failed.`;
+  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
+  const rules = liftedFile(action, input, cwd, options.lift)
+    ? null
+    : touchedRules(action, options.protect ?? []);
   if (rules)
     return `Nodrail: ${rules} holds the rules this hook enforces, or the setup they come from, so changing it is denied. Change it yourself, outside the agent.`;
   const command = nonEmptyText(input.command);
@@ -219,11 +256,7 @@ function guardRefusal(
   // nothing: the file rules decide it, as they decide the Read tool. Codex
   // loads a skill this way.
   if (readView(action, input, event)) return null;
-  const word = touchedSetup(
-    command,
-    nonEmptyText(event.cwd) ?? process.cwd(),
-    options.setup,
-  );
+  const word = touchedSetup(command, cwd, options.setup, options.lift);
   return word
     ? `Nodrail: this command names ${word}, part of the setup this hook enforces or Nodrail itself, so it is denied. Change the setup yourself, outside the agent.`
     : null;

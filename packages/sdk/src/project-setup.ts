@@ -13,6 +13,7 @@ import type { ProjectManifest } from "./project-manifest.ts";
 import { declareAgent } from "./project-agents.ts";
 import { jobProblems } from "./jobs.ts";
 import { inputProblems } from "./job-inputs.ts";
+import { changeProblems } from "./job-changes.ts";
 import {
   inProject,
   isWrittenPlace,
@@ -95,6 +96,7 @@ function readJobs(
     for (const message of [
       ...jobProblems(job, setup),
       ...inputProblems(job, manifest.queries, manifest.connect !== undefined),
+      ...changeProblems(job, setup, context.host),
     ])
       context.problem(`jobs.${name}`, path, message);
   }

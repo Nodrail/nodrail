@@ -81,7 +81,7 @@ Git itself changes `.git` as usual: `git commit` names no path there.
 
 ## Run a project-declared check through MCP
 
-The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its committed, locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool.
+The local MCP server can expose `nodrail_run_check` when its operator starts it with `nodrail mcp --allow-checks`. The project declares the executable and arguments in its committed, locked `nodrail.yaml`. The tool accepts only a check name, so an agent cannot supply another command. The operator must choose which agents receive access to this tool. A [job](jobs.md#run-a-job) in a project that declares checks, where a rule allows some agent `tool: checks`, gives its headless host this server itself, named `checks` (never to Codex in a read-only sandbox); the policy decides which agent may call it. A check runs the project's own commands, so allowing it to an agent that can change code lets that agent run code it wrote.
 
 ```yaml
 checks:

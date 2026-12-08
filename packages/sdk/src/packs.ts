@@ -1,3 +1,4 @@
+import { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
 import { SECRET_PAIRS, SECRET_PLACES } from "./secrets.ts";
 
 /**
@@ -203,7 +204,63 @@ ${["wait_agent", "list_agents", "interrupt_agent", "close_agent"]
   )
   .join("\n")}`;
 
+/**
+ * The words no push an agent runs may hold, anywhere in it: any option
+ * (\`-*\`: force, delete, mirror, all, tags, prune, a push option, and git's
+ * shortened spellings of each), a forced (\`+\`) or mapped (\`a:b\`) refspec,
+ * main or master by any name, HEAD, \`@\`, and full ref names. What is left
+ * is \`git push <remote> <branch>…\`, each branch pushed to its own name.
+ * One list for the starter pack and every catalog module that pushes; the
+ * catalog's copies are checked against it.
+ */
+export const PUSH_GUARD_WORDS = [
+  "-*",
+  "+*",
+  "*:*",
+  "main",
+  "master",
+  "main[~^@{]*",
+  "master[~^@{]*",
+  "HEAD",
+  "HEAD[~^@{]*",
+  "@*",
+  "refs/*",
+  "heads/*",
+] as const;
+
+/** Where the push guard goes: its list and rule names, and whose it is. */
+export type PushGuardNames = {
+  list: string;
+  rule: string;
+  id?: string;
+  agent?: string;
+};
+
+/**
+ * The deny on those words as rule file text, under names of its own so
+ * several modules can hold it at once. A catalog module holds this exact text.
+ */
+export function pushGuardRules({ list, rule, id, agent }: PushGuardNames) {
+  const items = PUSH_GUARD_WORDS.map((word) => `    - "${word}"`).join("\n");
+  return [
+    `- list: ${list}`,
+    "  items:",
+    items,
+    "",
+    `- rule: ${rule}`,
+    ...(id ? [`  id: ${id}`] : []),
+    ...(agent ? [`  agent: ${agent}`] : []),
+    "  command: { prefix: git push }",
+    "  condition:",
+    `    - { field: words, op: matches, list: ${list} }`,
+    "  effect: deny",
+    "",
+  ].join("\n");
+}
+
 const repoWorkRules = `
+- required_engine_version: ${MATCHES_ENGINE_LEVEL}
+
 # Changing the project, and only the project: a file outside the folder the
 # agent works in isn't allowed, so it goes to a person.
 - rule: Write files
@@ -340,49 +397,18 @@ const repoWorkRules = `
   command: { prefix: git push origin }
   effect: allow
 
-# Merging to main is yours, never the agent's: a push that names main or
-# master is denied, and so is one that names no branch, which could push
-# whatever is checked out, main included. A prefix matches whole words, so
-# main-fix stays pushable.
+# A push that names no branch could push whatever is checked out, main
+# included, so it is denied.
 - list: unnamed_pushes
   items:
     - git push
     - git push origin
-    - git push origin HEAD
 
 - rule: Never push without naming a branch
   command: { list: unnamed_pushes }
   effect: deny
 
-- list: main_pushes
-  items:
-    - git push origin main
-    - git push origin master
-    - git push origin HEAD:main
-    - git push origin HEAD:master
-    - git push --all
-    - git push --mirror
-
-- rule: Never push to main
-  command: { list: main_pushes, match: prefix }
-  effect: deny
-
-# A rule reads how a command starts, so these catch a force push whose flag
-# comes first. Protect main on the remote as well: a flag at the end, or a
-# refspec such as +feat or feat:main, isn't seen.
-- list: force_pushes
-  items:
-    - git push --force
-    - git push --force-with-lease
-    - git push -f
-    - git push origin --force
-    - git push origin --force-with-lease
-    - git push origin -f
-
-- rule: Never force push
-  command: { list: force_pushes, match: prefix }
-  effect: deny
-
+${pushGuardRules({ list: "push_never_words", rule: "Never push to main, force, delete or mirror" })}
 - rule: Never remove recursively
   command: { prefix: rm -rf }
   effect: deny
@@ -399,7 +425,7 @@ export const starterPacks = {
   "repo-work": {
     label: "Repository work",
     summary:
-      "Also edits, tests, commits and pushes feature branches. Pushes to main, force pushes, and changes to build scripts and workflows are denied. Tests run code the agent can write.",
+      "Also edits, tests, commits and pushes feature branches. Pushes with options, refspecs or main, and changes to build scripts and workflows are denied. Protect main on the remote too. Tests run code the agent can write.",
     text: readOnlyRules + repoWorkRules,
   },
 } as const satisfies Record<string, StarterPack>;

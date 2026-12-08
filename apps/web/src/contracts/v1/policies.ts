@@ -105,6 +105,7 @@ const operatorSymbols: Record<Condition["op"], string> = {
   lte: "≤",
   in: "in",
   contains: "contains",
+  matches: "matches",
 };
 
 export function conditionLabel(item: Condition) {

@@ -3,7 +3,7 @@
 // `command` job's launcher, and what that launcher is told), and how an
 // attempt's end reads as an outcome.
 import type { Environment } from "@nodrail/sdk/ledger";
-import type { KeyValues } from "@nodrail/sdk";
+import type { KeyValues, PolicyDocument } from "@nodrail/sdk";
 import {
   CLOUD_INPUT_TOKEN,
   JOB_TOKEN,
@@ -19,6 +19,7 @@ import type { Command } from "../context.ts";
 import { CliError } from "../io.ts";
 import { codexReadOnly, hostCommand, type Attempt } from "./launch.ts";
 import { gatesOf } from "./workflow.ts";
+import { launcher } from "../setup/launcher.ts";
 
 /**
  * The outcome a `command` job's launcher reports by its exit code: the
@@ -86,21 +87,28 @@ export function triggerOf(
  */
 export const outcomeOf = (
   attempt: Attempt,
-  seen: { stopped: boolean; limited: boolean; launcher: boolean },
+  seen: {
+    stopped: boolean;
+    limited: boolean;
+    launcher: boolean;
+    tampered?: boolean;
+  },
 ): JobOutcome =>
   attempt.error !== undefined && attempt.exitCode === null && !attempt.timedOut
     ? "not_started"
-    : attempt.timedOut
-      ? "timed_out"
-      : attempt.interrupted || seen.stopped
-        ? "stopped"
-        : seen.limited
-          ? "refused"
-          : seen.launcher && attempt.exitCode !== null
-            ? (LAUNCHER_EXIT[attempt.exitCode] ?? "failed")
-            : attempt.exitCode === 0
-              ? "succeeded"
-              : "failed";
+    : seen.tampered
+      ? "failed"
+      : attempt.timedOut
+        ? "timed_out"
+        : attempt.interrupted || seen.stopped
+          ? "stopped"
+          : seen.limited
+            ? "refused"
+            : seen.launcher && attempt.exitCode !== null
+              ? (LAUNCHER_EXIT[attempt.exitCode] ?? "failed")
+              : attempt.exitCode === 0
+                ? "succeeded"
+                : "failed";
 
 /** Why an attempt ended as it did, for a person. */
 export function whyOf(
@@ -131,16 +139,85 @@ export function whyOf(
 
 /**
  * What starts an attempt: the host headless, or a `command` job's
- * launcher, as its argument list (no shell reads it).
+ * launcher, as its argument list (no shell reads it). The host gets the
+ * checks server (`checksServer`) only when it can be of use and is safe
+ * to give: the locked nodrail.yaml declares checks, a rule allows some
+ * agent `tool: checks` (an agent reaches the server only through one, and
+ * only the server records runtime-observed evidence), and the host isn't
+ * Codex in a read-only sandbox, which the server, running outside it,
+ * would get around.
  */
-export function starter(command: Command, job: SetupJob) {
+export function starter(
+  command: Command,
+  job: SetupJob,
+  declared: { checks: boolean; document?: PolicyDocument } = {
+    checks: false,
+  },
+) {
   if (job.runs_on === "command") {
     const [program, ...args] = job.command!;
     return { command: program!, args };
   }
-  return hostCommand(job.host, {
-    readOnly: codexReadOnly(command.io.cwd, command.io.home, command.io.env),
-  });
+  const readOnly = codexReadOnly(
+    command.io.cwd,
+    command.io.home,
+    command.io.env,
+  );
+  const host = hostCommand(job.host, { readOnly });
+  const serve =
+    declared.checks &&
+    !(job.host === "codex" && readOnly) &&
+    allowsChecks(declared.document);
+  if (!serve) return host;
+  // Codex reads its prompt from the last argument, `-`.
+  const at = job.host === "codex" ? host.args.length - 1 : host.args.length;
+  return {
+    ...host,
+    args: [
+      ...host.args.slice(0, at),
+      ...checksServer(job.host),
+      ...host.args.slice(at),
+    ],
+  };
+}
+
+/** Whether some rule allows an agent the checks server's tools. */
+const allowsChecks = (document: PolicyDocument | undefined) =>
+  document?.rules.some(
+    (rule) => rule.effect === "allow" && rule.toolKey === CHECKS_SERVER,
+  ) ?? false;
+
+/** The MCP server a job's host gets the declared checks from, by name. */
+export const CHECKS_SERVER = "checks";
+
+/**
+ * The check runner (`nodrail mcp --allow-checks`, this very nodrail) as an
+ * MCP server of the job's host, for this launch only, in a project that
+ * declares `checks:`: a headless host has nobody to add it, and a fresh
+ * runner has no person's config. It runs only the checks the locked
+ * nodrail.yaml declares, by name; the policy decides which agent may call
+ * it (`tool: checks`). Claude Code takes it with `--mcp-config`, beside the
+ * project's own servers; Codex with `--config mcp_servers.checks.*`.
+ */
+export function checksServer(host: SetupJob["host"]) {
+  const server = {
+    command: launcher.command,
+    args: [...launcher.args, "mcp", "--allow-checks"],
+  };
+  // One word with its value (`--mcp-config=`): the flag takes several
+  // values, and one written apart would take the words after it too.
+  return host === "claude-code"
+    ? [
+        `--mcp-config=${JSON.stringify({
+          mcpServers: { [CHECKS_SERVER]: { type: "stdio", ...server } },
+        })}`,
+      ]
+    : [
+        "--config",
+        `mcp_servers.${CHECKS_SERVER}.command=${JSON.stringify(server.command)}`,
+        "--config",
+        `mcp_servers.${CHECKS_SERVER}.args=${JSON.stringify(server.args)}`,
+      ];
 }
 
 /**

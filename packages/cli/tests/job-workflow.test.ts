@@ -359,7 +359,10 @@ describe("a job's workflow", () => {
     for (const job of jobs) {
       const steps = parsed(job).jobs.run.steps;
       const scripts = steps.flatMap((step) => (step.run ? [step.run] : []));
-      expect(scripts.length, job.name).toBe(3);
+      // Install, set up, (with contents: write) give git the job's token, run.
+      const pushes = job.github?.permissions?.contents === "write";
+      expect(scripts.length, job.name).toBe(pushes ? 4 : 3);
+      if (pushes) expect(scripts.at(-2), job.name).toBe("gh auth setup-git");
       for (const script of scripts) {
         expect(script, job.name).not.toContain("${{");
         expect(script, job.name).not.toContain("github.event");

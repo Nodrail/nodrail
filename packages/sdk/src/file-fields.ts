@@ -9,7 +9,7 @@ export const conditionEntry = z.union([
   z.strictObject({ macro: refName }),
   z.strictObject({
     field: z.string(),
-    op: z.enum(["in", "contains"]),
+    op: z.enum(["in", "contains", "matches"]),
     list: refName,
   }),
   z.strictObject({ field: z.string(), op: z.string(), value: z.unknown() }),

@@ -4,6 +4,7 @@
 // ended. Pure.
 import { z } from "zod";
 import { DENIAL_ID } from "./host-denial.ts";
+import { CHANGE_PATH, MAX_JOB_CHANGES } from "./job-changes.ts";
 import { JOB_NAME, JOB_OUTCOMES, JOB_TRIGGERS } from "./job-brief.ts";
 import {
   INPUT_SOURCES,
@@ -73,6 +74,24 @@ export const runStartedEvent = z
           .strict(),
       )
       .max(MAX_JOB_INPUTS)
+      .optional(),
+    /**
+     * The setup files the attempt's session may change (`changes`), as
+     * the locked job lists them: the hook lifts its guard for exactly
+     * these, in this attempt's verified session only.
+     */
+    changes: z
+      .array(z.string().max(300).regex(CHANGE_PATH))
+      .max(MAX_JOB_CHANGES)
+      .optional(),
+    /**
+     * With `changes`: the digest of the protected files as the attempt
+     * started (job-guard.ts). The hook lifts nothing without it, and
+     * refuses every call once the files no longer match it.
+     */
+    guarded: z
+      .string()
+      .regex(/^sha256:[0-9a-f]{64}$/)
       .optional(),
   })
   .strict();

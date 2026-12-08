@@ -25,6 +25,10 @@ export type JobAttempt = {
   invocation: string | undefined;
   attempt: number;
   session: string | null;
+  /** The setup files its session may change, as its `run.started` lists them. */
+  changes: string[];
+  /** The protected files' digest as it started, with `changes` (job-guard.ts). */
+  guarded: string | null;
 };
 
 const tokenDigest = (token: string) =>
@@ -103,7 +107,9 @@ export function jobContext(
           session,
         });
       const { invocation, attempt } = started;
-      return { directory, run, invocation, attempt, session };
+      const changes = started.changes ?? [];
+      const guarded = started.guarded ?? null;
+      return { directory, run, invocation, attempt, session, changes, guarded };
     });
   } catch {
     return null;

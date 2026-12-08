@@ -14,6 +14,7 @@ import {
   type PolicyDocument,
 } from "@nodrail/sdk";
 import {
+  attemptGuard,
   latestStop,
   ledgerDirectory,
   pinKey,
@@ -146,11 +147,13 @@ async function blocker(command: Command, job: SetupJob) {
 function dryRun(
   command: Command,
   job: SetupJob,
-  prepared: Prepared & { inputs: InputProvenance[] },
+  prepared: Prepared & {
+    inputs: InputProvenance[];
+    launched: ReturnType<typeof starter>;
+  },
   env: Record<string, string>,
 ) {
-  const { inputs } = prepared;
-  const launched = starter(command, job);
+  const { inputs, launched } = prepared;
   const line = [launched.command, ...launched.args];
   const what = job.runs_on === "command" ? "its command" : `${job.host}`;
   command.print(
@@ -212,7 +215,7 @@ function lifecycle(
   return {
     invocation,
     token: handsOff ? null : token,
-    started: (attempt: number, timeoutMs: number) =>
+    started: (attempt: number, timeoutMs: number, guarded: string | null) =>
       noted({
         type: "run.started",
         at: at(),
@@ -227,6 +230,11 @@ function lifecycle(
         ).toISOString(),
         // What its inputs read: ids and counts, never a value.
         ...(inputs.length ? { inputs } : {}),
+        // The setup files its session may change, for the hook to read
+        // here, where agents can't write. A launcher's run has no session.
+        ...(job.changes && !handsOff ? { changes: [...job.changes] } : {}),
+        // And the protected files as it starts, which they must still match.
+        ...(job.changes && !handsOff && guarded ? { guarded } : {}),
       }),
     finished: (
       attempt: number,
@@ -285,7 +293,7 @@ async function runJob(command: Command, name: string) {
   const inputs = await inputsOf(command, job, locked);
   const prepared = prepare(command, job, keys, inputs?.scope);
   const provenance = inputs?.provenance ?? [];
-  const launched = starter(command, job);
+  const launched = starter(command, job, locked);
   const env = {
     ...prepared.env,
     NODRAIL_RUN: prepared.run,
@@ -296,7 +304,7 @@ async function runJob(command: Command, name: string) {
     return dryRun(
       command,
       job,
-      { ...prepared, inputs: provenance },
+      { ...prepared, inputs: provenance, launched },
       handsOff
         ? { ...env, [JOB_INFO]: jobInfo(job, prepared, "<per invocation>") }
         : { ...env, [JOB_TOKEN]: "<random, per invocation>" },
@@ -355,6 +363,25 @@ async function runJob(command: Command, name: string) {
   );
 }
 
+/**
+ * A job that changes setup files: the protected files as its attempt
+ * starts, which they must still match when its host exits (job-guard.ts).
+ */
+function setupWatch(job: SetupJob, here: Here) {
+  const changes = job.runs_on === "command" ? undefined : job.changes;
+  const guarded = changes ? attemptGuard(here.cwd, changes, here.env) : null;
+  return {
+    guarded,
+    changed: () =>
+      guarded !== null &&
+      attemptGuard(here.cwd, changes!, here.env) !== guarded,
+  };
+}
+
+/** Why an attempt whose protected files changed ends failed. */
+const TAMPERED =
+  "a protected file changed while it ran, or a file it may change is no longer a plain file, so nothing it did can be trusted (see jobs.md#changing-a-skill-changes)";
+
 /** Each attempt, until one ends in an outcome the job doesn't retry. */
 async function attempts(
   command: Command,
@@ -390,17 +417,22 @@ async function attempts(
           { ...here, now: new Date() },
         );
     if (full) return runs.finished(attempt, "refused", null, full);
-    runs.started(attempt, input.launch.timeoutMs);
+    const watch = setupWatch(job, here);
+    runs.started(attempt, input.launch.timeoutMs, watch.guarded);
     const ended = await launch(input.launch);
+    const tampered = watch.changed();
     // It wasn't stopped as it started: a stop now came while it ran.
     const outcome = outcomeOf(ended, {
       stopped: latestStop(readRun(ledger, here.run)) !== null,
       limited: limitedIn(here, { invocation: runs.invocation, attempt }),
       launcher: job.runs_on === "command",
+      tampered,
     });
-    const why = whyOf(ended, outcome, job);
+    const why = tampered ? TAMPERED : whyOf(ended, outcome, job);
     const result = runs.finished(attempt, outcome, ended.exitCode, why);
+    // A changed setup is never tried again: a retry would start from it.
     const again =
+      !tampered &&
       attempt < last &&
       (job.retry?.on as readonly string[] | undefined)?.includes(outcome);
     if (!again) return result;

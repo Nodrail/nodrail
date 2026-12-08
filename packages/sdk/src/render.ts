@@ -1,5 +1,6 @@
 import { stringify } from "yaml";
 import { GENERAL_ENGINE_LEVEL, usesGeneralForm } from "./general-form.ts";
+import { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
 import type {
   PolicyBudget,
   PolicyDocument,
@@ -12,6 +13,12 @@ import {
   renderRequirementContract,
   renderWhere,
 } from "./render-contracts.ts";
+
+/** Whether a rule or gate uses `op: matches`, which engine 8 added. */
+const usesMatches = (document: PolicyDocument) =>
+  [...document.rules, ...("gates" in document ? document.gates : [])].some(
+    (rule) => rule.conditions.some((condition) => condition.op === "matches"),
+  );
 
 /** Names must be unique in a file, so a repeated one is kept as its title. */
 function namer(kind: string) {
@@ -118,6 +125,15 @@ export function renderPolicies(document: PolicyDocument) {
         ...renderBudget(entry),
       })),
     );
+  }
+  if (usesMatches(document)) {
+    const first = items[0] as { required_engine_version?: number } | undefined;
+    if (first?.required_engine_version !== undefined)
+      first.required_engine_version = Math.max(
+        first.required_engine_version,
+        MATCHES_ENGINE_LEVEL,
+      );
+    else items.unshift({ required_engine_version: MATCHES_ENGINE_LEVEL });
   }
   return `# Nodrail rules. Keep each id so a rule stays the same rule when renamed.\n${items.length ? stringify(items, { lineWidth: 0 }) : "[]\n"}`;
 }

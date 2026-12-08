@@ -250,6 +250,53 @@ const render = (words: string[]) =>
     .map((word) => (/^[^\s"']+$/.test(word) ? word : JSON.stringify(word)))
     .join(" ");
 
+/** More words than a command a rule reads could hold, so never reached. */
+const MAX_COMMAND_WORDS = 512;
+
+/**
+ * The words of a command as it was spelled for the rules (`render`), in
+ * order, or null for text no command is spelled as. Exact: a word with
+ * spaces or quotes was written as a JSON string, any other as itself.
+ */
+export function commandWords(text: string): string[] | null {
+  const words: string[] = [];
+  let at = 0;
+  while (at < text.length) {
+    if (words.length >= MAX_COMMAND_WORDS) return null;
+    const read = renderedWord(text, at);
+    if (!read) return null;
+    words.push(read.word);
+    const { end } = read;
+    if (end < text.length && text[end] !== " ") return null;
+    at = end + 1;
+    // A space that ends the text separates nothing.
+    if (end < text.length && at === text.length) return null;
+  }
+  return words.length ? words : null;
+}
+
+/** The word `render` wrote at `at`, and where it ends, or null. */
+function renderedWord(text: string, at: number) {
+  if (text[at] !== '"') {
+    let end = text.indexOf(" ", at);
+    if (end < 0) end = text.length;
+    const word = text.slice(at, end);
+    return /^[^\s"']+$/.test(word) ? { word, end } : null;
+  }
+  let end = at + 1;
+  while (end < text.length && text[end] !== '"')
+    end += text[end] === "\\" ? 2 : 1;
+  if (end >= text.length) return null;
+  try {
+    return {
+      word: JSON.parse(text.slice(at, end + 1)) as string,
+      end: end + 1,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const MAX_CHAIN_PARTS = 20;
 
 /** Splits on && || ; | and newlines outside quotes, or null if it can't. */

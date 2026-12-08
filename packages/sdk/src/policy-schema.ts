@@ -35,6 +35,9 @@ export type Effect = (typeof effects)[number];
 
 const scalar = z.union([z.string().max(256), z.number(), z.boolean()]);
 
+/** The rule file level that added `op: matches` (see rules-file.ts). */
+export const MATCHES_ENGINE_LEVEL = 8;
+
 export const conditionOperators = [
   "eq",
   "neq",
@@ -44,6 +47,7 @@ export const conditionOperators = [
   "lte",
   "in",
   "contains",
+  "matches",
 ] as const;
 
 export const condition = z
@@ -53,7 +57,13 @@ export const condition = z
     value: z.union([scalar, z.array(scalar).min(1).max(50)]),
   })
   .strict()
-  .refine((item) => (item.op === "in") === Array.isArray(item.value));
+  .refine((item) =>
+    item.op === "matches"
+      ? [item.value]
+          .flat()
+          .every((glob) => typeof glob === "string" && glob !== "")
+      : (item.op === "in") === Array.isArray(item.value),
+  );
 export type Condition = z.infer<typeof condition>;
 
 export const resourceScope = z
