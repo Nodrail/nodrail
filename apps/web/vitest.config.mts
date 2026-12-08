@@ -7,6 +7,28 @@ const alias = {
   "server-only": fileURLToPath(new URL("./test/empty.ts", import.meta.url)),
 };
 
+/**
+ * Backend files that change a shared table of the suite's database: a
+ * policy, trigger or index on it takes a lock that queues every other
+ * file's queries on that table, past the app's lock timeout (BUSY) or into
+ * a deadlock. They run apart, one at a time, once the rest has finished.
+ * A test that changes the schema itself uses a scratch database instead
+ * (withScratchDatabase); one that changes the suite's own belongs here.
+ */
+const exclusive = [
+  // The receipt scrub swaps a row security policy on four tables.
+  "tests/backend/shared-fields.test.ts",
+  // Triggers on nodrail.runs and nodrail.usage_alerts.
+  "tests/backend/lifecycle.test.ts",
+  "tests/backend/usage-alerts.test.ts",
+];
+
+const backend = {
+  environment: "node",
+  globalSetup: ["./tests/backend/global-setup.ts"],
+  testTimeout: 20000,
+} as const;
+
 export default defineConfig({
   test: {
     projects: [
@@ -26,11 +48,21 @@ export default defineConfig({
       {
         resolve: { alias },
         test: {
+          ...backend,
           name: "backend",
-          environment: "node",
           include: ["tests/backend/**/*.test.ts"],
-          globalSetup: ["./tests/backend/global-setup.ts"],
-          testTimeout: 20000,
+          exclude: exclusive,
+        },
+      },
+      {
+        resolve: { alias },
+        test: {
+          ...backend,
+          name: "backend-exclusive",
+          include: exclusive,
+          fileParallelism: false,
+          // After every other project's files, never beside them.
+          sequence: { groupOrder: 1 },
         },
       },
       {

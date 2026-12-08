@@ -18,7 +18,7 @@
     "start": "next start --hostname 0.0.0.0 --port 3100",
     "check": "next typegen && tsc --noEmit && pnpm --filter @nodrail/web-shared check && pnpm --filter @nodrail/sdk check && pnpm --filter @nodrail/cli check",
     "test": "pnpm --filter @nodrail/agent-plugins build && vitest run --project unit --project components && pnpm --filter @nodrail/sdk test && pnpm --filter @nodrail/cli test",
-    "test:backend": "vitest run --project backend",
+    "test:backend": "vitest run --project backend --project backend-exclusive",
     "test:watch": "vitest",
     "dry": "jscpd --config .jscpd.json",
     "test:e2e:app": "playwright test -c playwright.app.config.ts",
