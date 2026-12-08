@@ -81,6 +81,7 @@ describe("a job's run", () => {
                 {
                   name: "lessons",
                   query: "held-gates",
+                  digest: `sha256:${"a".repeat(64)}`,
                   source: "cloud",
                   count: 12,
                   steps: [
@@ -91,6 +92,7 @@ describe("a job's run", () => {
                 {
                   name: "empty",
                   query: "rework",
+                  digest: null,
                   source: "local",
                   count: 0,
                   steps: [],

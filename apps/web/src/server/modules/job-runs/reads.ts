@@ -108,6 +108,7 @@ const at = z.string().nullable();
 const keptInput = z.object({
   name: z.string(),
   query: z.string(),
+  digest: z.string().nullish(),
   source: z.enum(["local", "cloud"]),
   count: z.number(),
   steps: z.array(z.object({ run: z.string(), step: z.string() })),
@@ -200,6 +201,7 @@ export function toRunJob(
       inputs: (a.inputs ?? []).map((input) => ({
         name: input.name,
         query: input.query,
+        digest: input.digest ?? null,
         source: input.source,
         count: input.count,
         steps: input.steps.map((step) => ({

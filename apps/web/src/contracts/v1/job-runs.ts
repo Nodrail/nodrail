@@ -62,6 +62,13 @@ export const jobName = z.string().regex(/^[a-z0-9][a-z0-9-]{0,62}$/);
 export const attemptInputRead = z.object({
   name: z.string(),
   query: z.string(),
+  digest: z
+    .string()
+    .regex(/^sha256:[0-9a-f]{64}$/)
+    .nullable()
+    .describe(
+      "The saved query's digest as the attempt read it: another digest is another query",
+    ),
   source: z.enum(["local", "cloud"]),
   count: z.number().int(),
   steps: z.array(z.object({ step: z.string(), run_id: z.uuid().nullable() })),
@@ -71,6 +78,8 @@ export const attemptInputRead = z.object({
 export type AttemptInputDto = {
   name: string;
   query: string;
+  /** The saved query's digest as read (`sha256:…`); null if not reported. */
+  digest: string | null;
   source: "local" | "cloud";
   count: number;
   /** The steps shown, each with this environment's run it was in, if known. */
