@@ -350,7 +350,7 @@ the brief. See [inputs](jobs.md#inputs-saved-queries-in-the-brief).
 
 - **When.** GitHub starts the workflow `nodrail apply` writes,
   `.github/workflows/nodrail-job-learnings.yml`, every Monday, and from the
-  Actions tab (`manual`). Commit it. See [runs_on: github-actions](jobs.md#runs_on-github-actions).
+  Actions tab (`manual`). Commit it. See [on GitHub Actions](jobs.md#on-github-actions).
 - **What it reads.** A runner starts with an empty run ledger, so its inputs
   read the control plane (`source: cloud`), with the repository secret
   `NODRAIL_TOKEN`. They read what your hooks sent: only fields your contracts

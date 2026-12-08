@@ -5,8 +5,8 @@ A job is work your project declares to start on its own terms: what starts it, w
 Nodrail doesn't schedule compute or manage machines. A job runs where you already run agents, through a runner that is only an adapter:
 
 - `runs_on: local`: the machine you run `nodrail job run` on, started by a person or a CI step (`manual`).
-- `runs_on: github-actions`: a GitHub Actions workflow that `nodrail apply` writes. GitHub is the event engine: the job's `github`, `schedule` and `manual` triggers become the workflow's own `on:`. See [GitHub Actions](#runs_on-github-actions).
-- `runs_on: command`: your own launcher (your Kubernetes Job, your sandbox's CLI), which `nodrail job run` hands the brief to. See [your own launcher](#runs_on-command).
+- `runs_on: github-actions`: a GitHub Actions workflow that `nodrail apply` writes. GitHub is the event engine: the job's `github`, `schedule` and `manual` triggers become the workflow's own `on:`. See [GitHub Actions](#on-github-actions).
+- `runs_on: command`: your own launcher (your Kubernetes Job, your sandbox's CLI), which `nodrail job run` hands the brief to. See [your own launcher](#on-your-own-launcher).
 
 Nodrail runs no webhook receiver and no GitHub App, and nothing in a job waits for a person. Job lifecycle is recorded in the run ledger of the machine that runs `nodrail job run` (for a workflow, the runner's), and, in a project connected with `decide: cloud`, sent to the control plane, which shows each run's job and how its attempts ended. See [in the control plane](#in-the-control-plane).
 
@@ -228,9 +228,9 @@ To let anyone start a job anyway, for example in a private repository where ever
 
 **Pull request events check out the pull request.** For `pull_request` and `pull_request_review`, `actions/checkout` checks out the pull request's merge commit, so `nodrail.yaml`, `nodrail.lock.yaml` and the policy the job runs under are the pull request's, not your default branch's. Whoever can push to that branch chooses the rules the agent runs under; keep such jobs to branches people you trust push to, and review changes to the setup files in pull requests.
 
-## runs_on: github-actions
+## On GitHub Actions
 
-`nodrail apply` writes `.github/workflows/nodrail-job-<name>.yml` for each `github-actions` job, and owns it like the other files it writes: `plan` shows it (`+`, `~`, `-`), `status` reports it edited or removed, `destroy` takes it out, and a file you edited is yours (`!`) until you put it back. A workflow that is already there as `apply` would write it, but that this clone's `apply` didn't write (one committed from another clone, or one `destroy` left as yours), stays yours: `plan` marks it `=` and says so, and `destroy` leaves it. Commit it: GitHub runs workflows from the repository. `nodrail plan` says, for each job, where it runs and what starts it there.
+For each `runs_on: github-actions` job, `nodrail apply` writes `.github/workflows/nodrail-job-<name>.yml`, and owns it like the other files it writes: `plan` shows it (`+`, `~`, `-`), `status` reports it edited or removed, `destroy` takes it out, and a file you edited is yours (`!`) until you put it back. A workflow that is already there as `apply` would write it, but that this clone's `apply` didn't write (one committed from another clone, or one `destroy` left as yours), stays yours: `plan` marks it `=` and says so, and `destroy` leaves it. Commit it: GitHub runs workflows from the repository. `nodrail plan` says, for each job, where it runs and what starts it there.
 
 The workflow:
 
@@ -259,9 +259,9 @@ Codex isn't a `github-actions` job's host yet: Codex runs a project's hooks only
 
 **Workflows the agent writes.** The job workflows are on the list of setup files the hook keeps from agents. A job with `contents: write` could still add another workflow; keep `.github/workflows` out of reach with your rules if the agent shouldn't.
 
-## runs_on: command
+## On your own launcher
 
-A `command` job's runner is yours: `command: [./ops/launch.sh, --queue, agents]` is the argument list of a program `nodrail job run` starts in the project folder, with no shell (on Windows, a bare name is looked for on `PATH` only). One exception: Windows starts a `.cmd` or `.bat` file through `cmd.exe`, which reads its command line; nodrail escapes each argument for it, but prefer an `.exe`, `node` with a script, or `powershell -File`. It is how a job runs in your own Kubernetes Job, sandbox or remote machine; isolation, resources and where the agent runs stay with that platform.
+A `runs_on: command` job's runner is yours: `command: [./ops/launch.sh, --queue, agents]` is the argument list of a program `nodrail job run` starts in the project folder, with no shell (on Windows, a bare name is looked for on `PATH` only). One exception: Windows starts a `.cmd` or `.bat` file through `cmd.exe`, which reads its command line; nodrail escapes each argument for it, but prefer an `.exe`, `node` with a script, or `powershell -File`. It is how a job runs in your own Kubernetes Job, sandbox or remote machine; isolation, resources and where the agent runs stay with that platform.
 
 `nodrail job run` fills the brief and names the run as for any job, checks the job's `secrets` are set, then starts the launcher:
 
@@ -283,7 +283,7 @@ nodrail job run fix-issue --event issue.json
 nodrail job run fix-issue --event issue.json --dry-run
 ```
 
-A person or a CI step runs it, never an agent: the setup guard refuses every `nodrail` command to agents. It runs in the project folder, from the locked setup only, and, for a `local` or `github-actions` job, only once the host enforces the locked policy there, read the same way as `nodrail plan --require-active`. It refuses otherwise, and nothing starts. A `command` job's host runs on the launcher's side (see [above](#runs_on-command)).
+A person or a CI step runs it, never an agent: the setup guard refuses every `nodrail` command to agents. It runs in the project folder, from the locked setup only, and, for a `local` or `github-actions` job, only once the host enforces the locked policy there, read the same way as `nodrail plan --require-active`. It refuses otherwise, and nothing starts. A `command` job's host runs on the launcher's side (see [above](#on-your-own-launcher)).
 
 `--github-event <name>` is for a `github-actions` job's workflow: the event GitHub started it on, which must start one of the job's triggers (see [triggers](#triggers)). Without it, the job needs a `manual` trigger.
 
@@ -317,7 +317,7 @@ Each attempt ends in one outcome:
 
 | Outcome       | When                                                                                                                                                                                                                                            | Exit code |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- |
-| `succeeded`   | The host exited 0 (a `command` job: [its launcher's exit code](#runs_on-command) says the outcome)                                                                                                                                              | 0         |
+| `succeeded`   | The host exited 0 (a `command` job: [its launcher's exit code](#on-your-own-launcher) says the outcome)                                                                                                                                         | 0         |
 | `failed`      | The host exited with another code                                                                                                                                                                                                               | 1         |
 | `stopped`     | The run was stopped (`nodrail stop`, a loop guard) before or while it ran, or the command was interrupted                                                                                                                                       | 1         |
 | `refused`     | A run limit on the job's key was full: before the host started, or for a call while it ran                                                                                                                                                      | 3         |
