@@ -356,9 +356,13 @@ describe.skipIf(windows)(
         await expectCall("allow", ...bash(command));
       // Chained, the same steps are refused: a command naming the Skill is
       // lifted only alone, so the curator's instructions say so.
-      await expectCall(
-        "deny",
+      const chained = await decide(
         ...bash(`git checkout -b ${branch} && git add ${SKILL}`),
+      );
+      expect(chained.decision).toBe("deny");
+      // The refusal names the lone command to run instead.
+      expect(chained.why).toContain(
+        `run \`git add ${SKILL}\` as a call of its own`,
       );
       expect(shown["agents/curator.md"]).toContain(
         "never chained with `&&` or `;`",
