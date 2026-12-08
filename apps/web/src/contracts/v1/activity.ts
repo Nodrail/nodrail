@@ -75,6 +75,8 @@ export const activityCatalog = {
   verifier_runs_on: change("Evidence verifier may send job runs"),
   verifier_runs_off: change("Evidence verifier no longer sends job runs"),
   budget_reconciled: change("Budget reservation reconciled"),
+  webhook_created: change("Webhook added"),
+  webhook_deleted: change("Webhook deleted"),
   run_stopped: change("Run stopped"),
   run_resumed: change("Run resumed"),
 } as const satisfies Record<string, Entry>;

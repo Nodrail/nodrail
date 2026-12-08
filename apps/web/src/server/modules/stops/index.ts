@@ -19,6 +19,7 @@ import {
 import { recordAudit, recordRuntimeDecision } from "@/server/modules/audit";
 import { getRunSummary } from "@/server/modules/runs";
 import { findEnvironment } from "@/server/modules/workspaces";
+import { runStoppedEvent } from "@/server/notifications/webhook-events";
 import { stopColumns, stopRow, toStop } from "./columns";
 
 export { stopColumns, stopRow, toStop } from "./columns";
@@ -82,6 +83,12 @@ export async function stopRun(
     decisionCode: "run_stopped",
     environmentId: environment.id,
     payload: { run: runId, reason },
+  });
+  await runStoppedEvent(context, {
+    environmentId: environment.id,
+    runId,
+    by: "person",
+    reason,
   });
   return toStop(stopped!)!;
 }
@@ -191,6 +198,14 @@ export async function stopByGuard(
       agentId: context.agentId,
       environmentId,
       payload: { run: runId, reason, guard },
+    });
+  if (changed.length)
+    await runStoppedEvent(context, {
+      environmentId,
+      runId,
+      by: "guard",
+      guard,
+      reason,
     });
   return changed.length > 0;
 }

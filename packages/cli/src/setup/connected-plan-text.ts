@@ -55,7 +55,12 @@ export function connectedPlanText(
   const live = checks.filter(
     ({ name, ok }) =>
       !ok ||
-      ["live policy", "machine enrollment", "intended revision"].includes(name),
+      [
+        "live policy",
+        "machine enrollment",
+        "intended revision",
+        "webhook notifications",
+      ].includes(name),
   );
   const ready = isReady(plan);
   const next = !ready

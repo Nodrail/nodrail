@@ -3,6 +3,7 @@
 import { type ActionResult } from "@/components/app/action-result";
 import { runWorkspaceAction } from "@/features/shell/load-view";
 import { resumeRun, stopRun } from "@/server/modules/stops";
+import { deliverSoon } from "@/server/notifications/deliver-soon";
 
 /** The run a console action is about. */
 type RunTarget = { workspace: string; environment: string; runId: string };
@@ -25,6 +26,7 @@ export async function stopRunAction(
       FORBIDDEN: "Stopping a run needs agent management.",
     },
   );
+  if (result.status === "ok") deliverSoon();
   return result.status === "ok"
     ? { status: "ok", message: "Run stopped." }
     : result;

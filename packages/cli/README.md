@@ -303,6 +303,7 @@ The management API is documented at
 | [Contracts](docs/contracts.md)              | Declared receipts, briefs and inputs                                      |
 | [Connectors](docs/connectors.md)            | Nodrail's built-in tool connections                                       |
 | [Jobs](docs/jobs.md)                        | `jobs:` and `nodrail job run`: declared work started here, headless       |
+| [Webhooks](docs/webhooks.md)                | `notifications:` to your own HTTPS endpoint, signed                       |
 
 ## License
 

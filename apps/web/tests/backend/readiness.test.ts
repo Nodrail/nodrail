@@ -67,6 +67,7 @@ describe("readiness", () => {
         database: "ok",
         auth: "configured",
         email: "missing",
+        webhooks: "missing",
         scheduler: "never run",
       },
     });
@@ -120,6 +121,20 @@ describe("readiness", () => {
           "missing or invalid",
         );
       }
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test("says whether webhooks can sign: missing, invalid or configured", async () => {
+    const webhooks = async () =>
+      (await (await call(ready.GET, "/api/health/ready")).json()).checks
+        .webhooks;
+    try {
+      vi.stubEnv("WEBHOOK_SECRETS_KEY", `${"k".repeat(32)},short`);
+      expect(await webhooks()).toBe("invalid");
+      vi.stubEnv("WEBHOOK_SECRETS_KEY", "k".repeat(32));
+      expect(await webhooks()).toBe("configured");
     } finally {
       vi.unstubAllEnvs();
     }

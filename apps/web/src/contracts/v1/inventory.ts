@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { contractClosureInput } from "./declared-contracts";
+import { webhookNotificationsInput } from "./webhooks";
 import { evidenceClosureInput } from "./evidence";
 
 /** A report older than this is stale: no session there in a day. */
@@ -92,12 +93,19 @@ export const publishRevisionInput = z
     contracts: contractClosureInput.optional(),
     /** Its evidence bindings' verifiers and gate requirements. */
     evidence: evidenceClosureInput.optional(),
+    /**
+     * Its webhook notifications (J4), from clients whose server reads
+     * `notifications.webhook`; absent means none.
+     */
+    notifications: webhookNotificationsInput.optional(),
   })
   .strict()
   .refine((input) => !input.evidence || input.contracts, {
     path: ["evidence"],
     message: "evidence comes with the contracts that bind it",
   });
+
+export type PublishRevisionInput = z.infer<typeof publishRevisionInput>;
 
 export type IntendedRevisionDto = {
   projectId: string;

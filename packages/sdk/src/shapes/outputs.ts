@@ -2,6 +2,11 @@
 // notifications (C10). They read a binding's projection, so every path they
 // name must be reported.
 import type { z } from "zod";
+import {
+  compileEventNotification,
+  keysRead,
+  type EventType,
+} from "./events.ts";
 import type { sourceDecl } from "./grammar.ts";
 import { bound, dotted, type Registry } from "./registry.ts";
 import type { Path } from "./resolve.ts";
@@ -154,12 +159,87 @@ function compileInsights(registry: Registry) {
   }
 }
 
+type NotificationDecl = NonNullable<
+  Registry["manifest"]["notifications"]
+>[string];
+
+/**
+ * A notification on one of the control plane's events: its paths read the
+ * event's facts and the run's declared keys, and it goes to a webhook.
+ */
+function compileEventNote(
+  registry: Registry,
+  note: NotificationDecl & { source: { event: string } },
+  at: Path,
+) {
+  const { event } = note.source as { event: EventType };
+  if (!("webhook" in note.to)) {
+    registry.report(
+      "unsupported",
+      [...at, "to"],
+      "An event goes to a webhook: to: { webhook: <name> }",
+    );
+    return;
+  }
+  // Only keys the run shares (share: cloud) are known to the control plane;
+  // any other path under keys is reported as no property.
+  const declared = registry.manifest.keys ?? {};
+  const shared = keysRead(note).filter(
+    (key) => Object.hasOwn(declared, key) && declared[key]!.share === "cloud",
+  );
+  for (const key of keysRead(note))
+    if (Object.hasOwn(declared, key) && !shared.includes(key))
+      registry.report(
+        "not-reported",
+        at,
+        `keys.${key} stays on the machine; declare it share: cloud to send it`,
+      );
+  const conditions = compileEventNotification(
+    { ...note, event },
+    shared,
+    at,
+    registry.report,
+  );
+  registry.consumers.push({
+    consumer: "C10",
+    at: dotted(at),
+    bindings: [],
+    conditions: conditions ?? [],
+    detail: {
+      event,
+      ...(note.where ? { where: note.where } : {}),
+      fields: note.fields,
+      to: note.to,
+    },
+  });
+}
+
 function compileNotifications(registry: Registry) {
   for (const [name, note] of Object.entries(
     registry.manifest.notifications ?? {},
   )) {
     const at = [M, "notifications", name];
-    const found = sourceOf(registry, note.source, at);
+    if ("event" in note.source) {
+      compileEventNote(
+        registry,
+        note as NotificationDecl & { source: { event: string } },
+        at,
+      );
+      continue;
+    }
+    if ("webhook" in note.to) {
+      registry.report(
+        "unsupported",
+        [...at, "to"],
+        "Only an event source goes to a webhook for now; a receipt, evidence or memory notification goes to a role",
+      );
+      continue;
+    }
+    const found = sourceOf(
+      registry,
+      note.source as z.infer<typeof sourceDecl>,
+      at,
+    );
     if (!found) continue;
     pathsOf(registry, found.scope, {
       paths: note.fields,

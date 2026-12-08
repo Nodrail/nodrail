@@ -91,6 +91,10 @@ export class InventoryReport extends ReportedByPerson {
   `"policy_revision" IS NULL OR "policy_revision" ~ '^[0-9a-f]{64}$'`,
 )
 @Check("intended_revisions_files", `length("files"::text) <= 300000`)
+@Check(
+  "intended_revisions_notifications",
+  `jsonb_typeof("notifications") = 'array' AND length("notifications"::text) <= 65536`,
+)
 export class IntendedRevision extends PublishedToEnvironment {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -104,4 +108,10 @@ export class IntendedRevision extends PublishedToEnvironment {
   @OptionalText() policyRevision!: string | null;
   /** The lock's files: `[{ path, sha256 }]`. */
   @Column({ type: "jsonb" }) files!: { path: string; sha256: string }[];
+  /**
+   * Its webhook notifications as declared (J4): each one's name, event,
+   * `where`, fields and webhook name. The server compiles them again with
+   * its own engine before it sends anything.
+   */
+  @Column({ type: "jsonb", default: () => "'[]'" }) notifications!: object[];
 }

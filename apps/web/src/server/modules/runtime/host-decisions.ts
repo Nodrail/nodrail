@@ -1,4 +1,5 @@
 import "server-only";
+import { holdEvent } from "@/server/notifications/webhook-events";
 import { randomUUID } from "node:crypto";
 import {
   descriptorDigest,
@@ -177,6 +178,13 @@ async function recordOne(
     environmentId: context.environmentId,
     policyVersionId,
   });
+  if (denied?.hold)
+    await holdEvent(context, denied.hold, {
+      agent: caller.agent,
+      run: input.run?.key,
+      // Bucketed on when the host decided; a late upload sends nothing.
+      at: Math.min(Date.parse(input.decided_at), Date.now()),
+    });
   return result;
 }
 

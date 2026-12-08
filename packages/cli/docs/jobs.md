@@ -254,6 +254,8 @@ What reaches the control plane, per event: the run's key (`job:<name>:<field val
 
 What never does: the brief, the event, the job's `fields` values other than through the run key and the keys you share, the environment, secrets, the token or its digest that tells the job's sessions apart, and the host's output.
 
+To hear about an attempt's end in your own systems (a failed job, say), declare a notification on `job.attempt.finished` that goes to a [webhook](webhooks.md).
+
 ### From a machine
 
 For `runs_on: local` or `command`, or any job run by hand, `nodrail job run` sends each attempt the way the hook's steps go: queued for the project's connection and sent with the host's credential (`POST /api/v1/runtime/runs/lifecycle`), before it exits. A control plane that doesn't read job lifecycle (`run.lifecycle` in `GET /api/v1/runtime/capabilities`) is sent none. What can't be queued or sent is said on stderr; what can't be sent stays queued for the hook's next send. These attempts are as trustworthy as the machine: the agent's host holds the same credential, as it does for the hook's steps (the outcome shows as reported by `nodrail job run`).

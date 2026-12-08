@@ -5,7 +5,7 @@
 // again is one row; the runs list shows and filters each run's job and how
 // its newest attempt stands; Insights counts each job's outcomes.
 import { NextRequest } from "next/server";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { POST as actionsRoute } from "@/app/api/v1/runs/lifecycle/route";
 import { POST as runtimeRoute } from "@/app/api/v1/runtime/runs/lifecycle/route";
 import { MAX_LIFECYCLE_BODY_BYTES } from "@/contracts/v1/job-lifecycle";
@@ -32,6 +32,8 @@ import { trustedVerifiers } from "@/server/modules/evidence/ingest";
 import { jobInsights } from "@/server/modules/job-runs/reads";
 import { OutcomeError } from "@/server/modules/outcomes/errors";
 import { getRun, listRuns } from "@/server/modules/runs";
+import { publishIntendedRevision } from "@/server/modules/inventory";
+import { createWebhook } from "@/server/modules/webhooks";
 import { lifecycleItem } from "@nodrail/sdk/ledger";
 import {
   actionsClaims,
@@ -388,6 +390,64 @@ const send = (
   );
 
 describe("from the job's workflow", () => {
+  test("an end queues job.attempt.finished for a webhook, and says so", async () => {
+    vi.stubEnv(
+      "WEBHOOK_SECRETS_KEY",
+      "test-only-webhook-secrets-key-0123456789",
+    );
+    try {
+      const { w } = await trustedJob();
+      await withWorkspace(w.owner, w.id, async (context) => {
+        await createWebhook(context, {
+          name: "ops",
+          url: "https://hooks.example.com/nodrail",
+        });
+        await publishIntendedRevision(context, ENV, {
+          project_id: "6a1f0c2e-1b3d-4e5f-8a9b-0c1d2e3f4a5b",
+          project: "desk",
+          revision: "c".repeat(64),
+          files: [],
+          notifications: [
+            {
+              name: "jobs",
+              event: "job.attempt.finished",
+              fields: ["job", "outcome", "runner"],
+              webhook: "ops",
+            },
+          ],
+        });
+      });
+      const ingest = (lifecycle: Event, onQueued: () => void) =>
+        ingestLifecycle(
+          jwt(workflowClaims(w)),
+          actionsBody(w, lifecycle),
+          issuer.keys,
+          { onQueued },
+        );
+      let queued = 0;
+      const count = () => void (queued += 1);
+      await ingest(wStarted(), count);
+      expect(queued).toBe(0);
+      await ingest(wFinished("failure"), count);
+      expect(queued).toBe(1);
+      const rows = await admin.query(
+        `SELECT kind, payload_safe FROM nodrail.notification_outbox
+         WHERE workspace_id = $1 AND channel = 'webhook'`,
+        [w.id],
+      );
+      expect(rows).toMatchObject([
+        {
+          kind: "job.attempt.finished",
+          payload_safe: {
+            data: { job: JOB, outcome: "failed", runner: "github-actions" },
+          },
+        },
+      ]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   test("records the attempt with its GitHub run, from the token", async () => {
     const { w } = await trustedJob();
     expect(await send(w, wStarted())).toEqual({ recorded: true });
@@ -748,7 +808,7 @@ describe("a job workflow vouches for nothing else", () => {
 });
 
 describe("the job filter", () => {
-  test("listRuns reads run keys from the attempts by run_attempts_by_job, not every run's newest attempt", async () => {
+  test("listRuns reads run keys from the attempts by an index, not every run's newest attempt", async () => {
     const { w, token } = await connected();
     for (let n = 0; n < 20; n++)
       await record(token, started({ invocation: `0a1b2c${n + 10}` }), {
@@ -772,8 +832,10 @@ describe("the job filter", () => {
       }) as typeof manager.query;
       await listRuns({ ...context, manager }, ENV, { job: JOB });
     });
+    // run_attempts_by_job and run_attempts_by_run both serve it; which one
+    // the planner takes depends on statistics. What matters is an index.
     expect(plan).toMatch(
-      /(Bitmap )?Index (Only )?Scan (using|on) run_attempts_by_job/,
+      /(Bitmap )?Index (Only )?Scan (using|on) run_attempts_by_(job|run)\b/,
     );
     expect(plan).not.toMatch(/Seq Scan on run_attempts/);
   });

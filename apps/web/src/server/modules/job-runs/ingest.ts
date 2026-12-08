@@ -28,6 +28,10 @@ import {
 } from "@/server/modules/evidence/oidc";
 import { enterRun } from "@/server/modules/runs/steps";
 import { touch } from "@/server/modules/runtime/touch";
+import {
+  enqueueEvent,
+  webhooksQueued,
+} from "@/server/notifications/webhook-events";
 import { LifecycleError } from "./errors";
 
 /**
@@ -91,8 +95,23 @@ const eventColumns = (event: LifecycleEvent) =>
     ? [event.at, event.deadline, null, null, null]
     : [null, null, event.at, event.outcome, event.exit_code];
 
+/** The attempt as kept, after this event: what its webhook events read. */
+type KeptAttempt = {
+  id: string;
+  job: string;
+  trigger: string;
+  runner: string;
+  attempt: number;
+  outcome: string | null;
+  exit_code: number | null;
+  started_at: Date | null;
+  finished_at: Date | null;
+  github_repository: string | null;
+  github_run_id: string | null;
+};
+
 /**
- * Keeps the attempt, or fills in what the other event says; false when the
+ * Keeps the attempt, or fills in what the other event says; null when the
  * kept one disagrees: another job, trigger or runner, another GitHub run,
  * or another end.
  */
@@ -104,7 +123,7 @@ async function keepAttempt(
 ) {
   const { event } = attempt;
   const [installation, verifier, ...github] = reporterColumns(reporter);
-  const kept: unknown[] = await manager.query(
+  const [kept]: KeptAttempt[] = await manager.query(
     `INSERT INTO nodrail.run_attempts AS kept
        (workspace_id, environment_id, run_key, installation_id, verifier_id,
         reporter_id, job, trigger, runner, invocation, attempt, started_at,
@@ -128,7 +147,8 @@ async function keepAttempt(
        AND (kept.outcome IS NULL OR EXCLUDED.outcome IS NULL
             OR (kept.outcome = EXCLUDED.outcome
                 AND kept.exit_code IS NOT DISTINCT FROM EXCLUDED.exit_code))
-     RETURNING id`,
+     RETURNING id, job, trigger, runner, attempt, outcome, exit_code,
+               started_at, finished_at, github_repository, github_run_id`,
     [
       where.workspaceId,
       where.environmentId,
@@ -145,7 +165,38 @@ async function keepAttempt(
       event.event === "started" ? null : (attempt.basis ?? "runner"),
     ],
   );
-  return kept.length > 0;
+  return kept ?? null;
+}
+
+/**
+ * An attempt that has ended is a `job.attempt.finished` event, queued for
+ * the webhooks that want it in this transaction. Its id makes it one
+ * event: the same end reported again queues nothing more.
+ */
+function attemptFinished(
+  scope: { manager: EntityManager; workspaceId: string },
+  where: { environmentId: string; runKey: string },
+  kept: KeptAttempt,
+) {
+  if (!kept.finished_at || !kept.outcome) return;
+  return enqueueEvent(scope, {
+    type: "job.attempt.finished",
+    environmentId: where.environmentId,
+    dedupe: kept.id,
+    facts: {
+      job: kept.job,
+      trigger: kept.trigger,
+      runner: kept.runner,
+      attempt: kept.attempt,
+      outcome: kept.outcome,
+      exit_code: kept.exit_code,
+      started_at: kept.started_at?.toISOString() ?? null,
+      finished_at: kept.finished_at.toISOString(),
+      github_repository: kept.github_repository,
+      github_run_id: kept.github_run_id,
+      run: where.runKey,
+    },
+  });
 }
 
 /** A connected host's event: its run, made on first use, and the attempt. */
@@ -159,17 +210,19 @@ export async function recordLifecycle(
   await touch(context);
   // Only so the run shows, with its keys, before its host reports anything.
   await enterRun(context, input.run, false);
+  const where = {
+    workspaceId: context.workspaceId,
+    environmentId: context.environmentId,
+    runKey: input.run.key,
+  };
   const kept = await keepAttempt(
     context.manager,
-    {
-      workspaceId: context.workspaceId,
-      environmentId: context.environmentId,
-      runKey: input.run.key,
-    },
+    where,
     { installationId: context.installationId },
     { event: input.lifecycle },
   );
   if (!kept) throw new AppError("IDEMPOTENCY_CONFLICT");
+  await attemptFinished(context, where, kept);
   return { recorded: true };
 }
 
@@ -269,7 +322,14 @@ export async function ingestLifecycle(
   token: string,
   rawBody: unknown,
   keys: KeySource = githubActionsKeys,
-  now = Math.floor(Date.now() / 1000),
+  {
+    now = Math.floor(Date.now() / 1000),
+    onQueued,
+  }: {
+    now?: number;
+    /** Called when the end queued webhook deliveries, to send after commit. */
+    onQueued?: () => void;
+  } = {},
 ): Promise<LifecycleStoredDto> {
   const claims = await verifyActionsToken(token, keys, now);
   const body = readBody(rawBody, now);
@@ -302,6 +362,8 @@ export async function ingestLifecycle(
       { event: attempt, basis },
     );
     if (!kept) throw new LifecycleError("run-mismatch");
+    await attemptFinished(scope, where, kept);
+    if (webhooksQueued(scope)) onQueued?.();
     // The run, when its host has reported, shows the workflow's activity.
     await scope.manager.query(
       `UPDATE nodrail.runs SET last_activity_at = clock_timestamp()

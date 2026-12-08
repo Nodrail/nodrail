@@ -94,7 +94,9 @@ const reads = (features: Features, feature: ControlPlaneFeature) =>
  * verdict, findings and usage), or none, unless it reads `receipt.checked`;
  * a decision without `recorded`, unless it reads `decision.recorded`; a
  * job attempt's start or end without its `lifecycle`, unless it reads
- * `run.lifecycle`: what is left of it then isn't sent at all.
+ * `run.lifecycle`: what is left of it then isn't sent at all; a published
+ * revision without its webhook `notifications`, unless it reads
+ * `notifications.webhook`.
  */
 export function forServer(
   item: Record<string, unknown>,
@@ -113,6 +115,10 @@ export function forServer(
   }
   if (!reads(features, "run.lifecycle") && "lifecycle" in sent) {
     const { lifecycle: _lifecycle, ...rest } = sent;
+    sent = rest;
+  }
+  if (!reads(features, "notifications.webhook") && "notifications" in sent) {
+    const { notifications: _notifications, ...rest } = sent;
     sent = rest;
   }
   if (!reads(features, "decision.recorded") && "recorded" in sent) {

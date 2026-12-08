@@ -15,7 +15,7 @@ import {
 import type { runtimeCaller } from "./caller";
 import { guardAudit, stopForGuard } from "./guard-decisions";
 import { recordServerPause } from "./pause-decisions";
-import { noteHold } from "./records";
+import { holdNoted } from "./records";
 import type { StatusRow } from "./status";
 
 // A permit that isn't given: why, as the client reads it, and what is
@@ -79,17 +79,20 @@ export async function deniedPermit(
   },
 ) {
   const guarded = guardAudit(verdict);
+  const hold = holdOf(verdict);
+  const held = await holdNoted(
+    context,
+    { id: row.id, hold },
+    row.agent_key,
+    place,
+  );
   await recordRuntimeDecision(context, {
     ...decision,
     eventType: "authorization.decided",
     decisionCode: "denied_by_rule",
-    payload: noteHold(context, row.id, holdOf(verdict)),
+    payload: held,
     ...guarded,
   });
   await stopForGuard(context, verdict, place, guardKeys);
-  return blocked(
-    row,
-    "DENIED",
-    guarded ? "guard" : (holdOf(verdict)?.kind ?? "rule"),
-  );
+  return blocked(row, "DENIED", guarded ? "guard" : (hold?.kind ?? "rule"));
 }
