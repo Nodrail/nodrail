@@ -2,184 +2,180 @@
 // relative to the folder the shell is in when it runs, and a line can move
 // before it gets there: `cd .. && rm nodrail.yaml`, `git -C .. rm x`,
 // `env -C ..`, `make -C ..`. The guards read each word from every folder the
-// line could be in, and refuse a line whose folder they can't know.
+// line could be in; after a move whose folder can't be known they judge
+// what follows by what it could reach from anywhere (unknown-folder.ts).
+import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
+import { makesLink } from "./commands.ts";
+import { git } from "./run-key.ts";
+import { lineMoves, MAX_MOVES, type Move } from "./shell-moves.ts";
 
 /**
- * A move whose folder can't be known before the line runs: its name, and
- * the line from it on, whose words may be read from that folder.
+ * After a move whose folder can't be known: its name, the path words that
+ * may be read from that folder, and the pieces of what names the folder
+ * (its folder word, the line's assignments) that could point at a place.
  */
-export type UnknownFolder = { move: string; from: string };
+export type UnknownFolder = { move: string; words: string[]; pieces: string[] };
 
 /** Where a line runs from, and the first move whose folder can't be known. */
 export type Directories = { folders: string[]; unknown: UnknownFolder | null };
 
-/** Commands that change the shell's folder; `pushd`/`popd` keep a stack. */
-const MOVE_NAMES = new Set(["cd", "pushd", "popd"]);
-
-const MOVES = /(?:^|[\s;|&(){}!`'"])(cd|pushd|popd)(?=$|[\s;|&(){}<>`'"])/g;
-
-/**
- * Options that run a program, or read its paths, from another folder:
- * `git -C`, `--git-dir`, `--work-tree`, `env -C`/`--chdir`, `make -C`/
- * `--directory`, `tar -C`, `pnpm -C`/`--dir`, `npm --prefix`, `--cwd`,
- * `terraform -chdir`. Some programs mean something else by them
- * (`grep -C 3`); reading words from one folder more only refuses more.
- */
-const DIRECTORY_OPTIONS =
-  /(?:^|\s)(-C|-chdir|--chdir|--directory|--dir|--cwd|--prefix|--git-dir|--work-tree)(?=[=\s])[=\s]+/g;
+/** At most this many folders, or moves; a line with more could be anywhere. */
+const MAX_FOLDERS = 32;
 
 /** A line that can run a part more than once, or later than written. */
 const REPEATS = /\b(?:for|while|until|select|function)\b|\(\s*\)\s*\{/;
 
-/** At most this many folders; a line reaching more could be anywhere. */
-const MAX_FOLDERS = 32;
+/** What the line sets of a variable (`X=`, `X+=`, `export X`, `read X`, `unset X`): any bare mention. */
+const sets = (line: string, name: string, flags = "") =>
+  new RegExp(`(?:^|[^$\\w{])${name}\\b`, flags).test(line);
 
-/** What the shell reads to know where `cd` goes. */
-const MOVING_VARIABLES = /\b(?:CDPATH|HOME|OLDPWD|PWD)=/;
+/** What a move's folder word resolves to with the line's context. */
+export type Context = {
+  cwd: string;
+  /** The line sets HOME, PWD or CDPATH, or CDPATH is set around it. */
+  home: boolean;
+  pwd: boolean;
+  cdpath: boolean;
+  links: boolean;
+  top: () => string | null;
+};
 
-/** A word that ends at whitespace or shell punctuation. */
-const SEPARATOR = /[\s;|&<>()]/;
+const TOP_LEVEL =
+  /^(?:"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)"|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`)/;
 
-/**
- * One piece of an argument at `at`: a quoted string, or one plain
- * character; false when the shell would expand it.
- */
-function quoted(line: string, at: number) {
-  const char = line[at]!;
-  if (char === "'" || char === '"') {
-    const close = line.indexOf(char, at + 1);
-    if (close < 0) return false;
-    const text = line.slice(at + 1, close);
-    if (char === '"' && /[$`\\]/.test(text)) return false;
-    return { text, end: close + 1 };
+/** A folder word with the idioms whose value is known put in. */
+function known(word: string, context: Context): string | null {
+  const top = TOP_LEVEL.exec(word);
+  if (top) {
+    const folder = context.top();
+    return folder === null ? null : folder + word.slice(top[0].length);
   }
-  if (/[$`\\*?[\]{}!]/.test(char)) return false;
-  return { text: char, end: at + 1 };
+  const pwd = /^(?:"\$PWD"|"\$\{PWD\}"|\$PWD|\$\{PWD\})/.exec(word);
+  if (pwd) return context.pwd ? null : context.cwd + word.slice(pwd[0].length);
+  const home = /^(?:"\$HOME"|"\$\{HOME\}"|\$HOME|\$\{HOME\}|~(?=\/|$))/.exec(
+    word,
+  );
+  if (home) return context.home ? null : homedir() + word.slice(home[0].length);
+  return word;
+}
+
+/** The folder a move's word names, or null when it can't be known. */
+export function folderOf(move: Move, context: Context): string | null {
+  if (move.folders.length === 0)
+    return move.name === "cd" && !context.home ? homedir() : null;
+  if (move.folders.length > 1 || move.unknown) return null;
+  const word = known(move.folders[0]!, context);
+  if (word === null || expandsIn(word)) return null;
+  const plain = unquoteFolder(word);
+  if (plain === "" || /^[-+]/.test(plain)) return null;
+  // CDPATH may send `cd name` anywhere it lists.
+  if (move.cd && context.cdpath && !/^(?:\.\.?(?:\/|$)|\/)/.test(plain))
+    return null;
+  return plain;
 }
 
 /**
- * The argument at `at` as the shell would read it, when it is plain text;
- * `null` when it has none (`cd` alone), and `false` when the shell would
- * expand it into something this can't know: a variable, a substitution,
- * an escape, a wildcard, brace expansion or `~user`.
+ * Every folder the targets reach from `cwd`, each from every folder before
+ * it, in order; in a line that loops, again until no new folder comes.
+ * null past the limit.
  */
-function argument(
-  line: string,
-  at: number,
-): { text: string | null; end: number } | false {
-  let start = at;
-  while (start < line.length && /[ \t]/.test(line[start]!)) start += 1;
-  if (start >= line.length || SEPARATOR.test(line[start]!))
-    return { text: null, end: start };
-  let text = "";
-  let end = start;
-  while (end < line.length && !SEPARATOR.test(line[end]!)) {
-    const piece = quoted(line, end);
-    if (piece === false) return false;
-    text += piece.text;
-    end = piece.end;
+function reachAll(targets: string[], cwd: string, again: boolean) {
+  const folders = new Set([cwd]);
+  const order = again ? [...new Set(targets)] : targets;
+  for (let size = 0; order.length > 0 && size !== folders.size;) {
+    size = folders.size;
+    for (const target of order)
+      for (const folder of isAbsolute(target)
+        ? [resolve(target)]
+        : [...folders].map((from) => resolve(from, target))) {
+        folders.add(folder);
+        if (folders.size > MAX_FOLDERS) return null;
+      }
+    if (!again) break;
   }
-  // Only an unquoted `~` is the home folder; `"~"` is a folder named so.
-  if (line[start] === "~") {
-    if (text !== "~" && !text.startsWith("~/")) return false;
-    text = homedir() + text.slice(1);
-  }
-  return { text, end };
+  return [...folders];
 }
-
-/** A folder a move or option names, or false when it can't be known. */
-function moveTarget(line: string, match: RegExpExecArray) {
-  const command = match[1]!;
-  if (command === "pushd" || command === "popd") return false;
-  let at = match.index + match[0].length;
-  for (;;) {
-    const read = argument(line, at);
-    if (read === false) return false;
-    if (read.text === null) return command === "cd" ? homedir() : false;
-    // `cd -P dir`, `cd -L dir`, `cd -- dir`; `cd -` is the last folder.
-    if (/^-[PLe@]+$|^--$/.test(read.text)) {
-      at = read.end;
-      continue;
-    }
-    if (read.text === "" || read.text.startsWith("-")) return false;
-    return read.text;
-  }
-}
-
-/** Every folder a target reaches from the folders the line is in so far. */
-function reach(folders: Set<string>, target: string) {
-  if (isAbsolute(target)) return [resolve(target)];
-  return [...folders].map((folder) => resolve(folder, target));
-}
-
-/** The line from a move on, starting at the move's own word. */
-const fromMove = (line: string, match: RegExpExecArray) => ({
-  move: match[1]!,
-  at: match.index + match[0].indexOf(match[1]!),
-});
 
 /**
  * The folders a shell line's words may be read from: `cwd`, and every
  * folder a `cd` or a folder option in it names, from each folder before it.
  * A line that loops or defines a function is followed until no new folder
- * comes. `unknown` is the first move whose folder can't be known statically
- * (a variable, `-`, `~user`, a substitution, `pushd`, `popd`, CDPATH or HOME
- * set on the line, or a line reaching too many folders), with the line from
- * it on: what follows it may run anywhere, so `unknownFolderWord` judges it.
+ * comes. `unknown` is the first move whose folder can't be known (a
+ * variable, `-`, `~user`, `$(…)` other than the repository's top level,
+ * `pushd`/`popd` stacks, CDPATH, HOME or PWD set on the line, a link made
+ * on the line, more than 32 folders or moves), with what follows it.
  */
 export function shellDirectories(line: string, cwd: string): Directories {
-  const { targets, unknown, first } = readMoves(line);
-  const folders = reachAll(targets, cwd, REPEATS.test(line));
-  // Past the limit the line could be anywhere: from its first move on.
-  if (folders === null && first) unknown.push(first);
-  const earliest = unknown.sort((a, b) => a.at - b.at)[0];
+  if (memo?.line === line && memo.cwd === cwd) return memo.result;
+  const result = directories(line, cwd);
+  memo = { line, cwd, result };
+  return result;
+}
+
+/** The last line read: the hook asks for it from more than one guard. */
+let memo: { line: string; cwd: string; result: Directories } | null = null;
+
+function directories(line: string, cwd: string): Directories {
+  const { moves, after, pieces } = lineMoves(line);
+  const unknown = (move: Move) => ({
+    folders: [cwd],
+    unknown: {
+      move: move.name,
+      words: after(move),
+      pieces: [...pieces, ...move.folders],
+    },
+  });
+  // More moves than folders could be anywhere: judged before reading any.
+  if (moves.length > MAX_MOVES) return unknown(moves[0]!);
+  const context = lineContext(line, cwd);
+  const targets = moves.map((move) => knownTarget(move, context));
+  const first = targets.indexOf(null);
+  const folders = reachAll(
+    targets.filter((target) => target !== null),
+    cwd,
+    REPEATS.test(line),
+  );
+  if (first >= 0)
+    return { ...unknown(moves[first]!), folders: folders ?? [cwd] };
+  if (folders === null) return unknown(moves[0]!);
+  return { folders, unknown: null };
+}
+
+/** What the line itself says about where its moves go. */
+function lineContext(line: string, cwd: string): Context {
+  let top: string | null | undefined;
   return {
-    folders: folders ?? [cwd],
-    unknown: earliest
-      ? { move: earliest.move, from: line.slice(earliest.at) }
-      : null,
+    cwd,
+    home: sets(line, "HOME"),
+    pwd: sets(line, "PWD"),
+    cdpath: sets(line, "CDPATH", "i") || Boolean(process.env.CDPATH),
+    links: lineLinks(line),
+    top: () => (top ??= git(cwd, ["rev-parse", "--show-toplevel"]) || null),
   };
 }
 
-/** The folders a line's moves name, and those it can't know. */
-function readMoves(line: string) {
-  const targets: string[] = [];
-  const unknown: { move: string; at: number }[] = [];
-  const moves = [
-    ...line.matchAll(MOVES),
-    ...line.matchAll(DIRECTORY_OPTIONS),
-  ].map((match) => ({ match, ...fromMove(line, match) }));
-  for (const { match, move, at } of moves) {
-    const target = MOVE_NAMES.has(move)
-      ? moveTarget(line, match)
-      : optionTarget(line, match);
-    if (target === false) unknown.push({ move, at });
-    else targets.push(target);
-  }
-  const first = moves.sort((a, b) => a.at - b.at)[0];
-  // Where `cd` goes, when the line itself sets what it reads.
-  if (moves.some(({ move }) => move === "cd") && MOVING_VARIABLES.test(line))
-    unknown.push(first!);
-  return { targets, unknown, first };
+/** A move's folder, or null when it can't be known. */
+function knownTarget(move: Move, context: Context) {
+  const folder = folderOf(move, context);
+  if (folder === null) return null;
+  // A link made on the line doesn't exist yet when it is judged.
+  if (context.links && !existsSync(resolve(context.cwd, folder))) return null;
+  return folder;
 }
 
-/** A folder option's value, or false when it can't be known. */
-function optionTarget(line: string, match: RegExpExecArray) {
-  const read = argument(line, match.index + match[0].length);
-  return read === false || !read.text ? false : read.text;
-}
+/** Whether the line makes a link (`ln`, `link`, `cp -s`) anywhere. */
+const lineLinks = (line: string) =>
+  /(?:^|[\s;&|(])(?:ln|link|cp)\b/.test(line) &&
+  line.split(/[;&|\n()]+/).some((part) => makesLink(part.trim().split(/\s+/)));
 
-/** Every folder the targets reach from `cwd`; null past the limit. */
-function reachAll(targets: string[], cwd: string, again: boolean) {
-  const folders = new Set([cwd]);
-  for (let size = 0; targets.length > 0 && size !== folders.size;) {
-    size = folders.size;
-    for (const target of targets)
-      for (const folder of reach(folders, target)) folders.add(folder);
-    if (folders.size > MAX_FOLDERS) return null;
-    if (!again) break;
-  }
-  return [...folders];
-}
+/** Whether a folder word, idioms put in, still expands. */
+const expandsIn = (word: string) =>
+  /[$`*?[{]|^~/.test(word.replace(/'[^']*'/g, ""));
+
+/** A folder word's text, quotes and escapes taken out. */
+const unquoteFolder = (word: string) =>
+  word.replace(/'([^']*)'|"([^"]*)"|\\(.)/g, (_all, a, b, c) =>
+    String(a ?? b ?? c),
+  );

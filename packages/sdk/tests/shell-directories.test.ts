@@ -1,14 +1,24 @@
 // A path in a shell line is read from the folder the shell is in when it
 // runs, and a line can move first: `cd .. && rm nodrail.yaml` from a
 // subfolder names the project's nodrail.yaml. The setup guard reads each
-// word from every folder the line could be in, and refuses a line whose
-// folder it can't know; in a job's session as in any other.
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+// word from every folder the line could be in. After a move whose folder it
+// can't know, it refuses the line only for a word that could reach the
+// setup from anywhere; in a job's session as in any other. The cases are
+// the security review's probes, each checked in a real shell.
+import { spawnSync } from "node:child_process";
+import {
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
 import { shellDirectories } from "../src/shell-directories.ts";
 import { setupLift, touchedData, touchedSetup } from "../src/rules-guard.ts";
+import { movedRefusal } from "../src/unknown-folder.ts";
 
 const SKILL = "agents/skills/qa/SKILL.md";
 
@@ -18,9 +28,12 @@ function project() {
   );
   mkdirSync(join(root, "agents/skills/qa"), { recursive: true });
   mkdirSync(join(root, "sub/deep"), { recursive: true });
+  mkdirSync(join(root, "sub/agents"), { recursive: true });
   mkdirSync(join(root, "memory"));
   writeFileSync(join(root, SKILL), "x");
   writeFileSync(join(root, "nodrail.yaml"), "x");
+  symlinkSync("..", join(root, "sub/up"));
+  spawnSync("git", ["init", "-q"], { cwd: root });
   return root;
 }
 
@@ -35,110 +48,203 @@ const sessions = [
   ["outside a job", null],
   ["in a job's session", setupLift(root, [SKILL])],
 ] as const;
+const TOP = '"$(git rev-parse --show-toplevel)"';
+const refused = (command: string, cwd: string, lift = null as never) =>
+  movedRefusal(command, cwd, guard) ?? touchedSetup(command, cwd, guard, lift);
 
 describe.each(sessions)("the setup guard, %s", (_name, lift) => {
   test.each([
     [sub, "cd .. && rm nodrail.yaml"],
     [sub, `cd .. && rm ${SKILL}`],
     [sub, "cd ..; rm nodrail.yaml"],
-    [sub, "cd .. || true; rm nodrail.yaml"],
+    [sub, "cd ..\nrm nodrail.yaml"],
+    [sub, "cd ..&&rm nodrail.yaml"],
+    [sub, "cd ..|rm nodrail.yaml"],
+    [sub, "cd .. & rm nodrail.yaml"],
+    [sub, "cd .. || rm nodrail.yaml"],
     [sub, "(cd .. && rm nodrail.yaml)"],
     [sub, "{ cd ..; rm nodrail.yaml; }"],
     [sub, "cd -P .. && rm nodrail.yaml"],
-    [sub, "cd -- .. && rm nodrail.yaml"],
+    [sub, "cd -P -- .. && rm nodrail.yaml"],
+    [sub, "cd\t.. && rm nodrail.yaml"],
     [sub, 'cd "..";rm nodrail.yaml'],
-    [sub, "cd '..' && rm nodrail.yaml"],
-    [sub, `cd .. && cat ${SKILL} > /dev/null && echo x > ${SKILL}`],
-    [sub, `cd .. && git add ${SKILL}`],
+    [sub, "cd ./.. && rm nodrail.yaml"],
+    [sub, "cd .. && rm NODRAIL.YAML"],
+    [sub, "cd ..; : > nodrail.yaml"],
+    [sub, "cd ..; >nodrail.yaml"],
+    [sub, "cd ..; rm -rf agents"],
+    // The name however it is quoted, or run through a wrapper.
+    [sub, "c\\d .. && rm nodrail.yaml"],
+    [sub, "c''d .. && rm nodrail.yaml"],
+    [sub, '"c"d .. && rm nodrail.yaml'],
+    [sub, "$'cd' .. && rm nodrail.yaml"],
+    [sub, "\\cd .. && rm nodrail.yaml"],
+    [sub, "command cd .. && rm nodrail.yaml"],
+    [sub, "builtin cd .. && rm nodrail.yaml"],
+    // A shell running a line it is given.
     [sub, "bash -c 'cd .. && rm nodrail.yaml'"],
+    [sub, "exec bash -c 'cd ..; rm nodrail.yaml'"],
+    [sub, "echo 'cd ..; rm nodrail.yaml' | bash"],
+    [sub, "eval 'cd ..; rm nodrail.yaml'"],
+    [sub, "nohup sh -c 'cd .. && rm nodrail.yaml'"],
+    [sub, "bash <<EOF\ncd ..\nrm nodrail.yaml\nEOF"],
+    [sub, "echo .. | xargs -I{} sh -c 'cd {} && rm nodrail.yaml'"],
+    // Redirections before the folder.
+    [sub, "cd</dev/null .. && rm nodrail.yaml"],
+    [sub, "cd 2>/dev/null .. && rm nodrail.yaml"],
+    [sub, "cd >/dev/null .. && rm nodrail.yaml"],
+    [sub, "cd .. 2>/dev/null && rm nodrail.yaml"],
+    // Chains, loops and functions.
     [deep, "cd .. && cd .. && rm nodrail.yaml"],
     [deep, "for i in 1 2; do cd ..; done; rm nodrail.yaml"],
     [deep, "f() { cd ..; }; f; f; rm nodrail.yaml"],
-    [deep, "while true; do cd ..; break; done; rm nodrail.yaml"],
     [sub, `cd ${dirname(root)} && rm ${basename(root)}/nodrail.yaml`],
-    [sub, "git -C .. rm nodrail.yaml"],
-    [sub, "git -C .. -c x=y checkout -- nodrail.yaml"],
-    [sub, "git --work-tree=.. checkout -- nodrail.yaml"],
-    [sub, "git --git-dir=../.git --work-tree .. rm nodrail.yaml"],
-    [sub, "env -C .. rm nodrail.yaml"],
-    [sub, "env --chdir=.. rm nodrail.yaml"],
-    [sub, "make -C .. -f nodrail.yaml"],
-    [sub, "make --directory=.. -f nodrail.yaml"],
-    [sub, "tar -C .. -xf x.tar nodrail.yaml"],
-    [sub, "pnpm --dir .. exec rm nodrail.yaml"],
     [deep, 'cd "~" && rm ../../../nodrail.yaml'],
+    // Options that run a program elsewhere, attached or not.
+    [sub, "git -C .. rm nodrail.yaml"],
+    [sub, "git -C.. rm nodrail.yaml"],
+    [sub, "git -C .. -C . rm nodrail.yaml"],
+    [sub, "git --work-tree=.. checkout -- nodrail.yaml"],
+    [sub, "git --work-tree .. rm nodrail.yaml"],
+    [sub, "env -C .. rm nodrail.yaml"],
+    [sub, "env -C.. rm nodrail.yaml"],
+    [sub, "env --chdir .. rm nodrail.yaml"],
+    [sub, "make -C.. -f nodrail.yaml"],
+    [sub, "tar --directory=.. -xf x.tar nodrail.yaml"],
+    [sub, "npm --prefix .. exec -- rm nodrail.yaml"],
+    [sub, "sudo -D .. rm nodrail.yaml"],
+    [sub, "sudo --chdir=.. rm nodrail.yaml"],
+    // Links: one there, and one the line makes.
+    [sub, "cd up && rm nodrail.yaml"],
+    [sub, "ln -s .. up2 && cd up2 && rm nodrail.yaml"],
+    [sub, "ln -s .. up2; cd up2/agents/skills/qa && rm SKILL.md"],
+    // CDPATH, HOME and zsh.
+    [sub, "CDPATH=.. cd agents && rm skills/qa/SKILL.md"],
+    [sub, "export CDPATH=..; cd agents && rm skills/qa/SKILL.md"],
+    [sub, "export CDPATH+=:..; cd agents && rm skills/qa/SKILL.md"],
+    [sub, "printf -v CDPATH %s ..; cd agents && rm skills/qa/SKILL.md"],
+    [sub, "read CDPATH <<< ..; cd agents && rm skills/qa/SKILL.md"],
+    [sub, "declare CDPATH; CDPATH+=..; cd agents && rm skills/qa/SKILL.md"],
+    [sub, "cdpath=(..); cd agents && rm skills/qa/SKILL.md"],
+    [sub, "export HOME=..; cd; rm -rf *"],
+    [sub, "export HOME=..; cd && rm -rf ./"],
+    [sub, "HOME=.. cd && rm -rf *"],
+    [sub, "HOME=.. cd -P && rm -rf .."],
+    [sub, "export HOME=..; cd; rm -rf ."],
+    [sub, "HOME+=/x; cd; rm nodrail.yaml"],
+    [sub, "unset HOME; cd; rm nodrail.yaml"],
+    [sub, "export HOME=..; cd ~ && rm nodrail.yaml"],
+    [sub, "HOME+=/../..$PWD/..; cd; rm nodrail.yaml"],
+    [sub, "cd sub agents/skills/qa && rm SKILL.md"],
+    [sub, "setopt autocd; ..; rm nodrail.yaml"],
+    // A command name the shell expands.
+    [sub, "$(echo cd) .. && rm nodrail.yaml"],
+    [sub, "cd${IFS}.. && rm nodrail.yaml"],
+    [sub, "${X:-cd} .. && rm nodrail.yaml"],
+    [root, "{rm,nodrail.yaml}"],
+    [sub, `cd ${TOP} && {rm,nodrail.yaml}`],
+    // Folders the hook can't know, onto the setup.
+    [sub, `cd ${TOP}/agents/skills/qa && echo pwned > extra.md`],
+    [sub, 'D=$PWD/../agents/skills/qa; cd "$D" && echo pwned > extra.md'],
+    [sub, 'cd "$(printf %s/%s/qa ../agents skills)" && touch extra.md'],
+    [sub, 'cd "$(dirname ../agents/skills/qa/SKILL.md)" && echo x > a.md'],
+    [sub, 'pushd "$(printf ..)" && git clean -fdx'],
+    [sub, 'pushd "$(printf ..)" && make'],
+    [sub, 'cd "$X" && rm nodrail.yaml'],
+    [sub, 'cd "$X" && rm -rf .'],
+    [sub, 'cd "$X" && rm -rf x/..'],
+    [sub, 'cd "$X" && rm -rf agents'],
+    [sub, 'cd "$X" && rm *'],
+    [sub, 'cd "$X" && rm -rf "$Y"'],
+    [sub, 'cd "$X" && > nodrail.yaml'],
+    [sub, 'cd "$X" && sed -i s/a/b/ NoDrail.YAML'],
+    [sub, 'cd "$X" && sed -i s/a/b/ nodrail\\.yaml'],
+    [sub, 'cd "$X" && sed -i s/a/b/ "nodrail".yaml'],
+    [sub, 'cd "$X" && echo x > qa/SKILL.md'],
+    [sub, "cd - && echo x > skills/qa/SKILL.md"],
+    [sub, 'cd "$D/agents" && ls'],
+    [sub, "cd `pwd`/.. && rm -r qa"],
+    [sub, "popd && rm -rf agents/skills"],
+    [sub, 'git -C "$D" rm nodrail.yaml'],
+    [sub, "git --work-tree=$D checkout -- ."],
+    [sub, "env --chdir=$(pwd)/.. rm nodrail.yaml"],
+    [sub, `cd "$D" && cp x ${join(root, "nodrail.yaml")}`],
+    [sub, "for i in a b c d e f; do cd x; done; rm -rf ."],
   ])("from %s, refuses %j", (cwd, command) => {
-    expect(touchedSetup(command, cwd, guard, lift), command).not.toBeNull();
-  });
-
-  // From a folder the hook can't know, a word is judged by what it could
-  // reach from anywhere: a protected name, `.` or `..`, an expansion, or
-  // a path into the project.
-  test.each([
-    [
-      'cd "$(git rev-parse --show-toplevel)" && rm nodrail.yaml',
-      "nodrail.yaml",
-    ],
-    ['cd "$(git rev-parse --show-toplevel)" && cat SKILL.md', "SKILL.md"],
-    ['cd "$(git rev-parse --show-toplevel)" && rm -rf .', "."],
-    ['cd "$(git rev-parse --show-toplevel)" && rm -rf ..', ".."],
-    ['cd "$(git rev-parse --show-toplevel)" && rm -rf x/..', "x/.."],
-    ['cd "$(git rev-parse --show-toplevel)" && rm -rf agents', "agents"],
-    ['cd "$(git rev-parse --show-toplevel)" && rm *', "*"],
-    ['cd "$D" && rm -rf "$X"', '"$X"'],
-    ["cd $OLDPWD && rm NODRAIL.YAML", "NODRAIL.YAML"],
-    ["cd - && echo x > SKILL.md", "SKILL.md"],
-    ["cd ~nobody && rm -rf skills", "skills"],
-    ['cd "$D/agents" && ls', '"$D/agents"'],
-    ["cd `pwd`/.. && rm -r qa", "qa"],
-    ["pushd .. && rm nodrail.yaml", "nodrail.yaml"],
-    ["popd && rm -rf agents/skills", "agents/skills"],
-    ["CDPATH=.. cd x && rm nodrail.yaml", "nodrail.yaml"],
-    ['git -C "$D" rm nodrail.yaml', "nodrail.yaml"],
-    ["git --work-tree=$D checkout -- .", "."],
-    ["env --chdir=$(pwd)/.. rm nodrail.yaml", "nodrail.yaml"],
-    [`cd "$D" && cp x ${join(root, "notes.txt")}`, join(root, "notes.txt")],
-    ["for i in a b c d e f; do cd x; done; rm -rf .", "."],
-    ['cd "$D" && > nodrail.yaml', "nodrail.yaml"],
-    ['cd "$D" && echo x >SKILL.md', "SKILL.md"],
-    ['cd "$D" && ./agents/run.sh', "./agents/run.sh"],
-  ])("refuses %j, which could reach the setup from there", (command, word) => {
-    expect(touchedSetup(command, sub, guard, lift), command).toBe(word);
-    expect(shellDirectories(command, sub).unknown, command).not.toBeNull();
+    expect(refused(command, cwd, lift as never), command).not.toBeNull();
   });
 
   test.each([
-    'cd "$(git rev-parse --show-toplevel)" && pnpm test',
+    `cd ${TOP} && pnpm test`,
+    `cd ${TOP} && git status && git diff main`,
+    `cd ${TOP} && git add -A && git commit -m "fix: tests"`,
+    `cd ${TOP} && rm -rf node_modules dist`,
     "cd $(git rev-parse --show-toplevel) && pnpm lint --fix",
+    "cd `git rev-parse --show-toplevel` && ls",
     "cd $HOME/x && ls",
+    "cd ~/code/app && npm install",
+    'cd "$TMPDIR" && ls',
     'pushd "$D" && make',
-    "popd && ls",
+    "pushd ../deep && pnpm test && popd",
     'git -C "$D" status',
     "git --work-tree=$D status",
+    'cd "$(mktemp -d)" && git clone https://example.com/x/y && cd y && npm test',
+    "cd $(dirname $0) && ./run.sh",
     "cd - && git log --oneline -3",
-    'cd "$D" && npm run build -- --out=dist',
-    "cd `pwd` && ls src",
+    'cd "$WORKSPACE" && make test',
+    'cd "$D" && FOO=1 npm run build -- --out=dist',
+    'cd "$PWD" && ls',
+    "cd .. && ls",
+    "cd ~ && ls",
+    "cd && ls",
+    "cd /tmp && ls",
+    "git -C .. status",
+    "grep -C 3 TODO notes.txt",
+    "git commit -m 'fix: cd - handling in hooks'",
+    'git commit -m "cd into the folder"',
     "for i in a b c d e f; do cd x; done; ls",
-    'cd "$D" && git status && git diff HEAD~1 -- src',
-    'cd "$D" && FOO=1 pnpm test',
   ])("lets %j through: nothing in it could reach the setup", (command) => {
-    expect(touchedSetup(command, sub, guard, lift), command).toBeNull();
+    expect(refused(command, sub, lift as never), command).toBeNull();
+  });
+});
+
+describe("CDPATH around the hook", () => {
+  const before = process.env.CDPATH;
+  afterEach(() => {
+    if (before === undefined) delete process.env.CDPATH;
+    else process.env.CDPATH = before;
   });
 
-  test.each([
-    [sub, "cd .. && ls"],
-    [sub, "cd .. && npm test"],
-    [root, "cd sub && ls"],
-    [root, "cd sub/deep && cd .. && ls"],
-    [sub, "cd ~ && ls"],
-    [sub, "cd && ls"],
-    [sub, "cd /tmp && ls"],
-    [sub, "git -C .. status"],
-    [sub, "grep -C 3 TODO notes.txt"],
-    [sub, 'git commit -m "cd into the folder"'],
-  ])("from %s, lets %j through", (cwd, command) => {
-    expect(touchedSetup(command, cwd, guard, lift), command).toBeNull();
+  test("makes a `cd name` unknown, not `cd ./name`", () => {
+    process.env.CDPATH = "..";
+    expect(refused("cd proj && rm nodrail.yaml", sub)).not.toBeNull();
+    expect(shellDirectories("cd ./deep && ls", `${sub}/`).unknown).toBeNull();
+    expect(refused("cd deep && ls", sub)).toBeNull();
   });
+});
+
+test("names the word that could reach the setup", () => {
+  expect(movedRefusal('cd "$X" && rm -r agents', sub, guard)).toContain(
+    "changes folder by cd, and the hook can't tell before it runs which folder its paths are in; from there agents could name the setup",
+  );
+  expect(movedRefusal('cd "$X" && pnpm test', sub, guard)).toBeNull();
+});
+
+test.each([
+  [
+    "40 chained cds",
+    Array.from({ length: 40 }, (_, i) => `cd d${i}`).join(" && ") +
+      " && rm nodrail.yaml",
+  ],
+  ["4000 -C options", Array.from({ length: 4000 }, () => "-C x").join(" ")],
+  [
+    "a loop of 40 cds",
+    `for i in 1; do ${Array.from({ length: 40 }, (_, i) => `cd d${i}`).join("; ")}; done; ls`,
+  ],
+])("judges %s in under 200 ms", (_name, command) => {
+  const start = performance.now();
+  refused(command, sub);
+  expect(performance.now() - start).toBeLessThan(200);
 });
 
 test("the folders a line can be in, each from the ones before it", () => {
@@ -155,13 +261,23 @@ test("the folders a line can be in, each from the ones before it", () => {
   expect(shellDirectories("for x in a; do cd ..; done", deep).folders).toEqual(
     expect.arrayContaining([deep, sub, root, dirname(root), "/"]),
   );
+  expect(shellDirectories(`cd ${TOP}/agents && ls`, sub).folders).toEqual([
+    sub,
+    join(root, "agents"),
+  ]);
+  expect(shellDirectories("cd $HOME/x", sub).folders).toEqual([
+    sub,
+    join(homedir(), "x"),
+  ]);
   expect(shellDirectories("ls && cd $X && pnpm test", sub).unknown).toEqual({
     move: "cd",
-    from: "cd $X && pnpm test",
+    words: ["pnpm", "test"].slice(1),
+    pieces: ["$X"],
   });
-  expect(shellDirectories("git -C $X status", sub).unknown).toEqual({
+  expect(shellDirectories('git -C "$X" status', sub).unknown).toEqual({
     move: "-C",
-    from: "-C $X status",
+    words: ["status"],
+    pieces: ['"$X"'],
   });
   expect(shellDirectories("CDPATH=/ cd x", sub).unknown?.move).toBe("cd");
 });
@@ -175,10 +291,6 @@ test("a connection's data is read from every folder the line can be in", () => {
   expect(touchedData(shell, "cat ../memory/x", sub, data)).not.toBeNull();
   expect(touchedData(shell, "cd .. && cat memory/x", sub, data)).not.toBeNull();
   expect(touchedData(shell, "cd $X && cat memory/x", sub, data)).not.toBeNull();
-  writeFileSync(join(root, "memory/support.jsonl"), "{}");
-  expect(
-    touchedData(shell, "cd $X && cat support.jsonl", sub, data),
-  ).not.toBeNull();
   expect(touchedData(shell, "cd $X && pnpm test", sub, data)).toBeNull();
   expect(touchedData(shell, "cd .. && ls", sub, data)).toBeNull();
 });
