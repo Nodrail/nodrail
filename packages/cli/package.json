@@ -43,6 +43,7 @@
     "check": "tsc --noEmit",
     "lint": "oxlint -c ../../.oxlintrc.json --type-aware -D typescript/no-floating-promises -D typescript/no-misused-promises src tests",
     "test": "vitest run --coverage",
+    "schemas:update": "vitest run tests/schemas.test.ts --mode schemas-update",
     "test:pack": "node scripts/verify-pack.mjs",
     "verify": "pnpm check && pnpm lint && pnpm test && pnpm test:pack"
   },
@@ -57,6 +58,7 @@
     "@modelcontextprotocol/sdk": "^1.32.2",
     "@types/node": "^26.6.11",
     "@vitest/coverage-v8": "5.1.2",
+    "ajv": "8.20.0",
     "esbuild": "^0.28.2",
     "oxlint": "^1.96.0",
     "oxlint-tsgolint": "^7.0.2009",
@@ -69,6 +71,7 @@
     "catalog",
     "examples",
     "docs",
+    "schemas",
     "README.md",
     "CHANGELOG.md",
     "LICENSE",
