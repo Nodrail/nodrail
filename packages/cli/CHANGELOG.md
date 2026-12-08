@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.13.1
+
+### Patch Changes
+
+- a0f8ec7: Fixes from an end-to-end run of the jobs docs.
+
+  - **A chained command that names a job's listed Skill** is still refused, and the refusal now names that file and the lone command to run instead: `run \`git add .claude/skills/x/SKILL.md\` as a call of its own, not chained and not after cd` (`loneLiftedCommand`, which returns `{ command, file }`). It does so only when that command, run alone from the session's folder, is one the lift takes; otherwise the refusal is the usual one. The learnings curator's instructions in `docs/learnings.md` say to run each command on its own.
+  - **`nodrail plan` and `apply`** say when a file that already matches wasn't written by nodrail (`already there, not written by nodrail: destroy leaves it`), so a later `destroy` leaving it is no surprise. Nodrail still never takes ownership of a file it didn't write, including one an earlier `destroy` left as yours.
+  - **Schema errors name the rule and the fix:** "at most 20 items: list fewer" instead of "Too big: expected array to have <=20 items", `use one of "local", "cloud"` (`use "revision"` for a single value), a record key that isn't a valid name, the nearest branch of a union, and `unknown key "x": remove it, or check the spelling against the docs`, in `nodrail.yaml`, rules files and contracts alike. A webhook notification's `fields` with a key that isn't shared gives one error instead of two.
+  - **`@nodrail/sdk/budgets`:** where a numeric budget stands (`covers`, `explainLimit`, `limitState`, `dayWindow`, `isTimeZone`, `localDate`), with no file, git or process code, for a server to import instead of `@nodrail/sdk/ledger`. A new public subpath, hence the SDK's minor version.
+  - **Docs:** `jobs.md` headings for the two runners are "On GitHub Actions" and "On your own launcher", so links to them work on GitHub and on the site; `--dry-run` reads the control plane for Cloud inputs; job lines in a `decide: cloud` plan are under `--details`; which Claude Code version a workflow installs and which one the permission notes were checked with. `webhooks.md` documents the test route (`POST /api/v1/webhooks/{id}/test` with a `{}` body), what `WEBHOOKS_ALLOW_LOCALHOST` allows, and that retries wait for the scheduler. `learnings.md` says `first_pass` needs a gate on qa.
+
+- a0f8ec7: **Security: the setup guard follows cd in a chain.** From a subfolder, `cd .. && rm nodrail.yaml`, `cd .. && rm agents/skills/qa/SKILL.md`, `git -C .. rm nodrail.yaml`, `git --work-tree=.. checkout -- nodrail.yaml` and `env -C .. rm nodrail.yaml` passed the setup guard, which read every word from the session's folder. The guard (and the guard on a connection's data) now reads each word from every folder the line can be in. It finds moves in each simple command as the shell splits it, redirections aside, by the command's name however it is quoted or wrapped (`c\d`, `"c"d`, `$'cd'`, `command cd`), and in lines a shell on the line runs (`bash -c`, `eval`, `| sh`, heredocs): `cd`, `pushd`, and folder options, attached or not (`-C`, `-C..`, `-chdir`, `--chdir`, `--directory`, `--dir`, `--cwd`, `--prefix`, `--git-dir`, `--work-tree`, `sudo -D`), each from every folder before it, in loops and functions as often as they could run, at most 32. `cd "$(git rev-parse --show-toplevel)"`, `$PWD`, `$HOME`, `~` and a bare `cd` resolve to their folders unless the line sets `HOME` or `PWD`. After a move whose folder can't be known (a variable or `$(…)`, `-`, `~user`, two folders, `popd`, an expanded command name, a link made on the line, zsh's AUTO_CD, or `cd name` with CDPATH set on the line, in zsh's `cdpath` or around the hook), the line is denied only when a word could reach the setup from any folder: `.` or `..`, an expansion or wildcard, a path segment a protected path has, or an absolute path onto a protected place; the folder word and the line's assignments are checked for what they name. On Windows, moves are read as Git Bash reads them: `C:/x`, a quoted `'C:\x'` and `/c/x` are drive paths, and another path from `/` is a folder Git's mounts decide. The hook names the word. `cd "$(git rev-parse --show-toplevel)" && pnpm test` and `git -C "$D" status` still run. Update the hook on every machine that relies on the setup guard.
+- Updated dependencies [a0f8ec7]
+- Updated dependencies [a0f8ec7]
+  - @nodrail/sdk@0.16.0
+
 ## 0.13.0
 
 ### Minor Changes
