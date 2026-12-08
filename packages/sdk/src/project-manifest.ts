@@ -1,3 +1,4 @@
+import { issueText, unknownKeyFix, type SchemaIssue } from "./issue-text.ts";
 import { z } from "zod";
 import { agentConnectionsField, connectionsField } from "./connections.ts";
 import { agentPluginsField, pluginsField } from "./plugins.ts";
@@ -534,24 +535,17 @@ export function bindingProblem(type: ParameterType, value: string) {
 }
 
 /** The first field a manifest gets wrong, and why. */
-export function invalidField(
-  issues: {
-    path: PropertyKey[];
-    message: string;
-    code?: string;
-    keys?: string[];
-  }[],
-) {
+export function invalidField(issues: SchemaIssue[]) {
   const issue = issues[0];
   // A key the manifest doesn't know: name it where it is.
   if (issue?.code === "unrecognized_keys" && issue.keys?.length) {
     const named = issue.keys.map((key) =>
       [...issue.path.map(String), key].join("."),
     );
-    return `The manifest's fields are not valid: ${named.join(", ")}: unknown key${named.length > 1 ? "s" : ""}`;
+    return `The manifest's fields are not valid: ${named.join(", ")}: unknown key${named.length > 1 ? "s" : ""}: ${unknownKeyFix(named.length)}`;
   }
   const at = issue?.path.map(String).join(".");
   return issue && at
-    ? `The manifest's fields are not valid: ${at}: ${issue.message}`
+    ? `The manifest's fields are not valid: ${at}: ${issueText(issue)}`
     : "The manifest's fields are not valid";
 }

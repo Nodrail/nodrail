@@ -187,15 +187,33 @@ function compileEventNote(
   const shared = keysRead(note).filter(
     (key) => Object.hasOwn(declared, key) && declared[key]!.share === "cloud",
   );
-  for (const key of keysRead(note))
-    if (Object.hasOwn(declared, key) && !shared.includes(key))
-      registry.report(
-        "not-reported",
-        at,
-        `keys.${key} stays on the machine; declare it share: cloud to send it`,
-      );
+  const kept = keysRead(note).filter(
+    (key) => Object.hasOwn(declared, key) && !shared.includes(key),
+  );
+  for (const key of kept)
+    registry.report(
+      "not-reported",
+      at,
+      `keys.${key} stays on the machine; declare it share: cloud to send it`,
+    );
+  // A kept key is refused above, in words; its paths aren't read again,
+  // where they would only add "No property keys".
+  const readsKept = (path: string) => kept.includes(path.split(".")[1]!);
+  const others = (path: string) =>
+    !path.startsWith("keys.") || !readsKept(path);
   const conditions = compileEventNotification(
-    { ...note, event },
+    {
+      ...note,
+      event,
+      fields: note.fields.filter(others),
+      ...(note.where
+        ? {
+            where: Object.fromEntries(
+              Object.entries(note.where).filter(([path]) => others(path)),
+            ),
+          }
+        : {}),
+    },
     shared,
     at,
     registry.report,

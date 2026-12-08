@@ -1,3 +1,4 @@
+import { issueText, type SchemaIssue } from "./issue-text.ts";
 import type { Compiled, Compiling } from "./compile-runs.ts";
 import { pick, upward, type Path } from "./positions.ts";
 import type { Collector } from "./rules-file.ts";
@@ -53,7 +54,7 @@ function fieldPaths(path: PropertyKey[]): Path[] {
 
 /** A problem in the compiled document, reported where the file wrote it. */
 export function reportSchemaIssues(
-  issues: { path: PropertyKey[]; message: string }[],
+  issues: SchemaIssue[],
   sections: Sections,
   fallback: string,
   collector: Collector,
@@ -75,7 +76,7 @@ export function reportSchemaIssues(
       item
         ? pick(item.entry, fieldPaths(issue.path.slice(2)))
         : { file: fallback, line: 1, column: 1 },
-      `${item ? `${sectionLabel[section]} "${item.compiled.name}"` : "Rules"}${field ? ` ${field}` : ""}: ${issue.message}`,
+      `${item ? `${sectionLabel[section]} "${item.compiled.name}"` : "Rules"}${field ? ` ${field}` : ""}: ${issueText(issue)}`,
     );
   }
 }
