@@ -175,9 +175,12 @@ type Row = {
   record?: Record<string, unknown> | null;
 };
 
-const lockTimedOut = (error: unknown) =>
-  (error as { driverError?: { code?: string }; code?: string })?.driverError
-    ?.code === "55P03" || (error as { code?: string })?.code === "55P03";
+/** Lock contention worth another try: a lock wait that timed out, or a deadlock Postgres broke by failing this transaction. */
+const RETRYABLE = new Set(["55P03", "40P01"]);
+const contended = (error: unknown) => {
+  const failure = error as { driverError?: { code?: string }; code?: string };
+  return RETRYABLE.has(failure?.driverError?.code ?? failure?.code ?? "");
+};
 
 /** One transaction that waits at most 3 s for a lock, tried a few times. */
 async function briefly<T>(runner: QueryRunner, work: () => Promise<T>) {
@@ -190,7 +193,7 @@ async function briefly<T>(runner: QueryRunner, work: () => Promise<T>) {
       return result;
     } catch (error) {
       await runner.rollbackTransaction();
-      if (!lockTimedOut(error) || attempt >= TRIES) throw error;
+      if (!contended(error) || attempt >= TRIES) throw error;
       await new Promise((done) => setTimeout(done, attempt * 1000));
     }
   }
