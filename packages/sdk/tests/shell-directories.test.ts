@@ -322,3 +322,22 @@ test.runIf(process.platform === "win32")(
     ).not.toBeNull();
   },
 );
+
+test.runIf(process.platform !== "win32")(
+  "the top level and $PWD are folders, whatever their names hold",
+  () => {
+    // A folder named `a\b` is no escape: the shell never reads an
+    // expansion's value for quotes or escapes.
+    const odd = join(root, "sub", "a\\b");
+    mkdirSync(join(odd, "x"), { recursive: true });
+    spawnSync("git", ["init", "-q"], { cwd: odd });
+    expect(shellDirectories(`cd ${TOP}/x && ls`, odd).folders).toEqual([
+      odd,
+      join(odd, "x"),
+    ]);
+    expect(shellDirectories("cd $PWD/x && ls", odd).folders).toEqual([
+      odd,
+      join(odd, "x"),
+    ]);
+  },
+);

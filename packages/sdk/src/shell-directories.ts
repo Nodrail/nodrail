@@ -32,10 +32,13 @@ const REPEATS = /\b(?:for|while|until|select|function)\b|\(\s*\)\s*\{/;
 const sets = (line: string, name: string, flags = "") =>
   new RegExp(`(?:^|[^$\\w{])${name}\\b`, flags).test(line);
 
+/** The platform's paths, and the home folder `$HOME` and `~` name there. */
+export type Platform = { flavor: PlatformPath; home: string };
+
 /** What a move's folder word resolves to with the line's context. */
 export type Context = {
   cwd: string;
-  flavor: PlatformPath;
+  platform: Platform;
   /** The line sets HOME, PWD or CDPATH, or CDPATH is set around it. */
   home: boolean;
   pwd: boolean;
@@ -47,30 +50,39 @@ export type Context = {
 const TOP_LEVEL =
   /^(?:"\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)"|\$\(\s*git\s+rev-parse\s+--show-toplevel\s*\)|`\s*git\s+rev-parse\s+--show-toplevel\s*`)/;
 
-/** A folder word with the idioms whose value is known put in. */
-function known(word: string, context: Context): string | null {
+const PWD = /^(?:"\$PWD"|"\$\{PWD\}"|\$PWD(?!\w)|\$\{PWD\})/;
+const HOME = /^(?:"\$HOME"|"\$\{HOME\}"|\$HOME(?!\w)|\$\{HOME\}|~(?=\/|$))/;
+
+/**
+ * A folder word split into the folder an idiom at its start names, if
+ * any, and the rest as written. The folder is a value, as the shell's
+ * expansion is: never read again for quotes or escapes, so a Windows
+ * home's `\` stays a separator. Null when the idiom's value can't be known.
+ */
+function known(
+  word: string,
+  context: Context,
+): { folder: string; rest: string } | null {
+  const idiom = (match: RegExpExecArray, folder: string | null) =>
+    folder === null ? null : { folder, rest: word.slice(match[0].length) };
   const top = TOP_LEVEL.exec(word);
-  if (top) {
-    const folder = context.top();
-    return folder === null ? null : folder + word.slice(top[0].length);
-  }
-  const pwd = /^(?:"\$PWD"|"\$\{PWD\}"|\$PWD|\$\{PWD\})/.exec(word);
-  if (pwd) return context.pwd ? null : context.cwd + word.slice(pwd[0].length);
-  const home = /^(?:"\$HOME"|"\$\{HOME\}"|\$HOME|\$\{HOME\}|~(?=\/|$))/.exec(
-    word,
-  );
-  if (home) return context.home ? null : homedir() + word.slice(home[0].length);
-  return word;
+  if (top) return idiom(top, context.top());
+  const pwd = PWD.exec(word);
+  if (pwd) return idiom(pwd, context.pwd ? null : context.cwd);
+  const home = HOME.exec(word);
+  if (home) return idiom(home, context.home ? null : context.platform.home);
+  return { folder: "", rest: word };
 }
 
 /** The folder a move's word names, or null when it can't be known. */
 export function folderOf(move: Move, context: Context): string | null {
   if (move.folders.length === 0)
-    return move.name === "cd" && !context.home ? homedir() : null;
+    return move.name === "cd" && !context.home ? context.platform.home : null;
   if (move.folders.length > 1 || move.unknown) return null;
   const word = known(move.folders[0]!, context);
-  if (word === null || expandsIn(word)) return null;
-  const plain = unquoteFolder(word);
+  if (word === null || expandsIn(word.rest)) return null;
+  const plain = unquoteFolder(word.rest);
+  if (word.folder) return word.folder + plain;
   if (plain === "" || /^[-+]/.test(plain)) return null;
   // CDPATH may send `cd name` anywhere it lists.
   if (move.cd && context.cdpath && !/^(?:\.\.?(?:\/|$)|\/)/.test(plain))
@@ -87,11 +99,11 @@ function reachAll(targets: string[], context: Context, again: boolean) {
   const folders = new Set([context.cwd]);
   const order = again ? [...new Set(targets)] : targets;
   const reach = (target: string, from: string) =>
-    shellPath(target, from, context.flavor)!;
+    shellPath(target, from, context.platform.flavor)!;
   for (let size = 0; order.length > 0 && size !== folders.size;) {
     size = folders.size;
     for (const target of order)
-      for (const folder of fromRoot(target, context.flavor)
+      for (const folder of fromRoot(target, context.platform.flavor)
         ? [reach(target, context.cwd)]
         : [...folders].map((from) => reach(target, from))) {
         folders.add(folder);
@@ -110,18 +122,25 @@ function reachAll(targets: string[], context: Context, again: boolean) {
  * variable, `-`, `~user`, `$(…)` other than the repository's top level,
  * `pushd`/`popd` stacks, CDPATH, HOME or PWD set on the line, a link made
  * on the line, a path from `/` in Git Bash on Windows other than a drive's,
- * more than 32 folders or moves), with what follows it. `flavor` is the
- * platform's paths; tests pass `win32` to read a line as Windows would.
+ * more than 32 folders or moves), with what follows it. `platform` is
+ * the machine's paths and home; tests pass `win32` and a Windows home to
+ * read a line as Windows would.
  */
 export function shellDirectories(
   line: string,
   cwd: string,
-  flavor: PlatformPath = native,
+  platform: Platform = { flavor: native, home: homedir() },
 ): Directories {
-  if (memo?.line === line && memo.cwd === cwd && memo.flavor === flavor)
+  const { flavor, home } = platform;
+  if (
+    memo?.line === line &&
+    memo.cwd === cwd &&
+    memo.platform.flavor === flavor &&
+    memo.platform.home === home
+  )
     return memo.result;
-  const result = directories(line, cwd, flavor);
-  memo = { line, cwd, flavor, result };
+  const result = directories(line, cwd, platform);
+  memo = { line, cwd, platform, result };
   return result;
 }
 
@@ -129,14 +148,14 @@ export function shellDirectories(
 let memo: {
   line: string;
   cwd: string;
-  flavor: PlatformPath;
+  platform: Platform;
   result: Directories;
 } | null = null;
 
 function directories(
   line: string,
   cwd: string,
-  flavor: PlatformPath,
+  platform: Platform,
 ): Directories {
   const { moves, after, pieces } = lineMoves(line);
   const unknown = (move: Move) => ({
@@ -149,7 +168,7 @@ function directories(
   });
   // More moves than folders could be anywhere: judged before reading any.
   if (moves.length > MAX_MOVES) return unknown(moves[0]!);
-  const context = lineContext(line, cwd, flavor);
+  const context = lineContext(line, cwd, platform);
   const targets = moves.map((move) => knownTarget(move, context));
   const first = targets.indexOf(null);
   const folders = reachAll(
@@ -164,11 +183,11 @@ function directories(
 }
 
 /** What the line itself says about where its moves go. */
-function lineContext(line: string, cwd: string, flavor: PlatformPath): Context {
+function lineContext(line: string, cwd: string, platform: Platform): Context {
   let top: string | null | undefined;
   return {
     cwd,
-    flavor,
+    platform,
     home: sets(line, "HOME"),
     pwd: sets(line, "PWD"),
     cdpath: sets(line, "CDPATH", "i") || Boolean(process.env.CDPATH),
@@ -181,7 +200,7 @@ function lineContext(line: string, cwd: string, flavor: PlatformPath): Context {
 function knownTarget(move: Move, context: Context) {
   const folder = folderOf(move, context);
   if (folder === null) return null;
-  const full = shellPath(folder, context.cwd, context.flavor);
+  const full = shellPath(folder, context.cwd, context.platform.flavor);
   // A link made on the line doesn't exist yet when it is judged.
   if (full === null || (context.links && !existsSync(full))) return null;
   return folder;

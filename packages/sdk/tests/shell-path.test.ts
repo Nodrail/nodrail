@@ -25,7 +25,9 @@ test("where a word leads from a folder, as Git Bash reads it", () => {
 });
 
 describe("the folders a Windows line can be in", () => {
-  const folders = (line: string) => shellDirectories(line, sub, win32);
+  const home = "C:\\Users\\me";
+  const folders = (line: string) =>
+    shellDirectories(line, sub, { flavor: win32, home });
 
   test.each([
     "cd C:/Users/me && ls",
@@ -46,6 +48,25 @@ describe("the folders a Windows line can be in", () => {
       sub,
       `${sub}\\Usersme`,
     ]);
+  });
+
+  test.each([
+    ["cd $HOME/x && ls", `${home}\\x`],
+    ['cd "$HOME"/x && ls', `${home}\\x`],
+    ["cd ${HOME}/x && ls", `${home}\\x`],
+    ["cd ~/x && ls", `${home}\\x`],
+    ["cd && ls", home],
+    ["cd $PWD/.. && ls", proj],
+    ['cd "$PWD"/.. && ls', proj],
+  ])(
+    "%s takes the folder as a value: a Windows home's \\ is no escape",
+    (line, folder) => {
+      expect(folders(line)).toEqual({ folders: [sub, folder], unknown: null });
+    },
+  );
+
+  test("$HOMEDIR is another variable, not $HOME", () => {
+    expect(folders("cd $HOMEDIR && ls").unknown?.move).toBe("cd");
   });
 
   test("a path from / that names no drive is somewhere Git's mounts decide", () => {
