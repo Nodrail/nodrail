@@ -140,6 +140,7 @@ const summary = (stop: RunSummaryDto["stop"]): RunSummaryDto => ({
   stop,
   active: null,
   outcome: null,
+  job: null,
 });
 
 describe("the runs list", () => {

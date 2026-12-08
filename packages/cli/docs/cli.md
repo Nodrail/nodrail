@@ -395,21 +395,21 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 
 > **Never give a token that can publish to an agent Nodrail governs.** One holding `rules:write` could rewrite the rules that hold it back. Agents and assistants get `read` tokens.
 
-| Command                                | What it does                                                                                       |
-| -------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `login`                                | Saves a personal token; `--token-stdin` to pipe it                                                 |
-| `logout`                               | Forgets the saved token                                                                            |
-| `whoami`                               | The person, workspace, role and scopes behind the token                                            |
-| `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                                |
-| `runs`                                 | Runs, each with its shared keys; `--q`, `--agent`, `--outcome`, `--range`, `--key issue=ENG-123`   |
-| `runs query [<name>]`                  | Counts finished steps by any field or key; no token needed (see [Querying steps](#querying-steps)) |
-| `run <id>`                             | One run and its timeline                                                                           |
-| `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                                |
-| `rules pull [file]`                    | The rules file, to stdout without a file                                                           |
-| `rules push <file>`                    | Previews, shows the difference, asks and publishes                                                 |
-| `workspace publish [folder]` (preview) | Makes the lock here the revision your team should run, after asking; digests only (`rules:write`)  |
-| `workspace show [folder]` (preview)    | The team's intended revision, next to the lock here and each host                                  |
-| `mcp`                                  | Serves these reads, and the one console's, to an MCP client over stdio; see [MCP](mcp.md)          |
+| Command                                | What it does                                                                                                                                    |
+| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `login`                                | Saves a personal token; `--token-stdin` to pipe it                                                                                              |
+| `logout`                               | Forgets the saved token                                                                                                                         |
+| `whoami`                               | The person, workspace, role and scopes behind the token                                                                                         |
+| `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                                                                             |
+| `runs`                                 | Runs, each with its shared keys, job and job outcome; `--q`, `--agent`, `--outcome`, `--range`, `--key issue=ENG-123`, `--job`, `--job-outcome` |
+| `runs query [<name>]`                  | Counts finished steps by any field or key; no token needed (see [Querying steps](#querying-steps))                                              |
+| `run <id>`                             | One run and its timeline                                                                                                                        |
+| `insights`                             | Decision and rule numbers; `--days 7`, `30` or `90`                                                                                             |
+| `rules pull [file]`                    | The rules file, to stdout without a file                                                                                                        |
+| `rules push <file>`                    | Previews, shows the difference, asks and publishes                                                                                              |
+| `workspace publish [folder]` (preview) | Makes the lock here the revision your team should run, after asking; digests only (`rules:write`)                                               |
+| `workspace show [folder]` (preview)    | The team's intended revision, next to the lock here and each host                                                                               |
+| `mcp`                                  | Serves these reads, and the one console's, to an MCP client over stdio; see [MCP](mcp.md)                                                       |
 
 ```sh
 nodrail login
@@ -469,9 +469,10 @@ nodrail stop billing-fix --reason "wrong branch"   # a run by its key, as nodrai
 
 `nodrail job run <name>` runs a job declared under `jobs:` in `nodrail.yaml`: it fills the brief from an event file, names the run and sets the job's keys, and then, for a `runs_on: local` job (and a `github-actions` job in its workflow), starts the host headless with nothing to prompt (`claude -p --permission-mode dontAsk`, where the hook approves what the policy allows, or `codex exec` in its `workspace-write` sandbox with approvals `never`; the brief on stdin); for a `runs_on: command` job it hands the brief to the job's own launcher. It ends what it started at the timeout and retries as declared. A person or CI runs it, never an agent: for example `nodrail job run fix-issue --event issue.json`, or with `--dry-run` to print the brief, run, environment and command line without starting anything. See [Jobs](jobs.md).
 
-| Command                                                                    | Does                                                                                        |
-| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- |
-| `job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]` | Runs a job; exits 0 succeeded, 1 failed or stopped, 3 refused, 4 not started, 124 timed out |
+| Command                                                                    | Does                                                                                                                                                                              |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]` | Runs a job; exits 0 succeeded, 1 failed or stopped, 3 refused, 4 not started, 124 timed out                                                                                       |
+| `job report started\|finished <name>`                                      | In a connected job's workflow, its reporting jobs send the attempt's start, and its end with GitHub's result (see [jobs](jobs.md#in-the-control-plane)); exits 0 whatever is sent |
 
 It runs from the locked setup only, and, unless the host runs on a launcher's side, only where the host enforces the locked policy (as `nodrail plan --require-active` reads it). Without `--github-event` the job needs a `manual` trigger. `--github-event` is for the workflow `nodrail apply` writes for a `runs_on: github-actions` job (`.github/workflows/nodrail-job-<name>.yml`, which `plan`, `status` and `destroy` treat like any setup file): it names the GitHub event, which must start one of the job's triggers. Each attempt records `run.started` and `run.finished` in the run's ledger; `nodrail-policy runs` and `nodrail runs query --list` show the job and its outcome.
 

@@ -43,6 +43,35 @@ describe("text from the server", () => {
     expect(shown.split("\n")[1]).toMatch(/ENG-7-login\s+issue=ENG-7\s+dev/);
   });
 
+  test("a run table has the job a run is, and how its newest attempt stands", () => {
+    const run = {
+      id: "r1",
+      key: "job:fix-issue:ENG-7",
+      agent_key: "dev",
+      status: "timed_out",
+      steps: 0,
+      actions: 1,
+      last_activity_at: "2026-11-12T10:00:00.000Z",
+    } as Run;
+    const shown = runsTable([
+      {
+        ...run,
+        job: { name: "fix-issue", outcome: "timed_out" },
+      },
+      {
+        ...run,
+        id: "r2",
+        status: "running",
+        job: { name: "tidy", outcome: null },
+      },
+      { ...run, id: "r3", key: "acme/feat", status: "idle", job: null },
+    ]).split("\n");
+    expect(shown[0]).toMatch(/STATUS\s+JOB\s+OUTCOME\s+STEPS/);
+    expect(shown[1]).toMatch(/timed_out\s+fix-issue\s+timed_out\s+0/);
+    expect(shown[2]).toMatch(/running\s+tidy\s+running\s+0/);
+    expect(shown[3]).toMatch(/idle\s+0\s+1/);
+  });
+
   test("an activity table does too", () => {
     const shown = activityTable([
       {

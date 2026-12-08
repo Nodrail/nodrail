@@ -1,5 +1,11 @@
 import type { Tone } from "@/components/app/tones";
 import { outcomeLabels } from "@/contracts/v1/glossary";
+import type {
+  JobOutcome,
+  JobRunner,
+  JobTrigger,
+  OutcomeBasis,
+} from "@/contracts/v1/job-runs";
 import {
   evaluationLabels,
   type RunActionDto,
@@ -42,3 +48,44 @@ export const verdictText = (step: RunStepDto) =>
 
 export const runPath = (base: string, id: string) =>
   `${base}/activity/runs/${id}`;
+
+/** How a job's attempt ended, in words and tone; one running has none. */
+export const jobOutcomeLabels: Record<
+  JobOutcome,
+  { tone: Tone; label: string }
+> = {
+  succeeded: { tone: "success", label: "Succeeded" },
+  failed: { tone: "danger", label: "Failed" },
+  timed_out: { tone: "danger", label: "Timed out" },
+  stopped: { tone: "neutral", label: "Stopped" },
+  refused: { tone: "warning", label: "Refused by a run limit" },
+  not_started: { tone: "warning", label: "Not started" },
+  unknown: { tone: "neutral", label: "Unknown: its runner stopped" },
+};
+
+/** An attempt's outcome, or that it still runs. */
+export const attemptOutcome = (outcome: JobOutcome | null) =>
+  outcome
+    ? jobOutcomeLabels[outcome]
+    : { tone: "neutral" as const, label: "Running" };
+
+/** Whom an attempt's outcome is from, in words. */
+export const outcomeBasisLabels: Record<OutcomeBasis, string> = {
+  runner: "as nodrail job run reported it",
+  github: "as GitHub ended the job that ran the agent",
+  hint: "as that job reported it, which agrees with GitHub's result",
+};
+
+/** What started a job's attempt, in words. */
+export const jobTriggerLabels: Record<JobTrigger, string> = {
+  manual: "Started by hand",
+  github: "A GitHub event",
+  schedule: "A schedule",
+};
+
+/** Where a job's attempt ran, in words. */
+export const jobRunnerLabels: Record<JobRunner, string> = {
+  local: "Local",
+  "github-actions": "GitHub Actions",
+  command: "Your launcher",
+};

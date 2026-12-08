@@ -52,6 +52,7 @@ const verifierRow = z.object({
   allowed_refs: z.array(z.string()),
   environments: z.array(z.string()),
   accepts_outcomes: z.boolean(),
+  accepts_runs: z.boolean(),
   created_by: z.string(),
   created_at: z.date(),
   revoked_at: z.date().nullable(),
@@ -70,6 +71,7 @@ const toDto = (
   allowedRefs: row.allowed_refs,
   environments: row.environments,
   acceptsOutcomes: row.accepts_outcomes,
+  acceptsRuns: row.accepts_runs,
   audience: evidenceAudience(workspaceId),
   createdBy: row.created_by,
   createdAt: row.created_at.toISOString(),
@@ -78,7 +80,7 @@ const toDto = (
 
 const selectVerifiers = `
   SELECT v.id, v.name, v.repository_id, v.repository, v.job_workflow_ref,
-         v.allowed_refs, v.accepts_outcomes, v.created_at, v.revoked_at, u.display_name AS created_by,
+         v.allowed_refs, v.accepts_outcomes, v.accepts_runs, v.created_at, v.revoked_at, u.display_name AS created_by,
          ARRAY(SELECT e.slug FROM nodrail.environments e
                WHERE e.workspace_id = v.workspace_id
                  AND e.id = ANY(v.environment_ids)
@@ -185,10 +187,28 @@ export async function revokeVerifier(
   return oneVerifier(context, id);
 }
 
+/** What an admin may switch on a verifier, each audited on its own. */
+const SWITCHES = [
+  {
+    column: "accepts_outcomes",
+    eventType: "evidence.verifier_outcomes",
+    on: "verifier_outcomes_on",
+    off: "verifier_outcomes_off",
+    what: "PR outcomes",
+  },
+  {
+    column: "accepts_runs",
+    eventType: "evidence.verifier_runs",
+    on: "verifier_runs_on",
+    off: "verifier_runs_off",
+    what: "job runs",
+  },
+] as const;
+
 /**
- * Lets a verifier's workflow send PR outcomes, or stops it (M3). Its
- * outcomes already stored stay; a revoked verifier can't be changed.
- * Setting what is already set changes nothing and audits nothing.
+ * Lets a verifier's workflow send PR outcomes (M3) or a job's runs (J3),
+ * or stops it. What it already sent stays; a revoked verifier can't be
+ * changed. Setting what is already set changes nothing and audits nothing.
  */
 export async function updateVerifier(
   context: WorkspaceContext,
@@ -209,25 +229,27 @@ export async function updateVerifier(
   if (!current) throw new AppError("NOT_FOUND");
   if (current.revoked)
     throw new AppError("INVALID_INPUT", "A revoked verifier can't be changed.");
-  // An UPDATE answers its rows and how many it changed.
-  const [, changed]: [unknown, number] = await context.manager.query(
-    `UPDATE nodrail.evidence_verifiers SET accepts_outcomes = $3
-     WHERE workspace_id = $1 AND id = $2 AND accepts_outcomes <> $3`,
-    [context.workspaceId, id, input.accepts_outcomes],
-  );
-  if (changed > 0)
-    await recordAudit(context, {
-      eventType: "evidence.verifier_outcomes",
-      decisionCode: input.accepts_outcomes
-        ? "verifier_outcomes_on"
-        : "verifier_outcomes_off",
-      payload: {
-        subject: current.name,
-        detail: input.accepts_outcomes
-          ? "May send PR outcomes"
-          : "May no longer send PR outcomes",
-      },
-    });
+  for (const switched of SWITCHES) {
+    const on = input[switched.column];
+    if (on === undefined) continue;
+    // An UPDATE answers its rows and how many it changed.
+    const [, changed]: [unknown, number] = await context.manager.query(
+      `UPDATE nodrail.evidence_verifiers SET ${switched.column} = $3
+       WHERE workspace_id = $1 AND id = $2 AND ${switched.column} <> $3`,
+      [context.workspaceId, id, on],
+    );
+    if (changed > 0)
+      await recordAudit(context, {
+        eventType: switched.eventType,
+        decisionCode: on ? switched.on : switched.off,
+        payload: {
+          subject: current.name,
+          detail: on
+            ? `May send ${switched.what}`
+            : `May no longer send ${switched.what}`,
+        },
+      });
+  }
   return oneVerifier(context, id);
 }
 

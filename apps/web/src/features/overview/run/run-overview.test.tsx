@@ -36,6 +36,7 @@ const run = (overrides: Partial<RunOverviewDto> = {}): RunOverviewDto => ({
   agents: [],
   holding: null,
   status: "running",
+  job: null,
   usage: {
     source: "telemetry",
     costUsd: "1.5",

@@ -6,7 +6,12 @@ import type { RunStatus, RunSummaryDto } from "@/contracts/v1/runs";
 import { plural } from "@/lib/text";
 import { timeAgo } from "@/lib/time";
 import { holdLabel, outcomeLabels } from "@/contracts/v1/glossary";
-import { reportTone, runPath } from "../presentation";
+import {
+  attemptOutcome,
+  jobOutcomeLabels,
+  reportTone,
+  runPath,
+} from "../presentation";
 import {
   DataActionsCell,
   DataActionsHeading,
@@ -23,6 +28,7 @@ export const runStatuses: Record<RunStatus, { tone: Tone; label: string }> = {
   held: { tone: "warning", label: outcomeLabels.held },
   running: { tone: "neutral", label: "Step in progress" },
   idle: { tone: "neutral", label: "Idle" },
+  ...jobOutcomeLabels,
 };
 
 /** Each step agent with its steps: "dev 2 · qa 2". */
@@ -99,16 +105,56 @@ export const keyRunsHref = (base: string, name: string, value: string) =>
     "runs",
   );
 
+/** Activity's runs of one declared job. */
+export const jobRunsHref = (base: string, job: string) =>
+  activityHref(`${base}/activity`, { ...clearedQuery, job }, "runs");
+
+/**
+ * The declared job a run is, linking to its other runs, and how its newest
+ * attempt stands, with which attempt it is.
+ */
+function JobCell({ run, base }: { run: RunSummaryDto; base: string }) {
+  const { job } = run;
+  if (!job) return <td data-blank>—</td>;
+  const newest = job.attempts[0];
+  const standing = attemptOutcome(job.outcome);
+  return (
+    <td>
+      <Link
+        data-slot="run-job"
+        className="underline-offset-4 hover:underline"
+        href={jobRunsHref(base, job.name)}
+        aria-label={`Runs of job ${job.name}`}
+      >
+        <code>{job.name}</code>
+      </Link>
+      <small>
+        <StatusBadge tone={standing.tone}>{standing.label}</StatusBadge>
+        {newest && newest.attempt > 1 ? ` attempt ${newest.attempt}` : null}
+      </small>
+    </td>
+  );
+}
+
 /** Actions a gate or budget denied so far. */
 function HeldCell({ run }: { run: RunSummaryDto }) {
   return <td>{run.held ? plural(run.held, "action") : "None"}</td>;
 }
 
-/** How a run stands: stopped by a person or a loop guard, else its status. */
-export const runStatusOf = (run: Pick<RunSummaryDto, "stop" | "status">) =>
+/**
+ * How a run stands: stopped by a person or a loop guard, else its status;
+ * a declared job's run still running says so.
+ */
+export const runStatusOf = (
+  run: Pick<RunSummaryDto, "stop" | "status"> & {
+    job?: RunSummaryDto["job"];
+  },
+) =>
   run.stop
     ? { tone: "danger" as const, label: "Stopped" }
-    : runStatuses[run.status];
+    : run.status === "running" && run.job
+      ? { ...runStatuses.running, label: "Job running" }
+      : runStatuses[run.status];
 
 /** How the run stands, and the gate or budget holding it, if one is. */
 function StatusCell({ run }: { run: RunSummaryDto }) {
@@ -157,6 +203,7 @@ export function RunsTable({
         <tr>
           <th scope="col">Run</th>
           <th scope="col">Keys</th>
+          <th scope="col">Job</th>
           <th scope="col">Agents and steps</th>
           <th scope="col">Verdicts</th>
           <th scope="col">Stopped actions</th>
@@ -176,6 +223,7 @@ export function RunsTable({
               <small>{run.agentKey ?? run.installationName}</small>
             </td>
             <KeysCell run={run} base={base} />
+            <JobCell run={run} base={base} />
             <StepsCell run={run} />
             <VerdictsCell run={run} />
             <HeldCell run={run} />

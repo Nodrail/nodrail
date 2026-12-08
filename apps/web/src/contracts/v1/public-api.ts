@@ -12,6 +12,7 @@ import { SPEND_BREAKDOWNS, SPEND_RANGES } from "./usage";
 import { OUTCOME_BREAKDOWNS, OUTCOME_RANGES } from "./outcomes";
 import { stepQuery, stepQueryFromParams } from "@nodrail/sdk";
 import { keyBreakdown, keyFilters } from "./keys";
+import { jobName, jobOutcomes } from "./job-runs";
 
 /**
  * The personal API's queries and bodies. Unlike a page's URL, where anything
@@ -78,6 +79,10 @@ export const runsApiQuery = apiQuery({
   ...search,
   /** Runs with these values of declared keys (`key.issue=ENG-123`). */
   keys: keyFilters.optional(),
+  /** Runs of this declared job (J3). */
+  job: jobName.optional(),
+  /** Runs whose job's newest attempt stands so: as it ended, or `unknown`. */
+  job_outcome: z.enum(jobOutcomes).optional(),
   cursor,
   limit,
 });

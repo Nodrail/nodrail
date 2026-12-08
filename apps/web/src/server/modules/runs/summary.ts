@@ -26,6 +26,13 @@ import {
   RUN_ACTIVITY_SQL,
   runActivityJson,
 } from "@/server/modules/coordination";
+import {
+  JOB_ATTEMPT_JOIN,
+  jobRunsFilter,
+  RUN_JOB_SQL,
+  runJobJson,
+  toRunJob,
+} from "@/server/modules/job-runs/reads";
 
 const PAGE_SIZE = 50;
 
@@ -55,6 +62,7 @@ const summaryRow = z.object({
   holding: z.custom<RunHoldDto>().nullable(),
   ...stopRow,
   active: runActivityJson,
+  job: runJobJson,
 });
 
 const decisionCallers = `
@@ -101,7 +109,8 @@ const summarySelect = `
           ORDER BY ar.run_seq DESC NULLS LAST, ar.created_at DESC
           LIMIT 1) AS holding,
          ${stopColumns},
-         ${RUN_ACTIVITY_SQL("r")} AS active
+         ${RUN_ACTIVITY_SQL("r")} AS active,
+         ${RUN_JOB_SQL("r")} AS job
   FROM nodrail.runs r
   JOIN nodrail.installations i
     ON i.workspace_id = r.workspace_id AND i.id = r.installation_id
@@ -111,11 +120,18 @@ const summarySelect = `
     SELECT decision.agent FROM (${decisionCallers}) decision
     ORDER BY (decision.agent_id <> i.agent_id) DESC, decision.run_seq DESC
     LIMIT 1
-  ) primary_caller ON true`;
+  ) primary_caller ON true
+  ${JOB_ATTEMPT_JOIN("r")}`;
 
+/**
+ * A job's run stands as its newest attempt: as it ended, or `unknown`
+ * past its deadline; while it runs, held or running. Any other run: held,
+ * a step running, or idle.
+ */
 function statusOf(row: SummaryRow): RunStatus {
+  if (row.job?.outcome) return row.job.outcome;
   if (row.holding) return "held";
-  return row.running ? "running" : "idle";
+  return row.running || row.job ? "running" : "idle";
 }
 
 type SummaryRow = z.infer<typeof summaryRow>;
@@ -173,6 +189,7 @@ const toSummary = (
   stop: toStop(row),
   active: row.active,
   outcome,
+  job: toRunJob(row.job),
 });
 
 /** Runs with an action this outcome describes; the event list's outcomes. */
@@ -187,8 +204,9 @@ const outcomeExists = `
 
 /**
  * Runs in this environment, the most recently active first, narrowed by
- * Activity's shared filters (search, agent, outcome and time range) and to
- * values of declared keys (through runs_by_keys).
+ * Activity's shared filters (search, agent, outcome and time range), to
+ * values of declared keys (through runs_by_keys), and to a declared job
+ * and how its newest attempt stands.
  */
 export async function listRuns(
   context: WorkspaceContext,
@@ -215,6 +233,7 @@ export async function listRuns(
          AND ($7::timestamptz IS NULL
               OR (r.last_activity_at, r.id) < ($7::timestamptz, $8::uuid))
          AND ($10::jsonb IS NULL OR r.keys @> $10::jsonb)
+         ${jobRunsFilter("r", { workspace: "$1", environment: "$2" }, { param: "$11", on: !!query.job }, { param: "$12", on: query.job_outcome !== "all" })}
        ORDER BY r.last_activity_at DESC, r.id DESC
        LIMIT $9`,
       [
@@ -228,6 +247,9 @@ export async function listRuns(
         cursor.id,
         pageSize + 1,
         Object.keys(query.keys).length ? query.keys : null,
+        // Read only when filtering by them (jobRunsFilter).
+        query.job || null,
+        query.job_outcome === "all" ? null : query.job_outcome,
       ],
     ),
   );

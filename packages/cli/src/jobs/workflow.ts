@@ -5,7 +5,9 @@
 // machine, then runs `nodrail job run`, which checks the event again and
 // runs the job as it would here. Nothing from the event is ever written
 // into a `run:` script: the event reaches nodrail as a file
-// ($GITHUB_EVENT_PATH), so no event text can become a command.
+// ($GITHUB_EVENT_PATH), so no event text can become a command. In a
+// connected project, two reporting jobs around it send the lifecycle with
+// their OIDC tokens (workflow-report.ts); the agent's job has none.
 import {
   GITHUB_MANUAL,
   GITHUB_SCHEDULE,
@@ -21,17 +23,10 @@ import {
   type SetupJob,
 } from "@nodrail/sdk/yaml";
 import type { DesiredFile } from "../setup/team-files.ts";
+import { CHECKOUT, ON_PATH, quoted, setupSteps } from "./workflow-parts.ts";
+import { reportingJob } from "./workflow-report.ts";
 
-/**
- * The actions the workflow uses, pinned by full commit, as this
- * repository's own workflows pin them (a test keeps them the same).
- */
-export const WORKFLOW_ACTIONS = {
-  checkout:
-    "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
-  setupNode:
-    "actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0",
-};
+export { WORKFLOW_ACTIONS } from "./workflow-parts.ts";
 
 /** The host's npm package, and the version installed when `tested:` names none. */
 export const HOST_PACKAGES = {
@@ -50,9 +45,6 @@ const PERMISSION_WHY = {
   issues: "issues and their comments",
   "pull-requests": "pull requests",
 };
-
-/** A string as YAML reads it: JSON's double-quoted form is YAML's too. */
-const quoted = (text: string) => JSON.stringify(text);
 
 /** A value as a GitHub expression literal. */
 const literal = (value: FilterValue) =>
@@ -272,7 +264,11 @@ function concurrencyGroup(job: SetupJob) {
     : `nodrail-job-${job.name}`;
 }
 
-/** The token's permissions: reading the code, and what the job declares. */
+/**
+ * The token's permissions: reading the code, and what the job declares.
+ * Never `id-token`: in a connected project, the reporting jobs around it
+ * hold the OIDC tokens (workflow-report.ts).
+ */
 function permissionLines(job: SetupJob) {
   const declared = job.github?.permissions ?? {};
   const contents = declared.contents ?? "read";
@@ -288,6 +284,10 @@ function permissionLines(job: SetupJob) {
   }
   return lines;
 }
+
+/** Whether the project is connected to a control plane that decides. */
+const connectedTo = (setup: Pick<ProjectSetup, "connect">) =>
+  setup.connect?.decide === "cloud";
 
 /** Whether the job's token may write anything: the agent then gets it. */
 const writes = (job: SetupJob) =>
@@ -320,50 +320,76 @@ export function workflowVersions(
   };
 }
 
-/** Where the workflow installs nodrail and the host, outside the checkout. */
-const INSTALLED = '"$RUNNER_TEMP/nodrail"';
 /**
- * What puts them first on a step's PATH: a folder holding only `nodrail`
- * and the host, so no other package's command (installed with them) can
- * stand in for `git`, `gh` or anything else the agent runs.
+ * The job that runs the agent. In a connected project it comes after the
+ * start's job (unless that one was skipped: the job's filter is there),
+ * and tells the end's job the outcome and exit code `nodrail job run`
+ * reported, as hints.
  */
-const ON_PATH = 'export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"';
-
-/**
- * Installs nodrail and the host, before any secret is in the environment:
- * into a folder of their own, with no package's scripts run; then checks
- * every installed package's registry signature (npm can't for a global
- * install); then runs the host's own install script, which places its
- * native binary from a package just checked. Only the two packages named
- * are pinned: what they depend on resolves when it runs, as a workflow has
- * no lockfile of its own.
- */
-const installLines = (
-  version: string,
-  host: { name: string; version: string; bin: string },
-) => [
-  `mkdir -p ${INSTALLED}/bin && cd ${INSTALLED}`,
-  `echo '{"private":true}' > package.json`,
-  `npm install --ignore-scripts --no-audit --no-fund @nodrail/cli@${version} ${host.name}@${host.version}`,
-  "npm audit signatures",
-  `npm rebuild ${host.name}`,
-  "ln -s ../node_modules/.bin/nodrail bin/nodrail",
-  `ln -s ../node_modules/.bin/${host.bin} bin/${host.bin}`,
-];
-
-/** The workflow file of one job, as `nodrail` at `version` runs it. */
-export function jobWorkflow(
+function agentJob(
   job: SetupJob,
-  setup: Pick<ProjectSetup, "tested">,
-  version: string,
-): DesiredFile {
-  const versions = workflowVersions(job, setup.tested);
-  const condition = jobCondition(job);
+  input: { connected: boolean; condition: string | null; setup: string[] },
+) {
+  const { connected, condition } = input;
   const secrets = secretLines(job);
   const env = (extra: string[] = []) =>
     secrets.length || extra.length
       ? ["        env:", ...secrets, ...extra]
       : [];
+  return [
+    "  run:",
+    `    name: ${quoted(`nodrail job run ${job.name}`)}`,
+    ...(connected
+      ? [
+          "    needs: started",
+          `    if: ${quoted("!cancelled() && needs.started.result != 'skipped'")}`,
+        ]
+      : condition
+        ? [`    if: ${quoted(condition)}`]
+        : []),
+    // On the job, after its if: an event the filter skips never takes
+    // the place of a run waiting in the group.
+    "    concurrency:",
+    `      group: ${quoted(concurrencyGroup(job))}`,
+    "      cancel-in-progress: false",
+    "    runs-on: ubuntu-latest",
+    `    timeout-minutes: ${workflowMinutes(job)}`,
+    "    permissions:",
+    ...permissionLines(job),
+    ...(connected
+      ? [
+          "    outputs:",
+          "      outcome: ${{ steps.job.outputs.outcome }}",
+          "      exit_code: ${{ steps.job.outputs.exit_code }}",
+        ]
+      : []),
+    "    steps:",
+    ...CHECKOUT,
+    ...input.setup,
+    "      - name: Set up the team",
+    ...env(),
+    "        run: |",
+    `          ${ON_PATH}`,
+    `          nodrail apply --runtime ${job.host} --yes`,
+    "      - name: Run the job",
+    ...(connected ? ["        id: job"] : []),
+    ...env(writes(job) ? ["          GH_TOKEN: ${{ github.token }}"] : []),
+    "        run: |",
+    `          ${ON_PATH}`,
+    `          nodrail job run ${job.name} --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"`,
+  ];
+}
+
+/** The workflow file of one job, as `nodrail` at `version` runs it. */
+export function jobWorkflow(
+  job: SetupJob,
+  setup: Pick<ProjectSetup, "tested" | "connect">,
+  version: string,
+): DesiredFile {
+  const versions = workflowVersions(job, setup.tested);
+  const connected = connectedTo(setup);
+  const condition = jobCondition(job);
+  const reporting = { name: job.name, condition, node: versions.node, version };
   const text = [
     `# Written by nodrail apply for job ${job.name} in nodrail.yaml. Don't edit it:`,
     "# change the job, run nodrail policy lock, then nodrail apply.",
@@ -374,43 +400,13 @@ export function jobWorkflow(
     "permissions: {}",
     "",
     "jobs:",
-    "  run:",
-    `    name: ${quoted(`nodrail job run ${job.name}`)}`,
-    ...(condition ? [`    if: ${quoted(condition)}`] : []),
-    // On the job, after its if: an event the filter skips never takes
-    // the place of a run waiting in the group.
-    "    concurrency:",
-    `      group: ${quoted(concurrencyGroup(job))}`,
-    "      cancel-in-progress: false",
-    "    runs-on: ubuntu-latest",
-    `    timeout-minutes: ${workflowMinutes(job)}`,
-    "    permissions:",
-    ...permissionLines(job),
-    "    steps:",
-    "      - name: Check out the repository",
-    `        uses: ${WORKFLOW_ACTIONS.checkout}`,
-    "        with:",
-    "          persist-credentials: false",
-    "      - name: Set up Node",
-    `        uses: ${WORKFLOW_ACTIONS.setupNode}`,
-    "        with:",
-    `          node-version: ${quoted(versions.node)}`,
-    "      - name: Install nodrail and the host",
-    "        # Only @nodrail/cli and the host are pinned; what they depend on",
-    "        # resolves now. npm audit signatures checks every package's",
-    "        # registry signature before any package's script runs.",
-    "        run: | # zizmor: ignore[adhoc-packages]",
-    ...installLines(version, versions.host).map((line) => `          ${line}`),
-    "      - name: Set up the team",
-    ...env(),
-    "        run: |",
-    `          ${ON_PATH}`,
-    `          nodrail apply --runtime ${job.host} --yes`,
-    "      - name: Run the job",
-    ...env(writes(job) ? ["          GH_TOKEN: ${{ github.token }}"] : []),
-    "        run: |",
-    `          ${ON_PATH}`,
-    `          nodrail job run ${job.name} --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"`,
+    ...(connected ? reportingJob("started", reporting) : []),
+    ...agentJob(job, {
+      connected,
+      condition,
+      setup: setupSteps(versions.node, version, versions.host),
+    }),
+    ...(connected ? reportingJob("finished", reporting) : []),
     "",
   ].join("\n");
   return {
@@ -422,7 +418,7 @@ export function jobWorkflow(
 
 /** Every `runs_on: github-actions` job's workflow. */
 export const jobWorkflows = (
-  setup: Pick<ProjectSetup, "jobs" | "tested">,
+  setup: Pick<ProjectSetup, "jobs" | "tested" | "connect">,
   version: string,
 ) =>
   setup.jobs

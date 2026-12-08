@@ -7,7 +7,7 @@ Usage: nodrail <command> [options]
   logout                 Forget the saved token
   whoami                 The person, workspace, role and scopes behind the token
   activity               Events; --q --agent --outcome --kind --range --run
-  runs                   Runs; --q --agent --outcome --range --key name=value
+  runs                   Runs; --q --agent --outcome --range --key name=value --job --job-outcome
   runs query [<name>]    Count finished steps by any field or key; --group-by --measure
   run <id>               One run and its timeline
   insights               Decision and rule numbers; --days 7|30|90
@@ -62,6 +62,9 @@ Runs on this machine (a person runs these, never an agent)
   job run <name>                 Run a job nodrail.yaml declares: the host headless here, or its
                                  command; the brief from --event <file.json>; in its GitHub
                                  workflow, --github-event names the event; --dry-run shows it (preview)
+  job report started|finished <name>
+                                 In a connected job's workflow, its reporting jobs send the
+                                 attempt's start and end with their OIDC token (preview)
   stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed
   resume [run]                   Resume a stopped local run
   leases list                    List the run limit leases held in this Git clone

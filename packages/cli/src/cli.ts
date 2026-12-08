@@ -122,7 +122,7 @@ const commands: Record<string, Entry> = {
     options: [...listing, "kind", "run"],
     validate: noArgs,
   },
-  runs: runsEntry([...listing, "key"]),
+  runs: runsEntry([...listing, "key", "job", "job-outcome"]),
   run: {
     run,
     options: [],

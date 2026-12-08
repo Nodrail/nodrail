@@ -32,6 +32,14 @@ export function keyFilters(values: Values): Query {
   return filters;
 }
 
+/** `--job` and `--job-outcome`, as the API names them. */
+const jobFilters = (values: Values): Query => ({
+  ...(values.job !== undefined ? { job: String(values.job) } : {}),
+  ...(values["job-outcome"] !== undefined
+    ? { job_outcome: String(values["job-outcome"]) }
+    : {}),
+});
+
 const more = (cursor: string | null) =>
   cursor ? `\nMore: --cursor ${cursor}` : "";
 
@@ -67,6 +75,7 @@ export async function runs(command: Command) {
       "limit",
       "cursor",
     ]),
+    ...jobFilters(command.values),
     ...keyFilters(command.values),
   });
   command.print(page, () => runsTable(page.items) + more(page.next_cursor));

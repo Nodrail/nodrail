@@ -72,6 +72,8 @@ export const activityCatalog = {
   verifier_outcomes_off: change(
     "Evidence verifier no longer sends PR outcomes",
   ),
+  verifier_runs_on: change("Evidence verifier may send job runs"),
+  verifier_runs_off: change("Evidence verifier no longer sends job runs"),
   budget_reconciled: change("Budget reservation reconciled"),
   run_stopped: change("Run stopped"),
   run_resumed: change("Run resumed"),

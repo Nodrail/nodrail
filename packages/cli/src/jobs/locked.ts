@@ -1,0 +1,130 @@
+// What `nodrail job run` and `nodrail job report` both read: the job as
+// the locked setup declares it, with the locked policy, and its run from
+// the event: what started it, its brief, its keys and its name.
+import { randomUUID } from "node:crypto";
+import { resolve } from "node:path";
+import type { KeyDeclarations } from "@nodrail/sdk";
+import type { Environment } from "@nodrail/sdk/ledger";
+import {
+  BriefError,
+  compilePolicies,
+  prepareJob,
+  type JobOutcome,
+  type SetupJob,
+} from "@nodrail/sdk/yaml";
+import type { Command } from "../context.ts";
+import { CliError, ExitStatus } from "../io.ts";
+import { readBounded } from "../read-bounded.ts";
+import { frozenPolicy } from "../commands/project.ts";
+import { triggerOf } from "./runner.ts";
+
+/** An event file is read up to this size. */
+const MAX_EVENT_BYTES = 1024 * 1024;
+
+/** The exit code each outcome ends `nodrail job run` with. */
+export const OUTCOME_EXIT: Record<JobOutcome, number> = {
+  succeeded: 0,
+  failed: 1,
+  stopped: 1,
+  refused: 3,
+  not_started: 4,
+  timed_out: 124,
+};
+
+/** The event a run is started with: an object read from a JSON file, or none. */
+function readEvent(command: Command) {
+  const file = command.values.event;
+  if (file === undefined) return {};
+  let bytes: Buffer | null;
+  try {
+    bytes = readBounded(resolve(command.io.cwd, file), MAX_EVENT_BYTES);
+  } catch (error) {
+    throw new CliError(
+      `The event ${file} can't be read: ${(error as Error).message}`,
+    );
+  }
+  if (bytes === null)
+    throw new CliError(`The event ${file} is over ${MAX_EVENT_BYTES} bytes.`);
+  let event: unknown;
+  try {
+    event = JSON.parse(bytes.toString("utf8"));
+  } catch {
+    throw new CliError(`The event ${file} isn't JSON.`);
+  }
+  if (event === null || typeof event !== "object" || Array.isArray(event))
+    throw new CliError(`The event ${file} isn't a JSON object.`);
+  return event;
+}
+
+/** The job as the locked setup declares it, with the locked policy. */
+export function lockedJob(command: Command, name: string) {
+  const { io } = command;
+  const frozen = frozenPolicy({ root: io.cwd, home: io.home });
+  const job = frozen.setup.jobs.find((each) => each.name === name);
+  if (!job)
+    throw new CliError(
+      frozen.setup.jobs.length
+        ? `nodrail.yaml declares no job ${name}; it declares ${frozen.setup.jobs.map((each) => each.name).join(", ")}.`
+        : `nodrail.yaml declares no jobs; add one under jobs:.`,
+    );
+  const compiled = compilePolicies([
+    { name: "the locked policy", text: frozen.text },
+  ]);
+  if (!compiled.ok)
+    throw new CliError(
+      `The locked policy doesn't compile: ${compiled.issues.map((issue) => issue.message).join("; ")}`,
+    );
+  return { job, setup: frozen.setup, document: compiled.document };
+}
+
+/**
+ * What names a run whose job has no fields: random on a machine; in a
+ * workflow, its GitHub run attempt, so the job that reports its start
+ * and the job that runs it name the same run.
+ */
+export function runIdOf(env: Environment) {
+  const run = env.GITHUB_RUN_ID;
+  const attempt = env.GITHUB_RUN_ATTEMPT || "1";
+  return env.GITHUB_ACTIONS === "true" &&
+    run &&
+    /^[0-9]{1,20}$/.test(run) &&
+    /^[1-9][0-9]{0,4}$/.test(attempt)
+    ? `github-${run}-${attempt}`
+    : randomUUID();
+}
+
+/** A job that can't be started, before its run is known: exit 4, nothing recorded. */
+export const notStarted = (name: string, why: string) =>
+  new ExitStatus(
+    `Job ${name} wasn't started: ${why}`,
+    OUTCOME_EXIT.not_started,
+  );
+
+/** What started the run, and the run, its brief and keys from the event. */
+export function prepare(
+  command: Command,
+  job: SetupJob,
+  keys: KeyDeclarations,
+) {
+  try {
+    const event = readEvent(command);
+    const trigger = triggerOf(command, job, event);
+    const prepared = prepareJob(
+      job,
+      { event, job: { name: job.name, trigger } },
+      keys,
+      runIdOf(command.io.env),
+    );
+    return { ...prepared, trigger };
+  } catch (error) {
+    if (error instanceof BriefError)
+      throw notStarted(
+        job.name,
+        `its brief can't be filled: ${error.message}.`,
+      );
+    if (error instanceof CliError) throw notStarted(job.name, error.message);
+    throw error;
+  }
+}
+
+export type Prepared = ReturnType<typeof prepare>;

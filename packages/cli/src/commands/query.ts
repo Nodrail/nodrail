@@ -195,7 +195,15 @@ export function checkRunsArgs({
     return;
   }
   if (args[0] !== "query" || args.length > 2) throw new UsageError(QUERY_USAGE);
-  for (const flag of ["q", "outcome", "range", "cursor", "limit"] as const)
+  for (const flag of [
+    "q",
+    "outcome",
+    "range",
+    "cursor",
+    "limit",
+    "job",
+    "job-outcome",
+  ] as const)
     if (values[flag] !== undefined)
       throw new UsageError(`\`nodrail runs query\` doesn't take --${flag}.`);
   if (

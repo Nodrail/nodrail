@@ -197,8 +197,7 @@ export function acceptedBy(
   return requirements
     .map((requirement) => {
       // Nothing to accept by: no verdicts and no contract to read where with.
-      if (!requirement.contract && !requirement.verdicts.length)
-        return "false";
+      if (!requirement.contract && !requirement.verdicts.length) return "false";
       const parts = [`agent = ${params.add(requirement.agent)}`];
       if (requirement.contract)
         parts.push(

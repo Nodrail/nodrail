@@ -35,7 +35,7 @@ A person who doesn't see the whole workspace sees every PR but only their own us
 ## Set it up
 
 1. **Add a verifier** for the workflow, as for evidence (`POST /api/v1/verifiers`, admins only), with the repository's numeric id, the exact workflow ref (`owner/repo/.github/workflows/nodrail-outcomes.yml@refs/heads/main`), `allowed_refs: ["refs/heads/main"]` and the environment.
-2. **Let it send outcomes**: `PATCH /api/v1/verifiers/{id}` with `{"accepts_outcomes": true}`. A verifier sends none until an admin says so, and turning it off stops new ones and keeps those already stored.
+2. **Let it send outcomes**: `PATCH /api/v1/verifiers/{id}` with `{"accepts_outcomes": true}`. A verifier sends none until an admin says so, and turning it off stops new ones and keeps those already stored. A job workflow (`.github/workflows/nodrail-job-*.yml`, or any workflow an active verifier lets send [job runs](jobs.md#in-the-control-plane)) is refused (`job-workflow`): it runs an agent.
 3. **Copy the workflow** [`examples/workflows/nodrail-outcomes.yml`](../examples/workflows/nodrail-outcomes.yml) to `.github/workflows/` and set the repository variables `NODRAIL_WORKSPACE` (the workspace's id) and `NODRAIL_ENVIRONMENT`. If your default branch isn't `main`, name it in `on.push.branches` (the job reads the branch's name itself). It runs on each push to the default branch, reading the last 10 days, and daily, reading 30, so each PR's churn is counted once its window passes.
 
 The job needs `id-token: write`, `contents: read` and `pull-requests: read`, and a full clone (`actions/checkout` with `fetch-depth: 0`): a shallow one is refused. Git 2.38 or later is needed for `merge-tree --write-tree`; GitHub's runners have it.

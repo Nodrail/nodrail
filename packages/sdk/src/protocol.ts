@@ -10,14 +10,17 @@ export const CANONICALIZER_VERSION = 1;
 /**
  * What a control plane may read beyond the requests every server since
  * `@nodrail/sdk` 0.12.0 reads, each named by the field it adds: a run's
- * shared `keys`, and a declared receipt sent `checked`. A server answers
- * the ones it reads at `GET /api/v1/runtime/capabilities`; one without that
- * route reads none of them. Senders leave out what the server doesn't read.
+ * shared `keys`, a declared receipt sent `checked`, and a job's attempt
+ * starting and ending (`lifecycle`, at `POST /runtime/runs/lifecycle`). A
+ * server answers the ones it reads at `GET /api/v1/runtime/capabilities`;
+ * one without that route reads none of them. Senders leave out what the
+ * server doesn't read.
  */
 export const CONTROL_PLANE_FEATURES = [
   "run.keys",
   "receipt.checked",
   "decision.recorded",
+  "run.lifecycle",
 ] as const;
 export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
 

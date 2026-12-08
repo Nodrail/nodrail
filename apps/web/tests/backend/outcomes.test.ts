@@ -40,7 +40,7 @@ import {
   now,
   REPOSITORY,
   REPOSITORY_ID,
-  refusesUnsigned,
+  refusesMalformed,
   useIssuer,
 } from "./oidc-issuer";
 import {
@@ -819,9 +819,7 @@ describe("the route", () => {
   const post = ciPost(outcomesRoute.POST, "outcomes");
 
   test("answers refusals with their code", async () => {
-    await refusesUnsigned(post, MAX_OUTCOME_BODY_BYTES);
-    const text = await post("not json", { authorization: "Bearer a.b.c" });
-    expect(text.status).toBe(422);
+    await refusesMalformed(post, MAX_OUTCOME_BODY_BYTES);
   });
 });
 

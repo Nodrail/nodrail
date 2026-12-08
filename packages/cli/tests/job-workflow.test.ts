@@ -116,7 +116,10 @@ const jobs = Object.entries(jobsField.parse(JOBS)).map(
 const workflow = (job: SetupJob, tested = null as SetupJob["host"] | null) =>
   jobWorkflow(
     job,
-    { tested: tested ? { [tested]: "2.1.400" } : null },
+    {
+      tested: tested ? { [tested]: "2.1.400" } : null,
+      connect: null,
+    },
     "1.2.3",
   );
 const parsed = (job: SetupJob) =>
@@ -146,6 +149,79 @@ describe("a job's workflow", () => {
       );
     },
   );
+
+  test("connected: the agent's job has no OIDC token; two reporting jobs around it hold one", async () => {
+    const job = jobs.find((one) => one.name === "on-issue")!;
+    const text = jobWorkflow(
+      job,
+      {
+        tested: null,
+        connect: {
+          url: "https://nodrail.example",
+          workspace: "acme",
+          environment: "production",
+          decide: "cloud",
+          enforce: "on",
+        },
+      },
+      "1.2.3",
+    ).content.toString();
+    await expect(text).toMatchFileSnapshot(
+      join(FIXTURES, "nodrail-job-connected.yml"),
+    );
+    type Job = {
+      if?: string;
+      needs?: string | string[];
+      permissions: Record<string, string>;
+      outputs?: Record<string, string>;
+      steps: { uses?: string; run?: string; env?: Record<string, string> }[];
+    };
+    const { jobs: all } = parse(text) as { jobs: Record<string, Job> };
+    expect(Object.keys(all)).toEqual(["started", "run", "finished"]);
+    const { started, run, finished } = all as Record<string, Job>;
+    // The agent's job: no OIDC token, after the start, its outcome as hints.
+    expect(run!.permissions["id-token"]).toBeUndefined();
+    expect(run!.needs).toBe("started");
+    expect(run!.if).toBe("!cancelled() && needs.started.result != 'skipped'");
+    expect(run!.outputs).toEqual({
+      outcome: "${{ steps.job.outputs.outcome }}",
+      exit_code: "${{ steps.job.outputs.exit_code }}",
+    });
+    // The start: under the job's filter, reads the checkout, no secrets.
+    expect(started!.if).toBe(parsed(job).jobs.run.if);
+    expect(started!.permissions).toEqual({
+      contents: "read",
+      "id-token": "write",
+    });
+    // The end: after the agent's job whatever its result, no checkout at all.
+    expect(finished!.needs).toEqual(["started", "run"]);
+    expect(finished!.if).toBe("always() && needs.started.outputs.run != ''");
+    expect(finished!.permissions).toEqual({ "id-token": "write" });
+    expect(
+      finished!.steps.some((step) => step.uses?.includes("checkout")),
+    ).toBe(false);
+    const report = finished!.steps.at(-1)!;
+    expect(report.env).toMatchObject({
+      NODRAIL_JOB_RESULT: "${{ needs.run.result }}",
+      NODRAIL_JOB_OUTCOME: "${{ needs.run.outputs.outcome }}",
+      NODRAIL_RUN: "${{ needs.started.outputs.run }}",
+      NODRAIL_WORKSPACE: "${{ vars.NODRAIL_WORKSPACE }}",
+    });
+    for (const reporting of [started!, finished!]) {
+      const steps = JSON.stringify(reporting.steps);
+      // Only nodrail, pinned and signature-checked; no host, no secret.
+      expect(steps).toContain("npm install --ignore-scripts");
+      expect(steps).toContain("@nodrail/cli@1.2.3");
+      expect(steps).toContain("npm audit signatures");
+      expect(steps).not.toContain("claude-code");
+      expect(steps).not.toContain("secrets.");
+      expect(steps).not.toContain("nodrail apply");
+      expect(reporting.steps.at(-1)!.run).toContain("nodrail job report");
+    }
+    // Not connected: one job, no OIDC token anywhere.
+    for (const one of jobs)
+      expect(workflow(one).content.toString()).not.toContain("id-token");
+  });
 
   test("GitHub starts it on the job's triggers, filtered by their if", () => {
     expect(parsed(jobs[0]!).on).toEqual({ issues: { types: ["labeled"] } });
@@ -413,7 +489,11 @@ describe("the workflow as a setup file", { timeout: 60_000 }, () => {
       ([name, spec]) => ({ name, ...spec }) as SetupJob,
     );
     expect(p.read(path)).toBe(
-      jobWorkflow(job!, { tested: null }, VERSION).content.toString(),
+      jobWorkflow(
+        job!,
+        { tested: null, connect: null },
+        VERSION,
+      ).content.toString(),
     );
     // Agents can't change it: it runs with the job's secrets.
     expect(p.read(".nodrail/protected.txt").split("\n")).toContain(path);
