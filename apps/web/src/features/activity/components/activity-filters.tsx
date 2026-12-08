@@ -18,8 +18,10 @@ import type {
   ActivityQuery,
   ActivityRange,
   ActivityView,
+  JobOutcomeFilter,
   OutcomeFilter,
 } from "@/contracts/v1/activity-query";
+import { jobOutcomeLabels } from "@/features/runs/presentation";
 import { activityHref, clearedQuery } from "../filters";
 import { mismatchLabel } from "../presentation";
 import { FiltersSheet, usePhone } from "./filters-sheet";
@@ -46,6 +48,23 @@ const rangeOptions: { value: ActivityRange; label: string }[] = [
   { value: "30d", label: "Last 30 days" },
 ];
 
+const jobOutcomeOptions: { value: JobOutcomeFilter; label: string }[] = [
+  { value: "all", label: "Any job outcome" },
+  ...Object.entries(jobOutcomeLabels).map(([value, { label }]) => ({
+    value: value as JobOutcomeFilter,
+    label,
+  })),
+];
+
+/** Every job with a run here, and the one in the URL even if not. */
+function jobOptions(jobs: string[], current: string) {
+  const names = current && !jobs.includes(current) ? [current, ...jobs] : jobs;
+  return [
+    { value: "", label: "All runs" },
+    ...names.map((name) => ({ value: name, label: `Job ${name}` })),
+  ];
+}
+
 /** Every agent this person can see, and the one in the URL even if not. */
 function agentOptions(agents: string[], current: string) {
   const keys =
@@ -56,16 +75,21 @@ function agentOptions(agents: string[], current: string) {
   ];
 }
 
-/** The dropdowns: agent, outcome and range for both views, kind for events. */
+/**
+ * The dropdowns: agent, outcome and range for both views, kind for events,
+ * and for runs, the declared job and how its newest attempt stands.
+ */
 function Selects({
   view,
   shown,
   agents,
+  jobs,
   onChange: change,
 }: {
   view: ActivityView;
   shown: ActivityQuery;
   agents: string[];
+  jobs: string[];
   onChange: (part: Partial<ActivityQuery>) => void;
 }) {
   return (
@@ -98,6 +122,24 @@ function Selects({
           options={kindOptions}
           value={shown.kind}
           onChange={(kind) => change({ kind })}
+        />
+      ) : null}
+      {view === "runs" && (jobs.length || shown.job) ? (
+        <FilterSelect
+          id="activity-job"
+          label="Job"
+          options={jobOptions(jobs, shown.job)}
+          value={shown.job}
+          onChange={(job) => change({ job })}
+        />
+      ) : null}
+      {view === "runs" && (jobs.length || shown.job_outcome !== "all") ? (
+        <FilterSelect
+          id="activity-job-outcome"
+          label="Job outcome"
+          options={jobOutcomeOptions}
+          value={shown.job_outcome}
+          onChange={(job_outcome) => change({ job_outcome })}
         />
       ) : null}
     </>
@@ -186,6 +228,8 @@ export function filterCount(query: ActivityQuery, view: ActivityView) {
     view === "events" && query.kind !== "all",
     view === "events" && query.run !== "",
     view === "runs" && Object.keys(query.keys).length > 0,
+    view === "runs" && query.job !== "",
+    view === "runs" && query.job_outcome !== "all",
     view === "events" && !!query.check_token,
   ].filter(Boolean).length;
 }
@@ -201,6 +245,21 @@ function useSearchAsYouType(typed: string, shown: string, search: () => void) {
     const timer = window.setTimeout(() => latest.current(), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
   }, [typed, shown]);
+}
+
+/**
+ * What is typed in the search: replaced by a search from elsewhere, such as
+ * the back button, never by a slow reply to this form's own request.
+ */
+function useTypedSearch(searched: string) {
+  const [term, setTerm] = useState(searched);
+  const [lastQuery, setLastQuery] = useState(searched);
+  const [requested, setRequested] = useState(searched);
+  if (lastQuery !== searched) {
+    setLastQuery(searched);
+    if (searched !== requested) setTerm(searched);
+  }
+  return { term, setTerm, setRequested };
 }
 
 /** The filters themselves: inline on a wide screen, in a sheet on a phone. */
@@ -231,27 +290,22 @@ export function ActivityFilters({
   view = "events",
   query,
   agents = [],
+  jobs = [],
   runKey = null,
 }: {
   path: string;
   view?: ActivityView;
   query: ActivityQuery;
   agents?: string[];
+  /** The declared jobs with a run here, for the runs view. */
+  jobs?: string[];
   /** The run the events are narrowed to, by name. */
   runKey?: string | null;
 }) {
   const router = useRouter();
   const [, startTransition] = useTransition();
   const [shown, showNext] = useOptimistic(query);
-  const [term, setTerm] = useState(query.q);
-  const [lastQuery, setLastQuery] = useState(query.q);
-  const [requested, setRequested] = useState(query.q);
-  if (lastQuery !== query.q) {
-    setLastQuery(query.q);
-    // Only a change from elsewhere, such as the back button. A slow reply to
-    // this form's own request must not erase what has been typed since.
-    if (query.q !== requested) setTerm(query.q);
-  }
+  const { term, setTerm, setRequested } = useTypedSearch(query.q);
 
   function apply(next: ActivityQuery) {
     setRequested(next.q);
@@ -287,7 +341,13 @@ export function ActivityFilters({
         onChange={setTerm}
       />
       <FilterControls phone={phone} count={filterCount(shown, view)}>
-        <Selects view={view} shown={shown} agents={agents} onChange={change} />
+        <Selects
+          view={view}
+          shown={shown}
+          agents={agents}
+          jobs={jobs}
+          onChange={change}
+        />
         <NarrowedTo
           view={view}
           shown={shown}

@@ -71,8 +71,17 @@ export type QueuedInventory = {
   type: "inventory";
   item: Record<string, unknown>;
 };
+/** A job attempt starting or ending (lifecycle-report.ts). */
+export type QueuedLifecycle = {
+  type: "lifecycle";
+  item: Record<string, unknown>;
+};
 export type Queued =
-  QueuedDecision | QueuedOutcome | QueuedStep | QueuedInventory;
+  | QueuedDecision
+  | QueuedOutcome
+  | QueuedStep
+  | QueuedInventory
+  | QueuedLifecycle;
 
 const MAX_REASON = 1000;
 

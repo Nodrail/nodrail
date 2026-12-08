@@ -67,6 +67,7 @@ const verifierRow = z.object({
   environment_ids: z.array(z.string()),
   allowed_refs: z.array(z.string()),
   accepts_outcomes: z.boolean(),
+  accepts_runs: z.boolean(),
 });
 type VerifierRow = z.infer<typeof verifierRow>;
 
@@ -115,19 +116,31 @@ export type Scope = { manager: EntityManager; workspaceId: string };
  * The verifiers this token may speak for, in the environment named: active,
  * with its repository and exact workflow, `keep` (another use's own
  * condition, refused as `refusal`), a ref they allow, and that environment.
+ * A verifier that accepts job runs speaks for them only (`keep.runs`): its
+ * workflow runs an agent, which can ask GitHub for a token of its own, so
+ * it never produces evidence or PR outcomes.
  */
+/** Whether the token is from a workflow `nodrail apply` writes for a job. */
+export const isJobWorkflow = (
+  claims: Pick<ActionsClaims, "job_workflow_ref">,
+) => /\/\.github\/workflows\/nodrail-job-[^/@]*@/.test(claims.job_workflow_ref);
+
 export async function trustedVerifiers(
   scope: Scope,
   claims: ActionsClaims,
   environmentSlug: string,
-  keep?: { test: (verifier: VerifierRow) => boolean; refusal: () => Error },
+  keep?: {
+    test: (verifier: VerifierRow) => boolean;
+    refusal: () => Error;
+    runs?: true;
+  },
 ) {
   const { manager, workspaceId } = scope;
-  const candidates = parseRows(
+  const found = parseRows(
     verifierRow,
     await manager.query(
       `SELECT v.id, v.name, v.environment_ids::text[] AS environment_ids,
-              v.allowed_refs, v.accepts_outcomes
+              v.allowed_refs, v.accepts_outcomes, v.accepts_runs
        FROM nodrail.evidence_verifiers v
        JOIN nodrail.workspaces w ON w.id = v.workspace_id
        WHERE v.workspace_id = $1 AND v.repository_id = $2
@@ -137,8 +150,15 @@ export async function trustedVerifiers(
       [workspaceId, claims.repository_id, claims.job_workflow_ref],
     ),
   );
-  if (!candidates.length) throw new EvidenceError("verifier-unknown");
-  const kept = keep ? candidates.filter(keep.test) : candidates;
+  // A job workflow vouches only for its own job runs: by its path, which
+  // holds without any switch, and by any verifier for it that sends them.
+  if (
+    !keep?.runs &&
+    (isJobWorkflow(claims) || found.some((verifier) => verifier.accepts_runs))
+  )
+    throw new EvidenceError("job-workflow");
+  if (!found.length) throw new EvidenceError("verifier-unknown");
+  const kept = keep ? found.filter(keep.test) : found;
   if (!kept.length) throw keep!.refusal();
   const onRef = kept.filter(
     (v) =>

@@ -17,6 +17,7 @@ export async function actionsToken(
   io: Io,
   audience: string,
   fetcher: typeof fetch,
+  timeoutMs?: number,
 ) {
   const url = io.env.ACTIONS_ID_TOKEN_REQUEST_URL;
   const token = io.env.ACTIONS_ID_TOKEN_REQUEST_TOKEN;
@@ -30,6 +31,7 @@ export async function actionsToken(
   try {
     response = await fetcher(target, {
       headers: { authorization: `Bearer ${token}`, accept: "application/json" },
+      ...(timeoutMs ? { signal: AbortSignal.timeout(timeoutMs) } : {}),
     });
   } catch (error) {
     throw new CliError(

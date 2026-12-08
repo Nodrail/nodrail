@@ -26,6 +26,8 @@ export type Values = {
   names?: boolean;
   q?: string;
   outcome?: string;
+  job?: string;
+  "job-outcome"?: string;
   kind?: string;
   range?: string;
   run?: string;

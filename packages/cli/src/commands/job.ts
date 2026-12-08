@@ -8,7 +8,6 @@
 // it started at the timeout, retries as declared, and records each
 // attempt's start and outcome in the run's ledger.
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { resolve } from "node:path";
 import {
   keysOf,
   type KeyDeclarations,
@@ -27,12 +26,9 @@ import {
   type Environment,
 } from "@nodrail/sdk/ledger";
 import {
-  BriefError,
-  compilePolicies,
   JOB_MARKER,
   JOB_TOKEN,
   JOB_NAME,
-  prepareJob,
   type JobOutcome,
   type JobRun,
   type JobTriggerKind,
@@ -42,33 +38,34 @@ import type { Command } from "../context.ts";
 import { CliError, ExitStatus, UsageError } from "../io.ts";
 import { launch } from "../jobs/launch.ts";
 import {
+  lockedJob,
+  notStarted,
+  OUTCOME_EXIT,
+  prepare,
+  type Prepared,
+} from "../jobs/locked.ts";
+import {
+  jobReport,
+  jobReporter,
+  REPORT_USAGE,
+  workflowOutputs,
+  type JobReporter,
+  type LifecycleEvent,
+} from "../jobs/report.ts";
+import {
   JOB_INFO,
   jobInfo,
   outcomeOf,
   starter,
-  triggerOf,
   whyOf,
   withoutToken,
 } from "../jobs/runner.ts";
-import { readBounded } from "../read-bounded.ts";
-import { frozenPolicy } from "./project.ts";
 import { hostNotEnforced } from "../setup/enforced.ts";
 
-export const JOB_USAGE =
-  "Usage: nodrail job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]";
+export { OUTCOME_EXIT } from "../jobs/locked.ts";
 
-/** An event file is read up to this size. */
-const MAX_EVENT_BYTES = 1024 * 1024;
-
-/** The exit code each outcome ends `nodrail job run` with. */
-export const OUTCOME_EXIT: Record<JobOutcome, number> = {
-  succeeded: 0,
-  failed: 1,
-  stopped: 1,
-  refused: 3,
-  not_started: 4,
-  timed_out: 124,
-};
+export const JOB_USAGE = `Usage: nodrail job run <name> [--event <file.json>] [--github-event <name>] [--dry-run]
+       ${REPORT_USAGE.replace("Usage: ", "")}`;
 
 /** A started attempt's deadline: its timeout, the kill's grace and drain, and room. */
 const DEADLINE_MARGIN_MS = 60_000;
@@ -77,57 +74,12 @@ const DEADLINE_MARGIN_MS = 60_000;
 export const jobClock = { minuteMs: 60_000 };
 
 export function checkJobArgs({ args }: { args: string[] }) {
+  if (args[0] === "report") return;
   const [action, name, ...rest] = args;
   if (action !== "run" || name === undefined || rest.length > 0)
     throw new UsageError(JOB_USAGE);
   if (!JOB_NAME.test(name))
     throw new UsageError(`${JSON.stringify(name)} isn't a job's name.`);
-}
-
-/** The event a run is started with: an object read from a JSON file, or none. */
-function readEvent(command: Command) {
-  const file = command.values.event;
-  if (file === undefined) return {};
-  let bytes: Buffer | null;
-  try {
-    bytes = readBounded(resolve(command.io.cwd, file), MAX_EVENT_BYTES);
-  } catch (error) {
-    throw new CliError(
-      `The event ${file} can't be read: ${(error as Error).message}`,
-    );
-  }
-  if (bytes === null)
-    throw new CliError(`The event ${file} is over ${MAX_EVENT_BYTES} bytes.`);
-  let event: unknown;
-  try {
-    event = JSON.parse(bytes.toString("utf8"));
-  } catch {
-    throw new CliError(`The event ${file} isn't JSON.`);
-  }
-  if (event === null || typeof event !== "object" || Array.isArray(event))
-    throw new CliError(`The event ${file} isn't a JSON object.`);
-  return event;
-}
-
-/** The job as the locked setup declares it, with the locked policy. */
-function lockedJob(command: Command, name: string) {
-  const { io } = command;
-  const frozen = frozenPolicy({ root: io.cwd, home: io.home });
-  const job = frozen.setup.jobs.find((each) => each.name === name);
-  if (!job)
-    throw new CliError(
-      frozen.setup.jobs.length
-        ? `nodrail.yaml declares no job ${name}; it declares ${frozen.setup.jobs.map((each) => each.name).join(", ")}.`
-        : `nodrail.yaml declares no jobs; add one under jobs:.`,
-    );
-  const compiled = compilePolicies([
-    { name: "the locked policy", text: frozen.text },
-  ]);
-  if (!compiled.ok)
-    throw new CliError(
-      `The locked policy doesn't compile: ${compiled.issues.map((issue) => issue.message).join("; ")}`,
-    );
-  return { job, setup: frozen.setup, document: compiled.document };
 }
 
 type Here = { cwd: string; env: Environment; run: string };
@@ -174,36 +126,6 @@ function ending(name: string, run: string, outcome: JobOutcome, why: string) {
   return `Job ${name} ${said} (run ${run})${why ? `: ${why}` : "."}`;
 }
 
-/** A job that can't be started, before its run is known: exit 4, nothing recorded. */
-const notStarted = (name: string, why: string) =>
-  new ExitStatus(
-    `Job ${name} wasn't started: ${why}`,
-    OUTCOME_EXIT.not_started,
-  );
-
-/** What started the run, and the run, its brief and keys from the event. */
-function prepare(command: Command, job: SetupJob, keys: KeyDeclarations) {
-  try {
-    const event = readEvent(command);
-    const trigger = triggerOf(command, job, event);
-    const prepared = prepareJob(
-      job,
-      { event, job: { name: job.name, trigger } },
-      keys,
-      randomUUID(),
-    );
-    return { ...prepared, trigger };
-  } catch (error) {
-    if (error instanceof BriefError)
-      throw notStarted(
-        job.name,
-        `its brief can't be filled: ${error.message}.`,
-      );
-    if (error instanceof CliError) throw notStarted(job.name, error.message);
-    throw error;
-  }
-}
-
 /**
  * Why the job can't start here, or null: a missing secret, or a host that
  * doesn't enforce the policy here. A `command` job's host runs on the
@@ -217,8 +139,6 @@ async function blocker(command: Command, job: SetupJob) {
   if (job.runs_on === "command") return null;
   return hostNotEnforced(command, io.cwd, job.host);
 }
-
-type Prepared = ReturnType<typeof prepare>;
 
 /** What `--dry-run` shows: the run, its command line and env, and the brief. */
 function dryRun(
@@ -258,11 +178,15 @@ function dryRun(
 
 /**
  * One invocation's lifecycle lines, and its result. Each goes to this
- * machine's ledger only. J3 sends the same events to a connected control
- * plane, from a workflow with the job's OIDC token (`actionsToken`), once
- * a route takes them; here is where they would go out.
+ * machine's ledger, and, in a project connected with `decide: cloud`, to
+ * the control plane (`reporter`, jobs/report.ts).
  */
-function lifecycle(here: Here, job: SetupJob, trigger: JobTriggerKind) {
+function lifecycle(
+  here: Here,
+  job: SetupJob,
+  trigger: JobTriggerKind,
+  reporter: JobReporter | null,
+) {
   const invocation = randomUUID().slice(0, 8);
   // Its session carries it; the run holds only its digest. A launcher's
   // run records none: the token proves a session only to a hook that
@@ -272,11 +196,15 @@ function lifecycle(here: Here, job: SetupJob, trigger: JobTriggerKind) {
   const digest = createHash("sha256").update(token, "utf8").digest("hex");
   const handsOff = job.runs_on === "command";
   const at = () => new Date().toISOString();
+  const noted = (event: LifecycleEvent) => {
+    note(here, event);
+    reporter?.report(event);
+  };
   return {
     invocation,
     token: handsOff ? null : token,
     started: (attempt: number, timeoutMs: number) =>
-      note(here, {
+      noted({
         type: "run.started",
         at: at(),
         job: job.name,
@@ -295,7 +223,7 @@ function lifecycle(here: Here, job: SetupJob, trigger: JobTriggerKind) {
       exitCode: number | null,
       why: string,
     ) => {
-      note(here, {
+      noted({
         type: "run.finished",
         at: at(),
         job: job.name,
@@ -340,7 +268,13 @@ async function runJob(command: Command, name: string) {
         : { ...env, [JOB_TOKEN]: "<random, per invocation>" },
     );
   const here: Here = { cwd: io.cwd, env: io.env, run: prepared.run };
-  const runs = lifecycle(here, job, prepared.trigger);
+  const reporter = await jobReporter(command, setup, {
+    job,
+    run: prepared.run,
+    trigger: prepared.trigger,
+    document,
+  });
+  const runs = lifecycle(here, job, prepared.trigger, reporter);
   const passed = runs.token
     ? { [JOB_TOKEN]: runs.token }
     : { [JOB_INFO]: jobInfo(job, prepared, runs.invocation) };
@@ -367,6 +301,9 @@ async function runJob(command: Command, name: string) {
           err: (text) => io.writeErr(text),
         },
       }));
+  // What is being sent goes before the command ends; it never changes it.
+  await reporter?.settled();
+  workflowOutputs(io, job, result);
   if (values.json)
     io.out(
       JSON.stringify({ job: name, run: prepared.run, ...result }, null, 2),
@@ -442,5 +379,6 @@ async function attempts(
 
 export async function jobCommand(command: Command) {
   checkJobArgs(command);
+  if (command.args[0] === "report") return jobReport(command);
   await runJob(command, command.args[1]!);
 }

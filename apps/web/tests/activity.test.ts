@@ -45,6 +45,8 @@ describe("the query", () => {
     expect(defaults).toEqual({
       kind: "all",
       outcome: "all",
+      job: "",
+      job_outcome: "all",
       agent: "",
       run: "",
       keys: {},
@@ -84,6 +86,8 @@ describe("the address", () => {
         range: "7d",
         q: "deploy",
         cursor: "c",
+        job: "fix-issue",
+        job_outcome: "failed",
         event: "e1",
       }),
     ).toEqual({
@@ -95,6 +99,8 @@ describe("the address", () => {
         agent: "support",
         run: "r1",
         keys: {},
+        job: "fix-issue",
+        job_outcome: "failed",
         range: "7d",
         q: "deploy",
         cursor: "c",
@@ -160,6 +166,8 @@ describe("links", () => {
         agent: "support",
         run: "r1",
         keys: {},
+        job: "",
+        job_outcome: "all",
         range: "24h",
         q: "a b&c",
         cursor: "abc",
@@ -178,6 +186,32 @@ describe("links", () => {
     } as const;
     expect(activityHref("/a", query, "runs")).toBe("/a?view=runs&agent=x");
     expect(isFiltered({ ...defaults, kind: "changes" }, "runs")).toBe(false);
+  });
+
+  test("runs narrow to a job and how its newest attempt stands; events don't", () => {
+    const query = {
+      ...defaults,
+      job: "fix-issue",
+      job_outcome: "timed_out",
+    } as const;
+    expect(activityHref("/a", query, "runs")).toBe(
+      "/a?view=runs&job=fix-issue&job_outcome=timed_out",
+    );
+    expect(isFiltered(query, "runs")).toBe(true);
+    expect(activityHref("/a", query)).toBe("/a");
+    expect(isFiltered(query)).toBe(false);
+    expect(
+      readActivityParams({
+        view: "runs",
+        job: "fix-issue",
+        job_outcome: "unknown",
+      }).query,
+    ).toMatchObject({ job: "fix-issue", job_outcome: "unknown" });
+    // What isn't a job or an outcome is no filter.
+    expect(
+      readActivityParams({ view: "runs", job: "Fix!", job_outcome: "queued" })
+        .query,
+    ).toMatchObject({ job: "", job_outcome: "all" });
   });
 
   test("an export carries the filters, never the page", () => {

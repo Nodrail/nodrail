@@ -144,13 +144,22 @@ async function expireUsage(run: (sql: string) => Promise<number>) {
   };
 }
 
-/** PR outcomes go a year after their merge, like the runs they cost. */
+/**
+ * PR outcomes go a year after their merge, like the runs they cost; a
+ * job's attempts a year after they came, like the runs they belong to.
+ */
 async function expireOutcomes(run: (sql: string) => Promise<number>) {
   return {
     prOutcomes: await run(
       `DELETE FROM nodrail.pr_outcomes WHERE id IN (
          SELECT id FROM nodrail.pr_outcomes
          WHERE ${olderThan("merged_at", RUN_DAYS)}
+         LIMIT ${BATCH})`,
+    ),
+    jobAttempts: await run(
+      `DELETE FROM nodrail.run_attempts WHERE id IN (
+         SELECT id FROM nodrail.run_attempts
+         WHERE ${olderThan("received_at", RUN_DAYS)}
          LIMIT ${BATCH})`,
     ),
   };

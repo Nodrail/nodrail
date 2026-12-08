@@ -25,6 +25,13 @@ export { listLeases } from "./lease-list.ts";
 export { releaseAttempt, startRefusal } from "./job-limits.ts";
 export { sameAttempt } from "./run-lifecycle.ts";
 export { currentKeys, reportedKeys } from "./hook-keys.ts";
+export {
+  lifecycleItem,
+  lifecycleReporter,
+  type AttemptOf,
+  type JobRunner,
+  type LifecycleReporter,
+} from "./lifecycle-report.ts";
 export { pinKey, pinnedKey, pinnedKeys, type RunKey } from "./run-keys.ts";
 export { queryRuns, type QueryContext } from "./step-reducer.ts";
 export {

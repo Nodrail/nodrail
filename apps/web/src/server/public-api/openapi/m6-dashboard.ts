@@ -5,6 +5,7 @@ import { estimatedUsd, runUsage, unpricedTokens } from "./m1-telemetry";
 import { prOutcome } from "./m3-outcomes";
 import { runStop } from "./m4-stops";
 import { runActivity, runConflict as conflict } from "./m5-coordination";
+import { runJob, runStatus } from "./j3-job-runs";
 import { operation } from "./operation";
 
 // M6, one console: the overview's dashboard and a run's whole page, read
@@ -92,7 +93,8 @@ const runOverview = z
   .object({
     id: z.uuid(),
     key: z.string(),
-    status: z.enum(["held", "running", "idle"]),
+    status: runStatus,
+    job: runJob,
     usage: runUsage.nullable(),
     stop: runStop.nullable(),
     active: runActivity.nullable(),

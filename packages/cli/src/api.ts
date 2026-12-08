@@ -70,6 +70,8 @@ export type Run = {
   last_activity_at: string;
   /** Set while a person or a loop guard has the run stopped. */
   stop?: RunStop | null;
+  /** The declared job the run is; `outcome` null while it runs. */
+  job?: { name: string; outcome: string | null } | null;
   [field: string]: unknown;
 };
 

@@ -1,0 +1,142 @@
+# Written by nodrail apply for job on-issue in nodrail.yaml. Don't edit it:
+# change the job, run nodrail policy lock, then nodrail apply.
+name: "nodrail job on-issue"
+
+on:
+  issues:
+    types: [labeled]
+
+permissions: {}
+
+jobs:
+  started:
+    name: "nodrail job on-issue: report the start"
+    if: "((github.event_name == 'issues' && github.event.action == 'labeled') && github.event.label.name == 'agent')"
+    concurrency:
+      group: "nodrail-job-on-issue-started-${{ github.run_id }}-${{ github.run_attempt }}"
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read # nodrail.yaml and its lock, to name the run; no code of the project runs
+      id-token: write # this job's OIDC token, which sends the start; the agent's job has none
+    outputs:
+      run: ${{ steps.report.outputs.run }}
+      trigger: ${{ steps.report.outputs.trigger }}
+      url: ${{ steps.report.outputs.url }}
+      environment: ${{ steps.report.outputs.environment }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install nodrail
+        # Only @nodrail/cli is pinned; what it depends on
+        # resolves now. npm audit signatures checks every package's
+        # registry signature.
+        run: | # zizmor: ignore[adhoc-packages]
+          mkdir -p "$RUNNER_TEMP/nodrail"/bin && cd "$RUNNER_TEMP/nodrail"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @nodrail/cli@1.2.3
+          npm audit signatures
+          ln -s ../node_modules/.bin/nodrail bin/nodrail
+      - name: Report the start
+        id: report
+        env:
+          NODRAIL_WORKSPACE: ${{ vars.NODRAIL_WORKSPACE }}
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail job report started on-issue --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"
+  run:
+    name: "nodrail job run on-issue"
+    needs: started
+    if: "!cancelled() && needs.started.result != 'skipped'"
+    concurrency:
+      group: "nodrail-job-on-issue-${{ github.event.issue.number }}"
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 135
+    permissions:
+      contents: write # the repository's files: checked out; write as the job declares
+      pull-requests: write # pull requests, as the job declares
+    outputs:
+      outcome: ${{ steps.job.outputs.outcome }}
+      exit_code: ${{ steps.job.outputs.exit_code }}
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install nodrail and the host
+        # Only @nodrail/cli and the host are pinned; what they depend on
+        # resolves now. npm audit signatures checks every package's
+        # registry signature before any package's script runs.
+        run: | # zizmor: ignore[adhoc-packages]
+          mkdir -p "$RUNNER_TEMP/nodrail"/bin && cd "$RUNNER_TEMP/nodrail"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @nodrail/cli@1.2.3 @anthropic-ai/claude-code@2.1.328
+          npm audit signatures
+          npm rebuild @anthropic-ai/claude-code
+          ln -s ../node_modules/.bin/nodrail bin/nodrail
+          ln -s ../node_modules/.bin/claude bin/claude
+      - name: Set up the team
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail apply --runtime claude-code --yes
+      - name: Run the job
+        id: job
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail job run on-issue --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"
+  finished:
+    name: "nodrail job on-issue: report the end"
+    needs: [started, run]
+    if: "always() && needs.started.outputs.run != ''"
+    concurrency:
+      group: "nodrail-job-on-issue-finished-${{ github.run_id }}-${{ github.run_attempt }}"
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write # this job's OIDC token, which sends the end; the agent's job has none
+    steps:
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install nodrail
+        # Only @nodrail/cli is pinned; what it depends on
+        # resolves now. npm audit signatures checks every package's
+        # registry signature.
+        run: | # zizmor: ignore[adhoc-packages]
+          mkdir -p "$RUNNER_TEMP/nodrail"/bin && cd "$RUNNER_TEMP/nodrail"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @nodrail/cli@1.2.3
+          npm audit signatures
+          ln -s ../node_modules/.bin/nodrail bin/nodrail
+      - name: Report the end
+        env:
+          NODRAIL_WORKSPACE: ${{ vars.NODRAIL_WORKSPACE }}
+          NODRAIL_RUN: ${{ needs.started.outputs.run }}
+          NODRAIL_JOB_TRIGGER: ${{ needs.started.outputs.trigger }}
+          NODRAIL_URL: ${{ needs.started.outputs.url }}
+          NODRAIL_ENVIRONMENT: ${{ needs.started.outputs.environment }}
+          NODRAIL_JOB_RESULT: ${{ needs.run.result }}
+          NODRAIL_JOB_OUTCOME: ${{ needs.run.outputs.outcome }}
+          NODRAIL_JOB_EXIT_CODE: ${{ needs.run.outputs.exit_code }}
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail job report finished on-issue

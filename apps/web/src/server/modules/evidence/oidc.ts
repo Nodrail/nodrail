@@ -114,7 +114,7 @@ const claims = z.object({
   repository_id: z.string().regex(/^[1-9][0-9]{0,19}$/),
   job_workflow_ref: z.string().min(1).max(500),
   run_id: z.string().regex(/^[0-9]{1,20}$/),
-  run_attempt: z.string().regex(/^[0-9]{1,5}$/),
+  run_attempt: z.string().regex(/^[1-9][0-9]{0,4}$/),
   event_name: z.string().max(100),
   actor_id: z.string().max(40).optional(),
 });

@@ -84,6 +84,12 @@ export const evidenceRejections = {
   "audience-mismatch": 403,
   /** No active verifier has the token's repository and exact workflow. */
   "verifier-unknown": 403,
+  /**
+   * The token is a job workflow's (`nodrail-job-<job>.yml`), or one an
+   * active verifier lets send job runs: such a workflow runs an agent, so
+   * it vouches for nothing else.
+   */
+  "job-workflow": 403,
   /** The run's `ref` doesn't match the verifier's allowed refs. */
   "ref-not-allowed": 403,
   /** The verifier may not submit to that environment. */
@@ -194,13 +200,23 @@ export const createVerifierInput = z
 export type CreateVerifierInput = z.infer<typeof createVerifierInput>;
 
 /**
- * The one thing an admin changes on a verifier (M3): whether its workflow
- * may also send PR outcomes. Trust in its evidence changes only by a new
- * verifier.
+ * What an admin changes on a verifier, one or both: whether its workflow
+ * may also send PR outcomes (M3), and whether it is a job's workflow that
+ * may send that job's runs (J3). A verifier that sends job runs produces
+ * no evidence or PR outcomes: its workflow runs an agent. Trust in its
+ * evidence otherwise changes only by a new verifier.
  */
 export const updateVerifierInput = z
-  .object({ accepts_outcomes: z.boolean() })
-  .strict();
+  .object({
+    accepts_outcomes: z.boolean().optional(),
+    accepts_runs: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (input) =>
+      input.accepts_outcomes !== undefined || input.accepts_runs !== undefined,
+    { message: "Set accepts_outcomes, accepts_runs or both." },
+  );
 
 export type VerifierDto = {
   id: string;
@@ -213,6 +229,8 @@ export type VerifierDto = {
   environments: string[];
   /** Whether its workflow may send PR outcomes (M3). */
   acceptsOutcomes: boolean;
+  /** Whether it is a job's workflow that may send the job's runs (J3). */
+  acceptsRuns: boolean;
   /** The `aud` its workflow requests a token for. */
   audience: string;
   createdBy: string;

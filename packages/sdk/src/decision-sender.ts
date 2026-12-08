@@ -13,7 +13,9 @@ import { releaseHeldLock } from "./local-lock.ts";
 import {
   type Queued,
   type QueuedDecision,
+  type QueuedLifecycle,
   type QueuedOutcome,
+  type QueuedStep,
 } from "./decision-report.ts";
 import {
   forServer,
@@ -206,7 +208,36 @@ export function redactDecision(item: QueuedDecision["item"]) {
   return { ...safe, params: {}, resource: { kind, id: REDACTED_RESOURCE } };
 }
 
-/** Keep each recorded step in order with the decisions around it. */
+/**
+ * A step, or a job attempt's start or end, in the form the server reads.
+ * A lifecycle item it doesn't read (`run.lifecycle`) is left unsent.
+ */
+async function sendRunEvent(
+  sender: Sender,
+  entry: QueuedStep | QueuedLifecycle,
+) {
+  const lifecycle = entry.type === "lifecycle";
+  const send = async () => {
+    const item = forServer(
+      entry.item,
+      sender.server.features,
+      lifecycle ? undefined : entry.reading,
+    );
+    if (lifecycle && !("lifecycle" in item)) return null;
+    return post(sender, lifecycle ? "/runs/lifecycle" : "/steps", item);
+  };
+  let answer = await send();
+  if (answer && !answer.ok && (await renewed(sender.server, answer.code)))
+    answer = await send();
+  if (!answer) return;
+  if (answer.ok) sender.counts.sent += 1;
+  else {
+    sender.counts.rejected += 1;
+    sender.counts.lastRejection = answer.code;
+  }
+}
+
+/** Keep each recorded step and lifecycle event in order with the decisions around it. */
 async function sendHistory(sender: Sender, entries: Queued[]) {
   let decisions: QueuedDecision[] = [];
   let digest: unknown;
@@ -218,23 +249,10 @@ async function sendHistory(sender: Sender, entries: Queued[]) {
       decisions.push({ ...entry, item });
       digest = entry.item.policy_digest;
     }
-    if (entry.type !== "step") continue;
+    if (entry.type !== "step" && entry.type !== "lifecycle") continue;
     await sendDecisions(sender, decisions);
     decisions = [];
-    const step = () =>
-      post(
-        sender,
-        "/steps",
-        forServer(entry.item, sender.server.features, entry.reading),
-      );
-    let answer = await step();
-    if (!answer.ok && (await renewed(sender.server, answer.code)))
-      answer = await step();
-    if (answer.ok) sender.counts.sent += 1;
-    else {
-      sender.counts.rejected += 1;
-      sender.counts.lastRejection = answer.code;
-    }
+    await sendRunEvent(sender, entry);
   }
   await sendDecisions(sender, decisions);
   return digest;
@@ -336,6 +354,14 @@ async function sendBatch(sender: Sender, path: string) {
     counts.lastRejection = tally.counts.lastRejection;
 }
 
+/** How the queue is sent: the fetch, and the home its credential is read from. */
+export type SendThrough = { fetch?: typeof fetch; home?: string };
+
+const sendingThrough = (through: typeof fetch | SendThrough) =>
+  typeof through === "function"
+    ? { send: through, home: undefined }
+    : { send: through.fetch ?? fetch, home: through.home };
+
 /**
  * Sends what waits until the queue is empty, the control plane fails, or
  * time is up; then records how it went and frees the lock. Counts as
@@ -345,8 +371,9 @@ export async function sendDecisionQueue(
   folder: string,
   file: string,
   env: Record<string, string | undefined>,
-  send: typeof fetch = fetch,
+  through: typeof fetch | SendThrough = fetch,
 ) {
+  const { send, home } = sendingThrough(through);
   const until = Date.now() + SEND_FOR;
   const counts = countsOf(readStatus(folder));
   let error: string | undefined;
@@ -361,7 +388,10 @@ export async function sendDecisionQueue(
     const settings = connected ? readHookConnection(file, true) : null;
     const verified =
       settings?.decide === "cloud"
-        ? { config: settings, token: await hookCredential(settings, env) }
+        ? {
+            config: settings,
+            token: await hookCredential(settings, env, home),
+          }
         : undefined;
     const { url, credential, binding } = decisionDestination(
       file,

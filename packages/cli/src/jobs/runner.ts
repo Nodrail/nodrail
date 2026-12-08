@@ -161,16 +161,28 @@ export const jobInfo = (
     timeout_minutes: job.timeout_minutes,
   });
 
-/** The environment without a job token it came with. */
+/**
+ * What the host never gets: a job token, which only `nodrail job run`
+ * sets, and GitHub's means to ask for an OIDC token. The workflow nodrail
+ * writes gives the agent's job no `id-token`, as anything there could
+ * read it from the runner (the reporting jobs hold it): this only keeps
+ * a token a hand-written workflow grants from the host's environment,
+ * which isn't a boundary against code running as the same user.
+ */
+const RUNNER_ONLY = [
+  JOB_TOKEN,
+  "ACTIONS_ID_TOKEN_REQUEST_URL",
+  "ACTIONS_ID_TOKEN_REQUEST_TOKEN",
+];
+
+/** The environment without a job token it came with, or GitHub's OIDC request. */
 export function withoutToken(
   env: Environment,
   platform: NodeJS.Platform = process.platform,
 ) {
   // Windows reads a variable's name in any case: each spelling goes.
   const token = (name: string) =>
-    platform === "win32"
-      ? name.toUpperCase() === JOB_TOKEN
-      : name === JOB_TOKEN;
+    RUNNER_ONLY.includes(platform === "win32" ? name.toUpperCase() : name);
   return Object.fromEntries(
     Object.entries(env).filter(([name]) => !token(name)),
   ) as Environment;

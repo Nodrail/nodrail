@@ -29,7 +29,8 @@ import {
 } from "../src/decision-destination";
 import { sendDecisionQueue } from "../src/decision-sender";
 import { CONTROL_PLANE_FEATURES } from "../src/protocol";
-import { readStatus } from "../src/telemetry";
+import { enqueue, readStatus } from "../src/telemetry";
+import { lifecycleItem } from "../src/lifecycle-report";
 import { compilePolicies } from "../src/yaml";
 
 const env = {
@@ -349,6 +350,79 @@ describe("the sender and what the control plane reads", () => {
   });
 });
 
+describe("a job's lifecycle and what the control plane reads", () => {
+  const attempt = (folder: string) =>
+    enqueue(folder, {
+      type: "lifecycle",
+      item: lifecycleItem(
+        "job:fix:ENG-7",
+        {
+          type: "run.started",
+          at: new Date().toISOString(),
+          job: "fix",
+          trigger: "manual",
+          invocation: "0a1b2c3d",
+          attempt: 1,
+          token: "f".repeat(64),
+          deadline: new Date(Date.now() + 3_600_000).toISOString(),
+        },
+        { runner: "local", trigger: "manual", keys: { issue: "ENG-7" } },
+      )!,
+    });
+
+  test("a control plane without run.lifecycle is never sent one", async () => {
+    const { file, folder } = setup();
+    const plane = controlPlane(["run.keys", "receipt.checked"]);
+    attempt(folder);
+    await sendDecisionQueue(folder, file, env, plane.send);
+    expect(plane.seen).toEqual([]);
+    expect(readStatus(folder)).toMatchObject({ sent: 0, rejected: 0 });
+  });
+
+  test("one that reads it gets it, with the keys it reads, and no session token", async () => {
+    const { file, folder } = setup();
+    const posted: unknown[] = [];
+    const plane = controlPlane([...CONTROL_PLANE_FEATURES]);
+    const send = (async (url: string, init: RequestInit) => {
+      if (new URL(url).pathname.endsWith("/runs/lifecycle"))
+        posted.push(JSON.parse(init.body as string));
+      return plane.send(url, init);
+    }) as unknown as typeof fetch;
+    attempt(folder);
+    await sendDecisionQueue(folder, file, env, send);
+    expect(posted).toEqual([
+      {
+        run: { key: "job:fix:ENG-7", keys: { issue: "ENG-7" } },
+        lifecycle: expect.objectContaining({
+          event: "started",
+          job: "fix",
+          runner: "local",
+          invocation: "0a1b2c3d",
+        }),
+      },
+    ]);
+    expect(JSON.stringify(posted)).not.toContain("f".repeat(64));
+    expect(readStatus(folder)).toMatchObject({ sent: 1, rejected: 0 });
+  });
+
+  test("an event without an invocation, from a preview build, isn't sent", () => {
+    expect(
+      lifecycleItem(
+        "r",
+        {
+          type: "run.finished",
+          at: "",
+          job: "fix",
+          attempt: 1,
+          outcome: "failed",
+          exit_code: 1,
+        } as never,
+        { runner: "local", trigger: "manual" },
+      ),
+    ).toBeNull();
+  });
+});
+
 describe("capabilities", () => {
   test("a 404 is a server without the route; any other refusal says nothing", () => {
     expect(featuresOf(404, null)).toEqual([]);
@@ -409,6 +483,11 @@ describe("capabilities", () => {
     });
     expect(forServer(item, new Set(["run.keys"]))).toEqual({
       run: item.run,
+    });
+    const attempt = { run: { key: "r" }, lifecycle: { event: "started" } };
+    expect(forServer(attempt, all)).toBe(attempt);
+    expect(forServer(attempt, new Set(["run.keys"]))).toEqual({
+      run: { key: "r" },
     });
     const plain = { run: { key: "r" }, receipt: reading };
     expect(forServer(plain, new Set())).toEqual(plain);

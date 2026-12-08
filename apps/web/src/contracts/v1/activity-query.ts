@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { jobName, jobOutcomes } from "./job-runs";
 import { keyFilters } from "./keys";
 
 /**
@@ -21,11 +22,14 @@ export const activityKinds = [
 /** What happened to the action; "held" is any action a gate or budget held. */
 export const outcomeFilters = ["all", "allowed", "denied", "held"] as const;
 export const activityRanges = ["all", "24h", "7d", "30d"] as const;
+/** How a job's run stands now (J3): any, or its newest attempt's outcome. */
+export const jobOutcomeFilters = ["all", ...jobOutcomes] as const;
 
 export type ActivityView = (typeof activityViews)[number];
 export type ActivityKind = (typeof activityKinds)[number];
 export type OutcomeFilter = (typeof outcomeFilters)[number];
 export type ActivityRange = (typeof activityRanges)[number];
+export type JobOutcomeFilter = (typeof jobOutcomeFilters)[number];
 
 /** How far back each range reaches, as a Postgres interval. */
 export const rangeIntervals: Record<Exclude<ActivityRange, "all">, string> = {
@@ -47,6 +51,10 @@ export const activityQuery = z.object({
   run: z.string().trim().max(64).catch(""),
   /** Runs with these values of declared keys (`{issue: "ENG-123"}`); the runs view only. */
   keys: keyFilters.catch({}),
+  /** Runs of this declared job; the runs view only. */
+  job: z.union([jobName, z.literal("")]).catch(""),
+  /** Runs whose job's newest attempt stands so; the runs view only. */
+  job_outcome: z.enum(jobOutcomeFilters).catch("all"),
   range: z.enum(activityRanges).catch("all"),
   q: z.string().trim().max(200).catch(""),
   check_token: checkToken.optional().catch(undefined),

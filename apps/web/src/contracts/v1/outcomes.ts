@@ -132,6 +132,12 @@ export const outcomeRejections = {
   "audience-mismatch": 403,
   /** No active verifier has the token's repository and exact workflow. */
   "verifier-unknown": 403,
+  /**
+   * The token is a job workflow's (`nodrail-job-<job>.yml`), or one an
+   * active verifier lets send job runs: such a workflow runs an agent, so
+   * it vouches for nothing else.
+   */
+  "job-workflow": 403,
   /** No verifier for that workflow was allowed to send outcomes by an admin. */
   "outcomes-not-accepted": 403,
   /** The run's `ref` doesn't match the verifier's allowed refs. */

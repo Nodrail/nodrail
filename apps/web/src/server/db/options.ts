@@ -17,6 +17,7 @@ import * as usageTables from "./usage-entities";
 import * as usagePointTables from "./usage-point-entities";
 import * as coordinationTables from "./coordination-entities";
 import * as outcomeTables from "./outcome-entities";
+import * as jobTables from "./job-entities";
 
 const snake = (value: string) =>
   value.replace(/[A-Z]/g, (letter) => `_${letter.toLowerCase()}`);
@@ -64,6 +65,7 @@ const entities = [
   ...named(usagePointTables),
   ...named(coordinationTables),
   ...named(outcomeTables),
+  ...named(jobTables),
 ];
 
 /** Schema changes only ever happen through reviewed migrations. */

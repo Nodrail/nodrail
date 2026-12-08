@@ -17,6 +17,9 @@ export const options = {
   names: { type: "boolean" },
   q: { type: "string" },
   outcome: { type: "string" },
+  /** `nodrail runs`: a declared job's runs, and how their newest attempt stands. */
+  job: { type: "string" },
+  "job-outcome": { type: "string" },
   kind: { type: "string" },
   range: { type: "string" },
   run: { type: "string" },

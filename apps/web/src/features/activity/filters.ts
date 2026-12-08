@@ -41,6 +41,8 @@ export function readActivityParams(raw: RawParams) {
     agent: first(raw.agent),
     run: first(raw.run),
     keys: keysOf(first(raw.key)),
+    job: first(raw.job),
+    job_outcome: first(raw.job_outcome),
     range: first(raw.range),
     q: first(raw.q),
     check_token: first(raw.check_token),
@@ -55,7 +57,7 @@ export function readActivityParams(raw: RawParams) {
 
 /**
  * The filters each view reads. Runs have no kind, a run is its own page,
- * and only runs are narrowed to a key's value.
+ * and only runs are narrowed to a key's value or a job.
  */
 export function filtersFor(
   query: ActivityQuery,
@@ -64,7 +66,7 @@ export function filtersFor(
   if (view === "local" || view === "live") return activityQuery.parse({});
   return view === "runs"
     ? { ...query, kind: "all", run: "", check_token: undefined }
-    : { ...query, keys: {} };
+    : { ...query, keys: {}, job: "", job_outcome: "all" };
 }
 
 /** A link to Activity. Filters left at their default stay out of the URL. */
@@ -73,8 +75,19 @@ export function activityHref(
   query: ActivityQuery,
   view: ActivityView = "events",
 ) {
-  const { kind, outcome, agent, run, keys, range, q, check_token, cursor } =
-    filtersFor(query, view);
+  const {
+    kind,
+    outcome,
+    agent,
+    run,
+    keys,
+    job,
+    job_outcome,
+    range,
+    q,
+    check_token,
+    cursor,
+  } = filtersFor(query, view);
   const params = new URLSearchParams();
   if (view !== "events") params.set("view", view);
   if (kind !== "all") params.set("kind", kind);
@@ -83,6 +96,8 @@ export function activityHref(
   if (run) params.set("run", run);
   const [key] = Object.entries(keys);
   if (key) params.set("key", `${key[0]}=${key[1]}`);
+  if (job) params.set("job", job);
+  if (job_outcome !== "all") params.set("job_outcome", job_outcome);
   if (range !== "all") params.set("range", range);
   if (q) params.set("q", q);
   if (check_token) params.set("check_token", check_token);
@@ -98,16 +113,26 @@ export function isFiltered(
   query: ActivityQuery,
   view: ActivityView = "events",
 ) {
-  const { kind, outcome, agent, run, keys, range, q, check_token } = filtersFor(
-    query,
-    view,
-  );
+  const {
+    kind,
+    outcome,
+    agent,
+    run,
+    keys,
+    job,
+    job_outcome,
+    range,
+    q,
+    check_token,
+  } = filtersFor(query, view);
   return Boolean(
     kind !== "all" ||
     outcome !== "all" ||
     agent ||
     run ||
     Object.keys(keys).length > 0 ||
+    job ||
+    job_outcome !== "all" ||
     range !== "all" ||
     q ||
     check_token,

@@ -92,7 +92,9 @@ const reads = (features: Features, feature: ControlPlaneFeature) =>
  * An item in the form the server reads: without its run's `keys` unless it
  * reads `run.keys`; a checked receipt as `reading` (a fixed receipt's
  * verdict, findings and usage), or none, unless it reads `receipt.checked`;
- * a decision without `recorded`, unless it reads `decision.recorded`.
+ * a decision without `recorded`, unless it reads `decision.recorded`; a
+ * job attempt's start or end without its `lifecycle`, unless it reads
+ * `run.lifecycle`: what is left of it then isn't sent at all.
  */
 export function forServer(
   item: Record<string, unknown>,
@@ -108,6 +110,10 @@ export function forServer(
   ) {
     const { receipt: _checked, ...rest } = sent;
     sent = reading ? { ...rest, receipt: reading } : rest;
+  }
+  if (!reads(features, "run.lifecycle") && "lifecycle" in sent) {
+    const { lifecycle: _lifecycle, ...rest } = sent;
+    sent = rest;
   }
   if (!reads(features, "decision.recorded") && "recorded" in sent) {
     const { recorded: _recorded, ...rest } = sent;

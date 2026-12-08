@@ -1,7 +1,6 @@
 import "server-only";
-import { randomUUID } from "node:crypto";
+import { spendToken } from "@/server/modules/evidence/ci-token";
 import { onlyShared } from "@/server/modules/keys";
-import { fingerprint } from "@nodrail/sdk/protocol";
 import { TOKEN_CLOCK_SKEW_SECONDS } from "@/contracts/v1/evidence";
 import {
   prOutcomeInput,
@@ -11,9 +10,7 @@ import {
 import { asSystem } from "@/server/db/context";
 import {
   checkAudience,
-  trustedVerifiers,
   UNSUPPORTED_EVENTS,
-  useToken,
 } from "@/server/modules/evidence/ingest";
 import {
   githubActionsKeys,
@@ -107,25 +104,10 @@ export async function ingestOutcomes(
     body.repository !== claims.repository
   )
     throw new OutcomeError("repository-mismatch");
-  const bodyDigest = fingerprint(body);
-
   return asSystem(body.workspace, async (scope) => {
-    const { verifiers, environmentId } = await trustedVerifiers(
-      scope,
-      claims,
-      body.environment,
-      {
-        test: (verifier) => verifier.accepts_outcomes,
-        refusal: () => new OutcomeError("outcomes-not-accepted"),
-      },
-    );
-    const verifier = verifiers[0]!;
-    await useToken(scope, {
-      verifierId: verifier.id,
-      jti: claims.jti,
-      bodyDigest,
-      eventId: randomUUID(),
-      expiresAt: claims.exp,
+    const { verifier, environmentId } = await spendToken(scope, claims, body, {
+      test: (verifier) => verifier.accepts_outcomes,
+      refusal: () => new OutcomeError("outcomes-not-accepted"),
     });
     // The keys the job read from each head branch: only names the live
     // policy shares are kept. The control plane runs no team's expression.

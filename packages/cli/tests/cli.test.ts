@@ -322,6 +322,14 @@ describe("reading", () => {
     expect(t.stdout()).toContain("ENG-42");
     expect(await t.run("runs", "--key", "issue=ENG-7")).toBe(0);
     expect(api.seen.at(-1)?.query).toEqual({ "key.issue": "ENG-7" });
+    expect(
+      await t.run("runs", "--job", "fix-issue", "--job-outcome", "timed_out"),
+    ).toBe(0);
+    expect(api.seen.at(-1)?.query).toEqual({
+      job: "fix-issue",
+      job_outcome: "timed_out",
+    });
+    expect(await t.run("runs", "query", "--job", "fix-issue")).toBe(2);
     expect(await t.run("runs", "--key", "Issue=ENG 7")).toBe(2);
     expect(await t.run("runs", "--key", "ENG-7")).toBe(2);
     expect(await t.run("run", RUN_ID)).toBe(0);

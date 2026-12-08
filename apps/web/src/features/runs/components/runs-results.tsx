@@ -13,6 +13,7 @@ import { PageTour } from "@/features/guidance/components/page-tour";
 import { readForPage } from "@/features/shell/load-view";
 import { listAgentOptions } from "@/server/modules/agents";
 import { listRuns } from "@/server/modules/runs";
+import { listJobNames } from "@/server/modules/job-runs/reads";
 import { RunsTable } from "./runs-table";
 import { appPath } from "@/lib/product-path";
 
@@ -26,12 +27,13 @@ export async function RunsResults({
   environment: string;
   query: ActivityQuery;
 }) {
-  const [page, agents, canManage] = await readForPage(
+  const [page, agents, jobs, canManage] = await readForPage(
     workspace,
     async (context) =>
       [
         await listRuns(context, environment, query),
         await listAgentOptions(context, environment),
+        await listJobNames(context, environment),
         context.capabilities.has("agents:manage"),
       ] as const,
   );
@@ -64,6 +66,7 @@ export async function RunsResults({
           view="runs"
           query={query}
           agents={agents.map((agent) => agent.key)}
+          jobs={jobs}
         />
         <ListCount
           count={page.runs.length}

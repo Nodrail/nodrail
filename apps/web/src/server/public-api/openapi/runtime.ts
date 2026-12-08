@@ -237,7 +237,7 @@ export const runtimeOperations = [
         features: z
           .array(z.string())
           .describe(
-            "Each names the field it adds to a request: run.keys, receipt.checked. A hook leaves out what isn't listed; a server without this route reads none",
+            "Each names the field it adds to a request: run.keys, receipt.checked, decision.recorded, run.lifecycle. A hook leaves out what isn't listed; a server without this route reads none",
           ),
       }),
     },

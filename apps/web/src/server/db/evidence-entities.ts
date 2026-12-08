@@ -79,6 +79,13 @@ export class EvidenceVerifier {
    * admin changes on a verifier: what it says about evidence stays as made.
    */
   @Column({ type: "boolean", default: false }) acceptsOutcomes!: boolean;
+  /**
+   * Whether its workflow, a job's (`nodrail-job-<name>.yml`), may send that
+   * job's attempts starting and ending. A verifier that may can't produce
+   * evidence or PR outcomes: its workflow runs an agent, which can ask
+   * GitHub for a token of its own.
+   */
+  @Column({ type: "boolean", default: false }) acceptsRuns!: boolean;
   /** The admin who added it, and when. */
   @Uuid() createdBy!: string;
   @Fk(() => WorkspaceMembership, member("created_by"))

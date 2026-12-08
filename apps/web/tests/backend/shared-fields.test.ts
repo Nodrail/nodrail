@@ -426,7 +426,12 @@ describe("GET /runtime/capabilities", () => {
     );
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({
-      features: ["run.keys", "receipt.checked", "decision.recorded"],
+      features: [
+        "run.keys",
+        "receipt.checked",
+        "decision.recorded",
+        "run.lifecycle",
+      ],
     });
   });
 });

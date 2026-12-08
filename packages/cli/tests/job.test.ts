@@ -995,6 +995,17 @@ test("a token from elsewhere never reaches a launcher, in any case on Windows", 
     PATH: "/bin",
     nodrail_job_token: "b",
   });
+  // GitHub's means to ask for an OIDC token is nodrail job run's alone.
+  expect(
+    withoutToken(
+      {
+        PATH: "/bin",
+        ACTIONS_ID_TOKEN_REQUEST_URL: "https://actions.example/token",
+        actions_id_token_request_token: "t",
+      },
+      "win32",
+    ),
+  ).toEqual({ PATH: "/bin" });
 });
 
 test.skipIf(windows)(

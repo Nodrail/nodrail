@@ -117,3 +117,13 @@ export async function refusesUnsigned(
   expect(big.status).toBe(413);
   expect(await big.json()).toMatchObject({ error: { code: "too-large" } });
 }
+
+/** A CI route refuses as above, and a body that isn't JSON as invalid. */
+export async function refusesMalformed(
+  post: ReturnType<typeof ciPost>,
+  maxBytes: number,
+) {
+  await refusesUnsigned(post, maxBytes);
+  const text = await post("not json", { authorization: "Bearer a.b.c" });
+  expect(text.status).toBe(422);
+}

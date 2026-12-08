@@ -15,6 +15,7 @@ import {
   rulesFile,
 } from "@/contracts/v1/management-responses";
 import * as input from "@/contracts/v1/public-api";
+import { runSummary } from "./j3-job-runs";
 import { operation } from "./operation";
 
 const query = input.environmentQuery;
@@ -93,6 +94,10 @@ export const existingOperations = [
   operation("get", "/runs", "List runs", {
     auth: read,
     query: input.runsApiQuery,
+    result: z.object({
+      items: z.array(runSummary),
+      next_cursor: z.string().nullable(),
+    }),
   }),
   operation(
     "get",

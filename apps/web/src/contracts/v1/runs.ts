@@ -11,6 +11,7 @@ import type { ContractEventDto } from "./contract-events";
 import type { ContractCheckDto } from "./contract-explain";
 import type { RunStopDto } from "./stops";
 import { outcomeLabels } from "./glossary";
+import type { JobOutcome, RunJobDto } from "./job-runs";
 import type { PrOutcomeDto } from "./outcomes";
 import type { RunUsageDto } from "./usage";
 
@@ -50,8 +51,12 @@ export type RequirementStatusDto = Requirement & {
   check?: ContractCheckDto;
 };
 
-/** Waiting for a person, held by a gate or budget, a step working, or quiet. */
-export type RunStatus = "held" | "running" | "idle";
+/**
+ * Held by a gate or budget, a step (or a job's attempt) working, or quiet;
+ * for a job's run, once its newest attempt ended, how it ended, or
+ * `unknown` when it was left running past its deadline.
+ */
+export type RunStatus = "held" | "running" | "idle" | JobOutcome;
 
 /** One step agent in a run: its steps, and the verdict of its latest one. */
 export type RunAgentDto = {
@@ -92,6 +97,8 @@ export type RunSummaryDto = {
   active: RunActivityDto | null;
   /** The latest merged PR from the run's branch (M3); null when none. */
   outcome: PrOutcomeDto | null;
+  /** The declared job it runs (J3), and its attempts; null for any other run. */
+  job: RunJobDto | null;
 };
 
 export type RunStepDto = {
