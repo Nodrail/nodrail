@@ -67,14 +67,17 @@ test("a path outside the event's facts, or a condition that can't hold, is refus
 });
 
 test("keys are only the declared ones the notification names", () => {
-  expect(keysRead({ fields: ["keys.issue"], where: { "keys.team": "a" } }))
-    .toEqual(["issue", "team"]);
+  expect(
+    keysRead({ fields: ["keys.issue"], where: { "keys.team": "a" } }),
+  ).toEqual(["issue", "team"]);
   expect(eventShape("run.stopped", []).properties.keys).toBeUndefined();
   expect(
     Object.keys(
-      (eventShape("run.stopped", ["b", "a"]).properties.keys as {
-        properties: object;
-      }).properties,
+      (
+        eventShape("run.stopped", ["b", "a"]).properties.keys as {
+          properties: object;
+        }
+      ).properties,
     ),
   ).toEqual(["a", "b"]);
 });
@@ -82,7 +85,29 @@ test("keys are only the declared ones the notification names", () => {
 test("every event has a run, and a job's runner is the manifest's", () => {
   for (const type of EVENT_TYPES)
     expect(eventShape(type, []).properties.run).toBeDefined();
-  expect(eventShape("job.attempt.finished", []).properties.runner).toMatchObject(
-    { values: [...JOB_RUNNERS] },
+  expect(
+    eventShape("job.attempt.finished", []).properties.runner,
+  ).toMatchObject({ values: [...JOB_RUNNERS] });
+});
+
+test("a field naming a prototype is never followed or written", () => {
+  const facts = JSON.parse(
+    '{"job":"fix-issue","__proto__":{"polluted":"yes"},"constructor":{"prototype":{"polluted":"yes"}}}',
+  ) as Parameters<typeof eventData>[2];
+  const data = eventData(
+    {
+      fields: [
+        "__proto__.polluted",
+        "constructor.prototype.polluted",
+        "keys.__proto__",
+        "job",
+      ],
+    },
+    [],
+    facts,
   );
+  expect(data).toEqual({ job: "fix-issue" });
+  expect(Object.keys(data!)).toEqual(["job"]);
+  expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  expect(Object.prototype).not.toHaveProperty("polluted");
 });

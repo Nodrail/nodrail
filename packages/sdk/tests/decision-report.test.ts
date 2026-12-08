@@ -7,6 +7,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -898,7 +899,21 @@ describe("end to end, detached", () => {
       await new Promise((done) => setTimeout(done, 100));
     // When nothing arrived, say whether the hook warned (it never queued)
     // or the sender never reached the server in the time waited.
-    const seen = `after ${Date.now() - waited} ms the server saw ${JSON.stringify(got.map(({ url }) => url))}; the hook warned: ${JSON.stringify(warned)}`;
+    // And what the folder holds: a queue the sender never took, the lock it
+    // still holds (alive, or never started), or the status it ended with.
+    const folder = decisionFolder(
+      home,
+      file,
+      decisionDestination(file, { ...env, NODRAIL_URL: url }).binding,
+    );
+    const left = (() => {
+      try {
+        return readdirSync(folder, { recursive: true });
+      } catch (error) {
+        return (error as Error).message;
+      }
+    })();
+    const seen = `after ${Date.now() - waited} ms the server saw ${JSON.stringify(got.map(({ url }) => url))}; the hook warned: ${JSON.stringify(warned)}; the folder held ${JSON.stringify(left)} with status ${JSON.stringify(readStatus(folder))}`;
     // It asks what the control plane reads first, and keeps the answer.
     expect(got[0], seen).toMatchObject({
       url: "/api/v1/runtime/capabilities",

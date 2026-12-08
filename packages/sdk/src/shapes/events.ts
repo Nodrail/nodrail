@@ -167,17 +167,23 @@ export function eventData(
   facts: EventFacts,
 ): Record<string, unknown> | null {
   if (!matchWhere(conditions, facts)) return null;
-  const data: Record<string, unknown> = {};
+  // Containers without a prototype, and no part that names one: a field
+  // such as `__proto__.x` (the caller's input) can never reach Object's.
+  const data = Object.create(null) as Record<string, unknown>;
   for (const path of note.fields) {
     const parts = path.split(".");
+    if (parts.some((part) => UNSAFE_PARTS.has(part))) continue;
     const value = valueAt(facts, parts);
     if (value === undefined || value === null) continue;
     let here = data;
     for (const part of parts.slice(0, -1)) {
-      here[part] ??= {};
+      if (!Object.hasOwn(here, part)) here[part] = Object.create(null);
       here = here[part] as Record<string, unknown>;
     }
     here[parts.at(-1)!] = value;
   }
   return data;
 }
+
+/** Path parts that would name an object's prototype rather than a field. */
+const UNSAFE_PARTS = new Set(["__proto__", "constructor", "prototype"]);

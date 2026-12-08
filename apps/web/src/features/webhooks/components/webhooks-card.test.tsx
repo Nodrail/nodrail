@@ -71,10 +71,15 @@ describe("WebhooksCard", () => {
     render(<WebhooksCard workspace="acme" list={list} />);
     const table = screen.getByRole("table", { name: "Webhooks" });
     expect(within(table).getByText("ops-alerts")).toBeTruthy();
+    // The row's whole line, compared exactly: its URL and the secret's
+    // last four.
+    const line = "https://hooks.example.com/nodrail · secret …AbCd";
     expect(
-      within(table).getAllByText(/hooks\.example\.com/).length,
-    ).toBeGreaterThan(0);
-    expect(within(table).getByText(/AbCd/)).toBeTruthy();
+      within(table).getByText(
+        (_, element) =>
+          element?.tagName === "SMALL" && element.textContent === line,
+      ),
+    ).toBeTruthy();
     const deliveries = within(table).getByRole("list", {
       name: "Last deliveries to ops-alerts",
     });
