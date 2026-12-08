@@ -15,16 +15,12 @@ import {
 import { dataGlob, dataGlobReaches } from "./data-globs.ts";
 import { COPILOT_PLACES, SETUP_PLACES } from "./project-team.ts";
 import type { ActionDescriptor } from "./protocol.ts";
-import {
-  classifyCommand,
-  plainWords,
-  programWords,
-  shellWords,
-} from "./commands.ts";
+import { classifyCommand, plainWords, shellWords } from "./commands.ts";
 import { globSegment } from "./secrets.ts";
 import { GLOB, wildcardParts } from "./shell-globs.ts";
 import { gitConfigWrite } from "./git-config-write.ts";
 import { shellDirectories } from "./shell-directories.ts";
+import { setupUnknownWord, unknownFolderWord } from "./unknown-folder.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
 import {
   git,
@@ -293,7 +289,14 @@ export function touchedData(
   }
   if (action.tool !== "shell" || !command) return null;
   const where = shellDirectories(command, cwd);
-  if (where.folders === null) return places[0]!;
+  if (
+    where.unknown &&
+    unknownFolderWord(where.unknown, {
+      root,
+      paths: places.map((place) => place.path),
+    }) !== null
+  )
+    return places[0]!;
   for (const folder of where.folders)
     for (const word of namedWords(command)) {
       const path = fullPath(word, folder);
@@ -447,7 +450,8 @@ export function touchedSetup(
   // (`cd .. && rm nodrail.yaml`), and a line whose folder can't be known
   // is refused.
   const where = shellDirectories(command, cwd);
-  if (where.folders === null) return where.unknown;
+  const unknown = where.unknown && setupUnknownWord(where.unknown, guard);
+  if (unknown) return unknown;
   const roots = wildcardRoots(guard);
   const words = namedWords(command);
   const oversized = words.find(

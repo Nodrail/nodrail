@@ -6,11 +6,18 @@
 import { homedir } from "node:os";
 import { isAbsolute, resolve } from "node:path";
 
-/** Where a line runs from, or the move whose target can't be known. */
-export type Directories =
-  { folders: string[]; unknown: null } | { folders: null; unknown: string };
+/**
+ * A move whose folder can't be known before the line runs: its name, and
+ * the line from it on, whose words may be read from that folder.
+ */
+export type UnknownFolder = { move: string; from: string };
+
+/** Where a line runs from, and the first move whose folder can't be known. */
+export type Directories = { folders: string[]; unknown: UnknownFolder | null };
 
 /** Commands that change the shell's folder; `pushd`/`popd` keep a stack. */
+const MOVE_NAMES = new Set(["cd", "pushd", "popd"]);
+
 const MOVES = /(?:^|[\s;|&(){}!`'"])(cd|pushd|popd)(?=$|[\s;|&(){}<>`'"])/g;
 
 /**
@@ -107,40 +114,72 @@ function reach(folders: Set<string>, target: string) {
   return [...folders].map((folder) => resolve(folder, target));
 }
 
+/** The line from a move on, starting at the move's own word. */
+const fromMove = (line: string, match: RegExpExecArray) => ({
+  move: match[1]!,
+  at: match.index + match[0].indexOf(match[1]!),
+});
+
 /**
  * The folders a shell line's words may be read from: `cwd`, and every
  * folder a `cd` or a folder option in it names, from each folder before it.
  * A line that loops or defines a function is followed until no new folder
- * comes. `unknown` names the first move whose folder can't be known
- * statically (a variable, `-`, `~user`, a substitution, `pushd`, `popd`,
- * CDPATH or HOME set on the line), or the line reaching too many.
+ * comes. `unknown` is the first move whose folder can't be known statically
+ * (a variable, `-`, `~user`, a substitution, `pushd`, `popd`, CDPATH or HOME
+ * set on the line, or a line reaching too many folders), with the line from
+ * it on: what follows it may run anywhere, so `unknownFolderWord` judges it.
  */
 export function shellDirectories(line: string, cwd: string): Directories {
+  const { targets, unknown, first } = readMoves(line);
+  const folders = reachAll(targets, cwd, REPEATS.test(line));
+  // Past the limit the line could be anywhere: from its first move on.
+  if (folders === null && first) unknown.push(first);
+  const earliest = unknown.sort((a, b) => a.at - b.at)[0];
+  return {
+    folders: folders ?? [cwd],
+    unknown: earliest
+      ? { move: earliest.move, from: line.slice(earliest.at) }
+      : null,
+  };
+}
+
+/** The folders a line's moves name, and those it can't know. */
+function readMoves(line: string) {
   const targets: string[] = [];
-  for (const match of line.matchAll(MOVES)) {
-    const target = moveTarget(line, match);
-    if (target === false) return { folders: null, unknown: match[1]! };
-    targets.push(target);
+  const unknown: { move: string; at: number }[] = [];
+  const moves = [
+    ...line.matchAll(MOVES),
+    ...line.matchAll(DIRECTORY_OPTIONS),
+  ].map((match) => ({ match, ...fromMove(line, match) }));
+  for (const { match, move, at } of moves) {
+    const target = MOVE_NAMES.has(move)
+      ? moveTarget(line, match)
+      : optionTarget(line, match);
+    if (target === false) unknown.push({ move, at });
+    else targets.push(target);
   }
+  const first = moves.sort((a, b) => a.at - b.at)[0];
   // Where `cd` goes, when the line itself sets what it reads.
-  const moving = targets.length > 0 && MOVING_VARIABLES.exec(line);
-  if (moving) return { folders: null, unknown: moving[0] };
-  for (const match of line.matchAll(DIRECTORY_OPTIONS)) {
-    const read = argument(line, match.index + match[0].length);
-    if (read === false || read.text === null || read.text === "")
-      return { folders: null, unknown: match[1]! };
-    targets.push(read.text);
-  }
+  if (moves.some(({ move }) => move === "cd") && MOVING_VARIABLES.test(line))
+    unknown.push(first!);
+  return { targets, unknown, first };
+}
+
+/** A folder option's value, or false when it can't be known. */
+function optionTarget(line: string, match: RegExpExecArray) {
+  const read = argument(line, match.index + match[0].length);
+  return read === false || !read.text ? false : read.text;
+}
+
+/** Every folder the targets reach from `cwd`; null past the limit. */
+function reachAll(targets: string[], cwd: string, again: boolean) {
   const folders = new Set([cwd]);
-  if (targets.length === 0) return { folders: [cwd], unknown: null };
-  const again = REPEATS.test(line);
-  for (let size = 0; size !== folders.size;) {
+  for (let size = 0; targets.length > 0 && size !== folders.size;) {
     size = folders.size;
     for (const target of targets)
       for (const folder of reach(folders, target)) folders.add(folder);
-    if (folders.size > MAX_FOLDERS)
-      return { folders: null, unknown: "too many folders" };
+    if (folders.size > MAX_FOLDERS) return null;
     if (!again) break;
   }
-  return { folders: [...folders], unknown: null };
+  return [...folders];
 }

@@ -71,28 +71,58 @@ describe.each(sessions)("the setup guard, %s", (_name, lift) => {
     expect(touchedSetup(command, cwd, guard, lift), command).not.toBeNull();
   });
 
+  // From a folder the hook can't know, a word is judged by what it could
+  // reach from anywhere: a protected name, `.` or `..`, an expansion, or
+  // a path into the project.
   test.each([
-    "cd $OLDPWD && rm nodrail.yaml",
-    'cd "$D" && ls',
-    "cd ${D} && ls",
-    "cd - && ls",
-    "cd ~nobody && ls",
-    "cd $(git rev-parse --show-toplevel) && ls",
-    "cd `pwd`/.. && ls",
-    "cd \\.\\. && ls",
-    "cd {..,x} && ls",
-    "cd .? && ls",
-    "cd '' && ls",
-    "pushd .. && rm nodrail.yaml",
-    "popd && rm nodrail.yaml",
-    "CDPATH=.. cd x && ls",
-    "HOME=.. cd && ls",
-    'git -C "$D" rm nodrail.yaml',
-    "env --chdir=$(pwd)/.. rm nodrail.yaml",
-    "for i in a b c; do cd x; done",
-  ])("refuses %j, whose folder it can't know", (command) => {
-    expect(touchedSetup(command, sub, guard, lift), command).not.toBeNull();
+    [
+      'cd "$(git rev-parse --show-toplevel)" && rm nodrail.yaml',
+      "nodrail.yaml",
+    ],
+    ['cd "$(git rev-parse --show-toplevel)" && cat SKILL.md', "SKILL.md"],
+    ['cd "$(git rev-parse --show-toplevel)" && rm -rf .', "."],
+    ['cd "$(git rev-parse --show-toplevel)" && rm -rf ..', ".."],
+    ['cd "$(git rev-parse --show-toplevel)" && rm -rf x/..', "x/.."],
+    ['cd "$(git rev-parse --show-toplevel)" && rm -rf agents', "agents"],
+    ['cd "$(git rev-parse --show-toplevel)" && rm *', "*"],
+    ['cd "$D" && rm -rf "$X"', '"$X"'],
+    ["cd $OLDPWD && rm NODRAIL.YAML", "NODRAIL.YAML"],
+    ["cd - && echo x > SKILL.md", "SKILL.md"],
+    ["cd ~nobody && rm -rf skills", "skills"],
+    ['cd "$D/agents" && ls', '"$D/agents"'],
+    ["cd `pwd`/.. && rm -r qa", "qa"],
+    ["pushd .. && rm nodrail.yaml", "nodrail.yaml"],
+    ["popd && rm -rf agents/skills", "agents/skills"],
+    ["CDPATH=.. cd x && rm nodrail.yaml", "nodrail.yaml"],
+    ['git -C "$D" rm nodrail.yaml', "nodrail.yaml"],
+    ["git --work-tree=$D checkout -- .", "."],
+    ["env --chdir=$(pwd)/.. rm nodrail.yaml", "nodrail.yaml"],
+    [`cd "$D" && cp x ${join(root, "notes.txt")}`, join(root, "notes.txt")],
+    ["for i in a b c d e f; do cd x; done; rm -rf .", "."],
+    ['cd "$D" && > nodrail.yaml', "nodrail.yaml"],
+    ['cd "$D" && echo x >SKILL.md', "SKILL.md"],
+    ['cd "$D" && ./agents/run.sh', "./agents/run.sh"],
+  ])("refuses %j, which could reach the setup from there", (command, word) => {
+    expect(touchedSetup(command, sub, guard, lift), command).toBe(word);
     expect(shellDirectories(command, sub).unknown, command).not.toBeNull();
+  });
+
+  test.each([
+    'cd "$(git rev-parse --show-toplevel)" && pnpm test',
+    "cd $(git rev-parse --show-toplevel) && pnpm lint --fix",
+    "cd $HOME/x && ls",
+    'pushd "$D" && make',
+    "popd && ls",
+    'git -C "$D" status',
+    "git --work-tree=$D status",
+    "cd - && git log --oneline -3",
+    'cd "$D" && npm run build -- --out=dist',
+    "cd `pwd` && ls src",
+    "for i in a b c d e f; do cd x; done; ls",
+    'cd "$D" && git status && git diff HEAD~1 -- src',
+    'cd "$D" && FOO=1 pnpm test',
+  ])("lets %j through: nothing in it could reach the setup", (command) => {
+    expect(touchedSetup(command, sub, guard, lift), command).toBeNull();
   });
 
   test.each([
@@ -125,9 +155,15 @@ test("the folders a line can be in, each from the ones before it", () => {
   expect(shellDirectories("for x in a; do cd ..; done", deep).folders).toEqual(
     expect.arrayContaining([deep, sub, root, dirname(root), "/"]),
   );
-  expect(shellDirectories("cd $X", sub).unknown).toBe("cd");
-  expect(shellDirectories("git -C $X status", sub).unknown).toBe("-C");
-  expect(shellDirectories("CDPATH=/ cd x", sub).unknown).toBe("CDPATH=");
+  expect(shellDirectories("ls && cd $X && pnpm test", sub).unknown).toEqual({
+    move: "cd",
+    from: "cd $X && pnpm test",
+  });
+  expect(shellDirectories("git -C $X status", sub).unknown).toEqual({
+    move: "-C",
+    from: "-C $X status",
+  });
+  expect(shellDirectories("CDPATH=/ cd x", sub).unknown?.move).toBe("cd");
 });
 
 test("a connection's data is read from every folder the line can be in", () => {
@@ -139,5 +175,10 @@ test("a connection's data is read from every folder the line can be in", () => {
   expect(touchedData(shell, "cat ../memory/x", sub, data)).not.toBeNull();
   expect(touchedData(shell, "cd .. && cat memory/x", sub, data)).not.toBeNull();
   expect(touchedData(shell, "cd $X && cat memory/x", sub, data)).not.toBeNull();
+  writeFileSync(join(root, "memory/support.jsonl"), "{}");
+  expect(
+    touchedData(shell, "cd $X && cat support.jsonl", sub, data),
+  ).not.toBeNull();
+  expect(touchedData(shell, "cd $X && pnpm test", sub, data)).toBeNull();
   expect(touchedData(shell, "cd .. && ls", sub, data)).toBeNull();
 });
