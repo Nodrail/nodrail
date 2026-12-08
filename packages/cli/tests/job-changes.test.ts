@@ -244,7 +244,7 @@ async function hooked(changes = `[${SKILL}]`) {
       ...(listed ? { changes: listed } : {}),
       // The protected files as it starts, as nodrail job run records them.
       ...(listed && guarded !== null
-        ? { guarded: guarded ?? attemptGuard(p.cwd, listed, p.env)! }
+        ? { guarded: guarded ?? attemptGuard(p.cwd, listed, p.env).guarded! }
         : {}),
     });
     return {

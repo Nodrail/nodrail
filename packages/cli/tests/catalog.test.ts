@@ -236,6 +236,42 @@ const PUSHES = [
   "git push --delete origin main",
 ];
 
+/**
+ * Pushes the shell turns into another word before git reads it. Those it
+ * runs as they are are denied by word; the rest are judged whole, and no
+ * rule allows them.
+ */
+const EXPANDED = {
+  denied: [
+    "git push origin ma?n",
+    "git push origin mas[t]er",
+    "git push origin feat ?-force",
+    "git push origin [+]feat",
+    "git push origin ~x",
+    "git push origin feat*",
+  ],
+  judgedWhole: [
+    "git push origin {main,}",
+    "git push origin ma{i,}n",
+    "git push origin $VAR",
+    "git push origin ma\\in",
+    "git push origin `echo main`",
+  ],
+};
+
+/** The push guard's answers for one agent, as a module's rules give them. */
+function expectPushGuard(decide: (command: string) => string | undefined) {
+  for (const command of [...PUSHES, ...EXPANDED.denied])
+    expect(decide(command), command).toBe("deny");
+  for (const command of EXPANDED.judgedWhole)
+    expect(decide(command), command).not.toBe("allow");
+  for (const command of [
+    "git push origin feat/x-1.2_y",
+    "git push origin feat",
+  ])
+    expect(decide(command), command).toBe("allow");
+}
+
 describe("@nodrail/dependency-updates", () => {
   test("deps writes lockfiles by name; never package.json", async () => {
     const { document, cwd } = await installed(["@nodrail/dependency-updates"]);
@@ -287,8 +323,8 @@ describe("@nodrail/dependency-updates", () => {
     const decide = decider(document, cwd);
     expect(decide("deps", bash('git commit -m "bump"'))).toBe("allow");
     expect(decide("deps", bash("git push origin deps"))).toBe("allow");
-    for (const command of [...PUSHES, "git push origin master --force"])
-      expect(decide("deps", bash(command)), command).toBe("deny");
+    expectPushGuard((command) => decide("deps", bash(command)));
+    expect(decide("deps", bash("git push origin master --force"))).toBe("deny");
   });
 
   test("1.0.1 holds the shared push guard; 1.0.0 stays as published", () => {
@@ -416,8 +452,8 @@ describe("@nodrail/learnings", () => {
       "git push origin learnings/qa-2026-12-08",
     ])
       expect(decide("curator", bash(command)), command).toBe("allow");
+    expectPushGuard((command) => decide("curator", bash(command)));
     for (const command of [
-      ...PUSHES,
       "git push origin HEAD:master",
       "git push origin --force learnings/qa",
       "gh auth setup-git",

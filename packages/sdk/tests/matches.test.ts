@@ -219,8 +219,43 @@ describe("in rule files", () => {
   });
 });
 
+/** Pushes a shell turns into another word before git reads it. */
+const SHELL_EXPANDED = [
+  "git push origin ma?n",
+  "git push origin mas[t]er",
+  "git push origin feat ?-force",
+  "git push origin [+]feat",
+  "git push origin {main,}",
+  "git push origin ma{i,}n",
+  "git push origin $VAR",
+  "git push origin ${VAR}",
+  "git push origin ma\\in",
+  "git push origin 'ma\\in'",
+  "git push origin ~x",
+  "git push origin ~",
+  "git push origin `echo main`",
+  "git push origin $(echo main)",
+  "git push origin feat*",
+];
+
 describe("the shared push guard", () => {
   const repoWork = compiled(starterPacks["repo-work"].text);
+
+  test("a word that isn't a plain ref name is denied, whatever the shell makes of it", () => {
+    const words = compiled(
+      `- required_engine_version: 8\n${pushGuardRules({ list: "l", rule: "r" })}`,
+    ).rules[0]!.conditions[0]!.value as string[];
+    const plain = words.at(-1)!;
+    expect(plain).toBe("*[!A-Za-z0-9._/-]*");
+    // Each refused word holds a character a plain ref name never has; a
+    // quoted word the shell hands over plain (`'main'`) is read as main.
+    for (const word of ["ma?n", "[+]feat", "{main,}", "~x", "ma\\in", "a b"])
+      expect(
+        commandWords(`git push origin ${JSON.stringify(word)}`)?.at(-1),
+      ).toBe(word);
+    expect(decide(repoWork, "git push origin 'main'")).toBe("deny");
+    expect(decide(repoWork, 'git push origin "feat"')).toBe("allow");
+  });
 
   test("is one list", () => {
     expect(pushGuardRules({ list: "l", rule: "r" })).toContain(
@@ -276,6 +311,9 @@ describe("the shared push guard", () => {
     "rtk git push origin feat:main",
     "nohup git push origin feat --force",
     "git status && git push origin feat:main",
+    // What the shell expands before git sees it: wildcards (matching files
+    // named main or -f), braces, variables, escapes, ~ and substitutions.
+    ...SHELL_EXPANDED,
   ])("never allows %s in the repo-work pack", (command) => {
     // A command judged whole (some forms are) gets no rule's allow; one
     // judged by its words is denied.
@@ -291,6 +329,7 @@ describe("the shared push guard", () => {
     "git push origin feat/main",
     "git push origin feat other",
     "rtk git push origin feat",
+    "git push origin feat/x-1.2_y",
   ])("allows %s", (command) => {
     expect(decide(repoWork, command)).toBe("allow");
   });

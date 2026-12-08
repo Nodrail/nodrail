@@ -208,8 +208,11 @@ ${["wait_agent", "list_agents", "interrupt_agent", "close_agent"]
  * The words no push an agent runs may hold, anywhere in it: any option
  * (\`-*\`: force, delete, mirror, all, tags, prune, a push option, and git's
  * shortened spellings of each), a forced (\`+\`) or mapped (\`a:b\`) refspec,
- * main or master by any name, HEAD, \`@\`, and full ref names. What is left
- * is \`git push <remote> <branch>…\`, each branch pushed to its own name.
+ * main or master by any name, HEAD, \`@\`, full ref names, and any word with
+ * a character outside a plain ref name (letters, digits, \`.\`, \`_\`, \`/\`,
+ * \`-\`), which the shell could expand into any of those (\`ma?n\`,
+ * \`[+]feat\`, \`~x\`) before git sees it. What is left is
+ * \`git push <remote> <branch>…\`, each branch pushed to its own name.
  * One list for the starter pack and every catalog module that pushes; the
  * catalog's copies are checked against it.
  */
@@ -226,6 +229,9 @@ export const PUSH_GUARD_WORDS = [
   "@*",
   "refs/*",
   "heads/*",
+  // Anything a shell could still expand (?, [, ~, $, `, {, \…) or a
+  // ref name never needs: a word that isn't plain is never pushed.
+  "*[!A-Za-z0-9._/-]*",
 ] as const;
 
 /** Where the push guard goes: its list and rule names, and whose it is. */

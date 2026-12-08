@@ -21,7 +21,12 @@ import {
   setupLift,
   touchedSetup,
 } from "../src/rules-guard.ts";
-import { attemptGuard, guardedDigest, jobGuard } from "../src/job-guard.ts";
+import {
+  attemptGuard,
+  guardedDigest,
+  jobGuard,
+  MAX_GUARDED_ENTRIES,
+} from "../src/job-guard.ts";
 
 const windows = process.platform === "win32";
 const SKILL = "agents/skills/qa/SKILL.md";
@@ -133,9 +138,13 @@ describe("the lock's check", () => {
   });
 });
 
-describe.skipIf(windows)("the guard's lift", () => {
+// Run everywhere; only what makes symlinks is POSIX-only (Windows needs a
+// privilege for them).
+describe("the guard's lift", () => {
   function project() {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "nodrail-lift-")));
+    const root = realpathSync.native(
+      mkdtempSync(join(tmpdir(), "nodrail-lift-")),
+    );
     mkdirSync(join(root, "agents/skills/qa"), { recursive: true });
     writeFileSync(join(root, SKILL), "x");
     writeFileSync(join(root, "agents/skills/qa/notes.md"), "x");
@@ -156,15 +165,18 @@ describe.skipIf(windows)("the guard's lift", () => {
     expect(setupLift(root, [])).toBeNull();
   });
 
-  test("a listed name that is a link, or has a second name, lifts nothing", () => {
-    const root = project();
-    symlinkSync("notes.md", join(root, "agents/skills/qa/link.md"));
-    expect(setupLift(root, ["agents/skills/qa/link.md"])).toBeNull();
-    linkSync(join(root, SKILL), join(root, "agents/skills/qa/hard.md"));
-    expect(setupLift(root, [SKILL])).toBeNull();
-  });
+  test.skipIf(windows)(
+    "a listed name that is a link, or has a second name, lifts nothing",
+    () => {
+      const root = project();
+      symlinkSync("notes.md", join(root, "agents/skills/qa/link.md"));
+      expect(setupLift(root, ["agents/skills/qa/link.md"])).toBeNull();
+      linkSync(join(root, SKILL), join(root, "agents/skills/qa/hard.md"));
+      expect(setupLift(root, [SKILL])).toBeNull();
+    },
+  );
 
-  test("names the file only by its own name", () => {
+  test.skipIf(windows)("names the file only by its own name", () => {
     const root = project();
     const lift = setupLift(root, [SKILL])!;
     expect(namesLifted(SKILL, root, lift)).toBe(true);
@@ -249,9 +261,11 @@ describe.skipIf(windows)("the guard's lift", () => {
   });
 });
 
-describe.skipIf(windows)("the job's guard digest", () => {
+describe("the job's guard digest", () => {
   function project() {
-    const root = realpathSync(mkdtempSync(join(tmpdir(), "nodrail-guarded-")));
+    const root = realpathSync.native(
+      mkdtempSync(join(tmpdir(), "nodrail-guarded-")),
+    );
     mkdirSync(join(root, "agents/skills/qa"), { recursive: true });
     mkdirSync(join(root, ".nodrail"));
     writeFileSync(join(root, SKILL), "x");
@@ -300,24 +314,72 @@ describe.skipIf(windows)("the job's guard digest", () => {
     );
   });
 
-  test("a listed file turned into a link or a second name breaks it", () => {
-    for (const relink of [
-      (root: string) => {
-        rmSync(join(root, SKILL));
-        symlinkSync("../../lead.md", join(root, SKILL));
-      },
-      (root: string) => linkSync(join(root, SKILL), join(root, "agents/x.md")),
-      (root: string) => {
-        rmSync(join(root, SKILL));
-        mkdirSync(join(root, SKILL));
-      },
-    ]) {
-      const root = project();
-      const job = started(root);
-      relink(root);
-      expect(guardedDigest(root, [SKILL])).not.toBe(job.guarded);
-      expect(jobGuard(job, { root, paths: [] }).lift).toBeNull();
-    }
+  test.skipIf(windows)(
+    "a listed file turned into a link or a second name breaks it",
+    () => {
+      for (const relink of [
+        (root: string) => {
+          rmSync(join(root, SKILL));
+          symlinkSync("../../lead.md", join(root, SKILL));
+        },
+        (root: string) =>
+          linkSync(join(root, SKILL), join(root, "agents/x.md")),
+        (root: string) => {
+          rmSync(join(root, SKILL));
+          mkdirSync(join(root, SKILL));
+        },
+      ]) {
+        const root = project();
+        const job = started(root);
+        relink(root);
+        expect(guardedDigest(root, [SKILL])).not.toBe(job.guarded);
+        expect(jobGuard(job, { root, paths: [] }).lift).toBeNull();
+      }
+    },
+  );
+
+  test("skips what the host writes in .claude, unless the list names it", () => {
+    const root = project();
+    const list = join(root, ".nodrail/protected.txt");
+    writeFileSync(list, `.claude\nnodrail.yaml\n${SKILL}\n`);
+    mkdirSync(join(root, ".claude/agent-memory/qa"), { recursive: true });
+    mkdirSync(join(root, ".claude/worktrees"), { recursive: true });
+    const before = guardedDigest(root, [SKILL]);
+    writeFileSync(join(root, ".claude/agent-memory/qa/MEMORY.md"), "x");
+    writeFileSync(join(root, ".claude/worktrees/w"), "x");
+    expect(guardedDigest(root, [SKILL])).toBe(before);
+    // The rest of .claude still counts.
+    writeFileSync(join(root, ".claude/settings.json"), "{}");
+    expect(guardedDigest(root, [SKILL])).not.toBe(before);
+    // Named by the list, it is an input, and counts.
+    writeFileSync(list, `.claude\n.claude/agent-memory/qa/MEMORY.md\n`);
+    const named = guardedDigest(root, [SKILL]);
+    writeFileSync(join(root, ".claude/agent-memory/qa/MEMORY.md"), "y");
+    expect(guardedDigest(root, [SKILL])).not.toBe(named);
+  });
+
+  test("a list too long to compare lifts nothing, and says why", () => {
+    const root = project();
+    mkdirSync(join(root, "big"));
+    for (let at = 0; at <= MAX_GUARDED_ENTRIES; at += 1)
+      writeFileSync(join(root, "big", `f${at}`), "");
+    writeFileSync(
+      join(root, ".nodrail/protected.txt"),
+      `nodrail.yaml\nbig\n${SKILL}\n`,
+    );
+    expect(() => guardedDigest(root, [SKILL])).toThrow("too many to compare");
+    const started = attemptGuard(root, [SKILL], {});
+    expect(started.guarded).toBeNull();
+    expect(started.why).toContain("too many to compare");
+    expect(
+      jobGuard(
+        { changes: [SKILL], guarded: `sha256:${"0".repeat(64)}` },
+        {
+          root,
+          paths: [],
+        },
+      ),
+    ).toEqual({ lift: null, tampered: expect.stringContaining("too many") });
   });
 
   test("skips the places that change on their own, and lifts nothing without a baseline", () => {
@@ -338,6 +400,9 @@ describe.skipIf(windows)("the job's guard digest", () => {
     expect(
       jobGuard({ changes: [SKILL], guarded: before }, setup).tampered,
     ).toContain("can't be read");
-    expect(attemptGuard(root, [SKILL], {})).toBeNull();
+    expect(attemptGuard(root, [SKILL], {})).toEqual({
+      guarded: null,
+      why: "its protect list (.nodrail/protected.txt) can't be read",
+    });
   });
 });

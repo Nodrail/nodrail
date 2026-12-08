@@ -34,8 +34,10 @@
 
 # Any word anywhere in a push: an option (force, delete, mirror, all, tags,
 # prune, and git's shortened spellings), a forced or mapped refspec
-# (+feat, feat:main, :main), main or master by any name, HEAD or a full ref
-# name. What is left is git push origin <branch>. The same list as the
+# (+feat, feat:main, :main), main or master by any name, HEAD, a full ref
+# name, or any word with a character outside a plain ref name, which the
+# shell could expand into any of those (ma?n, [+]feat, ~x). What is left is
+# git push origin <branch>. The same list as the
 # repo-work starter pack's. Rules read words, not what the remote does:
 # protect main on GitHub too (see the learnings recipe).
 - list: curator_push_never_words
@@ -52,6 +54,7 @@
     - "@*"
     - "refs/*"
     - "heads/*"
+    - "*[!A-Za-z0-9._/-]*"
 
 - rule: The curator never pushes to main, forces, deletes or mirrors
   id: curator-push-guard

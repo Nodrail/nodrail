@@ -160,6 +160,12 @@ const PUSHES = [
   "git push origin main",
   "git push origin HEAD",
   "git push --force origin learnings/qa-checklist",
+  // What the shell would expand: a wildcard, braces, a variable, ~.
+  "git push origin ma?n",
+  "git push origin [+]feat",
+  "git push origin ma{i,}n",
+  "git push origin $VAR",
+  "git push origin ~x",
 ];
 
 /** A bin folder with the real nodrail (from source), git, node and npm. */
@@ -219,7 +225,7 @@ describe.skipIf(windows)(
         token: createHash("sha256").update(token).digest("hex"),
         deadline: new Date(Date.now() + 600_000).toISOString(),
         changes: job.changes,
-        guarded: attemptGuard(p.cwd, job.changes!, p.env)!,
+        guarded: attemptGuard(p.cwd, job.changes!, p.env).guarded!,
       });
       Object.assign(p.env, {
         NODRAIL_JOB: "learnings",

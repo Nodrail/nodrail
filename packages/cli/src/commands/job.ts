@@ -366,15 +366,22 @@ async function runJob(command: Command, name: string) {
 /**
  * A job that changes setup files: the protected files as its attempt
  * starts, which they must still match when its host exits (job-guard.ts).
+ * With no digest (the list can't be read, or is too long to compare), its
+ * session lifts nothing, and the person is told why.
  */
-function setupWatch(job: SetupJob, here: Here) {
+function setupWatch(command: Command, job: SetupJob, here: Here) {
   const changes = job.runs_on === "command" ? undefined : job.changes;
-  const guarded = changes ? attemptGuard(here.cwd, changes, here.env) : null;
+  if (!changes) return { guarded: null, changed: () => false };
+  const { guarded, why } = attemptGuard(here.cwd, changes, here.env);
+  if (why)
+    command.say(
+      `Job ${job.name} may change none of ${changes.join(", ")} this attempt: ${why}.`,
+    );
   return {
     guarded,
     changed: () =>
       guarded !== null &&
-      attemptGuard(here.cwd, changes!, here.env) !== guarded,
+      attemptGuard(here.cwd, changes, here.env).guarded !== guarded,
   };
 }
 
@@ -417,7 +424,7 @@ async function attempts(
           { ...here, now: new Date() },
         );
     if (full) return runs.finished(attempt, "refused", null, full);
-    const watch = setupWatch(job, here);
+    const watch = setupWatch(command, job, here);
     runs.started(attempt, input.launch.timeoutMs, watch.guarded);
     const ended = await launch(input.launch);
     const tampered = watch.changed();

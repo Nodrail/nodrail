@@ -43,8 +43,10 @@
 # Merging to main is for people, never the agent. Any word anywhere in a
 # push: an option (force, delete, mirror, all, tags, prune, and git's
 # shortened spellings), a forced or mapped refspec (+deps, deps:main,
-# :main), main or master by any name, HEAD or a full ref name. What is left
-# is git push origin <branch>. Rules read words, not what the remote does:
+# :main), main or master by any name, HEAD, a full ref name, or any word
+# with a character outside a plain ref name, which the shell could expand
+# into any of those (ma?n, [+]deps, ~x). What is left is
+# git push origin <branch>. Rules read words, not what the remote does:
 # protect main on GitHub too.
 - list: deps_push_never_words
   items:
@@ -60,6 +62,7 @@
     - "@*"
     - "refs/*"
     - "heads/*"
+    - "*[!A-Za-z0-9._/-]*"
 
 - rule: The deps agent never pushes to main, forces, deletes or mirrors
   id: deps-push-guard
