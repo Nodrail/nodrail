@@ -3,6 +3,7 @@
 import type { z } from "zod";
 import { classifyCommand } from "./commands.ts";
 import { reportSchemaIssues, warnUnused } from "./compile-issues.ts";
+import { listCondition, matchesAllowed } from "./compile-conditions.ts";
 import { compileGateContracts, documentOf } from "./compile-contracts.ts";
 import { compileGuards, coordinatedOf } from "./compile-guards.ts";
 import { coordinationOf } from "./compile-coordination.ts";
@@ -94,26 +95,8 @@ function expandConditions(
       });
     }
     budget.left -= 1;
-    if ("list" in entry) {
-      const list = state.lists.get(entry.list);
-      used.lists.add(entry.list);
-      if (!list) {
-        collector.error(at, `Unknown list "${entry.list}".`);
-        return [];
-      }
-      if (entry.op === "contains") {
-        if (!list.items.length) {
-          collector.error(
-            at,
-            `List "${entry.list}" is empty, so this rule would do nothing.`,
-          );
-          return [];
-        }
-        // Any of the items: one compiled rule per item, see anyOfVariants.
-        return [{ field: entry.field, op: "contains", anyOf: list.items }];
-      }
-      return [{ field: entry.field, op: "in", value: list.items }];
-    }
+    if (entry.op === "matches" && !matchesAllowed(at, compiling)) return [];
+    if ("list" in entry) return listCondition(entry, compiling, at);
     return [entry];
   });
 }

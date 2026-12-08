@@ -640,7 +640,7 @@ describe("a requirement with only where", { timeout: 60_000 }, () => {
   });
 
   test("asks for engine level 7, which older engines refuse with the upgrade message", async () => {
-    expect(ENGINE_VERSION).toBe(7);
+    expect(ENGINE_VERSION).toBeGreaterThanOrEqual(7);
     // Below 7, both what level 7 adds are refused at their own lines.
     for (const level of [4, 5, 6]) {
       const low = compilePolicies([

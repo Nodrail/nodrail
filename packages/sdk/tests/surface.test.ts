@@ -20,7 +20,12 @@ import {
 } from "../src/evidence";
 import { listItem, macroItem, versionItem } from "../src/file-fields";
 import { keySourceKinds } from "../src/keys";
-import { budgetMetrics, effects } from "../src/policy-schema";
+import {
+  budgetMetrics,
+  conditionOperators,
+  effects,
+} from "../src/policy-schema";
+import { COMMAND_WORDS_FIELD } from "../src/evaluator";
 import {
   CHECK_OBSERVATION,
   moduleManifest,
@@ -306,6 +311,8 @@ function reservedSurface() {
       (name, index, all) => all.indexOf(name) === index,
     ),
     "rule effects": [...effects],
+    "rule condition operators": [...conditionOperators],
+    "fields the engine reads from a call itself": [COMMAND_WORDS_FIELD],
     "budget metrics": [...budgetMetrics],
     "budget sources": [...budgetSources],
     "key source kinds": [...keySourceKinds],

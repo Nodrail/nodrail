@@ -31,6 +31,7 @@ the links.
 - [One dispatch per brief field](#one-dispatch-per-brief-field)
 - [Receipts from Codex subagents](#receipts-from-codex-subagents)
 - [Import agents that live behind links](#import-agents-that-live-behind-links)
+- [Learnings: improve a Skill from your runs](#learnings-improve-a-skill-from-your-runs)
 
 ## Group runs by a ticket key
 
@@ -472,3 +473,15 @@ resources:
 behind a link changes for every project that uses it, so review a change to
 `.nodrail/adopted.json` as you would code. See
 [Links you keep](import.md#links-you-keep).
+
+## Learnings: improve a Skill from your runs
+
+A weekly [job](jobs.md) reads the lessons and rework verdicts your agents'
+receipts recorded, through saved queries, and proposes one change to one
+Skill as a draft pull request, citing the steps it learned from. The
+`@nodrail/learnings` catalog module holds the curator's limits; your
+`nodrail.yaml` names the receipt fields, the verdict values that mean
+rework, the Skill and the check that gates the pull request. A scorecard by
+`revision` shows the effect once it merges. The whole project, what to map,
+and its safety model are on their own page, which the tests compile too:
+[Learnings](learnings.md).

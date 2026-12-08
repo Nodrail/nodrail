@@ -331,6 +331,20 @@ export function workflowVersions(
 }
 
 /**
+ * For a job that may write the repository's contents: git pushes with the
+ * job's own token, as gh hands it to git (`gh auth setup-git`), set up here
+ * rather than by the agent, so no rule has to let an agent change git's
+ * credentials. The checkout keeps no credential; the token is the one the
+ * agent's step already has (GH_TOKEN), which ends with the job.
+ */
+const PUSH_CREDENTIAL = [
+  "      - name: Let git push with the job's token",
+  "        env:",
+  "          GH_TOKEN: ${{ github.token }}",
+  "        run: gh auth setup-git",
+];
+
+/**
  * The job that runs the agent. In a connected project it comes after the
  * start's job (unless that one was skipped: the job's filter is there),
  * and tells the end's job the outcome and exit code `nodrail job run`
@@ -381,6 +395,7 @@ function agentJob(
     "        run: |",
     `          ${ON_PATH}`,
     `          nodrail apply --runtime ${job.host} --yes`,
+    ...(job.github?.permissions?.contents === "write" ? PUSH_CREDENTIAL : []),
     "      - name: Run the job",
     ...(connected ? ["        id: job"] : []),
     ...env(writes(job) ? ["          GH_TOKEN: ${{ github.token }}"] : []),

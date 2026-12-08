@@ -34,6 +34,23 @@ agent fixes it and tries again. Nothing waits for a person, and what can't be
 undone (a production deploy, a merge to main, deleting data) stays with
 people, outside the agents.
 
+## Jobs: work that starts on its own
+
+A job (preview) says what starts an agent, with what brief, where it runs and
+for how long: `nodrail job run` on this machine, a GitHub Actions workflow
+that `nodrail apply` writes from the job's `github` events or `schedule`, or
+your own launcher. Nodrail runs no compute and waits for nobody; the hook
+holds each job's agent to your rules, and each attempt's outcome is recorded,
+sent to your control plane and, if you declare it, to a
+[webhook](docs/webhooks.md). What you can build:
+
+- an issue runner that starts on a labelled issue, one run per issue;
+- nightly maintenance on a `schedule`;
+- [learnings](docs/learnings.md): a weekly job that proposes one change to a
+  Skill from your runs' lessons, as a pull request gated on your checks.
+
+See [Jobs](docs/jobs.md#what-you-can-build).
+
 ## Connect a control plane
 
 Run `nodrail connect <url> --workspace <slug> --environment <slug>` in the
@@ -118,13 +135,14 @@ empties the old file before nodrail runs.
 
 The catalog:
 
-| Module                        | Needs        | What it lets an agent do                                                                                                                                                                                            |
-| ----------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `@nodrail/read-only`          | nothing      | Every agent reads, searches and runs commands that only look; credentials stay out of reach. The `read-only` starter pack.                                                                                          |
-| `@nodrail/open-reviewed-pr`   | `repository` | `github` opens draft pull requests after QA, checks and review pass on the current candidate. Never merges or starts its own checkers.                                                                              |
-| `@nodrail/merge-reviewed-pr`  | `repository` | `merger` merges only after QA, checks and review pass on the head. Never pushes, changes files, uses the shell or starts its own checkers.                                                                          |
-| `@nodrail/triage-issues`      | `repository` | `triage` reads, comments on and labels issues. Changes nothing else and uses no shell.                                                                                                                              |
-| `@nodrail/dependency-updates` | `repository` | `deps` writes lockfiles (matched by file name), refreshes them with scripts off, commits and pushes its own branch. Never changes package.json, pushes to main or force-pushes. Opens a draft once the checks pass. |
+| Module                        | Needs        | What it lets an agent do                                                                                                                                                                                                                                                                                                 |
+| ----------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `@nodrail/read-only`          | nothing      | Every agent reads, searches and runs commands that only look; credentials stay out of reach. The `read-only` starter pack.                                                                                                                                                                                               |
+| `@nodrail/open-reviewed-pr`   | `repository` | `github` opens draft pull requests after QA, checks and review pass on the current candidate. Never merges or starts its own checkers.                                                                                                                                                                                   |
+| `@nodrail/merge-reviewed-pr`  | `repository` | `merger` merges only after QA, checks and review pass on the head. Never pushes, changes files, uses the shell or starts its own checkers.                                                                                                                                                                               |
+| `@nodrail/triage-issues`      | `repository` | `triage` reads, comments on and labels issues. Changes nothing else and uses no shell.                                                                                                                                                                                                                                   |
+| `@nodrail/learnings`          | nothing      | `curator` edits only `SKILL.md` files in place, commits and pushes its own branch: a push with any option, refspec, `main` or `HEAD` is denied. Never writes new files, merges, approves, runs `gh auth` or `gh api`, or starts agents. Your rules name the Skill and gate the pull request; protect main on GitHub too. |
+| `@nodrail/dependency-updates` | `repository` | `deps` writes lockfiles (matched by file name), refreshes them with scripts off, commits and pushes its own branch: a push with any option, refspec, `main` or `HEAD` is denied. Never changes package.json. Opens a draft once the checks pass.                                                                         |
 
 File and command rules apply wherever the Claude Code hook runs. GitHub rules
 (`tool: github`, operations such as `pr.open` and `issues.comment` on a
@@ -304,6 +322,7 @@ The management API is documented at
 | [Connectors](docs/connectors.md)            | Nodrail's built-in tool connections                                       |
 | [Jobs](docs/jobs.md)                        | `jobs:` and `nodrail job run`: declared work started here, headless       |
 | [Webhooks](docs/webhooks.md)                | `notifications:` to your own HTTPS endpoint, signed                       |
+| [Learnings](docs/learnings.md)              | A job that improves a Skill from your runs, as a pull request             |
 
 ## License
 

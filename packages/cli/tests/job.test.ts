@@ -29,12 +29,13 @@ import {
 } from "@nodrail/sdk/ledger";
 import { admitLeases } from "../../sdk/src/lease-store.ts";
 import { parse, parseAllDocuments } from "yaml";
+import { parse as tomlParse } from "smol-toml";
 import { keysField, queriesField } from "@nodrail/sdk";
 import { compilePolicies, jobsField } from "@nodrail/sdk/yaml";
 import { runRef } from "@nodrail/sdk/command-line";
 import { lifecycleItem } from "@nodrail/sdk/ledger";
 import { jobClock, OUTCOME_EXIT } from "../src/commands/job.ts";
-import { withoutToken } from "../src/jobs/runner.ts";
+import { starter, withoutToken } from "../src/jobs/runner.ts";
 import {
   codexReadOnly,
   endTree,
@@ -113,6 +114,13 @@ const POLICY = `- required_engine_version: 6
   per: key.issue
 `;
 
+/** A rules file's policy document. */
+function compiled(text: string) {
+  const result = compilePolicies([{ name: "a.yaml", text }]);
+  if (!result.ok) throw new Error(JSON.stringify(result.issues));
+  return result.document;
+}
+
 /**
  * A `claude` that answers --version, and with -p logs what it was given
  * (its arguments, its stdin, the run and key it sees) and exits with the
@@ -132,6 +140,11 @@ fs.appendFileSync(log, JSON.stringify({
   issue: process.env.NODRAIL_ISSUE ?? null,
   job: process.env.NODRAIL_JOB ?? null,
 }) + "\\n");
+// What a host might change while it runs: a file, as path=text.
+if (process.env.FAKE_HOST_WRITE) {
+  const [file, ...text] = process.env.FAKE_HOST_WRITE.split("=");
+  fs.writeFileSync(file, text.join("="));
+}
 const exits = (process.env.FAKE_HOST_EXITS || "0").split(",");
 const calls = fs.readFileSync(log, "utf8").trim().split("\\n").length;
 console.log("host working");
@@ -317,6 +330,157 @@ describe("nodrail job run", { timeout: GIT_TESTS }, () => {
     expect(query.out).toContain(
       "lead  no verdict  job:fix:ENG-9 · s1 · job fix succeeded",
     );
+  });
+
+  test("a job's changes go into its attempt's start, for its hook to read", async () => {
+    const p = await jobProject({
+      jobs: JOBS.replace(
+        "    timeout_minutes: 5\n",
+        "    changes: [skills/release-notes/SKILL.md]\n    timeout_minutes: 5\n",
+      ),
+    });
+    expect(
+      (await p.run("job", "run", "fix", "--event", "event.json")).code,
+    ).toBe(0);
+    expect(
+      p.events("job:fix:ENG-7").filter((e) => e.type === "run.started"),
+    ).toEqual([
+      {
+        type: "run.started",
+        job: "fix",
+        trigger: "manual",
+        attempt: 1,
+        changes: ["skills/release-notes/SKILL.md"],
+        // The protected files as it started, which they must still match.
+        guarded: expect.stringMatching(/^sha256:[0-9a-f]{64}$/),
+      },
+    ]);
+  });
+
+  test("an attempt whose protected files changed while it ran ends failed, and says so", async () => {
+    const changing = () =>
+      jobProject({
+        jobs: JOBS.replace(
+          "    timeout_minutes: 5\n",
+          "    changes: [skills/release-notes/SKILL.md]\n    timeout_minutes: 5\n",
+        ),
+      });
+    // The listed Skill may change: that is the job's work.
+    const working = await changing();
+    working.env.FAKE_HOST_WRITE = "skills/release-notes/SKILL.md=Better steps.";
+    expect(
+      (await working.run("job", "run", "fix", "--event", "event.json")).code,
+    ).toBe(0);
+    // Another protected file changing is the guard got around.
+    const p = await changing();
+    p.env.FAKE_HOST_WRITE = "resources/lead.md=Someone else.";
+    const tampered = await p.run("job", "run", "fix", "--event", "event.json");
+    expect(tampered.code).toBe(OUTCOME_EXIT.failed);
+    expect(tampered.err).toContain("a protected file changed while it ran");
+    const ends = p
+      .events("job:fix:ENG-7")
+      .filter((e) => e.type === "run.finished");
+    // Never tried again, though the job retries a failure: a retry would
+    // start from the changed setup.
+    expect(ends).toHaveLength(1);
+    expect(ends[0]).toMatchObject({ outcome: "failed", exit_code: 0 });
+  });
+
+  test("in a project that declares checks, the host gets them as its checks MCP server", async () => {
+    const checks = `shapes:
+  test-run:
+    properties:
+      health: { values: [green, red] }
+evidence:
+  unit-tests:
+    shape: test-run
+    producers: [{ class: runtime-observed }]
+    subject: revision
+checks:
+  unit-tests:
+    command: [npm, test]
+    record:
+      health: { from: exit_code, map: { "0": green, "*": red } }
+`;
+    // Some agent may call it: a rule allows `tool: checks`.
+    const allows = `${POLICY}- rule: Run the declared checks
+  tool: checks
+  operation: nodrail_run_check
+  resource: { kind: mcp_tool, match: any }
+  effect: allow
+`;
+    const p = await jobProject({
+      jobs: `${checks}${JOBS}`,
+      files: { "policies/base.yaml": allows },
+    });
+    const dry = await p.run(
+      "job",
+      "run",
+      "fix",
+      "--event",
+      "event.json",
+      "--dry-run",
+      "--json",
+    );
+    expect(dry.code, dry.err).toBe(0);
+    const { command } = JSON.parse(dry.out) as { command: string[] };
+    expect(command.slice(0, 4)).toEqual([
+      "claude",
+      "-p",
+      "--permission-mode",
+      "dontAsk",
+    ]);
+    // One word, so the flag's list of values takes nothing after it.
+    expect(command).toHaveLength(5);
+    expect(command[4]).toMatch(/^--mcp-config=\{/);
+    // This nodrail, as the hook runs it: here, from PATH.
+    expect(JSON.parse(command[4]!.slice("--mcp-config=".length))).toEqual({
+      mcpServers: {
+        checks: {
+          type: "stdio",
+          command: "nodrail",
+          args: ["mcp", "--allow-checks"],
+        },
+      },
+    });
+    expect(
+      (await p.run("job", "run", "fix", "--event", "event.json")).code,
+    ).toBe(0);
+    expect(p.calls()[0]!.argv).toEqual(command.slice(1));
+    // Checks no rule lets any agent run: no server to give.
+    const unused = await jobProject({ jobs: `${checks}${JOBS}` });
+    const idle = await unused.run(
+      "job",
+      "run",
+      "fix",
+      "--event",
+      "event.json",
+      "--dry-run",
+      "--json",
+    );
+    expect((JSON.parse(idle.out) as { command: string[] }).command).toEqual([
+      "claude",
+      "-p",
+      "--permission-mode",
+      "dontAsk",
+    ]);
+    // Without checks, none.
+    const plain = await jobProject();
+    const bare = await plain.run(
+      "job",
+      "run",
+      "fix",
+      "--event",
+      "event.json",
+      "--dry-run",
+      "--json",
+    );
+    expect((JSON.parse(bare.out) as { command: string[] }).command).toEqual([
+      "claude",
+      "-p",
+      "--permission-mode",
+      "dontAsk",
+    ]);
   });
 
   test("a job without fields is its own run each time", async () => {
@@ -1459,6 +1623,69 @@ setInterval(() => {}, 1000);`,
       expect(hostCommand(host).args.join(" ")).not.toMatch(
         /bypass|dangerously|full-access/i,
       );
+  });
+
+  test("the checks server goes before Codex's prompt argument, as its config", () => {
+    const io = {
+      cwd: mkdtempSync(join(tmpdir(), "p-")),
+      home: mkdtempSync(join(tmpdir(), "h-")),
+      env: {},
+    };
+    const job = { runs_on: "local", host: "codex" } as Parameters<
+      typeof starter
+    >[1];
+    const document = compiled(`- rule: Checks
+  tool: checks
+  operation: nodrail_run_check
+  resource: { kind: mcp_tool, match: any }
+  effect: allow
+`);
+    const launched = starter({ io } as Parameters<typeof starter>[0], job, {
+      checks: true,
+      document,
+    });
+    expect(launched.args).toEqual([
+      "exec",
+      "--sandbox",
+      "workspace-write",
+      "--config",
+      'approval_policy="never"',
+      "--config",
+      'mcp_servers.checks.command="nodrail"',
+      "--config",
+      'mcp_servers.checks.args=["mcp","--allow-checks"]',
+      "-",
+    ]);
+    // Codex reads each value as TOML: a string and an array of strings,
+    // whatever the path holds.
+    for (const command of ["nodrail", 'C:\\tools\\node "x".exe', "ünï ✓"]) {
+      const server = { command, args: [command, "mcp", "--allow-checks"] };
+      const values = [
+        `mcp_servers.checks.command=${JSON.stringify(server.command)}`,
+        `mcp_servers.checks.args=${JSON.stringify(server.args)}`,
+      ].map((pair) => tomlParse(`v = ${pair.slice(pair.indexOf("=") + 1)}`).v);
+      expect(values).toEqual([server.command, server.args]);
+    }
+    // No rule lets an agent call it: none.
+    const none = starter({ io } as Parameters<typeof starter>[0], job, {
+      checks: true,
+      document: compiled(
+        "- rule: Read\n  tool: files\n  operation: file.read\n  resource: { kind: file, match: any }\n  effect: allow\n",
+      ),
+    });
+    expect(none.args.join(" ")).not.toContain("mcp_servers");
+    // Codex in a read-only sandbox: the server would run outside it.
+    mkdirSync(join(io.cwd, ".codex"));
+    writeFileSync(
+      join(io.cwd, ".codex", "config.toml"),
+      'sandbox_mode = "read-only"\n',
+    );
+    const readOnly = starter({ io } as Parameters<typeof starter>[0], job, {
+      checks: true,
+      document,
+    });
+    expect(readOnly.args).toContain("read-only");
+    expect(readOnly.args.join(" ")).not.toContain("mcp_servers");
   });
 
   test("Codex keeps a read-only sandbox its config sets, and is never loosened", () => {

@@ -1,6 +1,8 @@
 import type { Condition, Effect, ResourceScope } from "./policies.ts";
 import type { CompiledCondition } from "./shapes/types.ts";
 import { matchWhere } from "./shapes/validate.ts";
+import { commandWords } from "./commands.ts";
+import { globSegment } from "./secrets.ts";
 
 /**
  * The validated values a call's typed `where` reads (engine version 4):
@@ -61,6 +63,8 @@ export function compare(actual: unknown, { op, value }: Condition): boolean {
       return Array.isArray(value) && value.some((item) => item === actual);
     case "contains":
       return Array.isArray(actual) && actual.some((item) => item === value);
+    case "matches":
+      return wordsMatch(actual, value);
     default: {
       if (typeof actual !== "number" || typeof value !== "number") return false;
       if (op === "gt") return actual > value;
@@ -69,6 +73,30 @@ export function compare(actual: unknown, { op, value }: Condition): boolean {
       return actual <= value;
     }
   }
+}
+
+const patterns = new Map<string, (text: string) => boolean>();
+
+/** A pattern compiled once: `*`, `?` and `[…]`, case kept, in linear time. */
+function patternOf(glob: string) {
+  let test = patterns.get(glob);
+  if (!test) {
+    if (patterns.size > 1000) patterns.clear();
+    test = globSegment(glob, false);
+    patterns.set(glob, test);
+  }
+  return test;
+}
+
+/** `matches`: any of the texts (one, or a list's) fits any of the patterns. */
+function wordsMatch(actual: unknown, value: Condition["value"]) {
+  const texts = Array.isArray(actual) ? actual : [actual];
+  const globs = Array.isArray(value) ? value : [value];
+  return texts.some(
+    (text) =>
+      typeof text === "string" &&
+      globs.some((glob) => typeof glob === "string" && patternOf(glob)(text)),
+  );
 }
 
 export function resourceMatches(scope: ResourceScope, descriptor: Descriptor) {
@@ -84,6 +112,12 @@ export function resourceMatches(scope: ResourceScope, descriptor: Descriptor) {
  */
 function comparable(actual: unknown, { op, value }: Condition) {
   if (op === "contains") return Array.isArray(actual);
+  if (op === "matches")
+    return (
+      typeof actual === "string" ||
+      (Array.isArray(actual) &&
+        actual.every((item) => typeof item === "string"))
+    );
   if (op === "in")
     return (
       Array.isArray(value) &&
@@ -93,12 +127,32 @@ function comparable(actual: unknown, { op, value }: Condition) {
 }
 
 /**
+ * The field a shell command's words are read from: for a simple command,
+ * the words its program is given, as the rules spell it (wrappers such as
+ * `nohup` already taken off). Derived from the command itself, never from
+ * what a caller sent, so a rule on one word can't be told another.
+ */
+export const COMMAND_WORDS_FIELD = "words";
+
+function fieldOf(descriptor: Descriptor, field: string): unknown {
+  if (
+    field === COMMAND_WORDS_FIELD &&
+    descriptor.toolKey === "shell" &&
+    descriptor.resourceKind === "command"
+  )
+    return descriptor.operationKey === "command.run"
+      ? (commandWords(descriptor.resourceId) ?? undefined)
+      : undefined;
+  return readField(descriptor.params, field);
+}
+
+/**
  * A parameter that is missing or the wrong kind never helps an allow rule, and
  * deny rules still apply.
  */
 export function conditionsMatch(rule: EvaluatedRule, descriptor: Descriptor) {
   return rule.conditions.every((condition) => {
-    const actual = readField(descriptor.params, condition.field);
+    const actual = fieldOf(descriptor, condition.field);
     if (actual === undefined || !comparable(actual, condition))
       return rule.effect !== "allow";
     return compare(actual, condition);

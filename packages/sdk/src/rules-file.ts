@@ -51,10 +51,12 @@ export {
  * 5 adds numeric budgets and evidence (document version 4); 6 adds loop
  * guards, run limits, path locks and telemetry budgets (document version 5).
  * 7 adds requirements with only `where` and receipts with no verdict role,
- * in the same documents. Engines up to 3 refuse a file that asks for 4, so a
+ * in the same documents. 8 adds `op: matches`, a pattern on a text or on
+ * any item of a list, such as any word of a command. Engines up to 3 refuse a file that asks for 4, so a
  * contract is never read with its checks ignored.
  */
-export const ENGINE_VERSION = 7;
+export const ENGINE_VERSION = 8;
+export { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 

@@ -8,6 +8,7 @@ import { JOB_NAME, placeholders, type JobTriggerKind } from "./job-brief.ts";
 import { KEY_NAME, MAX_KEYS } from "./keys.ts";
 import { briefIssues, jobInputs } from "./job-inputs.ts";
 import { githubTrigger, outsiderProblems } from "./job-triggers.ts";
+import { jobChanges } from "./job-changes.ts";
 
 /** A project's composition: what it imports, in order, and with what. */
 export const PROJECT_KIND = "nodrail.project/v1";
@@ -363,6 +364,12 @@ export const jobSpec = z
         outsiders: z.boolean().optional(),
       })
       .optional(),
+    /**
+     * Setup files the job's session may change, which the hook otherwise
+     * keeps from every agent: Skill files, by their project paths. Only in
+     * the job's own verified session; the rules still decide each call.
+     */
+    changes: jobChanges.optional(),
     timeout_minutes: z.number().int().min(1).max(1440).default(60),
     retry: z
       .strictObject({
@@ -386,6 +393,13 @@ export const jobSpec = z
             path: ["on", index, "github"],
             message,
           });
+      });
+    if (job.changes && job.runs_on === "command")
+      context.addIssue({
+        code: "custom",
+        path: ["changes"],
+        message:
+          "changes applies in a job's own session, which a runs_on: command job's launcher never has: run it local or on github-actions",
       });
     briefIssues(job.brief).forEach(([path, message]) =>
       context.addIssue({ code: "custom", path: ["brief", ...path], message }),

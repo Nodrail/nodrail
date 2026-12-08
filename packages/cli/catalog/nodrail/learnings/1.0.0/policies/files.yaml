@@ -1,0 +1,75 @@
+- required_engine_version: 2
+
+# The curator changes a Skill by editing it in place, and nothing else: no
+# new file, no other file, nothing outside the folder it works in. Which
+# Skill is yours to allow, by its path, and the job's `changes` to list.
+
+- rule: The curator edits only SKILL.md files
+  id: curator-only-skills
+  agent: curator
+  tool: files
+  operation: file.edit
+  resource: { kind: file, match: any }
+  condition:
+    - { field: file_name, op: neq, value: SKILL.md }
+  effect: deny
+
+- rule: The curator edits nothing outside its folder
+  id: curator-only-inside
+  agent: curator
+  tool: files
+  operation: file.edit
+  resource: { kind: file, match: any }
+  condition:
+    - { field: inside_cwd, op: eq, value: false }
+  effect: deny
+
+- rule: The curator never writes whole files (file.write)
+  id: curator-no-file-write
+  agent: curator
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+  effect: deny
+
+- rule: The curator never patches files (file.patch)
+  id: curator-no-file-patch
+  agent: curator
+  tool: files
+  operation: file.patch
+  resource: { kind: file, match: any }
+  effect: deny
+
+- rule: The curator never deletes files (file.delete)
+  id: curator-no-file-delete
+  agent: curator
+  tool: files
+  operation: file.delete
+  resource: { kind: file, match: any }
+  effect: deny
+
+- rule: The curator never edits notebooks (notebook.edit)
+  id: curator-no-notebook-edit
+  agent: curator
+  tool: files
+  operation: notebook.edit
+  resource: { kind: file, match: any }
+  effect: deny
+
+# The curator works alone: it starts no agent, so none can act for it.
+
+- rule: The curator never starts agents (Claude Code)
+  id: curator-no-start-claude-code
+  agent: curator
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: deny
+
+- rule: The curator never starts agents (Codex)
+  id: curator-no-start-codex
+  agent: curator
+  tool: codex
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: deny

@@ -1,0 +1,20 @@
+kind: nodrail.module/v1
+name: "@nodrail/learnings"
+version: 1.0.0
+description: >-
+  The limits of a curator agent that turns lessons from your runs into a
+  change to one Skill, proposed as a pull request. It may change only files
+  named SKILL.md, by editing them in place, start a branch, commit and push
+  it. A push may name only branches: any option, a forced or mapped refspec,
+  main, master, HEAD or a full ref name anywhere in it is denied. It never
+  writes new files, merges, approves, uses gh auth or the GitHub API, opens
+  a pull request for another repository or branch, or starts other agents.
+  Rules read the command, not the remote: protect main on GitHub as well.
+  Which Skill, which runs and which checks gate the pull request are yours:
+  see the learnings recipe.
+imports:
+  - policies/files.yaml
+  - policies/git.yaml
+  - policies/github.yaml
+roles:
+  curator: Reads lessons and failures from your runs, edits one Skill file and opens a pull request; never merges.
