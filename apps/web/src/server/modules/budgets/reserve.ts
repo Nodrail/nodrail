@@ -9,7 +9,7 @@ import {
   dayWindow,
   explainLimit,
   type LimitState,
-} from "@nodrail/sdk/ledger";
+} from "@nodrail/sdk/budgets";
 import type { ActionDescriptor } from "@nodrail/sdk/protocol";
 import type { EntityManager } from "typeorm";
 import { UNKNOWN_AFTER_MINUTES } from "@/contracts/v1/budgets";

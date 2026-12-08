@@ -120,6 +120,9 @@ import { readFileContent, type FileReading } from "@nodrail/sdk/files";
 import { cleanRevision, workRevision } from "@nodrail/sdk/revision";
 import { record, withRunLock, settleMediatedCall, type MediatedSettlement } from "@nodrail/sdk/ledger";
 import { ACCOUNTABLE_DOCUMENT_VERSION, type NumericBudget, type EvidenceNeed, type LimitState } from "@nodrail/sdk";
+import { covers, limitState, dayWindow, type LimitState as BudgetState } from "@nodrail/sdk/budgets";
+export const budgets: { covers: typeof covers; limitState: typeof limitState; dayWindow: typeof dayWindow } = { covers, limitState, dayWindow };
+export type Standing = BudgetState;
 export const ledger: { record: typeof record; withRunLock: typeof withRunLock; settle: typeof settleMediatedCall } = { record, withRunLock, settle: settleMediatedCall };
 export type Accountable = [NumericBudget, EvidenceNeed, LimitState, MediatedSettlement];
 export const v4: 4 = ACCOUNTABLE_DOCUMENT_VERSION;
@@ -192,15 +195,16 @@ export const wrong: string = guard((n: number) => String(n), { name: "f" })(1);
       `const files = await import("@nodrail/sdk/files");
 const revision = await import("@nodrail/sdk/revision");
 const ledger = await import("@nodrail/sdk/ledger");
-console.log(typeof files.readFileContent, typeof files.checkWrite, revision.cleanRevision("0".repeat(40)), typeof ledger.record, typeof ledger.withRunLock, typeof ledger.settleMediatedCall);`,
+const budgets = await import("@nodrail/sdk/budgets");
+console.log(typeof files.readFileContent, typeof files.checkWrite, revision.cleanRevision("0".repeat(40)), typeof ledger.record, typeof ledger.withRunLock, typeof ledger.settleMediatedCall, typeof budgets.covers, typeof budgets.limitState, typeof budgets.dayWindow);`,
     ],
     folder,
   );
   check(
-    /^function function sha256:[0-9a-f]{64} function function function\n$/.test(
+    /^function function sha256:[0-9a-f]{64} function function function function function function\n$/.test(
       loaded,
     ),
-    `files, revision and ledger subpaths: ${loaded}`,
+    `files, revision, ledger and budgets subpaths: ${loaded}`,
   );
 
   // The client: unreachable means blocked, and the example policies decide.
@@ -387,6 +391,11 @@ for (const [name, outcome] of Object.entries(expected)) {
     check(!hookRuns.includes(marker), `hook-runs imports ${marker}`);
   const receipts = withChunks(installed, "receipts.js");
   check(!receipts.includes("child_process"), "receipts runs git");
+  // A server imports budgets: as built, it loads no file, process or git
+  // code, so a bundler tracing it carries none.
+  const budgets = withChunks(installed, "budgets.js");
+  for (const marker of [/from\s*"node:/, /import\s*\(?\s*"node:/, /require\(/])
+    check(!marker.test(budgets), `budgets loads ${marker}`);
 
   const claudeHook = join("node_modules", ".bin", "nodrail-claude-hook");
   const unconfigured = spawnSync(claudeHook, [], {

@@ -175,8 +175,8 @@
     "A path starts with one of: none here (path)",
     "Gate \"Reviewed and tested before merge\" requires.0.contract: Invalid input: expected string, received undefined",
     "Gate \"Reviewed and tested before merge\" requires.0.where: Invalid input: expected array, received undefined",
-    "Gate \"Reviewed and tested before merge\" requires.0.authority: Invalid input: expected \"agent-reported\"",
-    "Gate \"Reviewed and tested before merge\" requires.0.subject: Invalid input: expected \"revision\""
+    "Gate \"Reviewed and tested before merge\" requires.0.authority: use \"agent-reported\"",
+    "Gate \"Reviewed and tested before merge\" requires.0.subject: use \"revision\""
    ]
   },
   "packages/sdk/docs/contracts.md#10": {

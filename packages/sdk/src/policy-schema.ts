@@ -57,12 +57,17 @@ export const condition = z
     value: z.union([scalar, z.array(scalar).min(1).max(50)]),
   })
   .strict()
-  .refine((item) =>
-    item.op === "matches"
-      ? [item.value]
-          .flat()
-          .every((glob) => typeof glob === "string" && glob !== "")
-      : (item.op === "in") === Array.isArray(item.value),
+  .refine(
+    (item) =>
+      item.op === "matches"
+        ? [item.value]
+            .flat()
+            .every((glob) => typeof glob === "string" && glob !== "")
+        : (item.op === "in") === Array.isArray(item.value),
+    {
+      message:
+        "op: matches takes a text pattern or a list of them, none empty; op: in takes a list; every other op takes one value",
+    },
   );
 export type Condition = z.infer<typeof condition>;
 

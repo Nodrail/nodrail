@@ -5,7 +5,7 @@ import {
   type NumericBudget,
   type TelemetryBudget,
 } from "@nodrail/sdk";
-import { dayWindow } from "@nodrail/sdk/ledger";
+import { dayWindow } from "@nodrail/sdk/budgets";
 import type { EntityManager } from "typeorm";
 import { z } from "zod";
 import type { TelemetryBudgetStandingDto } from "@/contracts/v1/telemetry-budgets";

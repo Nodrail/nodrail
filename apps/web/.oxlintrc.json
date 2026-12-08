@@ -3,6 +3,25 @@
   "extends": ["../../.oxlintrc.json"],
   "overrides": [
     {
+      // The run ledger walks project files and runs git: a server bundle
+      // that imports it traces all of that. Budgets come from the pure
+      // @nodrail/sdk/budgets.
+      "files": ["src/**"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "@nodrail/sdk/ledger",
+                "message": "The run ledger is for the CLI and hooks: import budget reads from @nodrail/sdk/budgets."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
       "files": [
         "**/tests/**",
         "**/e2e-app/**",

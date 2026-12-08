@@ -40,7 +40,8 @@ describe("checking YAML as you type", () => {
       problem({
         line: 4,
         column: 3,
-        message: 'rule: Unrecognized key: "colour"',
+        message:
+          'rule: unknown key "colour": remove it, or check the spelling against the docs',
       }),
     ]);
     const twice = allowStatus + allowStatus.replace("git status", "git log");

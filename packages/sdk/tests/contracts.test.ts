@@ -133,6 +133,29 @@ describe.each(ids)("%s", (id) => {
   );
 });
 
+test("a notification reading a key kept on the machine is refused once, in words", () => {
+  const result = compileContracts({
+    manifest: {
+      keys: { ticket: { from: ["env:NODRAIL_ISSUE"] } },
+      notifications: {
+        failed: {
+          source: { event: "job.attempt.finished" },
+          where: { "keys.ticket": "ENG-1" },
+          fields: ["job", "keys.ticket"],
+          to: { webhook: "ops-alerts" },
+        },
+      },
+    },
+  });
+  expect(result.ok).toBe(false);
+  expect(result.issues.map((issue) => [issue.code, issue.message])).toEqual([
+    [
+      "not-reported",
+      "keys.ticket stays on the machine; declare it share: cloud to send it",
+    ],
+  ]);
+});
+
 test("the contracts grammar lets through exactly the keys the setup owns", () => {
   const owned = [
     "kind",

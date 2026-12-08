@@ -75,6 +75,26 @@ describe("nodrail destroy", () => {
     expect(again.out).toMatch(
       /! \.claude\/agents\/publisher\.md\s+.*already there, not written by nodrail/,
     );
+
+    // Put back as nodrail writes it, it still isn't nodrail's: apply keeps
+    // it, says so, and records nothing, so the next destroy leaves it.
+    p.write(
+      ".claude/agents/publisher.md",
+      p.read(".claude/agents/publisher.md").replace("\nMine.\n", ""),
+    );
+    const matching = await p.run("apply", "--yes");
+    expect(matching.code).toBe(0);
+    expect(matching.out).toMatch(
+      /= \.claude\/agents\/publisher\.md\s+.*already there, not written by nodrail: destroy leaves it/,
+    );
+    const state = JSON.parse(p.read(".nodrail/setup-state.json")) as {
+      hosts: Record<string, { files: Record<string, string> }>;
+    };
+    expect(state.hosts["claude-code"]!.files).not.toHaveProperty(
+      ".claude/agents/publisher.md",
+    );
+    expect((await p.run("destroy", "--yes")).code).toBe(0);
+    expect(existsSync(join(p.cwd, ".claude/agents/publisher.md"))).toBe(true);
   });
 
   test("a settings file that held only nodrail's entries is removed", async () => {

@@ -26,6 +26,7 @@ await build({
     "src/files/index.ts",
     "src/revision.ts",
     "src/run-ledger.ts",
+    "src/budgets.ts",
     "src/client/langchain.ts",
     "src/client/setup.ts",
     "src/client/hooks.ts",

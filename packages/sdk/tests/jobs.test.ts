@@ -127,13 +127,13 @@ describe("the jobs: declaration", () => {
   });
 
   test.each([
-    [{ Fix: JOB }, "jobs.Fix: Invalid key in record"],
+    [{ Fix: JOB }, 'jobs.Fix: "Fix" isn\'t a name this takes'],
     [{ fix: { ...JOB, extra: 1 } }, "jobs.fix.extra: unknown key"],
     [
       { fix: { ...JOB, runs_on: "kubernetes" } },
-      "jobs.fix.runs_on: Invalid option",
+      "jobs.fix.runs_on: use one of",
     ],
-    [{ fix: { ...JOB, host: "copilot" } }, "jobs.fix.host: Invalid option"],
+    [{ fix: { ...JOB, host: "copilot" } }, "jobs.fix.host: use one of"],
     [
       { fix: { ...JOB, team: "crew" } },
       "jobs.fix.agent: Name an agent or a team, not both",
@@ -142,7 +142,7 @@ describe("the jobs: declaration", () => {
       { fix: { ...JOB, agent: undefined } },
       "jobs.fix.agent: Name the agent or the team that does the work",
     ],
-    [{ fix: { ...JOB, on: [] } }, "jobs.fix.on: Too small"],
+    [{ fix: { ...JOB, on: [] } }, "jobs.fix.on: at least 1 item: list more"],
     [
       {
         fix: { ...JOB, on: [{ manual: {}, schedule: { cron: "* * * * *" } }] },
@@ -173,7 +173,7 @@ describe("the jobs: declaration", () => {
           on: [{ github: { issues: ["created"] } }],
         },
       },
-      "jobs.fix.on.0.github.issues.0: Invalid option",
+      "jobs.fix.on.0.github.issues.0: use one of",
     ],
     [
       {
@@ -203,7 +203,7 @@ describe("the jobs: declaration", () => {
           on: [{ github: { issues: ["labeled"], if: { "labels[0]": "x" } } }],
         },
       },
-      "jobs.fix.on.0.github.if.labels[0]: Invalid key in record",
+      'jobs.fix.on.0.github.if.labels[0]: "labels[0]" isn\'t a name this takes',
     ],
     [
       {
@@ -235,7 +235,7 @@ describe("the jobs: declaration", () => {
     ],
     [
       { fix: { ...JOB, runs_on: "command", command: [] } },
-      "jobs.fix.command: Too small",
+      "jobs.fix.command: at least 1 item: list more",
     ],
     [
       { fix: { ...JOB, github: { permissions: { issues: "write" } } } },
@@ -259,7 +259,7 @@ describe("the jobs: declaration", () => {
           github: { permissions: { issues: "admin" } },
         },
       },
-      "jobs.fix.github.permissions.issues: Invalid option",
+      "jobs.fix.github.permissions.issues: use one of",
     ],
     [
       { fix: { ...JOB, runs_on: "github-actions", host: "codex" } },
@@ -278,11 +278,11 @@ describe("the jobs: declaration", () => {
     ],
     [
       { fix: { ...JOB, retry: { max: 4, on: ["failed"] } } },
-      "jobs.fix.retry.max: Too big",
+      "jobs.fix.retry.max: at most 3: make it smaller",
     ],
     [
       { fix: { ...JOB, retry: { max: 1, on: ["refused"] } } },
-      "jobs.fix.retry.on.0: Invalid option",
+      "jobs.fix.retry.on.0: use one of",
     ],
     [
       { fix: { ...JOB, retry: { max: 1, on: ["failed", "failed"] } } },
@@ -294,11 +294,11 @@ describe("the jobs: declaration", () => {
     ],
     [
       { fix: { ...JOB, timeout_minutes: 0 } },
-      "jobs.fix.timeout_minutes: Too small",
+      "jobs.fix.timeout_minutes: at least 1: make it larger",
     ],
     [
       { fix: { ...JOB, timeout_minutes: 1441 } },
-      "jobs.fix.timeout_minutes: Too big",
+      "jobs.fix.timeout_minutes: at most 1440: make it smaller",
     ],
     [
       { fix: { ...JOB, brief: { template: "{{ event.title | upper }}" } } },
@@ -319,7 +319,7 @@ describe("the jobs: declaration", () => {
           brief: { template: "x", fields: { Issue: "{{ event.n }}" } },
         },
       },
-      "jobs.fix.brief.fields.Issue: Invalid key in record",
+      'jobs.fix.brief.fields.Issue: "Issue" isn\'t a name this takes',
     ],
     [
       {

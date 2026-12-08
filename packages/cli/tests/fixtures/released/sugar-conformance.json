@@ -12,7 +12,7 @@
   "error": "./resources (in nodrail.yaml): No such file or folder\nruntime (in nodrail.yaml): claude-code needs a Team to start\n./policies/review.yaml (in nodrail.yaml): No such file"
  },
  "packages/cli/docs/contracts.md#6": {
-  "error": "nodrail.yaml: The manifest's fields are not valid: spec: unknown key"
+  "error": "nodrail.yaml: The manifest's fields are not valid: spec: unknown key: remove it, or check the spelling against the docs"
  },
  "packages/cli/docs/contracts.md#7": {
   "error": "agentConnections (in nodrail.yaml): marketing uses handbook, which isn't a connection\nagentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses handbook, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
@@ -24,7 +24,7 @@
   "error": "The policy doesn't compile:\n  nodrail.yaml (checks):6: sources pins evidence typecheck to runtime:check, but no contracts entry declares evidence typecheck."
  },
  "packages/cli/docs/evidence.md#6": {
-  "error": "nodrail.yaml: The manifest's fields are not valid: permissions, steps: unknown keys"
+  "error": "nodrail.yaml: The manifest's fields are not valid: permissions, steps: unknown keys: remove them, or check the spelling against the docs"
  },
  "packages/cli/docs/import.md#2": {
   "effective": "07ced3c72aecbc65",
@@ -36,7 +36,7 @@
   "error": "./policies/team.yaml (in nodrail.yaml): No such file"
  },
  "packages/cli/docs/playbooks.md#4": {
-  "error": "nodrail.yaml: The manifest's fields are not valid: with: unknown key"
+  "error": "nodrail.yaml: The manifest's fields are not valid: with: unknown key: remove it, or check the spelling against the docs"
  },
  "packages/cli/docs/playbooks.md#19": {
   "error": "./resources (in nodrail.yaml): No such file or folder\nruntime (in nodrail.yaml): claude-code needs a Team to start"
@@ -84,7 +84,7 @@
   "decisions": []
  },
  "packages/cli/docs/playbooks.md#34": {
-  "error": "nodrail.yaml: The manifest's fields are not valid: credential: unknown key"
+  "error": "nodrail.yaml: The manifest's fields are not valid: credential: unknown key: remove it, or check the spelling against the docs"
  },
  "packages/cli/docs/playbooks.md#35": {
   "effective": "07ced3c72aecbc65",

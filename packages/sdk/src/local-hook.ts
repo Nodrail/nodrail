@@ -21,6 +21,8 @@ import type { RunContext, RunEvent, Subject } from "./runs.ts";
 import { HANDBACK_ACTION } from "./hook-runs.ts";
 import type { HostDenial } from "./host-denial.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
+import { loneLiftedCommand } from "./lone-lift.ts";
+import { movedRefusal } from "./unknown-folder.ts";
 import {
   namesLifted,
   touchedData,
@@ -256,10 +258,19 @@ function guardRefusal(
   // nothing: the file rules decide it, as they decide the Read tool. Codex
   // loads a skill this way.
   if (readView(action, input, event)) return null;
+  const moved = movedRefusal(command, cwd, options.setup);
+  if (moved) return moved;
   const word = touchedSetup(command, cwd, options.setup, options.lift);
-  return word
-    ? `Nodrail: this command names ${word}, part of the setup this hook enforces or Nodrail itself, so it is denied. Change the setup yourself, outside the agent.`
-    : null;
+  if (!word) return null;
+  const lone = loneLiftedCommand(
+    command,
+    cwd,
+    options.setup,
+    options.lift ?? null,
+  );
+  return lone
+    ? `Nodrail: this command names ${lone.file}, a file this job may change, but only by a lone cat, git add or git diff -- of it: run \`${lone.command}\` as a call of its own, not chained and not after cd, and the rest separately.`
+    : `Nodrail: this command names ${word}, part of the setup this hook enforces or Nodrail itself, so it is denied. Change the setup yourself, outside the agent.`;
 }
 
 /**

@@ -104,6 +104,13 @@ function wording(through: string | null) {
   };
 }
 
+/** Why a file that already holds what nodrail writes is kept. */
+function matchingWhy(root: string, path: string, why: string, held: boolean) {
+  return held || readAdopted(root).files[path] !== undefined
+    ? why
+    : `${why}; already there, not written by nodrail: destroy leaves it`;
+}
+
 /** A file nodrail writes, against what the disk holds there. */
 function againstDisk(
   root: string,
@@ -129,7 +136,12 @@ function againstDisk(
       : step("create", why);
   if (disk === "folder") return step("conflict", `${why}; a folder is there`);
   const now = sha256(disk);
-  if (now === sha256(file.content)) return step("keep", why);
+  // A file that already holds what nodrail would write, but that nodrail
+  // didn't write (a copy from another clone, or one destroy left as the
+  // person's), stays the person's: apply records only what it writes, so
+  // destroy leaves it. Say so, rather than look like nodrail's.
+  if (now === sha256(file.content))
+    return step("keep", matchingWhy(root, path, why, held));
   // A file both hosts need, last written for the other one, is nodrail's
   // too while it holds what was written.
   const written =

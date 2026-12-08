@@ -1,7 +1,7 @@
 import "server-only";
 import type { NumericBudget } from "@nodrail/sdk";
 import { fingerprint } from "@nodrail/sdk/protocol";
-import { covers } from "@nodrail/sdk/ledger";
+import { covers } from "@nodrail/sdk/budgets";
 import {
   reserveSharedInput,
   type SharedBudgetReply,

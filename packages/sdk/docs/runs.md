@@ -385,7 +385,7 @@ The control plane keeps only the names its environment's live policy declares `s
 
 A control plane that doesn't read keys (one that doesn't list `run.keys`, see [What the control plane reads](#what-the-control-plane-reads)) gets decisions and steps without them.
 
-From the main entry, `keysField` checks declarations, `extractKey(declaration, inputs)` reads a value the way the hook does, `keysFromBranch(declarations, branch)` reads a branch the way `nodrail outcome submit` does, and `keyValueOf()` checks a value. `currentKeys(cwd, run, env, keys)` from `@nodrail/sdk/ledger` gives the values a call's run has now, and `pinnedKeys(events)` those its ledger pinned.
+From the main entry, `keysField` checks declarations, `extractKey(declaration, inputs)` reads a value the way the hook does, `keysFromBranch(declarations, branch)` reads a branch the way `nodrail outcome submit` does, and `keyValueOf()` checks a value. `currentKeys(cwd, run, env, keys)` from `@nodrail/sdk/ledger` gives the values a call's run has now, and `pinnedKeys(events)` those its ledger pinned. `@nodrail/sdk/ledger` is for the CLI, hooks and connectors on the machine; a server reads budgets from `@nodrail/sdk/budgets`, which has no file or git code (see [contracts](contracts.md)).
 
 #### Recipe: group work by issue key
 

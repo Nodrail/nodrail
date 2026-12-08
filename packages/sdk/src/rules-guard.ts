@@ -15,14 +15,13 @@ import {
 import { dataGlob, dataGlobReaches } from "./data-globs.ts";
 import { COPILOT_PLACES, SETUP_PLACES } from "./project-team.ts";
 import type { ActionDescriptor } from "./protocol.ts";
-import {
-  classifyCommand,
-  plainWords,
-  programWords,
-  shellWords,
-} from "./commands.ts";
+import { classifyCommand, plainWords, shellWords } from "./commands.ts";
 import { globSegment } from "./secrets.ts";
 import { GLOB, wildcardParts } from "./shell-globs.ts";
+import { gitConfigWrite } from "./git-config-write.ts";
+import { shellDirectories } from "./shell-directories.ts";
+import { shellPath } from "./shell-path.ts";
+import { setupUnknownWord, unknownFolderWord } from "./unknown-folder.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
 import {
   git,
@@ -290,16 +289,26 @@ export function touchedData(
     }
   }
   if (action.tool !== "shell" || !command) return null;
-  for (const word of namedWords(command)) {
-    const path = fullPath(word, cwd);
-    if (path === null) return places[0]!;
-    const place =
-      named(path) ??
-      (dataGlob.test(word)
-        ? dataGlobReaches(word, cwd, guard, named)
-        : undefined);
-    if (place) return place;
-  }
+  const where = shellDirectories(command, cwd);
+  if (
+    where.unknown &&
+    unknownFolderWord(where.unknown, {
+      root,
+      paths: places.map((place) => place.path),
+    }) !== null
+  )
+    return places[0]!;
+  for (const folder of where.folders)
+    for (const word of namedWords(command)) {
+      const path = fullPath(word, folder);
+      if (path === null) return places[0]!;
+      const place =
+        named(path) ??
+        (dataGlob.test(word)
+          ? dataGlobReaches(word, folder, guard, named)
+          : undefined);
+      if (place) return place;
+    }
   return null;
 }
 
@@ -314,8 +323,15 @@ function namesProtected(path: string, protectedPath: string, root: string) {
 const words = (command: string) =>
   command.split(/[\s;|&<>()`'"=:$]+/).filter(Boolean);
 
-export const wordPath = (word: string, cwd: string) =>
-  canonicalPath(resolve(cwd, word.replace(/^~(?=$|\/)/, homedir())));
+/**
+ * The path a shell word names from `cwd`. Git Bash's `/c/x` is drive C on
+ * Windows; another path from `/` there is in Git's mounts, read as before
+ * from the current drive.
+ */
+export function wordPath(word: string, cwd: string) {
+  const path = word.replace(/^~(?=$|\/)/, homedir());
+  return canonicalPath(shellPath(path, cwd) ?? resolve(cwd, path));
+}
 
 const NODRAIL_PROGRAMS = new Set([
   "nodrail",
@@ -438,29 +454,54 @@ export function touchedSetup(
   lift: SetupLift | null = null,
 ): string | null {
   if (liftedCommand(command, cwd, lift)) return null;
+  // A path is read from every folder the line could be in when it runs
+  // (`cd .. && rm nodrail.yaml`), and a line whose folder can't be known
+  // is refused.
+  const where = shellDirectories(command, cwd);
+  const unknown = where.unknown && setupUnknownWord(where.unknown, guard);
+  if (unknown) return unknown;
   const roots = wildcardRoots(guard);
   const words = namedWords(command);
   const oversized = words.find(
     (word) => GLOB.test(word) && !pathWithinLimits(word),
   );
   if (oversized !== undefined) return oversized;
-  const onto = writesOntoRoot(command, cwd, roots) ?? gitConfigWrite(command);
+  const onto = gitConfigWrite(command);
+  if (onto !== null) return onto;
+  const program = words.find(
+    (word) =>
+      NODRAIL_PROGRAMS.has(basename(word)) ||
+      /@nodrail\/(?:cli|sdk|policy-engine)/.test(word),
+  );
+  if (program !== undefined) return program;
+  for (const folder of where.folders) {
+    const found = setupWordFrom(command, folder, guard, { words, roots });
+    if (found !== null) return found;
+  }
+  return null;
+}
+
+/** What in a line names the setup, its words read from one folder. */
+function setupWordFrom(
+  command: string,
+  folder: string,
+  guard: SetupGuard,
+  { words, roots }: { words: string[]; roots: string[] },
+) {
+  const onto = writesOntoRoot(command, folder, roots);
   if (onto !== null) return onto;
   for (const word of words) {
-    if (
-      NODRAIL_PROGRAMS.has(basename(word)) ||
-      /@nodrail\/(?:cli|sdk|policy-engine)/.test(word)
-    )
-      return word;
     if (
       GLOB.test(word) &&
       // What it names on disk is judged as the literal paths would be:
       // `agents/lea*.md` is agents/lead.md, a listed Skill's folder by
       // `agents/skills/q*` is that folder.
-      wildcardReaches(word, cwd, roots, (path) => namesSetupPath(path, guard))
+      wildcardReaches(word, folder, roots, (path) =>
+        namesSetupPath(path, guard),
+      )
     )
       return word;
-    if (namesSetupPath(wordPath(word, cwd), guard)) return word;
+    if (namesSetupPath(wordPath(word, folder), guard)) return word;
   }
   return null;
 }
@@ -500,45 +541,6 @@ export function liftedCommand(
       !path.startsWith("-") && !GLOB.test(path) && namesLifted(path, cwd, lift)
     );
   });
-}
-
-/** Git's options before its command that take the next word as their value. */
-const GIT_VALUE_OPTIONS = new Set([
-  "-C",
-  "-c",
-  "--git-dir",
-  "--work-tree",
-  "--namespace",
-  "--config-env",
-]);
-
-/**
- * `git config` writing outside the repository's own config, as a command
- * line has it, or null: `--global`, `--system`, `--file`/`-f` or
- * `--edit`/`-e`, after any `-C dir` or `-c` chain, behind any prefix
- * (`env`, `sudo`, assignments), and inside a quoted line a shell runs.
- */
-export function gitConfigWrite(command: string, depth = 0): string | null {
-  for (const words of programWords(command))
-    for (let at = 0; at < words.length; at += 1) {
-      const word = words[at]!;
-      if (/\s/.test(word) && depth < 2) {
-        const inner = gitConfigWrite(word, depth + 1);
-        if (inner) return inner;
-      }
-      if (!/^git(?:\.exe)?$/i.test(basename(word))) continue;
-      let next = at + 1;
-      while (words[next]?.startsWith("-"))
-        next += GIT_VALUE_OPTIONS.has(words[next]!) ? 2 : 1;
-      if (words[next] !== "config") continue;
-      const scope = words
-        .slice(next + 1)
-        .find((arg) =>
-          /^(?:--global|--system|--edit|--file(?:=.*)?|-[ef].*)$/.test(arg),
-        );
-      if (scope) return `git config ${scope}`;
-    }
-  return null;
 }
 
 /** Whether a path is a setup path, in one, or a project folder holding one. */

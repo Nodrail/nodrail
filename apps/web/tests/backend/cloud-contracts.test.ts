@@ -232,7 +232,7 @@ describe("where on a declared input or brief, in Cloud", () => {
     );
     expect(planned.issues).toContainEqual(
       expect.objectContaining({
-        message: expect.stringContaining('Unrecognized key: "resource"'),
+        message: expect.stringContaining('unknown key "resource": remove it'),
       }),
     );
   });

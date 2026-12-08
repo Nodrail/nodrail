@@ -373,6 +373,8 @@ describe("from a connected host", () => {
       {
         name: "lessons",
         query: "held-gates",
+        // The query's digest as read: another digest is another query.
+        digest: `sha256:${"3".repeat(64)}`,
         source: "local",
         count: 2,
         steps: [

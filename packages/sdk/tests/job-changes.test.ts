@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { changeProblems, jobChanges } from "../src/job-changes.ts";
 import { runStartedEvent } from "../src/run-lifecycle.ts";
+import { loneLiftedCommand } from "../src/lone-lift.ts";
 import {
   liftedCommand,
   namesLifted,
@@ -258,6 +259,50 @@ describe("the guard's lift", () => {
       `nohup rm ${SKILL}`,
     ])
       expect(touchedSetup(command, root, guard, lift), command).not.toBeNull();
+  });
+
+  test("a chain refused only for being one names the lone command to run", () => {
+    const root = project();
+    const lift = setupLift(root, [SKILL])!;
+    const guard = {
+      root,
+      paths: [join(root, "agents/skills/qa"), join(root, "nodrail.yaml")],
+    };
+    const lone = (command: string, cwd = root) =>
+      loneLiftedCommand(command, cwd, guard, lift)?.command ?? null;
+    expect(
+      loneLiftedCommand(
+        `git checkout -b learn && git add ${SKILL} && git commit -m "a b"`,
+        root,
+        guard,
+        lift,
+      ),
+    ).toEqual({ command: `git add ${SKILL}`, file: SKILL });
+    expect(lone(`git diff -- ${SKILL}; echo done`)).toBe(
+      `git diff -- ${SKILL}`,
+    );
+    expect(lone("cd agents/skills/qa && cat SKILL.md")).toBe(`cat ${SKILL}`);
+    // From a subfolder, the lone call would be `cat ../agents/…`, which the
+    // lift refuses too: nothing to suggest, so the refusal stays generic.
+    mkdirSync(join(root, "sub"));
+    const qa = join(root, "agents/skills/qa");
+    expect(lone(`cd ${qa} && cat SKILL.md`, join(root, "sub"))).toBeNull();
+    expect(liftedCommand(`cat ../${SKILL}`, join(root, "sub"), lift)).toBe(
+      false,
+    );
+    // Nothing to suggest: a part that names the setup otherwise, a lone
+    // command, no lift, or no lifted part at all.
+    for (const command of [
+      `git add ${SKILL} && git add nodrail.yaml`,
+      `cat ${SKILL} && cp ${SKILL} x.md`,
+      `cd agents/skills/qa && ln -sf ../../../nodrail.yaml SKILL.md`,
+      `git add ${SKILL}`,
+      "git status && git log",
+    ])
+      expect(lone(command), command).toBeNull();
+    expect(
+      loneLiftedCommand(`echo a && git add ${SKILL}`, root, guard, null),
+    ).toBeNull();
   });
 });
 

@@ -239,7 +239,7 @@ describe("refusing a project", () => {
     [
       "an unknown top-level key, named",
       { "nodrail.yaml": `${manifest("./a.yaml")}evidense: {}\n`, "a.yaml": "" },
-      "nodrail.yaml: The manifest's fields are not valid: evidense: unknown key",
+      "nodrail.yaml: The manifest's fields are not valid: evidense: unknown key: remove it, or check the spelling against the docs",
     ],
   ])("%s", (_name, files: Record<string, string>, expected) => {
     expect(messages(resolve(files))).toContain(expected);
