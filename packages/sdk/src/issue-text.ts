@@ -75,8 +75,19 @@ const TEXTS: Record<
   too_small: { zod: /^Too small: /, text: (issue) => bound(issue, false) },
   invalid_value: {
     zod: /^Invalid (?:option|input): expected /,
-    text: (issue) =>
-      `use one of ${(issue.values ?? []).map((value) => JSON.stringify(value)).join(", ")}`,
+    text: (issue) => {
+      const values = (issue.values ?? []).map((value) => JSON.stringify(value));
+      return values.length === 1
+        ? `use ${values[0]}`
+        : `use one of ${values.join(", ")}`;
+    },
+  },
+  unrecognized_keys: {
+    zod: /^Unrecognized keys?: /,
+    text: ({ keys = [] }) =>
+      keys.length === 0
+        ? null
+        : `unknown key${keys.length === 1 ? "" : "s"} ${keys.map((key) => JSON.stringify(key)).join(", ")}: ${unknownKeyFix(keys.length)}`,
   },
   invalid_key: {
     zod: /^Invalid key in record$/,

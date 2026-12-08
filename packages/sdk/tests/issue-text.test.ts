@@ -5,6 +5,7 @@
 import { expect, test } from "vitest";
 import { z } from "zod";
 import { compilePolicies } from "../src/yaml.ts";
+import { compileContracts } from "../src/shapes/index.ts";
 import { issueText } from "../src/issue-text.ts";
 import { invalidField, jobsField } from "../src/project-manifest.ts";
 
@@ -30,6 +31,7 @@ test("an option, a record's key and a union say what is taken", () => {
   expect(first(z.enum(["failed", "timed_out"]), "refused")).toBe(
     'use one of "failed", "timed_out"',
   );
+  expect(first(z.literal("revision"), "head")).toBe('use "revision"');
   expect(
     first(
       z.record(z.string().regex(/^[a-z]+$/, "Lowercase only"), z.number()),
@@ -90,4 +92,32 @@ test("the manifest and the rules file use it", () => {
   ]);
   expect(compiled.ok).toBe(false);
   expect(JSON.stringify(compiled)).toContain("at most 50 items: list fewer");
+});
+
+test("an unknown key says to remove it, in a rules file and in contracts", () => {
+  expect(first(z.strictObject({ a: z.number() }), { a: 1, colour: 2 })).toBe(
+    'unknown key "colour": remove it, or check the spelling against the docs',
+  );
+  expect(first(z.strictObject({}), { b: 1, c: 2 })).toBe(
+    'unknown keys "b", "c": remove them, or check the spelling against the docs',
+  );
+  const rules = compilePolicies([
+    {
+      name: "r.yaml",
+      text: `- rule: allow-status
+  colour: red
+  tool: shell
+  operation: command.run
+  resource: { kind: command, match: exact, value: git status }
+  effect: allow
+`,
+    },
+  ]);
+  expect(rules.ok ? [] : rules.issues.map((issue) => issue.message)).toEqual([
+    'rule: unknown key "colour": remove it, or check the spelling against the docs',
+  ]);
+  const contracts = compileContracts({ manifest: { colour: 1 } });
+  expect(contracts.issues.map((issue) => issue.message)).toEqual([
+    'unknown key "colour": remove it, or check the spelling against the docs',
+  ]);
 });

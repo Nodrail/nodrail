@@ -2,6 +2,7 @@
 // waits for a person: a rule only allows or denies, and gates, budgets and
 // evidence say when a call is allowed. A file still using the old words
 // fails to compile with one of these messages rather than a bare enum error.
+import { issueText } from "./issue-text.ts";
 
 /** The removed effect, as a rule or an `otherwise` wrote it. */
 export const REMOVED_EFFECT = "require_approval";
@@ -33,7 +34,8 @@ export const REMOVED_KEYS: Readonly<Record<string, string>> = {
 
 /**
  * A schema issue as its file is told it: an unknown key that was removed
- * says so and what to use instead; any other issue keeps its own message.
+ * says so and what to use instead, any other unknown key says to remove it
+ * or check its spelling, and any other issue keeps its own message.
  */
 export function issueMessage(issue: {
   code?: string;
@@ -45,6 +47,6 @@ export function issueMessage(issue: {
     (key) => typeof key === "string" && Object.hasOwn(REMOVED_KEYS, key),
   );
   return removed === undefined
-    ? issue.message
+    ? issueText({ ...issue, path: [], keys: issue.keys?.map(String) })
     : REMOVED_KEYS[removed as string]!;
 }
