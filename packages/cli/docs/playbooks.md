@@ -630,8 +630,11 @@ policy, checks its SHA-256 and decides locally. Evidence reads and reporting
 use the machine credential. Apply retains the scopes needed by older pins
 of this project that the environment still accepts.
 
-During an outage the hook uses a verified cached copy whose digest matches
-the lock. A missing cache, a mismatched live policy or a rejected credential
+Each call also asks the server whether its agent and run may go ahead
+(paused agents, stopped runs, shared run limits), with a 3-second limit; if
+the server can't be reached or doesn't answer, the call is blocked. When the
+policy can't be fetched, the hook uses a verified cached copy whose digest
+matches the lock. A missing cache, a mismatched live policy or a rejected credential
 blocks a tool call in enforcement mode. With a verified watch configuration,
 the hook records the evaluation failure locally under
 `~/.nodrail/watch-audit/` and lets the host handle ordinary calls. The setup
