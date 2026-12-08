@@ -7,6 +7,7 @@
 // the security review's probes, each checked in a real shell.
 import { spawnSync } from "node:child_process";
 import {
+  existsSync,
   mkdirSync,
   mkdtempSync,
   realpathSync,
@@ -14,7 +15,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, parse, sep, win32 } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import { shellDirectories } from "../src/shell-directories.ts";
 import { setupLift, touchedData, touchedSetup } from "../src/rules-guard.ts";
@@ -49,6 +50,8 @@ const sessions = [
   ["in a job's session", setupLift(root, [SKILL])],
 ] as const;
 const TOP = '"$(git rev-parse --show-toplevel)"';
+/** A path as an agent writes it in Git Bash: `\\` there is an escape. */
+const forward = (path: string) => path.split(sep).join("/");
 const refused = (command: string, cwd: string, lift = null as never) =>
   movedRefusal(command, cwd, guard) ?? touchedSetup(command, cwd, guard, lift);
 
@@ -69,7 +72,6 @@ describe.each(sessions)("the setup guard, %s", (_name, lift) => {
     [sub, "cd\t.. && rm nodrail.yaml"],
     [sub, 'cd "..";rm nodrail.yaml'],
     [sub, "cd ./.. && rm nodrail.yaml"],
-    [sub, "cd .. && rm NODRAIL.YAML"],
     [sub, "cd ..; : > nodrail.yaml"],
     [sub, "cd ..; >nodrail.yaml"],
     [sub, "cd ..; rm -rf agents"],
@@ -98,7 +100,9 @@ describe.each(sessions)("the setup guard, %s", (_name, lift) => {
     [deep, "cd .. && cd .. && rm nodrail.yaml"],
     [deep, "for i in 1 2; do cd ..; done; rm nodrail.yaml"],
     [deep, "f() { cd ..; }; f; f; rm nodrail.yaml"],
-    [sub, `cd ${dirname(root)} && rm ${basename(root)}/nodrail.yaml`],
+    // Paths from the root as an agent writes them, Git Bash on Windows too.
+    [sub, `cd ${forward(dirname(root))} && rm ${basename(root)}/nodrail.yaml`],
+    [sub, `cd '${dirname(root)}' && rm ${basename(root)}/nodrail.yaml`],
     [deep, 'cd "~" && rm ../../../nodrail.yaml'],
     // Options that run a program elsewhere, attached or not.
     [sub, "git -C .. rm nodrail.yaml"],
@@ -259,7 +263,7 @@ test("the folders a line can be in, each from the ones before it", () => {
     join(root, "agents"),
   ]);
   expect(shellDirectories("for x in a; do cd ..; done", deep).folders).toEqual(
-    expect.arrayContaining([deep, sub, root, dirname(root), "/"]),
+    expect.arrayContaining([deep, sub, root, dirname(root), parse(root).root]),
   );
   expect(shellDirectories(`cd ${TOP}/agents && ls`, sub).folders).toEqual([
     sub,
@@ -294,3 +298,27 @@ test("a connection's data is read from every folder the line can be in", () => {
   expect(touchedData(shell, "cd $X && pnpm test", sub, data)).toBeNull();
   expect(touchedData(shell, "cd .. && ls", sub, data)).toBeNull();
 });
+
+test("a move reads case as the disk does, like a path named outright", () => {
+  // NODRAIL.YAML is nodrail.yaml where the disk folds case (macOS,
+  // Windows); on Linux it is another file, and removing it is no edit.
+  const folds = existsSync(join(root, "NODRAIL.YAML"));
+  expect(touchedSetup("rm NODRAIL.YAML", root, guard) !== null).toBe(folds);
+  for (const [, lift] of sessions)
+    expect(
+      refused("cd .. && rm NODRAIL.YAML", sub, lift as never) !== null,
+    ).toBe(folds);
+});
+
+test.runIf(process.platform === "win32")(
+  "Git Bash's /c/ spelling of a drive is followed like C:/",
+  () => {
+    const drive = forward(dirname(root)).replace(
+      /^([a-z]):/i,
+      (_all, letter: string) => `/${letter.toLowerCase()}`,
+    );
+    expect(
+      refused(`cd ${drive} && rm ${basename(root)}/nodrail.yaml`, sub),
+    ).not.toBeNull();
+  },
+);

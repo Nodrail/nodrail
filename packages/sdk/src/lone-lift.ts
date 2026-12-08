@@ -1,7 +1,7 @@
 // The command a refused chain should have been: when a shell call names a
 // job's listed file through a chain, the refusal can name the lone call the
 // lift takes instead.
-import { relative, resolve } from "node:path";
+import { relative, resolve, sep } from "node:path";
 import { classifyCommand, plainWords } from "./commands.ts";
 import {
   liftedCommand,
@@ -9,6 +9,7 @@ import {
   type SetupGuard,
   type SetupLift,
 } from "./rules-guard.ts";
+import { shellPath } from "./shell-path.ts";
 
 /** The lone call to suggest, and the listed file it names. */
 export type LoneLift = { command: string; file: string };
@@ -35,11 +36,17 @@ export function loneLiftedCommand(
   for (const part of parts) {
     const words = plainWords(part);
     if (words?.[0] === "cd" && words.length === 2) {
-      at = resolve(at, words[1]!);
+      const folder = shellPath(words[1]!, at);
+      if (folder === null) return null;
+      at = folder;
       continue;
     }
     if (words && liftedCommand(part, at, lift)) {
-      const path = relative(cwd, resolve(at, words.at(-1)!));
+      // Written as the agent's shell reads it: Git Bash takes `/` on
+      // Windows, and a `\` there would be an escape.
+      const path = relative(cwd, resolve(at, words.at(-1)!))
+        .split(sep)
+        .join("/");
       const file = /^[\w./-]+$/.test(path) ? path : `'${path}'`;
       lone ??= { command: [...words.slice(0, -1), file].join(" "), file };
       continue;

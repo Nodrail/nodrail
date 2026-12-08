@@ -6,9 +6,10 @@
 // what follows by what it could reach from anywhere (unknown-folder.ts).
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, resolve } from "node:path";
+import native from "node:path";
 import { makesLink } from "./commands.ts";
 import { git } from "./run-key.ts";
+import { fromRoot, shellPath, type PlatformPath } from "./shell-path.ts";
 import { lineMoves, MAX_MOVES, type Move } from "./shell-moves.ts";
 
 /**
@@ -34,6 +35,7 @@ const sets = (line: string, name: string, flags = "") =>
 /** What a move's folder word resolves to with the line's context. */
 export type Context = {
   cwd: string;
+  flavor: PlatformPath;
   /** The line sets HOME, PWD or CDPATH, or CDPATH is set around it. */
   home: boolean;
   pwd: boolean;
@@ -81,15 +83,17 @@ export function folderOf(move: Move, context: Context): string | null {
  * it, in order; in a line that loops, again until no new folder comes.
  * null past the limit.
  */
-function reachAll(targets: string[], cwd: string, again: boolean) {
-  const folders = new Set([cwd]);
+function reachAll(targets: string[], context: Context, again: boolean) {
+  const folders = new Set([context.cwd]);
   const order = again ? [...new Set(targets)] : targets;
+  const reach = (target: string, from: string) =>
+    shellPath(target, from, context.flavor)!;
   for (let size = 0; order.length > 0 && size !== folders.size;) {
     size = folders.size;
     for (const target of order)
-      for (const folder of isAbsolute(target)
-        ? [resolve(target)]
-        : [...folders].map((from) => resolve(from, target))) {
+      for (const folder of fromRoot(target, context.flavor)
+        ? [reach(target, context.cwd)]
+        : [...folders].map((from) => reach(target, from))) {
         folders.add(folder);
         if (folders.size > MAX_FOLDERS) return null;
       }
@@ -105,19 +109,35 @@ function reachAll(targets: string[], cwd: string, again: boolean) {
  * comes. `unknown` is the first move whose folder can't be known (a
  * variable, `-`, `~user`, `$(…)` other than the repository's top level,
  * `pushd`/`popd` stacks, CDPATH, HOME or PWD set on the line, a link made
- * on the line, more than 32 folders or moves), with what follows it.
+ * on the line, a path from `/` in Git Bash on Windows other than a drive's,
+ * more than 32 folders or moves), with what follows it. `flavor` is the
+ * platform's paths; tests pass `win32` to read a line as Windows would.
  */
-export function shellDirectories(line: string, cwd: string): Directories {
-  if (memo?.line === line && memo.cwd === cwd) return memo.result;
-  const result = directories(line, cwd);
-  memo = { line, cwd, result };
+export function shellDirectories(
+  line: string,
+  cwd: string,
+  flavor: PlatformPath = native,
+): Directories {
+  if (memo?.line === line && memo.cwd === cwd && memo.flavor === flavor)
+    return memo.result;
+  const result = directories(line, cwd, flavor);
+  memo = { line, cwd, flavor, result };
   return result;
 }
 
 /** The last line read: the hook asks for it from more than one guard. */
-let memo: { line: string; cwd: string; result: Directories } | null = null;
+let memo: {
+  line: string;
+  cwd: string;
+  flavor: PlatformPath;
+  result: Directories;
+} | null = null;
 
-function directories(line: string, cwd: string): Directories {
+function directories(
+  line: string,
+  cwd: string,
+  flavor: PlatformPath,
+): Directories {
   const { moves, after, pieces } = lineMoves(line);
   const unknown = (move: Move) => ({
     folders: [cwd],
@@ -129,12 +149,12 @@ function directories(line: string, cwd: string): Directories {
   });
   // More moves than folders could be anywhere: judged before reading any.
   if (moves.length > MAX_MOVES) return unknown(moves[0]!);
-  const context = lineContext(line, cwd);
+  const context = lineContext(line, cwd, flavor);
   const targets = moves.map((move) => knownTarget(move, context));
   const first = targets.indexOf(null);
   const folders = reachAll(
     targets.filter((target) => target !== null),
-    cwd,
+    context,
     REPEATS.test(line),
   );
   if (first >= 0)
@@ -144,10 +164,11 @@ function directories(line: string, cwd: string): Directories {
 }
 
 /** What the line itself says about where its moves go. */
-function lineContext(line: string, cwd: string): Context {
+function lineContext(line: string, cwd: string, flavor: PlatformPath): Context {
   let top: string | null | undefined;
   return {
     cwd,
+    flavor,
     home: sets(line, "HOME"),
     pwd: sets(line, "PWD"),
     cdpath: sets(line, "CDPATH", "i") || Boolean(process.env.CDPATH),
@@ -160,8 +181,9 @@ function lineContext(line: string, cwd: string): Context {
 function knownTarget(move: Move, context: Context) {
   const folder = folderOf(move, context);
   if (folder === null) return null;
+  const full = shellPath(folder, context.cwd, context.flavor);
   // A link made on the line doesn't exist yet when it is judged.
-  if (context.links && !existsSync(resolve(context.cwd, folder))) return null;
+  if (full === null || (context.links && !existsSync(full))) return null;
   return folder;
 }
 

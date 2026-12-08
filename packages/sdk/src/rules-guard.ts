@@ -20,6 +20,7 @@ import { globSegment } from "./secrets.ts";
 import { GLOB, wildcardParts } from "./shell-globs.ts";
 import { gitConfigWrite } from "./git-config-write.ts";
 import { shellDirectories } from "./shell-directories.ts";
+import { shellPath } from "./shell-path.ts";
 import { setupUnknownWord, unknownFolderWord } from "./unknown-folder.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
 import {
@@ -322,8 +323,15 @@ function namesProtected(path: string, protectedPath: string, root: string) {
 const words = (command: string) =>
   command.split(/[\s;|&<>()`'"=:$]+/).filter(Boolean);
 
-export const wordPath = (word: string, cwd: string) =>
-  canonicalPath(resolve(cwd, word.replace(/^~(?=$|\/)/, homedir())));
+/**
+ * The path a shell word names from `cwd`. Git Bash's `/c/x` is drive C on
+ * Windows; another path from `/` there is in Git's mounts, read as before
+ * from the current drive.
+ */
+export function wordPath(word: string, cwd: string) {
+  const path = word.replace(/^~(?=$|\/)/, homedir());
+  return canonicalPath(shellPath(path, cwd) ?? resolve(cwd, path));
+}
 
 const NODRAIL_PROGRAMS = new Set([
   "nodrail",

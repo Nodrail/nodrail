@@ -7,21 +7,26 @@
 // the root or home onto a protected place. `cd "$D" && pnpm test` runs;
 // `cd "$D" && rm nodrail.yaml` doesn't.
 import { homedir } from "node:os";
-import { posix, resolve, sep } from "node:path";
+import native, { posix, win32 } from "node:path";
 import { canonicalPath, isWithin } from "./paths.ts";
 import type { SetupGuard } from "./rules-guard.ts";
 import { expands, unquote } from "./shell-lexer.ts";
 import { shellDirectories, type UnknownFolder } from "./shell-directories.ts";
+import { fromRoot, shellPath, type PlatformPath } from "./shell-path.ts";
 
 /** A protected place: its project folder and its paths. */
 export type Place = { root: string; paths: string[] };
 
-/** Every segment of every protected path, lower case. */
-const segmentsOf = (paths: string[]) =>
+/**
+ * Every segment of every protected path, lower case: from a folder it
+ * can't know, the hook can't know the disk's case either, so a word that
+ * matches but for case is judged as if it named the path.
+ */
+const segmentsOf = (paths: string[], flavor: PlatformPath) =>
   new Set(
     paths.flatMap((path) =>
       path
-        .split(sep)
+        .split(flavor === win32 ? /[\\/]/ : "/")
         .filter(Boolean)
         .map((segment) => segment.toLowerCase()),
     ),
@@ -35,12 +40,21 @@ function climbs(word: string) {
   return /^\.*\/?$/.test(up);
 }
 
-/** A path from the root or home that names, holds or is in a protected path. */
-function ontoPlace(word: string, place: Place) {
-  if (!/^(?:\/|~(?:\/|$))/.test(word)) return false;
-  const full = canonicalPath(resolve(word.replace(/^~/, homedir())));
+/**
+ * A path from the root, a drive or home that names, holds or is in a
+ * protected path. A Windows path from `/` that only Git Bash's mounts
+ * place is judged by its segments alone.
+ */
+function ontoPlace(word: string, place: Place, flavor: PlatformPath) {
+  const path = /^~(?=$|\/)/.test(word) ? homedir() + word.slice(1) : word;
+  if (!fromRoot(path, flavor)) return false;
+  const resolved = shellPath(path, place.root, flavor);
+  if (resolved === null) return false;
+  const full = flavor === native ? canonicalPath(resolved) : resolved;
   return place.paths.some(
-    (path) => isWithin(path, full) || isWithin(full, path),
+    (protectedPath) =>
+      isWithin(protectedPath, full, flavor) ||
+      isWithin(full, protectedPath, flavor),
   );
 }
 
@@ -52,12 +66,17 @@ function pathWord(word: string) {
 }
 
 /** Whether a word, read from an unknown folder, could reach the place. */
-function riskyWord(word: string, place: Place, segments: Set<string>) {
+function riskyWord(
+  word: string,
+  place: Place,
+  segments: Set<string>,
+  flavor: PlatformPath,
+) {
   if (expands(word)) return true;
   const plain = unquote(word);
   return (
     climbs(plain) ||
-    ontoPlace(plain, place) ||
+    ontoPlace(plain, place, flavor) ||
     plain
       .split(/[/\\=:]+/)
       .some((segment) => segments.has(segment.toLowerCase()))
@@ -88,13 +107,14 @@ function riskyPiece(text: string, segments: Set<string>) {
 export function unknownFolderWord(
   unknown: UnknownFolder,
   place: Place,
+  flavor: PlatformPath = native,
 ): string | null {
-  const segments = segmentsOf(place.paths);
+  const segments = segmentsOf(place.paths, flavor);
   const piece = unknown.pieces.find((text) => riskyPiece(text, segments));
   if (piece !== undefined) return piece;
   for (const word of unknown.words) {
     const path = pathWord(word);
-    if (path !== null && riskyWord(path, place, segments)) return path;
+    if (path !== null && riskyWord(path, place, segments, flavor)) return path;
   }
   return null;
 }
