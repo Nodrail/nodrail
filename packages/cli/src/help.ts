@@ -59,8 +59,9 @@ Evidence and budgets (engine level 5; a person runs these, never an agent)
   outcome submit                 From GitHub Actions: send merged PRs' outcomes (counts only) with the job's OIDC token
 
 Runs on this machine (a person runs these, never an agent)
-  job run <name>                 Run a job nodrail.yaml declares, here: the host headless, its
-                                 brief from --event <file.json>; --dry-run shows it (preview)
+  job run <name>                 Run a job nodrail.yaml declares: the host headless here, or its
+                                 command; the brief from --event <file.json>; in its GitHub
+                                 workflow, --github-event names the event; --dry-run shows it (preview)
   stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed
   resume [run]                   Resume a stopped local run
   leases list                    List the run limit leases held in this Git clone

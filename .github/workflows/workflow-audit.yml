@@ -22,4 +22,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - run: pipx run zizmor==1.32.0 --offline --persona=auditor .github/workflows
+      # Also the workflows `nodrail apply` writes for jobs, as their
+      # snapshots in the CLI's tests have them.
+      - run: pipx run zizmor==1.32.0 --offline --persona=auditor .github/workflows packages/cli/tests/fixtures/job-workflows/*.yml

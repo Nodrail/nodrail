@@ -1,5 +1,5 @@
-import { lstatSync, readdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { lstatSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { accountableFiles } from "./accountable.ts";
 import { connectionsFile, telemetrySettings } from "./connections.ts";
 import { launcher } from "./launcher.ts";
@@ -9,6 +9,7 @@ import { briefSection } from "../contracts/brief.ts";
 import { receiptSection, withSection } from "../contracts/render.ts";
 import {
   COPILOT_PLACES,
+  jobWorkflowPath,
   SETUP_PLACES,
   type ProjectSetup,
   type SetupAgent,
@@ -88,6 +89,7 @@ export function teamFiles(input: {
               (each) => each.files,
             ),
             pluginFolders: input.setup.plugins.map((each) => each.folder),
+            jobFiles: jobFiles(root, input.setup),
           },
           members,
         ),
@@ -145,6 +147,7 @@ function protectList(
     inputs: string[];
     connectionFiles: string[];
     pluginFolders: string[];
+    jobFiles: string[];
   },
   members: SetupAgent[],
 ) {
@@ -156,6 +159,7 @@ function protectList(
     ...input.inputs,
     ...input.connectionFiles,
     ...input.pluginFolders,
+    ...input.jobFiles,
     ...launcher.args,
     ...members.flatMap((agent) => [
       ...(agent.instructions ? [agent.instructions] : []),
@@ -167,6 +171,35 @@ function protectList(
 # the policy hook keeps agents from changing them.
 ${[...paths].sort().join("\n")}
 `;
+}
+
+/**
+ * What runs a job outside an agent's session, with the job's secrets: each
+ * `runs_on: github-actions` job's workflow, and each argument of a
+ * `command` job's launcher that is a file in the project (`./ops/launch.sh`,
+ * `.\ops\launch.cmd`, `tools/run.mjs`). An agent that could change one
+ * could run what it likes there at the next job. What those files read in
+ * turn isn't known here, so it isn't on the list.
+ */
+function jobFiles(root: string, setup: ProjectSetup) {
+  return setup.jobs.flatMap((job) =>
+    job.runs_on === "github-actions"
+      ? [jobWorkflowPath(job.name)]
+      : (job.command ?? []).flatMap((arg) => projectFile(root, arg)),
+  );
+}
+
+/** An argument as a file in the project, from its folder, or nothing. */
+function projectFile(root: string, arg: string): string[] {
+  const path = resolve(root, arg.replaceAll("\\", "/"));
+  const inside = relative(root, path);
+  if (!inside || inside.startsWith("..") || isAbsolute(inside)) return [];
+  try {
+    if (!statSync(path).isFile()) return [];
+  } catch {
+    return [];
+  }
+  return [inside.split(sep).join("/")];
 }
 
 /**

@@ -1,0 +1,54 @@
+# Written by nodrail apply for job on-pull-request in nodrail.yaml. Don't edit it:
+# change the job, run nodrail policy lock, then nodrail apply.
+name: "nodrail job on-pull-request"
+
+on:
+  pull_request:
+    types: [opened, synchronize]
+
+permissions: {}
+
+jobs:
+  run:
+    name: "nodrail job run on-pull-request"
+    if: "(github.event_name == 'pull_request' && (github.event.action == 'opened' || github.event.action == 'synchronize') && github.event.pull_request.head.repo.full_name == github.repository)"
+    concurrency:
+      group: "nodrail-job-on-pull-request"
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    permissions:
+      contents: read # the repository's files: checked out
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22"
+      - name: Install nodrail and the host
+        # Only @nodrail/cli and the host are pinned; what they depend on
+        # resolves now. npm audit signatures checks every package's
+        # registry signature before any package's script runs.
+        run: | # zizmor: ignore[adhoc-packages]
+          mkdir -p "$RUNNER_TEMP/nodrail"/bin && cd "$RUNNER_TEMP/nodrail"
+          echo '{"private":true}' > package.json
+          npm install --ignore-scripts --no-audit --no-fund @nodrail/cli@1.2.3 @anthropic-ai/claude-code@2.1.328
+          npm audit signatures
+          npm rebuild @anthropic-ai/claude-code
+          ln -s ../node_modules/.bin/nodrail bin/nodrail
+          ln -s ../node_modules/.bin/claude bin/claude
+      - name: Set up the team
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail apply --runtime claude-code --yes
+      - name: Run the job
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }} # zizmor: ignore[secrets-outside-env]
+        run: |
+          export PATH="$RUNNER_TEMP/nodrail/bin:$PATH"
+          nodrail job run on-pull-request --event "$GITHUB_EVENT_PATH" --github-event "$GITHUB_EVENT_NAME"
