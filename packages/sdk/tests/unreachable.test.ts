@@ -118,10 +118,17 @@ const refused = () =>
   });
 
 /** Never answers: aborted by the request's own time limit. */
-const hang = (init: RequestInit) =>
-  new Promise<Response>((_, reject) =>
-    init.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+const hang = (init: RequestInit) => {
+  const started = performance.now();
+  return new Promise<Response>((_, reject) =>
+    init.signal?.addEventListener("abort", () => {
+      waits.push(performance.now() - started);
+      reject(init.signal?.reason);
+    }),
   );
+};
+/** How long each hung request waited for its time limit, in order. */
+const waits: number[] = [];
 
 type Down = false | "timeout" | 503;
 /** What the control plane does: `up` for all of it, the rest per request. */
@@ -338,18 +345,21 @@ describe("a connected call the control plane can't answer", () => {
     const { run } = setup(ALLOWED);
     await run();
     state.up = "timeout";
-    const slow = performance.now();
+    waits.length = 0;
     expect((await run()).denied).toBe(false);
-    expect(performance.now() - slow).toBeGreaterThanOrEqual(2_900);
+    // The policy fetch waited its full 3 seconds and opened the breaker.
+    expect(waits[0]).toBeGreaterThanOrEqual(2_900);
     asked.length = 0;
-    const fast = performance.now();
+    waits.length = 0;
     expect((await run()).denied).toBe(false);
     // The policy is the cached one the lock pins; the checks are asked.
     expect(asked).toEqual([
       "/api/v1/runtime/access",
       "/api/v1/runtime/budgets/reserve",
     ]);
-    expect(performance.now() - fast).toBeLessThan(1_500);
+    // The access check waited the breaker's short limit, not its 3 seconds.
+    expect(waits).toHaveLength(2);
+    expect(waits[0]).toBeLessThan(1_500);
   }, 15_000);
 
   test("blocks by default, as it always has, and keeps no breaker", async () => {
