@@ -33,6 +33,20 @@ jobs:
           node-version: ${{ matrix.node }}
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Diagnose git-lfs (temporary)
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -x
+          git --version
+          which -a git git-lfs || true
+          git --exec-path
+          ls "$(git --exec-path)" | grep -i lfs || echo "no lfs in exec-path"
+          git config --system --list --show-origin || true
+          git config --global --list --show-origin || true
+          ls -la "$(dirname "$(which git)")" | grep -i lfs || true
+          tmp=$(mktemp -d); cd "$tmp"; git init -q; printf 'x' > f; git -c filter.t.clean='sh -c "command -v git-lfs >&2; cat"' -c filter.t.required=true -c core.attributesfile=/dev/null add f 2>&1 || true
+          printf '* filter=t\n' > .gitattributes; git -c filter.t.clean='sh -c "echo PATH=\$PATH >&2; command -v git-lfs >&2; cat"' add f 2>&1 || true
       - run: pnpm verify:packages
 
   # One stable name for the branch rule, whatever the matrix becomes.
