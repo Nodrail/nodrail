@@ -19,6 +19,8 @@ import {
   stopReason,
   type RunResumed,
   type RunStopped,
+  leaseStores,
+  releaseAcross,
 } from "@nodrail/sdk/ledger";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
@@ -136,6 +138,23 @@ export function localRun(command: Command, verb: "stop" | "resume") {
 }
 
 /**
+ * A stopped run's run limit leases, given back in this clone's store and
+ * this machine's: a stop is read only from this clone's ledger, so another
+ * clone counting across the machine would otherwise wait for them to run
+ * out. Best effort: what isn't given back runs out on its own.
+ */
+function letGo(command: Command, run: string) {
+  const { cwd, env } = command.io;
+  try {
+    releaseAcross(leaseStores(cwd, env, "existing"), { run });
+  } catch (error) {
+    command.io.err(
+      `Its run limit leases couldn't be given back (${(error as Error).message}); they run out on their own.`,
+    );
+  }
+}
+
+/**
  * `nodrail stop [run] --reason <text>`: stops a local run in its ledger.
  * Every call in it is denied, whatever the rules say, until a person runs
  * `nodrail resume`. A run already stopped keeps its first reason.
@@ -149,6 +168,7 @@ export async function stop(command: Command) {
     at: new Date(),
   });
   if (changed) reportStop(command, run, stopped!);
+  if (changed) letGo(command, run);
   const { at, by, guard } = stopped!;
   command.print(
     {

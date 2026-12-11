@@ -103,6 +103,32 @@ describe("previewing a rules file", () => {
     expect(issues[0]?.line).toBe(1);
   });
 
+  test("refuses a run limit only the local hook counts", async () => {
+    const w = await createWorkspace();
+    const { issues } = await preview(
+      w,
+      `- required_engine_version: 12
+- run_limit: Two heavy suites
+  max_active_runs: 2
+  count: calls
+  command: { prefix: pnpm test }
+`,
+    );
+    expect(issues[0]?.message).toContain("this server doesn't count them yet");
+    const machine = await preview(
+      w,
+      `- required_engine_version: 12
+- run_limit: Two sessions on this machine
+  max_active_runs: 2
+  count: sessions
+  across: machine
+`,
+    );
+    expect(machine.issues[0]?.message).toContain(
+      "this server doesn't count them yet",
+    );
+  });
+
   test.each([
     ["an agent", "  agent: ghost", 'No agent called "ghost"'],
     [

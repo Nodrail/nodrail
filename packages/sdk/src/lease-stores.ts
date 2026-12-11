@@ -62,6 +62,8 @@ type Across = {
   run: string;
   now: Date;
   attempt: string;
+  /** The subagent making the call, if not the main agent. */
+  agent?: string;
   claims: (LeaseClaim & { of: RunLimit })[];
   /** Limits that hold a session's place (not per call), each in its store. */
   counted: RunLimit[];
@@ -78,6 +80,32 @@ type Across = {
 export function admitAcross(stores: LeaseStore[], input: Across) {
   const full: FullLease[] = [];
   const took: string[] = [];
+  const giveBack = () => {
+    for (const directory of took)
+      try {
+        releaseLeases(directory, { attempt: input.attempt });
+      } catch {
+        // Missed: the place runs out with its lease.
+      }
+  };
+  try {
+    admitEach(stores, input, { full, took });
+  } catch (error) {
+    // A store that can't be read or written refuses the call: what the
+    // stores before it took for this attempt goes back.
+    giveBack();
+    throw error;
+  }
+  const refused = full.some(({ limit }) => limit.mode !== "warn");
+  if (refused) giveBack();
+  return { full, created: took.length > 0 && !refused };
+}
+
+function admitEach(
+  stores: LeaseStore[],
+  input: Across,
+  { full, took }: { full: FullLease[]; took: string[] },
+) {
   for (const store of stores) {
     const mine = (limit: RunLimit) => onMachine(limit) === store.machine;
     const claims = input.claims.filter(({ of }) => mine(of));
@@ -90,6 +118,7 @@ export function admitAcross(stores: LeaseStore[], input: Across) {
       claims,
       counted,
       attempt: input.attempt,
+      agent: input.agent,
       stopped: input.stopped,
       // Leases an earlier nodrail kept are only ever this clone's.
       ...(store.machine ? {} : { keyLimits: input.keyLimits }),
@@ -97,11 +126,6 @@ export function admitAcross(stores: LeaseStore[], input: Across) {
     full.push(...result.full);
     if (result.created) took.push(store.directory);
   }
-  const refused = full.some(({ limit }) => limit.mode !== "warn");
-  if (refused)
-    for (const directory of took)
-      releaseLeases(directory, { attempt: input.attempt });
-  return { full, created: took.length > 0 && !refused };
 }
 
 /** Gives back in every store; the first error is thrown once all were tried. */

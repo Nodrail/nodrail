@@ -10,6 +10,7 @@ import { projectAgentTargets } from "@/server/modules/agents/project-agents";
 import { fingerprint } from "@nodrail/sdk/protocol";
 import {
   compilePolicies,
+  usesCallLimits,
   type CompileResult,
   type PolicyIssue,
 } from "@nodrail/sdk/yaml";
@@ -99,12 +100,23 @@ async function targets(
   };
 }
 
+const LOCAL_LIMITS = {
+  line: 1,
+  column: 1,
+  message:
+    "A run limit here counts calls, counts across a machine or waits: only the hook counts those on its own machine, and this server doesn't count them yet. Keep this limit in a project that isn't connected with decide: cloud.",
+};
+
 /** The compiled file, or every reason it can't be imported. */
 function compileFile(rawText: string) {
   const result = compilePolicies([{ name: FILE_NAME, text: rawText }]);
   const warnings = result.warnings.map(toIssue);
   if (!result.ok)
     return { warnings, refused: result.issues.map(toIssue), compiled: null };
+  // Engine level 12's local run limits: this server doesn't count them yet,
+  // so it never takes a policy it would enforce as something looser.
+  if (usesCallLimits(result.document))
+    return { warnings, refused: [LOCAL_LIMITS], compiled: null };
   return { warnings, refused: [], compiled: result };
 }
 

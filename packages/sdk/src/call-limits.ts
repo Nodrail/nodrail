@@ -37,17 +37,37 @@ const asRule = (match: CallMatch, at: number): EvaluatedRule => ({
   expiresAt: null,
 });
 
-/** The call as the rules see it, and each part of a chain as its own command. */
+/**
+ * The call as the rules see it, each part of a chain as its own command,
+ * and each command a lone `&` sends to the background as its own call.
+ */
 function described(event: Event, host: string | undefined): Descriptor[] {
   const tool = nonEmptyText(event.tool_name);
   const input = event.tool_input;
   if (!tool || typeof input !== "object" || input === null) return [];
-  const action = describeToolCall(
-    tool,
-    input as ToolInput,
-    nonEmptyText(event.cwd),
-    host,
+  const command = (input as ToolInput).command;
+  const pieces =
+    typeof command === "string" && backgrounds(command)
+      ? command
+          .split(/(?<![&|<>])&(?![&>])/)
+          .map((piece) => piece.trim())
+          .filter(Boolean)
+      : [];
+  return [undefined, ...pieces].flatMap((piece) =>
+    descriptorsOf(
+      describeToolCall(
+        tool,
+        (piece === undefined
+          ? input
+          : { ...input, command: piece }) as ToolInput,
+        nonEmptyText(event.cwd),
+        host,
+      ),
+    ),
   );
+}
+
+function descriptorsOf(action: ReturnType<typeof describeToolCall>) {
   if (!action) return [];
   const whole: Descriptor = {
     agentId: "local-agent",
@@ -104,11 +124,34 @@ export function callStart(event: Event): CallStart | CallUncounted {
       unsupported:
         "a background call has no outcome the hook sees, so its slot would never be given back",
     };
+  if (
+    typeof input === "object" &&
+    input !== null &&
+    typeof (input as ToolInput).command === "string" &&
+    backgrounds((input as ToolInput).command as string)
+  )
+    return {
+      unsupported:
+        "a command sent to the background with & ends before its work does, so its slot would be given back too soon",
+    };
   const call = nonEmptyText(event.tool_use_id);
   const session = nonEmptyText(event.session_id);
   if (!call || !session)
     return { unsupported: "it has no stable session and tool call id" };
   return { call, session };
+}
+
+/**
+ * Whether a shell command sends something to the background: a lone `&`
+ * outside quotes, not part of `&&`, `|&`, `&>`, `>&` or `<&`. A guard
+ * against mistakes, not a parser: a determined agent spells a command so
+ * no matcher sees it (see run-limits.md).
+ */
+export function backgrounds(command: string) {
+  const bare = command
+    .replace(/\\[\s\S]/g, "  ")
+    .replace(/'[^']*'|"[^"]*"/g, " ");
+  return /(^|[^&|<>])&(?![&>])/.test(bare);
 }
 
 /** The call an outcome ends, on any tool: its tool call and session. */
@@ -118,6 +161,18 @@ export function callEnd(event: Event) {
   const call = nonEmptyText(event.tool_use_id);
   const session = nonEmptyText(event.session_id);
   return call && session ? { call, session } : null;
+}
+
+/**
+ * The subagent whose turn this event ends, and its session: its calls'
+ * places end with it (SubagentStop, or a Stop that carries `agent_id`).
+ */
+export function subagentEnd(event: Event) {
+  const name = event.hook_event_name;
+  const agent = nonEmptyText(event.agent_id);
+  const session = nonEmptyText(event.session_id);
+  if (name !== "SubagentStop" && name !== "Stop") return null;
+  return agent && session ? { agent, session } : null;
 }
 
 /** A limit whose places are held per tool call: dispatches, or calls. */

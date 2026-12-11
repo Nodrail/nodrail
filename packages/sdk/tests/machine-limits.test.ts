@@ -16,6 +16,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { runLimitGate } from "../src/hook-run-limit.ts";
+import { leaseStores, releaseAcross } from "../src/lease-stores.ts";
 import { compilePolicies } from "../src/yaml.ts";
 
 // Run limits across this machine (engine level 12): every clone of one
@@ -173,6 +174,150 @@ describe("a run limit across this machine", () => {
     const store = join(a, ".git", "nodrail", "leases.json");
     expect(
       existsSync(store) ? JSON.parse(readFileSync(store, "utf8")).leases : [],
+    ).toEqual([]);
+  });
+});
+
+describe("which repository a clone counts in", () => {
+  const leasesIn = (home: string) => {
+    const root = join(home, ".nodrail", "leases");
+    return existsSync(root) ? readdirSync(root) : [];
+  };
+  const sh = (cwd: string, ...args: string[]) => {
+    const result = spawnSync("git", args, { cwd, encoding: "utf8" });
+    if (result.status !== 0) throw new Error(result.stderr);
+  };
+
+  test("its first root commit names it, so no remote setting moves its slots", () => {
+    const home = folder();
+    const seed = join(home, "seed");
+    mkdirSync(seed);
+    sh(seed, "init", "--quiet");
+    sh(
+      seed,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      "root",
+    );
+    sh(home, "clone", "--quiet", seed, "a");
+    sh(home, "clone", "--quiet", seed, "b");
+    const a = join(home, "a");
+    const b = join(home, "b");
+    // An agent points its clone's origin somewhere else: same repository.
+    sh(b, "remote", "set-url", "origin", "git@github.com:someone/else.git");
+    expect(
+      runLimitGate(call(a, "s1", "t1"), place(home)).refusal,
+    ).toBeUndefined();
+    expect(
+      runLimitGate(call(b, "s2", "t2"), place(home)).refusal,
+    ).toBeUndefined();
+    expect(runLimitGate(call(b, "s3", "t3"), place(home)).refusal).toContain(
+      "2 of 2 calls are active in machine",
+    );
+    expect(leasesIn(home)).toHaveLength(1);
+    // A repository with its own history counts apart.
+    const other = clone(home, "other");
+    sh(
+      other,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      "another root",
+    );
+    expect(
+      runLimitGate(call(other, "s4", "t4"), place(home)).refusal,
+    ).toBeUndefined();
+    expect(leasesIn(home)).toHaveLength(2);
+  });
+
+  test("before its first commit, origin names it, ignoring case on hosts that do", () => {
+    const home = folder();
+    const a = clone(home, "a", "git@github.com:Acme/App.git");
+    const b = clone(home, "b", "https://github.com/acme/app");
+    runLimitGate(call(a, "s1", "t1"), place(home));
+    runLimitGate(call(b, "s2", "t2"), place(home));
+    expect(leasesIn(home)).toHaveLength(1);
+  });
+});
+
+describe("giving back across stores", () => {
+  const BOTH = policy(`- run_limit: One per issue here
+  id: solo
+  max_active_runs: 1
+  per: key.issue
+- run_limit: One heavy suite on this machine
+  id: heavy
+  max_active_runs: 1
+  count: calls
+  across: machine
+  command: { prefix: ./heavy.sh }`);
+  const clonePlaces = (a: string) => {
+    const store = join(a, ".git", "nodrail", "leases.json");
+    return existsSync(store)
+      ? (
+          JSON.parse(readFileSync(store, "utf8")) as {
+            leases: { run: string }[];
+          }
+        ).leases
+      : [];
+  };
+  const issued = (home: string) => ({
+    ...place(home, BOTH),
+    env: { HOME: home, NODRAIL_ISSUE: "ENG-1" },
+  });
+
+  test("a store that throws after another took a place gives that place back, and the call is refused", () => {
+    const home = folder();
+    const a = clone(home, "a");
+    const b = clone(home, "b");
+    runLimitGate(call(b, "s0", "t0"), issued(home));
+    runLimitGate(
+      JSON.stringify({
+        hook_event_name: "PostToolUse",
+        session_id: "s0",
+        tool_use_id: "t0",
+        cwd: b,
+        tool_name: "Bash",
+        tool_input: { command: "./heavy.sh" },
+      }),
+      issued(home),
+    );
+    const [repository] = readdirSync(join(home, ".nodrail", "leases"));
+    writeFileSync(
+      join(home, ".nodrail", "leases", repository!, "leases.json"),
+      "not json",
+    );
+    const refused = runLimitGate(call(a, "s1", "t1"), issued(home));
+    expect(refused.refusal).toContain("can't be read");
+    // The clone's store took s1's place on ENG-1 first; it was given back.
+    expect(clonePlaces(a)).toEqual([]);
+  });
+
+  test("a stopped run's leases are given back in the machine's store too", () => {
+    const home = folder();
+    const a = clone(home, "a");
+    runLimitGate(call(a, "s1", "t1"), place(home));
+    const [repository] = readdirSync(join(home, ".nodrail", "leases"));
+    const file = join(home, ".nodrail", "leases", repository!, "leases.json");
+    const [lease] = (
+      JSON.parse(readFileSync(file, "utf8")) as { leases: { run: string }[] }
+    ).leases;
+    releaseAcross(leaseStores(a, { HOME: home }, "existing"), {
+      run: lease!.run,
+    });
+    expect(
+      existsSync(file) ? JSON.parse(readFileSync(file, "utf8")).leases : [],
     ).toEqual([]);
   });
 });

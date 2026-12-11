@@ -26,6 +26,7 @@ export {
   nodrailDirectory,
 } from "./run-key.ts";
 export { LEASE_REF, releaseLeases } from "./lease-store.ts";
+export { leaseStores, releaseAcross } from "./lease-stores.ts";
 export { listLeases } from "./lease-list.ts";
 export { releaseAttempt, startRefusal } from "./job-limits.ts";
 export { sameAttempt } from "./run-lifecycle.ts";
