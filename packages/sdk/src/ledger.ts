@@ -12,6 +12,7 @@ import {
   readFileSync,
   readSync,
   readdirSync,
+  statSync,
   truncateSync,
 } from "node:fs";
 import { join } from "node:path";
@@ -187,6 +188,30 @@ export function readRuns(
         skipped(join(directory, name), (error as Error).message);
         return [];
       }
+      const run = items[0]?.run;
+      if (run === undefined) return [];
+      const events = items
+        .filter((item) => item.run === run)
+        .map((item) => item.event);
+      return [{ run, events }];
+    });
+}
+
+/**
+ * Every run with a line written at or after `from` (epoch ms), read for a
+ * decision: a file written to since is the only kind that can hold a step
+ * finished since, so older files are never opened. A file that can't be
+ * read throws: a gate never rests on a history with a hole in it.
+ */
+export function readRunsSince(directory: string, from: number) {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory)
+    .filter((name) => name.endsWith(".jsonl"))
+    .sort()
+    .flatMap((name) => {
+      const file = join(directory, name);
+      if (statSync(file).mtimeMs < from) return [];
+      const items = readFile(file);
       const run = items[0]?.run;
       if (run === undefined) return [];
       const events = items

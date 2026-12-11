@@ -2,6 +2,7 @@ import { ApiError, type NodrailApi, type Preview } from "../api.ts";
 import type { Command } from "../context.ts";
 import { lineDiff } from "../diff.ts";
 import { CliError, confirm, UsageError } from "../io.ts";
+import { unservedFeature } from "../setup/connect-features.ts";
 
 export async function pullRules(command: Command, file?: string) {
   const rules = await (await command.api()).rules();
@@ -68,6 +69,8 @@ export async function pushRules(command: Command, file?: string) {
     );
   const yaml = await io.readFile(file);
   const api = await command.api();
+  const unserved = await unservedFeature(yaml, () => api.liveRules());
+  if (unserved) throw new CliError(`${unserved} Nothing was published.`);
   const [current, preview] = [
     await liveRules(api, values.environment),
     await api.previewRules(yaml),

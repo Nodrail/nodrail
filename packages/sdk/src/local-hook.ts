@@ -14,6 +14,7 @@ import type { JobAttempt } from "./job-hook.ts";
 import type { BudgetAuthority } from "./budget-ledger.ts";
 import type { Descriptor } from "./evaluator.ts";
 import type { EvidenceReader } from "./run-evidence.ts";
+import type { HistoryReader } from "./query-requirement.ts";
 import type { PolicyDocument } from "./policies.ts";
 import type { PendingStop } from "./run-stop.ts";
 import { fingerprint, type ActionDescriptor } from "./protocol.ts";
@@ -106,6 +107,8 @@ export type LocalHookOptions = Identity & {
   revision?: ((agent: string) => string | null) | null;
   /** Reads evidence for evidence requirements (version 4). */
   evidence?: EvidenceReader | null;
+  /** Answers saved queries for requirements on them (engine level 10). */
+  history?: HistoryReader | null;
   /** Who counts numeric budgets (version 4): `local` is the run ledger. */
   budgets?: BudgetAuthority;
   /**
@@ -446,6 +449,7 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
         run,
         subject: options.subject,
         evidence: options.evidence,
+        history: options.history,
         budgets: options.budgets,
         // A read a shell call also is has no declared input.
         values: view === action ? values : null,

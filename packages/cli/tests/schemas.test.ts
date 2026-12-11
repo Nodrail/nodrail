@@ -28,6 +28,7 @@ import {
   runLimitItem,
 } from "../../sdk/src/compile-coordination.ts";
 import { sourcesItem } from "../../sdk/src/sources-entry.ts";
+import { queriesItem } from "../../sdk/src/query-entry.ts";
 import {
   AGENT_KEYS,
   CONNECTION_SLOTS,
@@ -55,6 +56,7 @@ const rulesFile = z.array(
     pathLockItem,
     contractsItem,
     sourcesItem,
+    queriesItem,
   ]),
 );
 

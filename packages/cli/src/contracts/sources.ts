@@ -496,3 +496,5 @@ export function projectContracts(
     );
   return result.contracts!;
 }
+
+export { QUERIES_SOURCE, queriesSource } from "./queries-source.ts";

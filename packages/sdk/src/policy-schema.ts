@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { queryNeed } from "./query-requirement.ts";
 import { isPlainJson } from "./json.ts";
 import { keysField, type KeyDeclarations } from "./keys.ts";
 import {
@@ -319,6 +320,8 @@ const accountableGate = policyGate.safeExtend({
   requires: z.array(contractRequirement).max(20),
   where: ruleWhere,
   evidence: z.array(evidenceNeed).max(20).optional(),
+  /** Engine level 10: requirements on saved queries of the runs' steps. */
+  queries: z.array(queryNeed).max(20).optional(),
 });
 
 /**

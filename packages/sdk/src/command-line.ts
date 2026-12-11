@@ -32,7 +32,7 @@ export {
   telemetryId,
   telemetryId as machineId,
 } from "./machine-id.ts";
-import { caseRun, toRunContext } from "./case-runs.ts";
+import { caseHistory, caseRun, toRunContext } from "./case-runs.ts";
 import { checkRunsArgs, runsCommand } from "./runs-cli.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 import { compilePolicies } from "./compile.ts";
@@ -257,7 +257,8 @@ async function testCommand({ values, document, now }: Run) {
       document,
       descriptor: descriptorFor(item.call),
       now,
-      run: toRunContext(item.run, item.step),
+      run: toRunContext(item.run, item.step, { keys: item.keys }),
+      history: caseHistory(item.history, now),
     });
     if (outcome === item.expect) io.log(`ok   ${item.name}`);
     else {

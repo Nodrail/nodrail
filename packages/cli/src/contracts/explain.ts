@@ -262,6 +262,32 @@ function receiptNeedLines(
   return lines;
 }
 
+/** A requirement on a saved query: what it reads, per what, and how much. */
+function queryNeedLines(need: Item, at: number, items: Item[]) {
+  const name = text(need.query);
+  const per =
+    typeof need.per === "string" ? need.per.replace(/^key\./, "") : null;
+  const where =
+    need.where && typeof need.where === "object"
+      ? Object.entries(need.where as Record<string, { min?: unknown }>).map(
+          ([measure, bound]) => `${measure} at least ${text(bound?.min)}`,
+        )
+      : ["count at least 1"];
+  const declared = items.find(
+    (item) =>
+      item?.queries &&
+      typeof item.queries === "object" &&
+      Object.hasOwn(item.queries as object, name),
+  )?.queries as Record<string, Item> | undefined;
+  const query = declared?.[name];
+  const since = query?.since === undefined ? "30d" : text(query.since);
+  return [
+    `    ${at + 1}. the saved query ${name}${per ? ` for this run's ${per}` : ""} has ${where.join(" and ")}, in the last ${since}`,
+    `       It counts finished steps${query?.agent ? ` of ${text(query.agent)}` : ""}${query?.where ? ` where ${JSON.stringify(query.where)}` : ""}. Authority: agent-reported: steps report their receipts, and ${per ? `this run's ${per} comes from where the key is read (a branch, a variable)` : "the agent reports them"}.`,
+    `       See it: nodrail runs query ${name}${per ? ` --key ${per}=<value>` : ""}.`,
+  ];
+}
+
 function explainGate(
   contracts: CompiledContracts | null,
   item: Item,
@@ -278,6 +304,10 @@ function explainGate(
     "  Requirements:",
   ];
   requires.forEach((need, at) => {
+    if (need.query !== undefined) {
+      lines.push(...queryNeedLines(need, at, items));
+      return;
+    }
     if (need.evidence !== undefined) {
       const ref = contracts?.consumers.find(
         (c) => c.at === `policy.${index}.requires.${at}`,
