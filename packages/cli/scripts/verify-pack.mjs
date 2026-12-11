@@ -12,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkMcp } from "./verify-mcp.mjs";
+import { checkPackedLinks } from "../../sdk/scripts/doc-links.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const cli = resolve(here, "..");
@@ -61,6 +62,14 @@ export function checkTarball(folder, tarball) {
     fail(`${tarball} exports source files`);
   for (const file of ["README.md", "CHANGELOG.md", "SECURITY.md"])
     if (!listing.includes(`package/${file}`)) fail(`${tarball} has no ${file}`);
+  // Every doc link works from the installed package: prepack made each one
+  // to a file the tarball doesn't ship absolute.
+  const unpacked = join(folder, `${tarball}.unpacked`);
+  mkdirSync(unpacked);
+  run("tar", ["-xzf", tarball, "-C", unpacked], folder);
+  const broken = checkPackedLinks(join(unpacked, "package"));
+  if (broken.length > 0)
+    fail(`${tarball} has doc links that lead nowhere:\n${broken.join("\n")}`);
 }
 
 /** Builds and packs these package folders, then installs them in `folder`. */

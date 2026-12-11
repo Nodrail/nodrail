@@ -127,6 +127,21 @@ Its choices block damage rather than ask about it, and each is a rule you can ch
 
 Validate the pack you chose with `nodrail-policy validate read-only.yaml` or `nodrail-policy validate repo-work.yaml`. Place the reviewed file at the project root and update the filename in the hook command to match. Keep the example cases paired with the original two-rule policy.
 
+### Try it in audit mode first
+
+In a project set up with `nodrail plan` and `nodrail apply`, audit mode lets every ordinary call go ahead while you see what the agents do, with no server or account:
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - "@nodrail/read-only"
+connect:
+  decide: local
+  enforce: watch
+```
+
+Lock and apply, work as usual, then read the local record with `nodrail policy runs`. Switch to `enforce: on` when the policy fits. See [Audit mode](../../cli/docs/objects/connect.md#audit-mode-no-server).
+
 ## Gate commands in scripts
 
 For a script that needs an exit code, use `check`. It exits with 0 on allow and 1 when the policy blocks the command.
