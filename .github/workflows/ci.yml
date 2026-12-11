@@ -40,7 +40,7 @@ jobs:
           NODRAIL_LFS_DEBUG: "1"
         run: |
           cd packages/sdk
-          npx vitest run tests/revision.test.ts -t "as .git lfs install. writes it" 2>&1 | grep -E "DBG|trace:|run_command|✓|×|FAIL|PATH=|HOME=|/git-lfs|file:" | cut -c1-300 | head -120
+          npx vitest run --coverage 2>&1 | grep -E "DBG|trace:|run_command|×|FAIL|PATH=|HOME=|/git-lfs|file:|Test Files|Tests " | cut -c1-400 | head -150
           exit 1
       - run: pnpm verify:packages
 
