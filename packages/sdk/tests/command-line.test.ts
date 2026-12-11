@@ -421,6 +421,8 @@ describe("hook", () => {
       "npx -p @nodrail/policy-engine x",
       "cd sub && ../nodrail-policy hook x",
       "cp evil ~/.nodrail/writes/x/setup.json",
+      "cp evil ~/.nodrail/leases/x/leases.json",
+      "rm -rf ~/.nodrail/le*",
       "cat skills/style/SKILL.md > skills/style/x.md",
       "cat skills/style/SKILL.md; rm -r resources",
     ])(

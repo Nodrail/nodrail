@@ -1077,7 +1077,8 @@
             "type": "string",
             "enum": [
               "project",
-              "environment"
+              "environment",
+              "machine"
             ]
           },
           "per": {

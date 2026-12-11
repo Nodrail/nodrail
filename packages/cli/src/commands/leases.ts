@@ -4,6 +4,7 @@
 import {
   git,
   listLeases,
+  machineLeaseDirectory,
   nodrailDirectory,
   releaseLeases,
 } from "@nodrail/sdk/ledger";
@@ -11,7 +12,7 @@ import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
 
 const USAGE =
-  "Usage: nodrail leases list | nodrail leases release <session-ref|session-id> --confirm-ended";
+  "Usage: nodrail leases list [--machine] | nodrail leases release <session-ref|session-id> --confirm-ended [--machine]";
 
 function validateLeases(command: Pick<Command, "args" | "values">) {
   const [action, session] = command.args;
@@ -25,14 +26,24 @@ function validateLeases(command: Pick<Command, "args" | "values">) {
     throw new UsageError(USAGE);
 }
 
-/** The clone's lease folder: leases are kept per Git clone, never elsewhere. */
+/**
+ * The clone's lease folder, or with `--machine` this machine's for the
+ * repository (limits `across: machine`): both are named from a Git clone.
+ */
 function leaseDirectory(command: Command) {
   if (!git(command.io.cwd, ["rev-parse", "--git-common-dir"]))
     throw new CliError(
       "Run limit leases are scoped to a Git clone; run this command in that clone.",
     );
-  return nodrailDirectory(command.io.cwd, command.io.env);
+  return command.values.machine
+    ? machineLeaseDirectory(command.io.cwd, command.io.env)!
+    : nodrailDirectory(command.io.cwd, command.io.env);
 }
+
+const where = (command: Command) =>
+  command.values.machine
+    ? "on this machine for this repository"
+    : "in this clone";
 
 function list(command: Command) {
   const leases = listLeases(leaseDirectory(command), new Date());
@@ -53,7 +64,7 @@ function list(command: Command) {
           "",
           "Once a session has ended, `nodrail leases release <session> --confirm-ended` frees its leases.",
         ].join("\n")
-      : "No run limit leases are held in this clone.",
+      : `No run limit leases are held ${where(command)}.`,
   );
 }
 
@@ -71,6 +82,6 @@ async function leases(command: Command) {
 
 export const leasesEntry = {
   run: leases,
-  options: ["confirm-ended"],
+  options: ["confirm-ended", "machine"],
   validate: validateLeases,
 };

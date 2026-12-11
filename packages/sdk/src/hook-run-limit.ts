@@ -31,14 +31,14 @@ import type { HostDenial } from "./host-denial.ts";
 import { dispatchEnd, dispatchStart, turnEnd } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
 import { legacyGroup, type KeyLimitOf } from "./lease-carry.ts";
+import { leaseExpiry, type FullLease, type LeaseClaim } from "./lease-store.ts";
 import {
-  admitLeases,
-  leaseExpiry,
-  releaseLeases,
-  renewLeases,
-  type FullLease,
-  type LeaseClaim,
-} from "./lease-store.ts";
+  admitAcross,
+  countsOnMachine,
+  leaseStores,
+  releaseAcross,
+  renewAcross,
+} from "./lease-stores.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import {
   cannot,
@@ -50,7 +50,7 @@ import {
 } from "./limit-values.ts";
 import { parseEvent } from "./local-hook.ts";
 import { keysOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
-import { nodrailDirectory, runKey, type Environment } from "./run-key.ts";
+import { runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
 
 export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
@@ -205,8 +205,8 @@ function renew(event: Record<string, unknown>, place: Here) {
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   try {
     if (session)
-      renewLeases(
-        nodrailDirectory(cwd, place.env),
+      renewAcross(
+        leaseStores(cwd, place.env, onMachine(place.document)),
         session,
         place.now,
         keyLimitsOf(place.document),
@@ -215,6 +215,10 @@ function renew(event: Record<string, unknown>, place: Here) {
     // One renewal missed: a lease runs out only after a long silence.
   }
 }
+
+/** Whether this machine's store is asked: a limit here counts across it. */
+const onMachine = (document: PolicyDocument) =>
+  countsOnMachine(runLimitsOf(document).filter(countedLocally));
 
 /**
  * The limits this machine counts, for one sign of life of a session: the
@@ -255,16 +259,14 @@ function countHere(
   // Refused before counting: nothing is taken.
   if (answers.some((answer) => answer.refusal)) return combined(answers);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  let result: ReturnType<typeof admitLeases>;
+  let result: ReturnType<typeof admitAcross>;
   try {
-    result = admitLeases(nodrailDirectory(cwd, place.env), {
+    result = admitAcross(leaseStores(cwd, place.env, countsOnMachine(limits)), {
       session: named.session,
       run: named.run,
       now: place.now,
       claims,
-      counted: limits
-        .filter((limit) => !perCall(limit))
-        .map((limit) => limit.id),
+      counted: limits.filter((limit) => !perCall(limit)),
       attempt: place.attemptId,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
       keyLimits: keyLimitsOf(place.document),
@@ -294,7 +296,7 @@ function giveBack(
   event: Record<string, unknown>,
   env: Environment,
   keyLimits?: readonly KeyLimitOf[],
-  calls = false,
+  { calls = false, machine = false } = {},
 ) {
   // Any call's outcome ends its place, when a limit here counts calls.
   const ended = dispatchEnd(event) ?? (calls ? callEnd(event) : null);
@@ -303,9 +305,8 @@ function giveBack(
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const session = ended?.session ?? turn!;
   try {
-    const directory = nodrailDirectory(cwd, env);
-    releaseLeases(
-      directory,
+    releaseAcross(
+      leaseStores(cwd, env, machine),
       ended
         ? { session, call: ended.call }
         : { session, dispatches: event.hook_event_name !== "SessionEnd" },
@@ -328,7 +329,10 @@ export function releaseDispatchOutcome(
         event,
         place.env,
         place.document && keyLimitsOf(place.document),
-        calls,
+        {
+          calls,
+          machine: !!place.document && onMachine(place.document),
+        },
       )
     : null;
 }
@@ -345,8 +349,8 @@ export function rollbackDeniedDispatch(
   )
     return;
   try {
-    const directory = nodrailDirectory(place.cwd, place.env);
-    for (const attempt of attempts) releaseLeases(directory, { attempt });
+    const stores = leaseStores(place.cwd, place.env, "existing");
+    for (const attempt of attempts) releaseAcross(stores, { attempt });
   } catch {
     // Unresolved claims stay counted until the session stops or ends.
   }
@@ -389,7 +393,10 @@ export function runLimitGate(
   const env = place.env ?? process.env;
   const here = limits.filter(countedLocally);
   if (here.length)
-    giveBack(event, env, keyLimitsOf(place.document), here.some(countsCalls));
+    giveBack(event, env, keyLimitsOf(place.document), {
+      calls: here.some(countsCalls),
+      machine: countsOnMachine(here),
+    });
   if (name === "SessionEnd") return {};
   const answers = notCountedHere(event, limits, place.host);
   const attemptId = randomUUID();

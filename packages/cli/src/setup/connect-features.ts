@@ -26,7 +26,7 @@ export async function unservedFeature(
   if (queries && !features.has(GATE_QUERY_FEATURE))
     return `A gate here requires a saved query (requires[].query), which this control plane can't decide: it doesn't list ${GATE_QUERY_FEATURE}. Each machine's hook decides it from its own run ledger; to publish it, upgrade the control plane once it does, or keep the gate out of the policy you publish.`;
   if (calls && !features.has(LIMIT_CALLS_FEATURE))
-    return `A run limit here counts calls (count: calls), which this control plane can't count: it doesn't list ${LIMIT_CALLS_FEATURE}. A hook without a control plane counts it on its machine; to publish it, upgrade the control plane once it does, or keep the limit out of the policy you publish.`;
+    return `A run limit here counts calls (count: calls) or across this machine (across: machine), which this control plane can't count: it doesn't list ${LIMIT_CALLS_FEATURE}. A hook without a control plane counts it on its machine; to publish it, upgrade the control plane once it does, or keep the limit out of the policy you publish.`;
   return null;
 }
 

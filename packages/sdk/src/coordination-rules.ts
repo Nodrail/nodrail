@@ -15,8 +15,12 @@ export const COORDINATION_ENGINE_LEVEL = 6;
 const key = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/);
 const name = z.string().trim().min(1).max(120);
 
-/** Where a run limit counts: the enrolled project, or the environment. */
-export const runLimitScopes = ["project", "environment"] as const;
+/**
+ * Where a run limit counts: the enrolled project (this clone, without a
+ * control plane), the environment, or this machine: every clone of the
+ * repository on it (engine level 12).
+ */
+export const runLimitScopes = ["project", "environment", "machine"] as const;
 export type RunLimitScope = (typeof runLimitScopes)[number];
 export const runLimitScope = z.enum(runLimitScopes);
 
@@ -68,10 +72,12 @@ export function limitCount(limit: {
 /**
  * Whether a hook without a control plane counts the limit itself: across
  * the project (this clone's leases are the project's on this machine) and
- * counting sessions or dispatches, which it sees. Runs span machines.
+ * counting sessions, dispatches or calls, which it sees (runs span
+ * machines); or across this machine, whatever it counts.
  */
 export const countedLocally = (limit: RunLimit) =>
-  limit.across === "project" && limitCount(limit) !== "runs";
+  limit.across === "machine" ||
+  (limit.across === "project" && limitCount(limit) !== "runs");
 
 /**
  * The rule file level that added `count: calls` and its matcher, which a
@@ -80,12 +86,16 @@ export const countedLocally = (limit: RunLimit) =>
  */
 export const CALLS_ENGINE_LEVEL = 12;
 
-/** Whether a document has a run limit that counts calls (engine level 12). */
+/**
+ * Whether a document has a run limit only engine level 12 reads: one that
+ * counts calls, or counts across this machine.
+ */
 export const usesCallLimits = (document: object) =>
   "run_limits" in document &&
   Array.isArray(document.run_limits) &&
   document.run_limits.some(
-    (limit: { count?: RunLimitCount }) => limit.count === "calls",
+    (limit: { count?: RunLimitCount; across?: RunLimitScope }) =>
+      limit.count === "calls" || limit.across === "machine",
   );
 
 /** Whether a limit holds a slot per tool call (`count: calls`). */

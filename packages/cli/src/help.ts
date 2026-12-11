@@ -75,7 +75,7 @@ Runs on this machine (a person runs these, never an agent)
                                  attempt's start and end with their OIDC token (preview)
   stop [run] --reason <text>     Stop a local run: every call in it is denied until it is resumed
   resume [run]                   Resume a stopped local run
-  leases list                    List the run limit leases held in this Git clone
+  leases list                    List the run limit leases held in this Git clone (--machine: on this machine)
   leases release <session>       Release a session's leases once it ended (--confirm-ended)
 
 Options
@@ -172,6 +172,7 @@ const FLAG_HELP: Record<string, string> = {
   source: "local (this clone's ledger) or cloud",
   reason: "Why, as the denied calls will say",
   "confirm-ended": "Confirm the session has ended",
+  machine: "This machine's leases for the repository (limits across: machine)",
   agents: "Agent files or globs to read; repeat for more",
   skills: "Skill folders or globs to read; repeat for more",
   mcp: "MCP config files to read; repeat for more",

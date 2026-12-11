@@ -101,3 +101,22 @@ export function callsOf(
     };
   return { matches };
 }
+
+/**
+ * `across: machine` is new in engine level 12, so an older engine must
+ * refuse its file rather than count it somewhere else.
+ */
+export function machineProblem(
+  entry: RunLimitEntry,
+  { levels }: Pick<Compiling, "levels">,
+): [(string | number)[][], string] | null {
+  if (
+    entry.across !== "machine" ||
+    (levels?.get(entry.file) ?? 0) >= CALLS_ENGINE_LEVEL
+  )
+    return null;
+  return [
+    [["across"]],
+    `across: machine needs required_engine_version: ${CALLS_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+  ];
+}

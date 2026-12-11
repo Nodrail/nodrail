@@ -4,8 +4,8 @@ A run limit caps how many runs, sessions, subagent dispatches or tool calls are 
 
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
-- **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6; `unreachable` needs 11, `count: calls` 12).
-- **Counted by:** the control plane, for a project connected with `decide: cloud`. Some kinds also work on one machine without one: a limit across the project that counts sessions, dispatches or calls (`per: key.<name>`, `per: brief.<field>` or `count: calls`), kept in `.git/nodrail/leases.json`, and a `mode: warn` limit, which denies nothing. A limit that counts calls is counted only on this machine: a project connected with `decide: cloud` can't use one yet.
+- **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6; `unreachable` needs 11, `count: calls` and `across: machine` 12).
+- **Counted by:** the control plane, for a project connected with `decide: cloud`. Some kinds also work on one machine without one: a limit across the project that counts sessions, dispatches or calls (`per: key.<name>`, `per: brief.<field>` or `count: calls`), kept in `.git/nodrail/leases.json`; any limit `across: machine`, which every clone of the repository on this machine shares, kept in `~/.nodrail/leases/<repository>/`; and a `mode: warn` limit, which denies nothing. Limits that count calls or count across the machine are counted only by the hook: a project connected with `decide: cloud` can't use one yet.
 
 ## Minimal example
 
@@ -55,7 +55,7 @@ For a connected project: two runs at a time in the environment, and one session 
 
 ## A limit that counts calls
 
-`count: calls` holds a slot for each tool call its matcher covers, from the call's start to its outcome. The matcher is a [rule's](rules.md): `command`, or `tool`, `operation` and `resource`, with `condition`. A chain holds a slot when any of its commands matches. Two heavy test suites at a time, in every worktree of this clone:
+`count: calls` holds a slot for each tool call its matcher covers, from the call's start to its outcome. The matcher is a [rule's](rules.md): `command`, or `tool`, `operation` and `resource`, with `condition`. A chain holds a slot when any of its commands matches. Two heavy test suites at a time, in every worktree of this clone (with `across: machine`, in every clone on this machine):
 
 ```yaml nodrail.yaml
 kind: nodrail.project/v1
@@ -79,6 +79,10 @@ A third call is denied, naming the session that holds the oldest slot, and retry
 - **Codex:** it has no failure event, so a call that fails keeps its slot until its turn ends or for 10 minutes. `plan` says so.
 - **A background call** (`run_in_background: true`) has no outcome the hook sees, so a limit that counts calls blocks it, or warns with `mode: warn`.
 
+## A limit across this machine
+
+`across: machine` counts in every clone and worktree of the repository on this machine: the repository is named by its origin's host/owner/name (without a remote, by its git folder). Its leases are kept in `~/.nodrail/leases/<repository>/leases.json`, under the same lock, written whole, with values and session ids only as digests. The setup guard keeps agents' commands out of `~/.nodrail/leases`, and a store that can't be read refuses every call it counts. It counts whatever `count` says, runs included: a run's sessions on this machine. Outside a Git repository it can't name the repository, so it blocks. `nodrail leases list --machine` shows its leases, and `nodrail leases release <session> --confirm-ended --machine` frees a session's.
+
 ## Fields
 
 A run limit has `id`, `title`, `desc` and `enabled` as [every entry](rules.md#every-entry) does, and `override`, which only replaces.
@@ -87,7 +91,7 @@ A run limit has `id`, `title`, `desc` and `enabled` as [every entry](rules.md#ev
 | ------------------------------------------------------- | ------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `run_limit`                                             | text, at most 200                           | required   | The limit's unique name.                                                                                                                                                                                 |
 | `max_active_runs`                                       | 1 to 1000                                   | required   | How many may be active at once (per value, with `per`).                                                                                                                                                  |
-| `across`                                                | `project` or `environment`                  | `project`  | Count in the enrolled project, or in the whole environment.                                                                                                                                              |
+| `across`                                                | `project`, `environment` or `machine`       | `project`  | Count in the enrolled project (without a control plane, this clone), in the whole environment, or on this machine: every clone of the repository on it.                                                  |
 | `per`                                                   | `key.<name>` or `brief.<field>`             | none       | Count per value of a declared [key](keys.md), or of a field of a subagent's brief (a reported, unclassified scalar some brief declares).                                                                 |
 | `count`                                                 | `runs`, `sessions`, `dispatches` or `calls` | from `per` | What is counted: `per: key.<name>` counts live sessions, `per: brief.<field>` counts dispatches, no `per` counts runs. `calls` counts the tool calls its matcher covers.                                 |
 | `command`, `tool`, `operation`, `resource`, `condition` | as a [rule's](rules.md)                     | none       | With `count: calls`, and only then: which calls hold a slot, as a rule with the same fields matches them.                                                                                                |

@@ -19,7 +19,12 @@ export {
   withRunLock,
   type Environment,
 } from "./ledger.ts";
-export { checksDirectory, git, nodrailDirectory } from "./run-key.ts";
+export {
+  checksDirectory,
+  git,
+  machineLeaseDirectory,
+  nodrailDirectory,
+} from "./run-key.ts";
 export { LEASE_REF, releaseLeases } from "./lease-store.ts";
 export { listLeases } from "./lease-list.ts";
 export { releaseAttempt, startRefusal } from "./job-limits.ts";

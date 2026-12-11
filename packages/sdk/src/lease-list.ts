@@ -19,7 +19,11 @@ export function listLeases(
     .map((lease) => ({
       session: lease.session.slice(0, 12),
       limit: lease.limit,
-      holds: lease.call ? ("dispatch" as const) : ("session" as const),
+      holds: !lease.call
+        ? ("session" as const)
+        : lease.kind === "call"
+          ? ("call" as const)
+          : ("dispatch" as const),
       run: lease.run,
       started_at: lease.started_at,
       last_seen_at: lease.seen_at,

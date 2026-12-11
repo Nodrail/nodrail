@@ -46,6 +46,32 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
 }
 
 /**
+ * Where this machine keeps the leases of limits `across: machine` for the
+ * repository `cwd` is in: one folder per repository under ~/.nodrail/leases,
+ * named by a digest of its origin's host/owner/name, so every clone and
+ * worktree of it on this machine share it, else (with no remote) of its
+ * shared git folder. Null outside git. The setup guard keeps agents' commands
+ * out of the whole folder.
+ */
+export function machineLeaseDirectory(
+  cwd: string,
+  env: Environment = process.env,
+) {
+  const common = git(cwd, ["rev-parse", "--git-common-dir"]);
+  if (!common) return null;
+  const remote = repositoryName(git(cwd, ["remote", "get-url", "origin"]));
+  const which = remote
+    ? `remote:${remote}`
+    : `local:${isAbsolute(common) ? common : resolve(cwd, common)}`;
+  const name = createHash("sha256").update(which).digest("hex").slice(0, 32);
+  return join(machineLeasesRoot(env), name);
+}
+
+/** The folder every repository's machine leases are kept under. */
+export const machineLeasesRoot = (env: Environment = process.env) =>
+  join(env.HOME || homedir(), ".nodrail", "leases");
+
+/**
  * Where the check runner makes its clean copies: `checks` in the person's
  * ~/.nodrail, so the MCP server and the setup guard (which protects it
  * like the ledger) find the same folder whatever temp folder each process

@@ -36,6 +36,7 @@ export const options = {
   "token-stdin": { type: "boolean" },
   reason: { type: "string" },
   "confirm-ended": { type: "boolean" },
+  machine: { type: "boolean" },
   "usage-telemetry": { type: "boolean" },
   "no-usage-telemetry": { type: "boolean" },
   agents: { type: "string", multiple: true },
