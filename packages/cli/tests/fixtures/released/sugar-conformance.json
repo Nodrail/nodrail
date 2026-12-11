@@ -38,44 +38,32 @@
  "packages/cli/docs/playbooks.md#4": {
   "error": "nodrail.yaml: The manifest's fields are not valid: with: unknown key: remove it, or check the spelling against the docs"
  },
- "packages/cli/docs/playbooks.md#19": {
+ "packages/cli/docs/playbooks.md#22": {
   "error": "./resources (in nodrail.yaml): No such file or folder\nruntime (in nodrail.yaml): claude-code needs a Team to start"
  },
- "packages/cli/docs/playbooks.md#21": {
+ "packages/cli/docs/playbooks.md#24": {
   "error": "nodrail.yaml: Expected rules or a nodrail.project/v1 manifest"
  },
- "packages/cli/docs/playbooks.md#22": {
+ "packages/cli/docs/playbooks.md#25": {
   "error": "./connectors/handbook.mjs (in nodrail.yaml): No such file or folder"
  },
- "packages/cli/docs/playbooks.md#24": {
+ "packages/cli/docs/playbooks.md#27": {
   "error": "agentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
  },
- "packages/cli/docs/playbooks.md#25": {
+ "packages/cli/docs/playbooks.md#28": {
   "error": "agentConnections (in nodrail.yaml): marketing uses outbox, which isn't a connection\nagentConnections (in nodrail.yaml): support uses outbox, which isn't a connection"
  },
- "packages/cli/docs/playbooks.md#26": {
+ "packages/cli/docs/playbooks.md#29": {
   "effective": "dbad90b6a375eb4c",
   "lock": [],
   "document": "7efc514d54932550",
   "decisions": []
  },
- "packages/cli/docs/playbooks.md#28": {
+ "packages/cli/docs/playbooks.md#31": {
   "error": "./vendor/desk-kit (in nodrail.yaml): No such folder"
  },
- "packages/cli/docs/playbooks.md#29": {
+ "packages/cli/docs/playbooks.md#32": {
   "error": "./vendor/commit-commands (in nodrail.yaml): No such folder: run `nodrail plugin fetch commit-commands` to copy it from https://github.com/anthropics/claude-plugins-official"
- },
- "packages/cli/docs/playbooks.md#30": {
-  "effective": "07ced3c72aecbc65",
-  "lock": [],
-  "document": "22d00c0e17b04082",
-  "decisions": []
- },
- "packages/cli/docs/playbooks.md#31": {
-  "effective": "07ced3c72aecbc65",
-  "lock": [],
-  "document": "22d00c0e17b04082",
-  "decisions": []
  },
  "packages/cli/docs/playbooks.md#33": {
   "effective": "07ced3c72aecbc65",
@@ -84,9 +72,21 @@
   "decisions": []
  },
  "packages/cli/docs/playbooks.md#34": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#36": {
+  "effective": "07ced3c72aecbc65",
+  "lock": [],
+  "document": "22d00c0e17b04082",
+  "decisions": []
+ },
+ "packages/cli/docs/playbooks.md#37": {
   "error": "nodrail.yaml: The manifest's fields are not valid: credential: unknown key: remove it, or check the spelling against the docs"
  },
- "packages/cli/docs/playbooks.md#35": {
+ "packages/cli/docs/playbooks.md#38": {
   "effective": "07ced3c72aecbc65",
   "lock": [],
   "document": "22d00c0e17b04082",

@@ -408,6 +408,26 @@ nodrail-policy runs show feature/x  # one run, step by step; allowed actions cou
 nodrail-policy runs report          # per agent: steps, verdicts, denied actions
 ```
 
+### Watched calls
+
+In audit mode (`connect: { decide: local, enforce: watch }` in `nodrail.yaml`), a call the policy would deny goes ahead. The ledger records it as it happened: an `action` with `outcome: allow`, its real `change` and its budget reservations. A gate later in the run therefore sees the same history it would see after an allowed call. Before that action, the ledger records a `run.watched` entry:
+
+```json
+{
+  "type": "run.watched",
+  "agent": "implementer",
+  "step": "feat-x",
+  "at": "2026-12-11T10:00:00.000Z",
+  "tool": "shell",
+  "operation": "command.run",
+  "outcome": "deny",
+  "rule": "no-push-args",
+  "reason": "rule"
+}
+```
+
+`reason` is `rule`, `gate`, `budget`, `guard` or `unmatched` (no rule matched). `rule` is the id that would have denied the call, or null. `nodrail runs audit` groups these entries. They are records and decide no call. Readers from before `run.watched` skip it, as they skip every `run.*` type they don't know.
+
 ### Testing gates
 
 A cases file can carry the history a case runs in, so gates and budgets are tested in CI like rules. `run` lists what happened, in order:

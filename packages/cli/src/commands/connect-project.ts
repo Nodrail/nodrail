@@ -26,6 +26,18 @@ function displayOrigin(value: string | undefined) {
   }
 }
 
+const LOCAL_USAGE = "Usage: nodrail connect --local [--watch]";
+
+/** Checks `nodrail connect`'s arguments: a control plane, or `--local`. */
+export function checkConnectArgs(input: Pick<Command, "args" | "values">) {
+  if (!input.values.local) return connectionTarget(input);
+  if (input.args.length || input.values.workspace || input.values.environment)
+    throw new UsageError(
+      `--local connects to no control plane, so it takes no URL, workspace or environment. ${LOCAL_USAGE}`,
+    );
+  return null;
+}
+
 export function connectionTarget(input: Pick<Command, "args" | "values">) {
   const { workspace, environment } = input.values;
   try {
@@ -76,10 +88,7 @@ function reviewedConnectionProject(root: string) {
   return { manifest, lock };
 }
 
-function proposedConnection(
-  manifest: string,
-  target: ReturnType<typeof connectionTarget>,
-) {
+function connectBlock(manifest: string) {
   const document = parseDocument(manifest);
   if (document.errors.length || !isMap(document.contents))
     throw new CliError(`Fix the YAML in ${MANIFEST_FILE} and retry.`);
@@ -88,6 +97,30 @@ function proposedConnection(
     throw new CliError(
       `The connect block in ${MANIFEST_FILE} must be a mapping.`,
     );
+  return { document, connect };
+}
+
+/**
+ * `connect: { decide: local, enforce }`: the repository's policy decides,
+ * with no server. A project connected to a control plane stays connected:
+ * there, audit mode is `--watch` on `nodrail connect <url>`.
+ */
+function proposedLocal(manifest: string, watch: boolean) {
+  const { document, connect } = connectBlock(manifest);
+  if (isMap(connect) && connect.get("decide") === "cloud")
+    throw new CliError(
+      `This project is connected to a control plane (connect.decide: cloud in ${MANIFEST_FILE}). To watch while connected, run nodrail connect <url> --workspace <slug> --environment <slug> --watch; to stop using it, remove the connect block first.`,
+    );
+  document.set("connect", { decide: "local", enforce: watch ? "watch" : "on" });
+  return document.toString();
+}
+
+function proposedConnection(
+  manifest: string,
+  target: ReturnType<typeof connectionTarget>,
+  watch: boolean,
+) {
+  const { document, connect } = connectBlock(manifest);
   if (!document.has("id")) document.set("id", randomUUID());
   if (isMap(connect)) {
     const url = connect.get("url");
@@ -100,6 +133,7 @@ function proposedConnection(
   }
   for (const [key, value] of Object.entries({ ...target, decide: "cloud" }))
     document.setIn(["connect", key], value);
+  if (watch) document.setIn(["connect", "enforce"], "watch");
   return document.toString();
 }
 
@@ -176,7 +210,8 @@ async function validateDestination(
 }
 
 export async function connectProject(command: Command) {
-  const target = connectionTarget(command);
+  const target = checkConnectArgs(command);
+  const watch = !!command.values.watch;
   const { io } = command;
   const place = { root: io.cwd, home: io.home };
   if (writeInProgress(place))
@@ -184,13 +219,15 @@ export async function connectProject(command: Command) {
       "Run nodrail policy lock to settle the interrupted project write, then retry connect.",
     );
   const original = reviewedConnectionProject(place.root);
-  const manifest = proposedConnection(original.manifest, target);
+  const manifest = target
+    ? proposedConnection(original.manifest, target, watch)
+    : proposedLocal(original.manifest, watch);
   const lock = planProject({
     root: place.root,
     manifest,
     previous: original.lock,
   }).lock;
-  await validateDestination(command, target);
+  if (target) await validateDestination(command, target);
   await plan({ ...command, args: [] }, { manifest, lock });
 
   if (manifest === original.manifest) return;
@@ -206,6 +243,8 @@ export async function connectProject(command: Command) {
     return { [MANIFEST_FILE]: manifest, [LOCK_FILE]: lockText(lock) };
   });
   command.say(
-    `Updated ${MANIFEST_FILE} for ${target.workspace}/${target.environment} at ${target.url}.`,
+    target
+      ? `Updated ${MANIFEST_FILE} for ${target.workspace}/${target.environment} at ${target.url}${watch ? ", in audit mode (enforce: watch)" : ""}.`
+      : `Updated ${MANIFEST_FILE}: the repository's policy decides, with no server${watch ? ", in audit mode (enforce: watch): calls the policy would deny go ahead and are recorded; nodrail runs audit lists them" : ""}. Run nodrail apply to install it.`,
   );
 }

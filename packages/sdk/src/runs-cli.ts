@@ -34,6 +34,8 @@ const describers: Describers = {
     `${event.agent} ${event.tool} ${event.operation}: ${event.outcome}`,
   "action.result": (event) =>
     `${event.agent} call ${event.key} ${event.execution}`,
+  "run.watched": (event) =>
+    `${event.agent} ${event.tool} ${event.operation}: would be denied (${event.reason}${event.rule ? ` ${event.rule}` : ""}), went ahead because the hook only watches`,
   "run.stopped": (event) =>
     `run stopped by ${event.guard ? `guard ${event.guard}` : "a person"}: ${event.reason}`,
   "run.resumed": (event) =>

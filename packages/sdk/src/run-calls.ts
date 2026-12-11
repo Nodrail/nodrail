@@ -18,6 +18,7 @@ import { guardFinding } from "./loop-guard.ts";
 import { stopReason } from "./run-stop.ts";
 import type { Step } from "./run-steps.ts";
 import type { RunEvent } from "./runs.ts";
+import type { WatchedReason } from "./run-watched.ts";
 
 type Event = Record<string, unknown>;
 type Decision = NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
@@ -77,9 +78,11 @@ export function actionEntry(
     action: NonNullable<ReturnType<typeof judgeToolCall>["action"]>;
     decision: Decision;
     ahead: boolean;
+    /** The policy would have denied it, and it went ahead because the hook only watches. */
+    watched?: boolean;
   },
 ): Extract<RunEvent, { type: "action" }> {
-  const { key, step, action, decision, ahead } = call;
+  const { key, step, action, decision, ahead, watched } = call;
   const measureTokens =
     SUBAGENT_TOOLS.has(nonEmptyText(event.tool_name) ?? "") &&
     limitsOf(options.document).some((limit) => limit.measure.kind === "tokens");
@@ -93,8 +96,10 @@ export function actionEntry(
     at: options.now.toISOString(),
     tool: action.tool,
     operation: action.operation,
-    outcome: decision.outcome,
-    ...(decision.outcome === "deny" &&
+    // What happened: a watched call went ahead, whatever the policy said.
+    outcome: watched ? "allow" : decision.outcome,
+    ...(!watched &&
+    decision.outcome === "deny" &&
     decision.reason === "gate" &&
     decision.matchedRuleId
       ? { gate: decision.matchedRuleId }
@@ -103,6 +108,36 @@ export function actionEntry(
     ...(measureTokens ? { measure_tokens: true } : {}),
     ...(key ? { key } : {}),
     ...(input ? { input_sha256: input } : {}),
+  };
+}
+
+const WATCHED_REASON: Record<Decision["reason"], WatchedReason> = {
+  explicit_rule: "rule",
+  gate: "gate",
+  budget: "budget",
+  guard: "guard",
+  no_matching_rule: "unmatched",
+};
+
+/**
+ * What enforcement would have done with a watched call that went ahead: the
+ * rule, gate, budget or guard that would have denied it, and why.
+ */
+export function watchedEntry(
+  action: Extract<RunEvent, { type: "action" }>,
+  decision: Decision,
+): Extract<RunEvent, { type: "run.watched" }> {
+  return {
+    type: "run.watched",
+    step: action.step,
+    agent: action.agent,
+    at: action.at,
+    ...(action.key ? { key: action.key } : {}),
+    tool: action.tool,
+    operation: action.operation,
+    outcome: decision.outcome === "none" ? "none" : "deny",
+    rule: decision.matchedRuleId ?? null,
+    reason: WATCHED_REASON[decision.reason],
   };
 }
 
@@ -174,6 +209,9 @@ export function recordCall(
   },
 ) {
   const entry = actionEntry(event, options, call);
+  // Before its action, so a reader that meets the action knows already.
+  // Never told: it is this machine's audit, not the run's history.
+  if (call.watched) record(directory, run, watchedEntry(entry, call.decision));
   record(directory, run, entry);
   tell(entry);
   const stop = guardStop(call.decision, options);
