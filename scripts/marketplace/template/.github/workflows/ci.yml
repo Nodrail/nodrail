@@ -22,7 +22,9 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          # npm 11 or later: npm 10 can't verify the attestations of a
+          # staged publish (EMISSINGSIGNATUREKEY).
+          node-version: 24
       - name: Manifests agree and the hook blocks when unconfigured
         run: node scripts/check.mjs
       - name: The hook is the one published in @nodrail/sdk

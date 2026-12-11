@@ -19,6 +19,7 @@ function ejectedFields(agent: SetupAgent) {
     ...(agent.description !== null ? { description: agent.description } : {}),
     ...(agent.model !== null ? { model: agent.model } : {}),
     ...(agent.effort !== null ? { effort: agent.effort } : {}),
+    ...(agent.maxTurns !== null ? { maxTurns: agent.maxTurns } : {}),
     ...(agent.tools !== null ? { tools: agent.tools } : {}),
     ...(agent.disallowedTools !== null
       ? { disallowedTools: agent.disallowedTools }

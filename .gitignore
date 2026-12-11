@@ -9,3 +9,6 @@ coverage/
 test-results/
 playwright-report/
 packages/agent-plugins/plugins/*/hooks/nodrail-hook.mjs
+
+# Left only by a pack that failed: packages/sdk/scripts/doc-links.mjs
+.doc-links-backup/

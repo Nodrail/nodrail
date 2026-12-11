@@ -93,6 +93,14 @@ export function copilotLosses(agents: readonly SetupAgent[]) {
             ),
           ]
         : []),
+      ...(agent.maxTurns !== null
+        ? [
+            said(
+              agent,
+              "Copilot has no per-agent turn limit, so maxTurns isn't set there",
+            ),
+          ]
+        : []),
       ...(agent.model
         ? [
             said(

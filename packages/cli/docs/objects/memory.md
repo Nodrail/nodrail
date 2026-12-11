@@ -2,7 +2,7 @@
 
 A memory contract types the records agents keep through a memory [connection](connections.md): one [shape](shapes.md) for a record, with exactly one property of `role: kind` (a lesson, a decision, a customer fact), which agents may create or update each kind, which may delete, and the connection's operations that do it. It adds no storage and never deletes data: the connection's server keeps the records. Storing a lesson never promotes it to a rule; that is a policy change a person makes.
 
-**Status: engine grammar only.** The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`. What works today is a memory server as a connection, with its `data` kept from agents' other tools; see [Connections](connections.md#full-example).
+**Stability: grammar only** ([Stability tiers](README.md#stability-tiers)). The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`. What works today is a memory server as a connection, with its `data` kept from agents' other tools; see [Connections](connections.md#full-example).
 
 - **Declared in:** the engine's contract grammar, under `memory:` (S06).
 

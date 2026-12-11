@@ -2,6 +2,8 @@
 
 A connection is a tool server your agents call: an MCP server over stdio, such as a search over your handbook, a memory provider or a payments API. You declare the command that runs it, its environment (secrets by reference only), and every operation agents may call, with what each one acts on. `apply` registers it with each host, the hook judges each call to it like any other tool call, and a call to an operation you didn't declare is denied. `agentConnections` says which agents may use which connections.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `connections:` and `agentConnections:`.
 - **Written to:** `.nodrail/connections.json` (read by the hook), `.mcp.json` and `enabledMcpjsonServers` in `.claude/settings.json` (Claude Code), `[mcp_servers]` in `.codex/config.toml` (Codex), `.github/mcp.json` (Copilot). Each host starts it as `nodrail connection run <name>`.
 - **Called as:** tool `<connection>`, operation `<tool>`, resource from the argument `resource.from` names, in rules.

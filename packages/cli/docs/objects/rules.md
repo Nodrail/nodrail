@@ -2,6 +2,8 @@
 
 A rule allows or denies one kind of tool call: a shell command, a file read, a connection's operation, starting a subagent. Rules live in rule files, YAML lists that also hold the entries built on them: [gates](gates.md), [budgets](budgets.md), [loop guards](guards.md), [run limits](run-limits.md) and [path locks](path-locks.md), plus `list`, `macro`, `contracts` and `sources` entries. The project's `imports` compile every rule file, in order, into one effective policy that the hook reads. Every matching rule counts, deny beats allow, and a call no rule allows is blocked. Nothing waits for a person.
 
+**Stability: stable.** It changes only in a major release, with a migration. See [Stability tiers](README.md#stability-tiers).
+
 A `Policy` resource names a rule file of your own whose rules use roles, and a `PolicyBinding` says which of your Agents plays each role, for that file or for a [module](modules.md).
 
 - **Declared in:** `.yaml` rule files the project's [`imports`](project.md#fields) list, or that a `Policy` resource names; a module's files.

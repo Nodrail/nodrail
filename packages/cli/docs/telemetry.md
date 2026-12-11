@@ -92,7 +92,7 @@ An organization can turn Claude Code's telemetry on for everyone with managed se
 
 ## Codex and Copilot
 
-**Codex** isn't set up: Codex reads `[otel]` only from your own `~/.codex/config.toml`, never a project's, and its records carry your email and account ids; `plan` says so. If you configure Codex's exporter yourself (`[otel] exporter = { otlp-http = { endpoint = "<origin>/api/v1/otlp/v1/logs", protocol = "binary", headers = { authorization = "Bearer ${NODRAIL_TOKEN}" } } }`), Nodrail keeps its `codex.sse_event` token counts. **Copilot CLI** exports no usage telemetry Nodrail reads yet.
+**Codex** isn't set up: Codex reads `[otel]` only from your own `~/.codex/config.toml`, never a project's, and its records carry your email and account ids; `plan` says so. To strip them, send it through [the collector](#strip-your-identity-first). If you configure Codex's exporter yourself (`[otel] exporter = { otlp-http = { endpoint = "<origin>/api/v1/otlp/v1/logs", protocol = "binary", headers = { authorization = "Bearer ${NODRAIL_TOKEN}" } } }`), Nodrail keeps its `codex.sse_event` token counts. **Copilot CLI** exports no usage telemetry Nodrail reads yet.
 
 ## What Nodrail keeps
 
@@ -105,7 +105,23 @@ Claude Code's exporter sends more than Nodrail keeps, and not all of it can be t
 - **Every metric and every event it has**, not only usage: `user_prompt` (the prompt redacted, its length kept), `tool_decision`, `tool_result` (tool names, decisions, durations, sizes), `api_error` and others. The content switches keep prompts, responses and tool input and output out of them; their names, counts and timings remain.
 - **Standard attributes on each of them**: `user.email` when you sign in with an account (Claude Code has no switch for it), `organization.id`, `terminal.type`, and `session.id` as it is. `apply` turns off the ones that have a switch: the account id (`user.account_uuid`, on by default), the app version, the entrypoint and the repository.
 
-Nodrail discards all of it on arrival: only the metrics and events in the next table are read, and of those only the attributes listed. Nothing else is read or stored. If even that is too much to send, say no when apply asks, or turn it off with `telemetry.agent_usage: false`.
+Nodrail discards all of it on arrival: only the metrics and events in the next table are read, and of those only the attributes listed. Nothing else is read or stored. **But discarding on arrival doesn't keep it on your machine: without the collector below, your email leaves the machine with every metric and event.** If even that is too much to send, strip it first, say no when apply asks, or turn it off with `telemetry.agent_usage: false`.
+
+### Strip your identity first
+
+A local [OpenTelemetry Collector](https://opentelemetry.io/docs/collector/) can remove the identity before anything leaves. Nodrail ships a config to copy, [`examples/otel-collector/strip-identity.yaml`](../examples/otel-collector/strip-identity.yaml), in the `@nodrail/cli` package. It listens on `127.0.0.1:4318`, deletes `user.*` (`user.email`, `user.id`, `user.account_uuid`, `user.account_id`), `organization.id`, `terminal.type`, `host.name` and `host.id` from the resource and from every metric point and event, and sends the rest to your Nodrail. It is tested with otelcol-contrib 0.167.0.
+
+1. Run it on the machine, with a personal token that can only report (`inventory:write`):
+
+   ```sh
+   NODRAIL_URL=https://<your Nodrail> NODRAIL_TOKEN=ndp_… \
+     otelcol-contrib --config strip-identity.yaml
+   ```
+
+2. Keep `apply` from pointing Claude Code at Nodrail directly: answer `--no-usage-telemetry`, or set `telemetry.agent_usage: false`.
+3. In your Claude Code user settings, under `env`, set `CLAUDE_CODE_ENABLE_TELEMETRY=1`, `OTEL_METRICS_EXPORTER=otlp`, `OTEL_LOGS_EXPORTER=otlp`, `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`, `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta` and `OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318`, with no headers helper: the collector holds the token. For Codex, in `~/.codex/config.toml`: `[otel] exporter = { otlp-http = { endpoint = "http://127.0.0.1:4318/v1/logs", protocol = "binary" } }`.
+
+With a personal token, the project comes from the resource attribute `nodrail.project.id`, which the collector keeps (see [What Nodrail keeps](#what-nodrail-keeps)). Since `apply` no longer sets it, add `OTEL_RESOURCE_ATTRIBUTES` = `nodrail.project.id=<the id in nodrail.yaml>` under `env` in the project's `.claude/settings.local.json`; without it, usage is kept as **No project**. The session and conversation ids pass through: Nodrail stores only their hashes.
 
 ### What is kept
 

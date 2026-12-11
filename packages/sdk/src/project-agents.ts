@@ -22,6 +22,7 @@ const CANONICAL = [
   "tools",
   "disallowedTools",
   "effort",
+  "maxTurns",
 ] as const;
 
 const shown = (value: unknown) =>
@@ -185,5 +186,6 @@ export function declareAgent(
     tools: pick(spec.tools, read?.tools),
     disallowedTools: pick(spec.disallowedTools, read?.disallowedTools),
     effort: pick(spec.effort, read?.effort),
+    maxTurns: pick(spec.maxTurns, read?.maxTurns),
   });
 }
