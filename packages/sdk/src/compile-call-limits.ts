@@ -5,6 +5,7 @@ import type { z } from "zod";
 import {
   CALLS_ENGINE_LEVEL,
   MAX_CALL_MATCHES,
+  MAX_WAIT_SECONDS,
   callMatch,
 } from "./coordination-rules.ts";
 import type { Compiling, RunLimitEntry } from "./compile-coordination.ts";
@@ -119,4 +120,38 @@ export function machineProblem(
     [["across"]],
     `across: machine needs required_engine_version: ${CALLS_ENGINE_LEVEL} in this file, so older engines refuse it.`,
   ];
+}
+
+/**
+ * `wait` (engine level 12): whole seconds from 1 to the cap, on a limit the
+ * hook counts on this machine and that denies; a warning never holds a call.
+ */
+export function waitProblem(
+  entry: RunLimitEntry,
+  { levels }: Pick<Compiling, "levels">,
+): [(string | number)[][], string] | null {
+  const { wait } = entry;
+  if (wait === undefined) return null;
+  const at = [["wait"]];
+  if ((levels?.get(entry.file) ?? 0) < CALLS_ENGINE_LEVEL)
+    return [
+      at,
+      `wait needs required_engine_version: ${CALLS_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+    ];
+  if (!Number.isInteger(wait) || wait < 1 || wait > MAX_WAIT_SECONDS)
+    return [
+      at,
+      `wait is a whole number of seconds from 1 to ${MAX_WAIT_SECONDS}: a hook can't hold a call longer.`,
+    ];
+  if (entry.mode === "warn")
+    return [
+      at,
+      "a limit with mode: warn never holds a call, so it can't wait.",
+    ];
+  if ((entry.across ?? "project") === "environment")
+    return [
+      at,
+      "wait is for a limit the hook counts on this machine (across project or machine); the control plane doesn't hold a call.",
+    ];
+  return null;
 }

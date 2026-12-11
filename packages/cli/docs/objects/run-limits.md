@@ -1,6 +1,6 @@
 # Run limit
 
-A run limit caps how many runs, sessions, subagent dispatches or tool calls are active at once: two runs in the project, one session per issue, one dispatch per customer, two heavy test suites at a time. A call of a run that finds the limit full is denied, naming the run that holds it, and nothing waits: the agent changes course, and retrying works once a slot is free. Use it when several agents work in one repository at once, or to keep two sessions off the same issue.
+A run limit caps how many runs, sessions, subagent dispatches or tool calls are active at once: two runs in the project, one session per issue, one dispatch per customer, two heavy test suites at a time. A call of a run that finds the limit full is denied, naming the run that holds it, and the agent changes course: retrying works once a slot is free. Nothing waits for a person. A limit may hold a call for a declared number of seconds while another call holds its slot (`wait`). Use it when several agents work in one repository at once, or to keep two sessions off the same issue.
 
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
@@ -79,6 +79,20 @@ A third call is denied, naming the session that holds the oldest slot, and retry
 - **Codex:** it has no failure event, so a call that fails keeps its slot until its turn ends or for 10 minutes. `plan` says so.
 - **A background call** (`run_in_background: true`) has no outcome the hook sees, so a limit that counts calls blocks it, or warns with `mode: warn`.
 
+## A call that waits for a slot
+
+With `wait: <seconds>` (1 to 10, engine level 12), a call that finds the limit full is held while another call holds its slot: the hook asks again four times a second, and lets the call in as soon as a slot frees. When the time is up it denies, naming the holder: `This call waited 5 s for a slot; retry after about 5 s.` The cap fits the tightest host: Copilot's hook has 20 s, past which a call goes through, and the hook also waits up to 5 s for its run's lock and 3 s for a control plane. Polling gives no order: two waiting calls take a freed slot in no set order. A limit that only warns, or one the control plane counts, can't wait.
+
+```yaml rules
+- required_engine_version: 12
+- run_limit: One heavy suite at a time
+  id: heavy
+  max_active_runs: 1
+  count: calls
+  command: { prefix: pnpm test:e2e }
+  wait: 10
+```
+
 ## A limit across this machine
 
 `across: machine` counts in every clone and worktree of the repository on this machine: the repository is named by its origin's host/owner/name (without a remote, by its git folder). Its leases are kept in `~/.nodrail/leases/<repository>/leases.json`, under the same lock, written whole, with values and session ids only as digests. The setup guard keeps agents' commands out of `~/.nodrail/leases`, and a store that can't be read refuses every call it counts. It counts whatever `count` says, runs included: a run's sessions on this machine. Outside a Git repository it can't name the repository, so it blocks. `nodrail leases list --machine` shows its leases, and `nodrail leases release <session> --confirm-ended --machine` frees a session's.
@@ -87,17 +101,18 @@ A third call is denied, naming the session that holds the oldest slot, and retry
 
 A run limit has `id`, `title`, `desc` and `enabled` as [every entry](rules.md#every-entry) does, and `override`, which only replaces.
 
-| Field                                                   | Type                                        | Default    | Meaning                                                                                                                                                                                                  |
-| ------------------------------------------------------- | ------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `run_limit`                                             | text, at most 200                           | required   | The limit's unique name.                                                                                                                                                                                 |
-| `max_active_runs`                                       | 1 to 1000                                   | required   | How many may be active at once (per value, with `per`).                                                                                                                                                  |
-| `across`                                                | `project`, `environment` or `machine`       | `project`  | Count in the enrolled project (without a control plane, this clone), in the whole environment, or on this machine: every clone of the repository on it.                                                  |
-| `per`                                                   | `key.<name>` or `brief.<field>`             | none       | Count per value of a declared [key](keys.md), or of a field of a subagent's brief (a reported, unclassified scalar some brief declares).                                                                 |
-| `count`                                                 | `runs`, `sessions`, `dispatches` or `calls` | from `per` | What is counted: `per: key.<name>` counts live sessions, `per: brief.<field>` counts dispatches, no `per` counts runs. `calls` counts the tool calls its matcher covers.                                 |
-| `command`, `tool`, `operation`, `resource`, `condition` | as a [rule's](rules.md)                     | none       | With `count: calls`, and only then: which calls hold a slot, as a rule with the same fields matches them.                                                                                                |
-| `missing`                                               | `skip` or `deny`                            | `skip`     | A call with no value for `per`: not counted, or refused with where a value comes from.                                                                                                                   |
-| `mode`                                                  | `deny` or `warn`                            | `deny`     | `warn` lets the call go ahead and writes the same reason as a warning.                                                                                                                                   |
-| `unreachable`                                           | `deny` or `allow`                           | `deny`     | When the control plane can't answer: block the call, or let it go ahead uncounted, recorded in the run ledger. See [When the control plane can't answer](connect.md#when-the-control-plane-cant-answer). |
+| Field                                                   | Type                                        | Default    | Meaning                                                                                                                                                                                                                            |
+| ------------------------------------------------------- | ------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run_limit`                                             | text, at most 200                           | required   | The limit's unique name.                                                                                                                                                                                                           |
+| `max_active_runs`                                       | 1 to 1000                                   | required   | How many may be active at once (per value, with `per`).                                                                                                                                                                            |
+| `across`                                                | `project`, `environment` or `machine`       | `project`  | Count in the enrolled project (without a control plane, this clone), in the whole environment, or on this machine: every clone of the repository on it.                                                                            |
+| `per`                                                   | `key.<name>` or `brief.<field>`             | none       | Count per value of a declared [key](keys.md), or of a field of a subagent's brief (a reported, unclassified scalar some brief declares).                                                                                           |
+| `count`                                                 | `runs`, `sessions`, `dispatches` or `calls` | from `per` | What is counted: `per: key.<name>` counts live sessions, `per: brief.<field>` counts dispatches, no `per` counts runs. `calls` counts the tool calls its matcher covers.                                                           |
+| `command`, `tool`, `operation`, `resource`, `condition` | as a [rule's](rules.md)                     | none       | With `count: calls`, and only then: which calls hold a slot, as a rule with the same fields matches them.                                                                                                                          |
+| `missing`                                               | `skip` or `deny`                            | `skip`     | A call with no value for `per`: not counted, or refused with where a value comes from.                                                                                                                                             |
+| `mode`                                                  | `deny` or `warn`                            | `deny`     | `warn` lets the call go ahead and writes the same reason as a warning.                                                                                                                                                             |
+| `unreachable`                                           | `deny` or `allow`                           | `deny`     | When the control plane can't answer: block the call, or let it go ahead uncounted, recorded in the run ledger. See [When the control plane can't answer](connect.md#when-the-control-plane-cant-answer).                           |
+| `wait`                                                  | 1 to 10 seconds                             | none       | Hold a call that finds the limit full for up to this long while another call holds its slot, then let it in, or deny it naming the holder and when to retry. Only a limit the hook counts (across project or machine) that denies. |
 
 ## How it is enforced
 
