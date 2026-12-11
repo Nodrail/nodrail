@@ -25,6 +25,18 @@ import {
 } from "../src/revision";
 import { fakeGitLfs, GIT_LFS_CONFIG } from "./support/git-lfs.ts";
 
+/**
+ * Puts process.env back as `saved` had it, in place. Never replace
+ * process.env: Node 24 gives a child spawned without `env` the original
+ * environment, not a replaced object, so the test's own git would run
+ * without the PATH or HOME the test set.
+ */
+function restoreEnv(saved: Record<string, string | undefined>) {
+  for (const key of Object.keys(process.env))
+    if (!(key in saved)) delete process.env[key];
+  Object.assign(process.env, saved);
+}
+
 const folders: string[] = [];
 afterEach(() => {
   for (const folder of folders.splice(0))
@@ -110,13 +122,20 @@ describe("a reading can't be steered by what the repository configures", () => {
     const home = scratch("nodrail-home-");
     writeFileSync(join(home, ".gitconfig"), config);
     const saved = { ...process.env };
+    let result: T;
     try {
       process.env.HOME = home;
       process.env.XDG_CONFIG_HOME = join(home, "xdg");
-      return body(home);
-    } finally {
-      process.env = saved;
+      result = body(home);
+    } catch (error) {
+      restoreEnv(saved);
+      throw error;
     }
+    // An async body keeps the home until it has settled.
+    if (result instanceof Promise)
+      return result.finally(() => restoreEnv(saved)) as T;
+    restoreEnv(saved);
+    return result;
   };
 
   test.skipIf(process.platform === "win32")(
@@ -187,16 +206,6 @@ describe("a reading can't be steered by what the repository configures", () => {
         const { folder, head } = repository();
         writeFileSync(join(folder, ".gitattributes"), "*.dat filter=lfs\n");
         writeFileSync(join(folder, "big.dat"), "large content\n");
-        if (process.env.NODRAIL_LFS_DEBUG) {
-          const sh = (c: string) => spawnSync("sh", ["-c", c], { cwd: folder, encoding: "utf8" });
-          const desc = Object.getOwnPropertyDescriptor(process.env, "PATH");
-          console.error("DBG keys", JSON.stringify(Object.keys(process.env).filter((k) => k.toLowerCase() === "path")), "frozen", Object.isFrozen(process.env), "proto", Object.getPrototypeOf(process.env) === Object.prototype, "desc", JSON.stringify({ ...desc, value: String(desc?.value).slice(0, 80) }), "bin", bin, "PATHnow", String(process.env.PATH).slice(0, 120));
-          console.error("DBG which", sh("command -v git-lfs; echo PATH=$PATH; echo HOME=$HOME").stdout);
-          console.error("DBG cfg", git(folder, "config", "--show-origin", "--list").stdout);
-          console.error("DBG env", Object.keys(process.env).filter((k) => k.startsWith("GIT")).join(","));
-          const traced = spawnSync("git", ["add", "big.dat"], { cwd: folder, encoding: "utf8", env: { ...process.env, GIT_TRACE: "1" } });
-          console.error("DBG trace", traced.stderr);
-        }
         git(folder, "add", ".gitattributes", "big.dat");
         git(folder, "commit", "-qm", "filtered");
         expect(git(folder, "cat-file", "blob", "HEAD:big.dat").stdout).toBe(
