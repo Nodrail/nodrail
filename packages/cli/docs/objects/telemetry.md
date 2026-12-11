@@ -2,6 +2,8 @@
 
 Telemetry sends each decision the hook makes, and each step and action of a run, to an OpenTelemetry receiver as spans: any backend that takes OTLP, a Collector you run, or a Nodrail control plane. It also says whether `apply` may turn on the agents' own usage telemetry (Claude Code's cost and tokens), which [telemetry budgets](budgets.md) and the console's measured cost need. A call's arguments, prompts and secrets are never sent.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `telemetry:`.
 - **Written to:** `.nodrail/telemetry.json`, which both hosts' hooks read. The hook queues spans in `~/.nodrail/telemetry/` and a separate process sends them, so a receiver that is down never slows a decision.
 

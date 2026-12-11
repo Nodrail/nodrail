@@ -2,6 +2,8 @@
 
 A plugin is a folder in the project that a host loads as one of its own plugins: skills, and MCP servers with their tools. You declare where the folder is, each server it brings with the operations agents may call (as for a [connection](connections.md)), and, for someone else's plugin, the git commit it comes from. `apply` lists it in a marketplace inside the project and switches it on; the hook judges its servers' calls by the server's name, so one rule covers both hosts. `agentPlugins` says which agents may use which plugins.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `plugins:` and `agentPlugins:`.
 - **Written to:** `.claude-plugin/marketplace.json`, and `extraKnownMarketplaces` and `enabledPlugins` in `.claude/settings.json` (Claude Code); `.agents/plugins/marketplace.json`, and `[marketplaces]` and `[plugins]` in `.codex/config.toml` (Codex). Not set up on Copilot yet.
 - **Called as:** tool `<server>`, operation `<tool>`, in rules.
@@ -194,5 +196,6 @@ Answer, then record the answer in the ledger.
 
 ## See also
 
+- [`nodrail import --plugin`](../import.md#a-claude-code-plugin): bring a plugin's agents, skills and servers into `nodrail.yaml` instead of keeping it a plugin.
 - [Plugins](../playbooks.md#plugins-preview) and [a plugin from git](../playbooks.md#a-plugin-from-git).
 - Nodrail's own [Claude Code and Codex plugins](https://github.com/Nodrail/agent-plugins) are a different thing: they connect a host to a Nodrail server without a repository setup ([How Nodrail works](../concepts.md#what-nodrail-is-made-of)).

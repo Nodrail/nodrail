@@ -328,6 +328,7 @@
       "spec.from.format",
       "spec.from.path",
       "spec.instructions",
+      "spec.maxTurns",
       "spec.model",
       "spec.receipt",
       "spec.skills",

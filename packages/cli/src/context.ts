@@ -49,6 +49,7 @@ export type Values = {
   agents?: string[];
   skills?: string[];
   mcp?: string[];
+  plugin?: string[];
   into?: string;
   user?: boolean;
   local?: boolean;

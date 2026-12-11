@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { CliError } from "../io.ts";
 import {
@@ -25,6 +25,8 @@ import {
   type Skipped,
   type SourceFile,
 } from "./sources.ts";
+import type { Found, ImportSources } from "./found.ts";
+import { readPlugin } from "./plugin.ts";
 import {
   AGENT_SUFFIX,
   agentHost,
@@ -36,7 +38,6 @@ import {
 export { agentPlace };
 
 export type { Found, FoundSkill, ImportSources, KeptFile } from "./found.ts";
-import type { Found, ImportSources } from "./found.ts";
 
 /** What to do about a link out of a host's agents folder. */
 const FOLLOW_HINT =
@@ -66,11 +67,12 @@ class Discovery {
     notes: [],
     outside: [],
     codexConfigOther: null,
+    pluginLosses: [],
   };
   private readonly seen = new Set<string>();
   /** The project's real path: links may always lead inside it. */
   private readonly real: string;
-  private readonly roots: Roots;
+  readonly roots: Roots;
 
   constructor(private readonly input: ImportSources) {
     this.real = realRoot(input.root);
@@ -133,13 +135,13 @@ class Discovery {
     );
 
   /** A file left out, listed once with why. */
-  private readonly skip = (skipped: Skipped) => {
+  readonly skip = (skipped: Skipped) => {
     const line = skipped.shown(this.shown);
     if (!this.found.skipped.includes(line)) this.found.skipped.push(line);
   };
 
   /** What is at a path; null, and listed, when it is a link not followed. */
-  private kind(full: string, roots: Roots = this.roots) {
+  kind(full: string, roots: Roots = this.roots) {
     return skipping(
       () => kindAt(full, roots),
       (skipped) => {
@@ -155,7 +157,7 @@ class Discovery {
   }
 
   /** A path's real place in the project, `/`-separated; null when outside. */
-  private realIn(full: string) {
+  realIn(full: string) {
     const inside = relative(this.real, realpathSync(full));
     if (inside === "" || inside.startsWith("..") || inside.includes(`:${sep}`))
       return null;
@@ -296,7 +298,7 @@ class Discovery {
   }
 
   /** A file's bytes, read once; one from outside the project is said. */
-  private source(full: string, roots: Roots) {
+  source(full: string, roots: Roots) {
     const source = readSource(full, this.shown(full), roots);
     this.outsideRead(full);
     return source;
@@ -373,6 +375,11 @@ class Discovery {
       }
   }
 
+  /** A Claude Code plugin folder, read as the project's own. */
+  plugin(path: string) {
+    readPlugin(this, resolve(this.input.root, path), path);
+  }
+
   /** The person's own agents and skills, read only, never their MCP configs. */
   user() {
     const { env, home } = this.input;
@@ -442,6 +449,7 @@ export function discover(input: ImportSources): Found {
   for (const path of input.agents) discovery.pointedAgents(path);
   for (const path of input.skills) discovery.pointedSkills(path);
   for (const path of input.mcp) discovery.pointedServers(path);
+  for (const path of input.plugins ?? []) discovery.plugin(path);
   const { found } = discovery;
   found.hosts.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
   return found;

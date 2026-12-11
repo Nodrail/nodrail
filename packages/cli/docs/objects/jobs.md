@@ -2,6 +2,8 @@
 
 A job is work your project starts on its own terms: what starts it (`on`), who works (an agent or the team), with what brief, where it runs (`runs_on`), and how long it may take. Nodrail schedules no compute: a job runs where you already run agents, through a runner that is only an adapter. `local` is this machine; `github-actions` is a workflow `apply` writes, with GitHub as the event engine; `command` is your own launcher, such as a Kubernetes Job. The headless host runs behind the same policy hook as an interactive session, and each attempt's outcome is recorded.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `jobs:`. At most 50.
 - **Written to:** `.github/workflows/nodrail-job-<name>.yml` for each `github-actions` job (pinned actions, minimal permissions, one run per key at a time).
 - **Started by:** `nodrail job run <name>`, by a person, a CI step or the generated workflow. Agents can't run it: the setup guard refuses every `nodrail` command to them.

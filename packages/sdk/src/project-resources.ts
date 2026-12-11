@@ -85,6 +85,12 @@ const agentSpec = z
     /** Tools the host never offers it, where the host can hide them. */
     disallowedTools: z.array(toolName).max(100).optional(),
     effort: z.enum(AGENT_EFFORTS).optional(),
+    /**
+     * The most turns the agent takes before it stops, where the host can
+     * limit them (Claude Code). A host-native limit: the policy hook, its
+     * budgets and guards still judge every call.
+     */
+    maxTurns: z.number().int().min(1).max(10000).optional(),
   })
   .strict();
 
@@ -180,6 +186,8 @@ export type SetupAgent = Declared & {
   tools: string[] | null;
   disallowedTools: string[] | null;
   effort: (typeof AGENT_EFFORTS)[number] | null;
+  /** The most turns it takes, where the host can limit them; null for none. */
+  maxTurns: number | null;
 };
 export type SetupTeam = Declared & {
   /** The agent a session starts as, or null when the session is the person's. */

@@ -1,0 +1,60 @@
+# An OpenTelemetry Collector that strips who you are from Claude Code's and
+# Codex's telemetry before it leaves this machine, then sends the rest to
+# Nodrail. Without it, Claude Code sends your account's email (user.email)
+# with every metric and event, and Codex its email and account id.
+#
+# Run it with otelcol-contrib 0.167.0 or later, on this machine:
+#   NODRAIL_URL=https://<your Nodrail> NODRAIL_TOKEN=ndp_… \
+#     otelcol-contrib --config strip-identity.yaml
+# NODRAIL_TOKEN is a personal token that can only report (inventory:write).
+# Then point the host at it instead of at Nodrail:
+#   Claude Code: OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318
+#   Codex:       [otel] exporter = { otlp-http = { endpoint = "http://127.0.0.1:4318/v1/logs", protocol = "binary" } }
+# See packages/cli/docs/telemetry.md, "Strip your identity first".
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        # Only this machine can send to it.
+        endpoint: 127.0.0.1:4318
+
+processors:
+  # The same deletions on the resource, on each metric point and on each
+  # event. Nodrail reads none of these; it keeps the session and
+  # conversation ids only as hashes, so they stay.
+  transform/strip-identity:
+    error_mode: ignore
+    metric_statements:
+      - context: resource
+        statements: &identity
+          # user.email, user.id, user.account_uuid, user.account_id, …
+          - delete_matching_keys(attributes, "^(user|enduser)\\.")
+          - delete_key(attributes, "organization.id")
+          - delete_key(attributes, "terminal.type")
+          - delete_key(attributes, "host.name")
+          - delete_key(attributes, "host.id")
+      - context: datapoint
+        statements: *identity
+    log_statements:
+      - context: resource
+        statements: *identity
+      - context: log
+        statements: *identity
+
+exporters:
+  otlp_http/nodrail:
+    endpoint: ${env:NODRAIL_URL}/api/v1/otlp
+    headers:
+      Authorization: Bearer ${env:NODRAIL_TOKEN}
+
+service:
+  pipelines:
+    metrics:
+      receivers: [otlp]
+      processors: [transform/strip-identity]
+      exporters: [otlp_http/nodrail]
+    logs:
+      receivers: [otlp]
+      processors: [transform/strip-identity]
+      exporters: [otlp_http/nodrail]

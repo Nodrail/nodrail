@@ -671,7 +671,7 @@ connected policy check.
 
 `decide: local` uses the repository policy and skips control-plane
 publication, policy pulls, evidence reads and decision reporting.
-With `enforce: watch`, `nodrail runs audit` lists what the policy would have denied, grouped by rule; see [Bring Nodrail to an existing repository](#bring-nodrail-to-an-existing-repository).
+`decide: local` with `enforce: watch` is audit mode, and needs no server or workspace: `nodrail runs audit` lists what the policy would have denied, grouped by rule. See [Bring Nodrail to an existing repository](#bring-nodrail-to-an-existing-repository) and [Audit mode](objects/connect.md#audit-mode-no-server).
 
 #### CI and unattended hosts
 

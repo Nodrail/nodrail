@@ -35,6 +35,8 @@ A server adds what spans people and machines: a published policy every machine f
 
 A connected project (`decide: cloud`) depends on the server for every call: the hook keeps a verified cached copy of the policy, but it also asks the server whether each call's agent and run may go ahead, with a 3-second limit. If the server can't be reached or doesn't answer, the call is blocked. Projects with `decide: local` never call the server.
 
+To try a policy without blocking anything, use audit mode: `connect: { decide: local, enforce: watch }` lets every ordinary call go ahead, records which ones the policy would have denied, and needs no server. See [Audit mode](#audit-mode).
+
 ### Where state is kept
 
 | State                               | Where                                                                                                                                              |

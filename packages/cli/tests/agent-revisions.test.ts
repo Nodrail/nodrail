@@ -30,6 +30,7 @@ const agent = (overrides: Partial<SetupAgent> = {}): SetupAgent => ({
   tools: null,
   disallowedTools: null,
   effort: null,
+  maxTurns: null,
   ...overrides,
 });
 

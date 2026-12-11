@@ -45,6 +45,9 @@
     "test": "vitest run --coverage",
     "schemas:update": "vitest run tests/schemas.test.ts --mode schemas-update",
     "test:pack": "node scripts/verify-pack.mjs",
+    "prepack": "node ../sdk/scripts/doc-links.mjs prepack",
+    "postpack": "node ../sdk/scripts/doc-links.mjs postpack",
+    "verify:otel-collector": "node scripts/verify-otel-collector.mjs",
     "verify": "pnpm check && pnpm lint && pnpm test && pnpm test:pack"
   },
   "dependencies": {

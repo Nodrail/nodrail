@@ -2,6 +2,8 @@
 
 A notification tells your own systems when something happens: a job attempt ended, a gate or a budget held a call, a run was stopped. You say which event, which of its fields, under what condition, and which webhook it goes to; the control plane sends it as a signed HTTPS `POST`. Nothing you didn't declare leaves. The webhook's URL and signing secret are added by an admin in the console, never in `nodrail.yaml`.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `notifications:`.
 - **Sent by:** the control plane, for a project connected with `decide: cloud`, through its outbox: first try when the event is recorded, retries after 1, 5, 30 and 120 minutes on the scheduler's next call.
 - **Status:** preview. Today `nodrail policy lock` accepts an `event` source sent `to: { webhook }`. Sources on receipts, evidence or memory, and `to: { role }`, are in the contract grammar but not sent yet, so `lock` refuses them.

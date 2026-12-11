@@ -1,4 +1,4 @@
-// What `nodrail import` finds in a project: the shapes discover.ts fills.
+// What `nodrail import` reads: where it looks, and what it found there.
 import type { Runtime } from "../setup/state.ts";
 import type { FoundAgent, FoundServer } from "./hosts.ts";
 
@@ -38,6 +38,8 @@ export type Found = {
   outside: string[];
   /** Codex's project config, when it holds more than MCP servers. */
   codexConfigOther: { from: string; keys: string[] } | null;
+  /** What a plugin brings that isn't carried, such as its hooks. */
+  pluginLosses: string[];
 };
 
 export type ImportSources = {
@@ -48,6 +50,8 @@ export type ImportSources = {
   agents: string[];
   skills: string[];
   mcp: string[];
+  /** Claude Code plugin folders: their agents, skills and MCP servers. */
+  plugins?: string[];
   /** Also the person's own user-level agents and skills. */
   user: boolean;
   /**

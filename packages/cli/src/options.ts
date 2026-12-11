@@ -41,6 +41,7 @@ export const options = {
   agents: { type: "string", multiple: true },
   skills: { type: "string", multiple: true },
   mcp: { type: "string", multiple: true },
+  plugin: { type: "string", multiple: true },
   into: { type: "string" },
   user: { type: "boolean" },
   prefer: { type: "string" },

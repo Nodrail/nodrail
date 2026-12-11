@@ -54,7 +54,7 @@ import {
   originChecks,
 } from "./plugins.ts";
 import { accountableHere, type Accountable } from "./accountable.ts";
-import { checkGateNotes } from "./check-gates.ts";
+import { policyNotes } from "./tiers.ts";
 import {
   lockedRevision,
   missingStateNote,
@@ -223,7 +223,7 @@ export function planSetup(input: SetupInput): SetupPlan {
       ...stateNotes({ ...base, runtime }, reviewed.steps),
       ...goneDataNotes(hostState(base.state, runtime)?.data, setup),
       ...policy.contractNotes,
-      ...checkGateNotes(input, policy.text ?? ""),
+      ...policyNotes(input, policy, runtime),
     ],
     files,
     merged: reviewed.merged,

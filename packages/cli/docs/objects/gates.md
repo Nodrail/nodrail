@@ -2,6 +2,8 @@
 
 A gate holds a call back until something already happened in the same run: "don't push until the reviewer said ship, after the last code change", or "don't deploy until the tests passed on this exact revision". It matches calls exactly as a rule does, and instead of an `effect` it has `requires`: each requirement names an agent whose last finished step must have ended with a receipt that qualifies, or an [evidence](evidence.md) that must hold. An unmet gate denies, with a reason that says what is missing, so the agent can get it done and try again. A met gate allows nothing by itself: the rules still decide.
 
+**Stability: stable** for requirements on receipts; a requirement on [evidence](evidence.md) is preview. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** a rule file, as an entry with `gate:` (engine level 3; `where` needs 4, `evidence` needs 5, a requirement with only `where` needs 7).
 - **Read by:** the hook, with the run's history from the run ledger (`.git/nodrail/runs/`), or the control plane for a connected or plugin-only host.
 

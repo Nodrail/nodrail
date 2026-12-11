@@ -2,6 +2,8 @@
 
 A check is a command your team declares once, such as the tests or the type checker, that agents may ask Nodrail to run but never change. Its result is recorded as runtime-observed [evidence](evidence.md) about the exact revision it ran on, so a [gate](gates.md) can wait for "the tests passed on this code". The agent supplies only the check's name: the command, its setup and how its result is read are in the committed, locked `nodrail.yaml`.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `checks:`, each with an `evidence` entry of the same name declared `runtime-observed`.
 - **Run by:** `nodrail mcp --allow-checks` (the `nodrail_run_check` tool), or a [job](jobs.md) whose rules allow `tool: checks`. Each run happens in a fresh copy of the work outside the repository, never in the live checkout.
 - **Pinned by:** `plan`, which writes a `sources` entry pinning each check's evidence to the producer `runtime:check`.
