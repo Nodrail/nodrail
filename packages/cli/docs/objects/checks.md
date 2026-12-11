@@ -79,7 +79,7 @@ The runner observes `exit_code`, `started_at`, `finished_at` and `definition` (t
 - The MCP server registers no check when `nodrail.yaml` or the lock is a link, differs from what HEAD has, or doesn't match the lock: a check changes only through a reviewed commit.
 - The copy is written from git's objects, hashed against the revision before and after, and run with a minimal environment; a check that changes a tracked file records nothing.
 - Only the check runner's own events count for a check's evidence.
-- A `subject: none` check still runs in a copy of the work, which agents can edit: `plan` says so, so protect the files it runs with a rule, or run a command outside the repository. Its key value is the run's, read where the key is declared (the hook's pin, a variable, the branch), never an argument from the agent.
+- A `subject: none` check still runs in a copy of the work. Its result outlives the run, so the project files its command and setup name as arguments are on the protect list, and `plan` refuses an argument that is a link or a folder. A script named only inside a shell string (`sh -c "./x.sh"`) isn't found: name it as its own argument. Its key value is the run's, read where the key is declared (the hook's pin, a variable, the branch), never an argument from the agent.
 
 ## Commands
 

@@ -20,7 +20,7 @@ export const requirementHistory = {
   /** Only results this recent count: `30m`, `1h`, `7d`. */
   max_age: z
     .string()
-    .regex(/^(\d{1,4})([mhd])$/)
+    .regex(/^([1-9]\d{0,3})([mhd])$/)
     .optional(),
   /** At least this many passing results about the subject. */
   count: z.number().int().min(1).max(20).optional(),

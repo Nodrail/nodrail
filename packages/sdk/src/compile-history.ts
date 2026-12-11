@@ -5,6 +5,7 @@
 import type { Compiling } from "./compile-runs.ts";
 import { levelOf } from "./compile-queries.ts";
 import { pick } from "./positions.ts";
+import { QUERY_ENGINE_LEVEL } from "./query-entry.ts";
 import type { RequirementEntry } from "./run-entries.ts";
 import { ACCOUNTABLE_ENGINE_LEVEL } from "./shapes/limits.ts";
 
@@ -17,7 +18,8 @@ export function checkSourceLevels(compiling: Compiling, tooLow: string) {
       compiling.collector.error(place, tooLow);
 }
 
-export const HISTORY_ENGINE_LEVEL = 10;
+/** The same level as saved queries: one engine release brought both. */
+export const HISTORY_ENGINE_LEVEL = QUERY_ENGINE_LEVEL;
 
 const tooLow = (what: string) =>
   `${what} needs required_engine_version: ${HISTORY_ENGINE_LEVEL} in this file, so older engines refuse it.`;
@@ -45,6 +47,18 @@ export function checkHistoryLevels(compiling: Compiling) {
       pick(contracts, [["contracts", "evidence"]], "key"),
       tooLow("Evidence about a key"),
     );
+  // One producer, pinned, records it: an agent can't forge a result.
+  for (const [name, declared] of Object.entries(
+    contracts?.contracts.evidence ?? {},
+  ))
+    if (
+      String((declared as { subject?: unknown })?.subject).startsWith("key.") &&
+      !compiling.state.sources?.has(name)
+    )
+      compiling.collector.error(
+        pick(contracts!, [["contracts", "evidence", name]], "key"),
+        `Evidence about a key counts only from one pinned producer: declare a check named ${name} in nodrail.yaml, or pin it with a sources entry (evidence: { ${name}: cli:evidence-run }).`,
+      );
   for (const gate of compiling.state.gates.values())
     (gate.requires ?? []).forEach((need, index) => {
       if (

@@ -54,7 +54,6 @@ import {
   runSubcommand,
 } from "./subcommands.ts";
 import { keySubject, subjectKey } from "../contracts/key-subject.ts";
-import { readProject } from "../project/project.ts";
 
 export { SUBMIT_EXIT } from "./evidence-submit.ts";
 
@@ -168,7 +167,7 @@ async function run(
   const key = subjectKey(contract.subject);
   // A result about a key is about this run's value, read before it runs.
   const about = key
-    ? keySubject(io, readProject(io.cwd).manifest, { evidence: name, key })
+    ? keySubject(io, document, { evidence: name, key })
     : null;
   const ledger = ledgerDirectory(io.cwd, io.env);
   const folder = mkdtempSync(join(tmpdir(), "nodrail-evidence-"));

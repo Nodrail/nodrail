@@ -18,6 +18,7 @@ import {
   type SetupAgent,
   type SetupTeam,
 } from "@nodrail/sdk/yaml";
+import { keyCheckFiles } from "../contracts/check-subjects.ts";
 
 /** Where the effective policy goes, for the hook to read. */
 export const EFFECTIVE_FILE = ".nodrail/effective.yaml";
@@ -93,6 +94,7 @@ export function teamFiles(input: {
             ),
             pluginFolders: input.setup.plugins.map((each) => each.folder),
             jobFiles: jobFiles(root, input.setup),
+            checkFiles: keyCheckFiles(root),
           },
           members,
         ),
@@ -186,6 +188,7 @@ function protectList(
     connectionFiles: string[];
     pluginFolders: string[];
     jobFiles: string[];
+    checkFiles: string[];
   },
   members: SetupAgent[],
 ) {
@@ -198,6 +201,7 @@ function protectList(
     ...input.connectionFiles,
     ...input.pluginFolders,
     ...input.jobFiles,
+    ...input.checkFiles,
     ...launcher.args,
     ...members.flatMap((agent) => [
       ...(agent.instructions ? [agent.instructions] : []),
@@ -228,7 +232,7 @@ function jobFiles(root: string, setup: ProjectSetup) {
 }
 
 /** An argument as a file in the project, from its folder, or nothing. */
-function projectFile(root: string, arg: string): string[] {
+export function projectFile(root: string, arg: string): string[] {
   const path = resolve(root, arg.replaceAll("\\", "/"));
   const inside = relative(root, path);
   if (!inside || inside.startsWith("..") || isAbsolute(inside)) return [];

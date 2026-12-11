@@ -2,18 +2,19 @@
 // age (`max_age`) and by count (`count`), so "an approval for ENG-1 newer
 // than 1h" and "two passing runs since the last change" are gates. Each
 // deny names what produces the missing evidence.
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { z } from "zod";
+import { readEvidence as releasedReadEvidence } from "./fixtures/released/evidence-0.16.1";
 import { toRunContext } from "../src/case-runs";
 import {
   readEvidence,
   recordEvidence,
   type EvidenceEvent,
 } from "../src/evidence";
-import type { EvidenceNeed } from "../src/accountable-document";
+import { evidenceNeed, type EvidenceNeed } from "../src/accountable-document";
+import { remoteAsks } from "../src/hook-evidence";
 import { evidencePins } from "../src/evidence-pins";
 import { evidenceShortfall, localOnly } from "../src/run-evidence";
 import { simulate } from "../src/simulator";
@@ -32,6 +33,8 @@ const RULES = `- required_engine_version: 10
         shape: approval
         producers: [{ class: runtime-observed }]
         subject: key.issue
+- sources:
+    evidence: { approval: cli:evidence-run }
 - rule: Push
   command: { prefix: git push }
   effect: allow
@@ -193,6 +196,40 @@ describe("compiling evidence about a key", () => {
     expect(evidencePins(documentOf(RULES))).toBeUndefined();
   });
 
+  test("refuses evidence about a key with no pinned producer", () => {
+    expect(
+      issues(
+        RULES.replace(
+          "- sources:\n    evidence: { approval: cli:evidence-run }\n",
+          "",
+        ),
+      ),
+    ).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining(
+          "Evidence about a key counts only from one pinned producer: declare a check named approval",
+        ),
+      ]),
+    );
+    expect(issues(RULES.replace("max_age: 1h", "max_age: 0m"))).not.toEqual([]);
+  });
+
+  test("a compiled document can't read externally verified evidence by key, age or count", () => {
+    const need = needOf(documentOf(RULES));
+    expect(
+      evidenceNeed.safeParse({ ...need, authority: "externally-verified" })
+        .success,
+    ).toBe(false);
+    expect(
+      evidenceNeed.safeParse({
+        ...need,
+        subject: "revision",
+        max_age: undefined,
+        authority: "externally-verified",
+      }).success,
+    ).toBe(true);
+  });
+
   test("refuses max_age and count on a receipt requirement", () => {
     const receipt = `- required_engine_version: 10
 - gate: Reviewed
@@ -278,8 +315,99 @@ describe("count: this many passing results", () => {
         reading([event(need, { approved: false, at: ago(9) }), event(need)]),
       ),
     ).toBe(
-      "1 passing approval for issue ENG-1 in the last 1h; this gate needs 2; run nodrail evidence run approval -- <its command>",
+      "1 passing approval in a row for issue ENG-1 in the last 1h; this gate needs 2; run nodrail evidence run approval -- <its command>",
     );
+  });
+
+  test("count counts runs in a row: a failure resets it", () => {
+    const at = (minutes: number, approved = true) =>
+      event(need, { at: ago(minutes), approved });
+    // pass, pass, fail, pass: one in a row.
+    expect(
+      evidenceShortfall(
+        need,
+        where,
+        reading([at(30), at(20), at(10, false), at(5)]),
+      ),
+    ).toContain("1 passing approval in a row");
+    expect(
+      evidenceShortfall(
+        need,
+        where,
+        reading([at(30), at(20, false), at(10), at(5)]),
+      ),
+    ).toBeNull();
+  });
+
+  test("the producer pin applies to each counted event", () => {
+    const pinned = {
+      producers: [
+        {
+          class: "runtime-observed" as const,
+          id: "cli:evidence-run",
+          verifier: null,
+        },
+      ],
+    };
+    const other = event(need, { producer: "runtime:check", at: ago(9) });
+    expect(
+      evidenceShortfall(need, where, {
+        ...reading([other, event(need)]),
+        contract: pinned,
+      }),
+    ).toContain("1 passing approval in a row");
+  });
+
+  test("a clock ahead by 4 minutes is read as now; by 6, never", () => {
+    const ahead = (minutes: number) =>
+      event(need, {
+        at: new Date(NOW.getTime() + minutes * 60_000).toISOString(),
+      });
+    const once = { ...need, count: undefined };
+    expect(evidenceShortfall(once, where, reading([ahead(4)]))).toBeNull();
+    expect(evidenceShortfall(once, where, reading([ahead(6)]))).toContain(
+      "no approval for issue ENG-1 newer than 1h",
+    );
+  });
+
+  test("Cloud's met answer never meets a need read by key, age or count", () => {
+    const met = {
+      ...reading([]),
+      evidence: {
+        local: () => [],
+        remote: () =>
+          ({
+            met: true,
+            event_id: null,
+            verifier: null,
+            received_at: null,
+          }) as never,
+      },
+    };
+    expect(evidenceShortfall(need, where, met)).toContain(
+      "no approval for issue ENG-1",
+    );
+  });
+
+  test("the hook never asks Cloud about a need read by key, age or count", () => {
+    const revision: EvidenceNeed = {
+      ...need,
+      subject: "revision",
+      count: undefined,
+      max_age: undefined,
+    };
+    expect(
+      remoteAsks([
+        {
+          id: "approved",
+          applies: true,
+          evidence: [
+            { index: 0, need },
+            { index: 1, need: revision },
+          ],
+        },
+      ]),
+    ).toEqual([{ gate: "approved", index: 1 }]);
   });
 
   test("a check-pinned evidence names the check runner, never evidence run", () => {
@@ -327,26 +455,13 @@ describe("count: this many passing results", () => {
     expect(read([about(digest), about(digest)])).toBeNull();
     // A result about an earlier revision doesn't count: the work changed since.
     expect(read([about("sha256:" + "e".repeat(64)), about(digest)])).toContain(
-      "1 passing tests for this revision; this gate needs 2",
+      "1 passing tests in a row for this revision; this gate needs 2",
     );
   });
 });
 
 describe("an older reader of the evidence ledger", () => {
-  // The evidence line as released readers parse it: revision subjects only.
-  const released = z
-    .object({
-      type: z.literal("evidence.recorded"),
-      event: z.string(),
-      evidence: z.string(),
-      subject: z
-        .object({ kind: z.literal("revision"), digest: z.string() })
-        .strict()
-        .nullable(),
-    })
-    .passthrough();
-
-  test("skips a line about a key and keeps reading the rest", () => {
+  test("@nodrail/sdk 0.16.1 skips a line about a key and keeps reading the rest", () => {
     const need = needOf(documentOf(RULES));
     const ledger = mkdtempSync(join(tmpdir(), "nodrail-keyed-"));
     const keyed = event(need);
@@ -359,21 +474,10 @@ describe("an older reader of the evidence ledger", () => {
     };
     recordEvidence(ledger, keyed);
     recordEvidence(ledger, revision);
-    // This reader reads both.
+    // This reader reads both; the released one only the line it knows.
     expect(readEvidence(ledger, "approval")).toHaveLength(2);
-    // A released reader drops the line it can't parse, as readEvidence did
-    // for any unreadable line, and so never counts it for a revision.
-    const folder = join(ledger, "evidence");
-    const [file] = readdirSync(folder).filter((name) =>
-      name.endsWith(".jsonl"),
-    );
-    const lines = readFileSync(join(folder, file!), "utf8").trim().split("\n");
-    const kept = lines.flatMap((line: string) => {
-      const parsed = released.safeParse(JSON.parse(line));
-      return parsed.success ? [parsed.data] : [];
-    });
-    expect(kept.map((e: { event: string }) => e.event)).toEqual([
-      revision.event,
-    ]);
+    expect(
+      releasedReadEvidence(ledger, "approval").map((e) => e.event),
+    ).toEqual([revision.event]);
   });
 });

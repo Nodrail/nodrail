@@ -105,8 +105,10 @@ function current(
     : -Infinity;
   return events.filter((event) => {
     if (!about(event, subject)) return false;
-    const at = Date.parse(event.observed.finished_at);
-    return at <= newest && at >= oldest;
+    const finished = Date.parse(event.observed.finished_at);
+    if (!(finished <= newest)) return false;
+    // A clock a little ahead is read as now: never younger than now.
+    return Math.min(finished, now.getTime()) >= oldest;
   });
 }
 
@@ -204,13 +206,16 @@ function localShortfall(
   // The latest decides: a later failure closes what an earlier pass opened.
   const latest = eventShortfall(need, here, at.pinned);
   if (latest) return latest;
+  // `count` counts runs in a row: only the passes after the latest failure.
   const least = need.count ?? 1;
-  const passed = counted.filter(
-    (event) => eventShortfall(need, event, at.pinned) === null,
-  ).length;
+  let passed = 0;
+  for (let i = counted.length - 1; i >= 0; i--) {
+    if (eventShortfall(need, counted[i]!, at.pinned) !== null) break;
+    passed++;
+  }
   return passed >= least
     ? null
-    : `${passed} passing ${need.evidence} ${wordsFor(need, at.subject)}${need.max_age ? ` in the last ${need.max_age}` : ""}; this gate needs ${least}`;
+    : `${passed} passing ${need.evidence} in a row ${wordsFor(need, at.subject)}${need.max_age ? ` in the last ${need.max_age}` : ""}; this gate needs ${least}`;
 }
 
 /**

@@ -3,7 +3,7 @@
 // read where the key is declared, never an argument from the agent; plan
 // refuses a check whose subject doesn't match its evidence's.
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -12,7 +12,10 @@ import { afterAll, beforeAll, expect, onTestFinished, test } from "vitest";
 import { ledgerDirectory, readEvidence } from "@nodrail/sdk/ledger";
 import {
   checkSubjectProblems,
+  keyCheckFiles,
   keyCheckNotes,
+  keyNeedNotes,
+  unprotectedArgs,
 } from "../src/contracts/check-subjects.ts";
 import { serverFor } from "../src/mcp/main.ts";
 import { projectFolder } from "./support/project-folder.ts";
@@ -58,6 +61,8 @@ checks:
 `;
 
 const POLICY = `- required_engine_version: 10
+- sources:
+    evidence: { signoff: cli:evidence-run }
 - rule: Push
   command: { prefix: git push }
   effect: allow
@@ -99,6 +104,8 @@ async function lockedOn(branch: string, manifest = MANIFEST()) {
 test("a subject: none check records its result for the run's issue, read from the branch", async () => {
   const { project, lock } = await lockedOn("ENG-7");
   expect(lock.code, lock.out + lock.err).toBe(0);
+  // Evidence read by key asks for an engine that reads it.
+  expect(project.read("nodrail.lock.yaml")).toMatch(/^engine: 10$/m);
   const server = await serverFor(
     ["--allow-checks"],
     {},
@@ -167,5 +174,61 @@ evidence:
 `),
   ).toEqual([
     "check tests has subject: none, so its evidence tests must be about a key (subject: key.<name>), not revision",
+  ]);
+});
+
+test("the files a subject: none check runs are kept from agents; a link is refused", async () => {
+  const script = MANIFEST().replace(
+    `command: [${node}, "-e", "console.log('asked about ' + process.env.NODRAIL_KEY_ISSUE)"]`,
+    "command: [sh, scripts/approval.sh]",
+  );
+  const project = projectFolder({
+    "nodrail.yaml": script,
+    "policy.yaml": POLICY,
+    "scripts/approval.sh": "exit 0\n",
+  });
+  onTestFinished(() => {
+    rmSync(project.cwd, { recursive: true, force: true });
+    rmSync(project.home, { recursive: true, force: true });
+  });
+  expect(keyCheckFiles(project.cwd)).toEqual(["scripts/approval.sh"]);
+  expect(unprotectedArgs(project.cwd, script)).toEqual([]);
+  // Windows makes a link only with a privilege the runner may lack.
+  if (process.platform === "win32") return;
+  rmSync(join(project.cwd, "scripts/approval.sh"));
+  symlinkSync(
+    join(project.cwd, "policy.yaml"),
+    join(project.cwd, "scripts/approval.sh"),
+  );
+  const lock = await project.run("policy", "lock");
+  expect(lock.code).not.toBe(0);
+  expect(lock.err).toContain(
+    "check approval (subject: none) runs scripts/approval.sh, which isn't a regular file",
+  );
+});
+
+test("plan notes a requirement about a key with no max_age", () => {
+  const effective = POLICY.replace(", max_age: 1h", "");
+  const notes = keyNeedNotes(
+    `- required_engine_version: 10
+- contracts:
+    keys:
+      issue: { from: ["branch:([A-Z][A-Z0-9]+-\\\\d+)"] }
+    shapes:
+      approval: { properties: { exit_code: { type: integer } } }
+    evidence:
+      approval: { shape: approval, producers: [{ class: runtime-observed }], subject: key.issue }
+      signoff: { shape: approval, producers: [{ class: runtime-observed }], subject: key.issue }
+- sources:
+    evidence: { approval: runtime:check }
+${effective.replace("- required_engine_version: 10\n", "")}`,
+  );
+  expect(notes).toEqual([
+    expect.stringContaining(
+      "accepts approval for this run's issue from any time",
+    ),
+    expect.stringContaining(
+      "accepts signoff for this run's issue from any time",
+    ),
   ]);
 });

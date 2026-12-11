@@ -250,7 +250,7 @@ function aboutKey(name: string, selected: Selected, local: LocalOptions) {
     throw new Error(
       `${name} has subject: none, but its evidence is about ${selected.contract.subject}; declare subject: key.<name> on the evidence.`,
     );
-  return keySubject(local, readLocked(local.cwd).manifest, {
+  return keySubject(local, selected.policy, {
     evidence: name,
     key,
   });
