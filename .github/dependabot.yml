@@ -6,12 +6,23 @@ updates:
     open-pull-requests-limit: 5
     labels: [dependencies]
     commit-message: { prefix: "chore(deps)" }
+    ignore:
+      # cross-spawn 8 needs Node 22.13 (we support 22), drops the ENOENT
+      # report for a missing command on Windows, and no longer exports the
+      # parser packages/cli/src/spawn.js reuses for batch files. Revisit
+      # with spawn.js when the supported Node floor moves.
+      - dependency-name: cross-spawn
+        update-types: [version-update:semver-major]
     groups:
       minor-and-patch:
         update-types: [minor, patch]
   - package-ecosystem: github-actions
     # The marketplace's workflows are generated from the template, so their
-    # pins are updated here, not in Nodrail/agent-plugins.
+    # pins are updated here, not in Nodrail/agent-plugins. Dependabot can't
+    # see the pins the CLI writes into job workflows
+    # (packages/cli/src/jobs/workflow-parts.ts and the test fixtures), so a
+    # bump of checkout or setup-node fails job-workflow.test.ts until those
+    # are moved to the same commit.
     directories: [/, /scripts/marketplace/template]
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
