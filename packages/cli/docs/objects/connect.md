@@ -82,10 +82,10 @@ Even in audit mode, the hook's own files stay protected. The lock pins `enforce`
 
 ## When the control plane can't answer
 
-By default, a connected call the server doesn't answer is blocked. That includes no network, a request that takes longer than its time limit, and an HTTP 5xx. A policy can mark [run limits](run-limits.md) and the [budgets](budgets.md) the server counts (`across: environment`, or measured by telemetry) with `unreachable: allow` (engine level 10). A call those entries cover then goes ahead uncounted while the server can't answer:
+By default, a connected call the server doesn't answer is blocked. That includes no network, a request that takes longer than its time limit, and an HTTP 5xx. A policy can mark [run limits](run-limits.md) and the [budgets](budgets.md) the server counts (`across: environment`, or measured by telemetry) with `unreachable: allow` (engine level 11). A call those entries cover then goes ahead uncounted while the server can't answer:
 
 ```yaml rules
-- required_engine_version: 10
+- required_engine_version: 11
 - run_limit: Two runs at a time
   id: two-runs
   max_active_runs: 2

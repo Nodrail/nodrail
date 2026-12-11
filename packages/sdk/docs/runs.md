@@ -475,6 +475,21 @@ A cases file can carry the history a case runs in, so gates and budgets are test
 nodrail-policy test rules.yaml --cases cases.yaml
 ```
 
+A gate on a [saved query](../../cli/docs/objects/queries.md) reads earlier runs. A case gives its run's `keys`, and `history` lists earlier runs, each with its `keys`, how long `ago` it finished (`2h`, `9d`; default `1m`) and its `run`:
+
+```yaml
+- name: shipped for this issue this week
+  call: { command: git push }
+  keys: { issue: ENG-1 }
+  history:
+    - {
+        keys: { issue: ENG-1 },
+        ago: 2h,
+        run: [{ finished: reviewer, verdict: ship }],
+      }
+  expect: allow
+```
+
 `eval`, `check` and `exec` decide with no run, so every gate that matches holds, and every budget that covers the action applies its `otherwise`.
 
 ## Library
@@ -579,6 +594,7 @@ Two numbers are involved, and neither is the package version:
 - The compiled **document version**. A file with gates or budgets compiles to `version: 2`; a file without them still compiles to `version: 1`, unchanged. Engines before level 3 reject version 2 documents, so an older engine refuses gates instead of ignoring them.
 - Levels 4 and 5 add declared contracts, numeric budgets and evidence, compiled to `version: 3` and `version: 4` ([contracts](contracts.md)).
 - Level 6 adds [loop guards](rules.md#loop-guards), [run limits and path locks](rules.md#run-limits-and-path-locks) and [telemetry budgets](rules.md#telemetry-budgets). A file that uses any of them compiles to `version: 5`: everything version 4 says, plus `guards`, `run_limits` and `path_locks`, and telemetry budgets among its `limits`; a file without them compiles exactly as before. Engines before level 6 refuse version 5 documents.
+- Level 10 adds `queries` entries and gate requirements on a saved query, in the gates of a version 4 or 5 document (`queries` on a gate). An older engine refuses the file and the document.
 
 ## Limits
 

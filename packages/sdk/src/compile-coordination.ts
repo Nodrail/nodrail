@@ -174,7 +174,7 @@ function optionsOf(entry: RunLimitEntry) {
   };
 }
 
-/** `unreachable` is new in engine level 10, so an older engine must refuse its file. */
+/** `unreachable` is new in engine level 11, so an older engine must refuse its file. */
 function unreachableProblem(
   entry: RunLimitEntry,
   { levels }: Compiling,

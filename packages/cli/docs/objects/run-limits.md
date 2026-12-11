@@ -4,7 +4,7 @@ A run limit caps how many runs, sessions or subagent dispatches are active at on
 
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
-- **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6; `unreachable` needs 10).
+- **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6; `unreachable` needs 11).
 - **Counted by:** the control plane, for a project connected with `decide: cloud`. Two kinds also work on one machine without one: a limit across the project that counts sessions or dispatches (`per: key.<name>` or `per: brief.<field>`), kept in `.git/nodrail/leases.json`, and a `mode: warn` limit, which denies nothing.
 
 ## Minimal example

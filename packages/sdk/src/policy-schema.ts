@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { queryNeed } from "./query-requirement.ts";
 import { isPlainJson } from "./json.ts";
 import { keysField, type KeyDeclarations } from "./keys.ts";
 import {
@@ -41,7 +42,7 @@ export const MATCHES_ENGINE_LEVEL = 8;
  * The rule file level that added `unreachable: allow` on shared run limits
  * and budgets (see rules-file.ts and hook-unreachable.ts).
  */
-export const UNREACHABLE_ENGINE_LEVEL = 10;
+export const UNREACHABLE_ENGINE_LEVEL = 11;
 
 export const conditionOperators = [
   "eq",
@@ -324,6 +325,8 @@ const accountableGate = policyGate.safeExtend({
   requires: z.array(contractRequirement).max(20),
   where: ruleWhere,
   evidence: z.array(evidenceNeed).max(20).optional(),
+  /** Engine level 10: requirements on saved queries of the runs' steps. */
+  queries: z.array(queryNeed).max(20).optional(),
 });
 
 /**

@@ -7,6 +7,8 @@ import {
   compilePolicies,
   GENERAL_ENGINE_LEVEL,
   isRemote,
+  QUERY_ENGINE_LEVEL,
+  readsQueries,
   REMOTE_CONNECTION_ENGINE_LEVEL,
   UNREACHABLE_ENGINE_LEVEL,
   usesGeneralForm,
@@ -135,9 +137,9 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
  * what every lock has said since locks have had a level, 6 once the
  * effective policy uses level 6 syntax (document version 5), or 7 once it
  * has a requirement with only `where` or a receipt with no verdict role,
- * 9 once a connection is a remote server, and 10 once a run limit or
- * budget says `unreachable: allow`. A project that uses none of it keeps
- * its lock byte for byte.
+ * 9 once a connection is a remote server, 10 once a gate reads a saved
+ * query, and 11 once a run limit or budget says `unreachable: allow`. A
+ * project that uses none of it keeps its lock byte for byte.
  */
 function engineFor(effective: string | null, resolution: ProjectResolution) {
   const compiled = effective
@@ -145,6 +147,8 @@ function engineFor(effective: string | null, resolution: ProjectResolution) {
     : null;
   if (compiled?.ok && usesUnreachable(compiled.document))
     return UNREACHABLE_ENGINE_LEVEL;
+  if (compiled?.ok && readsQueries(compiled.document))
+    return QUERY_ENGINE_LEVEL;
   if (resolution.setup.connections.some((each) => isRemote(each.spec)))
     return REMOTE_CONNECTION_ENGINE_LEVEL;
   if (!compiled) return ACCOUNTABLE_ENGINE_LEVEL;

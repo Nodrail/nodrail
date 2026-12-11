@@ -7,12 +7,19 @@
 //     - { action: dev }
 //     - { action: main, command: git status }
 //   step: dev        # the step taking the action, if any
+//   keys: { issue: ENG-1 }   # the run's key values
+//   history:         # earlier runs, for gates on saved queries
+//     - { keys: { issue: ENG-1 }, ago: 2h, run: [{ finished: reviewer, verdict: ship }] }
 import { z } from "zod";
+import { KEY_NAME, KEY_VALUE } from "./keys.ts";
+import type { HistoryReader } from "./query-requirement.ts";
+import { queryRuns } from "./step-reducer.ts";
+import { STEP_SINCE, sinceMs } from "./step-query.ts";
 import { describeToolCall } from "./actions.ts";
 import { isChange } from "./changes.ts";
 import { agentName, type RunContext, type RunEvent } from "./runs.ts";
 
-const at = "2026-01-01T00:00:00.000Z";
+const AT = "2026-01-01T00:00:00.000Z";
 const word = z.string().min(1).max(63);
 
 const shortEvent = z.union([
@@ -36,10 +43,50 @@ function changes(command: string | undefined) {
   return action ? isChange(action) : true;
 }
 
+const caseKeys = z.record(
+  z.string().regex(KEY_NAME),
+  z.string().regex(KEY_VALUE),
+);
+
 export const caseRun = {
   run: z.array(shortEvent).max(1000).optional(),
   step: word.optional(),
+  keys: caseKeys.optional(),
+  /** Earlier runs, each finished `ago` before now. */
+  history: z
+    .array(
+      z.strictObject({
+        keys: caseKeys.optional(),
+        ago: z
+          .string()
+          .regex(STEP_SINCE, "A time back such as 2h or 3d")
+          .default("1m"),
+        run: z.array(shortEvent).max(1000),
+      }),
+    )
+    .max(200)
+    .optional(),
 };
+
+type CaseHistory = NonNullable<
+  z.output<z.ZodObject<typeof caseRun>>["history"]
+>;
+
+/** The earlier runs as a reader of saved queries, as the hook's ledger would answer. */
+export function caseHistory(
+  history: CaseHistory | undefined,
+  now: Date,
+): HistoryReader {
+  const runs = (history ?? []).map((item, index) => {
+    const at = new Date(now.getTime() - sinceMs(item.ago)).toISOString();
+    return {
+      run: `history-${index + 1}`,
+      events: toRunContext(item.run, undefined, { keys: item.keys, at })!
+        .events,
+    };
+  });
+  return { answer: (query, at) => queryRuns(runs, query, { now: at }) };
+}
 
 /**
  * Each agent's steps are numbered in order, and an action belongs to the
@@ -49,8 +96,18 @@ export const caseRun = {
 export function toRunContext(
   run: ShortEvent[] | undefined,
   step: string | undefined,
+  { keys, at = AT }: { keys?: Record<string, string>; at?: string } = {},
 ): RunContext | null {
-  if (!run && !step) return null;
+  if (!run && !step && !keys) return null;
+  const pinned: RunEvent[] = Object.entries(keys ?? {}).map(
+    ([name, value]) => ({
+      type: "run.key",
+      at,
+      name,
+      value,
+      source: "case",
+    }),
+  );
   const open = new Map<string, string>();
   let count = 0;
   const events = (run ?? []).flatMap((item): RunEvent[] => {
@@ -101,9 +158,9 @@ export function toRunContext(
   const current = step ? agentName(step) : null;
   return {
     run: "test",
+    events: [...pinned, ...events],
     step: current
       ? { id: open.get(current) ?? `${current}-current`, agent: current }
       : null,
-    events,
   };
 }

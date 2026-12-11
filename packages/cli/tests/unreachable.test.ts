@@ -1,4 +1,4 @@
-// `unreachable: allow` (engine level 10) in the CLI: the lock asks for the
+// `unreachable: allow` (engine level 11) in the CLI: the lock asks for the
 // level, the review shows each entry that goes ahead when the control plane
 // can't answer, and `runs audit` and `status` read back what went ahead.
 import { parse } from "yaml";
@@ -7,7 +7,7 @@ import type { RunEvent } from "@nodrail/sdk";
 import { auditOf, auditText } from "../src/commands/audit.ts";
 import { project, RESOURCES } from "./support/setup-project.ts";
 
-const FAILS_OPEN = `- required_engine_version: 10
+const FAILS_OPEN = `- required_engine_version: 11
 - rule: Edit
   tool: files
   operation: file.edit
@@ -21,17 +21,17 @@ const FAILS_OPEN = `- required_engine_version: 10
 `;
 
 describe("unreachable: allow in a project", () => {
-  test("the lock asks for engine level 10, and the review shows what goes ahead unanswered", async () => {
+  test("the lock asks for engine level 11, and the review shows what goes ahead unanswered", async () => {
     const p = project({ ...RESOURCES, "policies/base.yaml": FAILS_OPEN });
     const locked = await p.run("policy", "lock");
     expect(locked.code, locked.err).toBe(0);
     expect(locked.out).toContain(
       "+ two-runs: goes ahead uncounted when the control plane can't answer (unreachable: allow)",
     );
-    expect(parse(p.read("nodrail.lock.yaml")).engine).toBe(10);
+    expect(parse(p.read("nodrail.lock.yaml")).engine).toBe(11);
     const plain = project();
     await plain.run("policy", "lock");
-    expect(parse(plain.read("nodrail.lock.yaml")).engine).toBeLessThan(10);
+    expect(parse(plain.read("nodrail.lock.yaml")).engine).toBeLessThan(11);
   });
 });
 

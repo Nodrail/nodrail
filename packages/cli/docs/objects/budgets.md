@@ -4,7 +4,7 @@ A budget limits how much agents may do: tool calls in a step, publications per r
 
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
-- **Declared in:** a rule file, as an entry with `budget:` (engine level 3; `count` and `sum` need 5; telemetry budgets need 6; `unreachable` needs 10).
+- **Declared in:** a rule file, as an entry with `budget:` (engine level 3; `count` and `sum` need 5; telemetry budgets need 6; `unreachable` needs 11).
 - **Counted by:** the hook, in the run ledger, for `across: run`; only the control plane for `across: environment` or `person` and for telemetry, so those need a project connected with `decide: cloud`.
 
 ## Minimal example

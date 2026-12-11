@@ -1,6 +1,6 @@
 // What a connected hook does when the control plane can't answer: blocks,
 // unless the entries the call needs are marked `unreachable: allow` (engine
-// level 10). Stops and pauses can't be: a call goes ahead only within the
+// level 11). Stops and pauses can't be: a call goes ahead only within the
 // grace of an answer that said its run and agent go ahead.
 import { createHash } from "node:crypto";
 import {
@@ -53,13 +53,13 @@ const limit = (unreachable = "") => `- run_limit: Two runs
 ${unreachable}`;
 
 /** A shared budget and a run limit that both go ahead unanswered. */
-const ALLOWED = `- required_engine_version: 10
+const ALLOWED = `- required_engine_version: 11
 ${rule}${budget("  unreachable: allow\n")}${limit("  unreachable: allow\n")}`;
 /** Only the run limit goes ahead unanswered: the budget still blocks. */
-const BUDGET_HOLDS = `- required_engine_version: 10
+const BUDGET_HOLDS = `- required_engine_version: 11
 ${rule}${budget()}${limit("  unreachable: allow\n")}`;
 /** Only the budget goes ahead unanswered: the run limit still blocks. */
-const LIMIT_HOLDS = `- required_engine_version: 10
+const LIMIT_HOLDS = `- required_engine_version: 11
 ${rule}${budget("  unreachable: allow\n")}${limit()}`;
 /** Today's policy: nothing goes ahead unanswered. */
 const DEFAULT = `- required_engine_version: 6
@@ -452,7 +452,7 @@ describe("the breaker", () => {
 });
 
 describe("unreachable in rule files", () => {
-  test("needs engine level 10, so older engines refuse the file", () => {
+  test("needs engine level 11, so older engines refuse the file", () => {
     const result = compilePolicies([
       {
         name: "rules.yaml",
@@ -461,7 +461,7 @@ describe("unreachable in rule files", () => {
     ]);
     expect(result.ok).toBe(false);
     expect(JSON.stringify(result)).toContain(
-      "unreachable needs required_engine_version: 10",
+      "unreachable needs required_engine_version: 11",
     );
     const limited = compilePolicies([
       {
@@ -470,7 +470,7 @@ describe("unreachable in rule files", () => {
       },
     ]);
     expect(JSON.stringify(limited)).toContain(
-      "unreachable needs required_engine_version: 10",
+      "unreachable needs required_engine_version: 11",
     );
   });
 
@@ -478,7 +478,7 @@ describe("unreachable in rule files", () => {
     const result = compilePolicies([
       {
         name: "rules.yaml",
-        text: `- required_engine_version: 10
+        text: `- required_engine_version: 11
 - budget: Per run
   id: per-run
   count: { tool: outbox, operation: publish }
@@ -496,10 +496,10 @@ describe("unreachable in rule files", () => {
 
   test("deny is the default: it compiles to what leaving it out does", () => {
     const left = compile(
-      `- required_engine_version: 10\n${rule}${budget()}${limit()}`,
+      `- required_engine_version: 11\n${rule}${budget()}${limit()}`,
     );
     const said = compile(
-      `- required_engine_version: 10\n${rule}${budget("  unreachable: deny\n")}${limit("  unreachable: deny\n")}`,
+      `- required_engine_version: 11\n${rule}${budget("  unreachable: deny\n")}${limit("  unreachable: deny\n")}`,
     );
     expect(said).toEqual(left);
   });
@@ -508,7 +508,7 @@ describe("unreachable in rule files", () => {
     const result = compilePolicies([
       {
         name: "rules.yaml",
-        text: `- required_engine_version: 10
+        text: `- required_engine_version: 11
 - path_lock: Migrations
   exclusive_paths: [db/**]
   unreachable: allow
@@ -519,9 +519,9 @@ describe("unreachable in rule files", () => {
   });
 
   test("a budget that goes ahead unanswered is a permission change that loosens", () => {
-    const before = compile(`- required_engine_version: 10\n${rule}${budget()}`);
+    const before = compile(`- required_engine_version: 11\n${rule}${budget()}`);
     const after = compile(
-      `- required_engine_version: 10\n${rule}${budget("  unreachable: allow\n")}`,
+      `- required_engine_version: 11\n${rule}${budget("  unreachable: allow\n")}`,
     );
     expect(permissionChanges(before, after)).toEqual([
       expect.objectContaining({

@@ -1,5 +1,5 @@
 // Which entries of a policy go ahead when the control plane can't answer
-// (`unreachable: allow`, engine level 10). Only what the control plane
+// (`unreachable: allow`, engine level 11). Only what the control plane
 // counts can say so: run limits, and budgets across the environment or
 // measured by telemetry. Stops, pauses and path locks never can. Pure and
 // free of Node APIs, so it runs in a browser too.

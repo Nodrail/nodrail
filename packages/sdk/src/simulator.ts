@@ -39,6 +39,12 @@ import {
 } from "./evaluator.ts";
 import { isPlainJson } from "./json.ts";
 import {
+  describeQueryNeed,
+  queryShortfall,
+  type HistoryReader,
+  type QueryNeed,
+} from "./query-requirement.ts";
+import {
   budgetState,
   explainBudget,
   explainGate,
@@ -78,6 +84,11 @@ export type SimulationInput = {
    */
   evidence?: EvidenceReader | null;
   /**
+   * Answers saved queries over finished runs, for requirements on them
+   * (engine level 10). Without it, every such requirement is unmet.
+   */
+  history?: HistoryReader | null;
+  /**
    * Who counts numeric budgets (version 4): `local` is this run's ledger.
    * Without one, a numeric budget that covers the call holds it.
    */
@@ -105,6 +116,15 @@ export type GateResult = {
   missing: Requirement[];
   /** Version 4: evidence requirements still unmet. */
   evidence?: EvidenceShortfall[];
+  /** Engine level 10: requirements on saved queries still unmet. */
+  queries?: QueryShortfall[];
+};
+
+/** A requirement on a saved query a gate still needs, and why. */
+export type QueryShortfall = {
+  need: QueryNeed;
+  index: number;
+  reason: string;
 };
 
 export type SimulationResult = Evaluation & {
@@ -187,7 +207,26 @@ type Checked = ReturnType<typeof checkInput> & {
   subject: Subject | null;
   values: ContractValues | null;
   evidence: EvidenceReader | null;
+  history: HistoryReader | null;
 };
+
+const queriesOf = (gate: PolicyGate): QueryNeed[] =>
+  "queries" in gate && gate.queries ? gate.queries : [];
+
+/** The requirements on saved queries of a gate that covers the action, unmet. */
+function unmetQueries(gate: PolicyGate, checked: Checked, applies: boolean) {
+  // A gate that doesn't cover the action never costs a read of the ledger.
+  if (!applies) return [];
+  return queriesOf(gate).flatMap((need, index) => {
+    const reason = queryShortfall(
+      need,
+      checked.run,
+      checked.history,
+      checked.now,
+    );
+    return reason === null ? [] : [{ need, index, reason }];
+  });
+}
 
 /** The evidence requirements of a gate the run hasn't met. */
 function unmetEvidence(gate: PolicyGate, checked: Checked, applies: boolean) {
@@ -222,6 +261,7 @@ function judgeGates(checked: Checked) {
     const applies = covers.outcome !== "none";
     const accountable = isAccountable(document);
     const evidence = accountable ? unmetEvidence(gate, checked, applies) : [];
+    const queries = accountable ? unmetQueries(gate, checked, applies) : [];
     return {
       gate,
       result: {
@@ -230,20 +270,30 @@ function judgeGates(checked: Checked) {
         applies,
         missing: unmetRequirements(gate, run, applies ? subject : null),
         ...(accountable ? { evidence } : {}),
+        ...(queries.length ? { queries } : {}),
       } satisfies GateResult,
     };
   });
 }
 
 const unmet = (result: GateResult) =>
-  result.missing.length > 0 || (result.evidence?.length ?? 0) > 0;
+  result.missing.length > 0 ||
+  (result.evidence?.length ?? 0) > 0 ||
+  (result.queries?.length ?? 0) > 0;
 
 /** Why a gate holds: its receipt requirements, then its evidence ones. */
 function gateWords(
   gate: ReturnType<typeof judgeGates>[number],
   checked: Checked,
 ) {
-  const evidence = gate.result.evidence ?? [];
+  const evidence = [
+    ...(gate.result.evidence ?? []).map(
+      ({ need, reason }) => `${describeEvidence(need)} (${reason})`,
+    ),
+    ...(gate.result.queries ?? []).map(
+      ({ need, reason }) => `${describeQueryNeed(need)} (${reason})`,
+    ),
+  ];
   const receipts = gate.result.missing.length
     ? hasContracts(checked.document)
       ? explainGate(
@@ -255,9 +305,7 @@ function gateWords(
       : explainGate(gate.gate, gate.result.missing)
     : null;
   if (!evidence.length) return receipts ?? explainGate(gate.gate, []);
-  const said = evidence
-    .map(({ need, reason }) => `${describeEvidence(need)} (${reason})`)
-    .join("; ");
+  const said = evidence.join("; ");
   return receipts
     ? `${receipts.replace(/\.$/, "")}; ${said}.`
     : `Gate ${declaredGateId(gate.gate)} needs ${said}.`;
@@ -311,6 +359,7 @@ export function simulate(input: SimulationInput): SimulationResult {
     subject: memo(input.subject),
     values: input.values ?? null,
     evidence: input.evidence ?? null,
+    history: input.history ?? null,
   };
   const { document, descriptor, now, run, values } = checked;
   const gates = judgeGates(checked);
