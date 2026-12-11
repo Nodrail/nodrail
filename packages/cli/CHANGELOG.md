@@ -1,5 +1,96 @@
 # Changelog
 
+## 0.14.0
+
+### Minor Changes
+
+- 5a19772: Agents take `maxTurns`, and `nodrail import` brings Claude Code plugins.
+
+  - **`maxTurns` on an Agent:** the most turns it takes before it stops, from 1 to 10000. `apply` writes it to Claude Code's agent file as `maxTurns`. Codex and Copilot have no per-agent turn limit, so `plan` says it isn't set there. It is a host-native limit: the policy hook, budgets and loop guards still judge every call. An agent revision changes only for an agent that sets it. `nodrail import` and an Agent read `from` a Claude Code file now carry `maxTurns`, and `nodrail eject` writes it.
+  - **`nodrail import --plugin <folder>`:** reads a Claude Code plugin's agents, skills and MCP servers as the project's own. A tool named as Claude Code names a plugin's (`mcp__plugin_<plugin>_<server>__<tool>`) is renamed as its connection names it. A server run from `${CLAUDE_PLUGIN_ROOT}` gets the plugin's folder in its place when the plugin is in the project, and isn't carried from one outside it. The plugin's hooks, commands and other parts are each named under "Can't carry over"; its hooks keep running beside Nodrail's hook while the plugin stays installed.
+  - **Every field import drops is named, with why:** `permissionMode` (what an agent may do is the policy's to decide), an agent's own `hooks` (put what they check in rules or checks) and `mcpServers` (declare them under `connections`), and any other field an Agent has no place for.
+
+- 8819c9a: Audit mode with no server. `connect: { decide: local, enforce: watch }` lets every call go ahead and records what the policy would have denied:
+
+  - The run ledger has a new `run.watched` record, with the rule, gate, budget or guard that would have denied the call, and why (`rule`, `gate`, `budget`, `guard` or `unmatched`). Readers from before this release skip it.
+  - `nodrail runs audit [--since 24h|7d|30d] [--json]` groups those records by rule, with counts, agents and operations.
+  - `nodrail import --watch` writes a `nodrail.yaml` that is already in audit mode. It also takes a repository with hooks or MCP servers and no agents: the Team it writes has no members.
+  - `nodrail connect --local [--watch]` connects a project with no server.
+  - `nodrail connect <url> --watch` sets `enforce: watch`.
+  - `nodrail plan` prints the audit-mode commands in a repository that has host setup and no `nodrail.yaml`, and on a watched project, how many calls would have been denied in the last 7 days.
+  - A Team may now have no members (`members: []`).
+
+  The setup guard still denies in audit mode, the lock still pins the mode, and `plan --require-active` still fails.
+
+  Fix: a call that went ahead in watch mode was recorded in the ledger as denied, with `change: false` and no budget use. Later gates and budgets therefore read a history that hadn't happened. It is now recorded as what happened: `outcome: allow`, its real `change` and its reservations. Runs reported to a server from watch mode now show these calls as allowed. The decision report still says `would_deny`.
+
+- 16d6cf8: A gate can require a saved query of the runs' steps: "the reviewer said ship for this issue in the last 7 days", with no custom hook (engine level 10, preview).
+
+  - **`requires: [{ query: <name>, per: key.<name>, where: { count: { min: 1 } } }]`:** `query` names a query under `queries:` in nodrail.yaml; `per` binds one of its key filters to this run's value of the key; `where` sets the least each measure must reach (default: `count` at least 1). The query reads one row: no `group_by` or `list`, only `count` and `sum(<path>)`. Only a lower bound is accepted, so a run the ledger lost can only keep the gate shut. It reads receipts, so it is agent-reported.
+  - **The hook reads only what the window needs:** run files written inside the query's `since`, each read whole; a line it can't read in any of them leaves the gate shut. A deny names the query, the key and its value, what it counted against the minimum, and `nodrail runs query <name> --key <key>=<value>` to see the steps.
+  - **`plan` carries only the queries a gate names** to the hook, in a generated `queries` entry, so a project that saves queries only to read them keeps its engine level. The lock asks for engine level 10 once a gate reads one. `contracts explain <gate>` says what the query counts and its authority.
+  - **`policy test --cases`:** a case gives its run's `keys`, and `history` lists earlier runs, each with `keys`, `ago` and `run`.
+  - **A control plane decides such a gate only once it lists `gate.query`.** None does yet: `apply`, `rules push` and the MCP `publish_rules` tool refuse to publish one to it, and each machine's hook decides it from its own ledger.
+
+- cc1ee78: Gates on fresh evidence by history (engine level 10). Evidence can be about a declared key (`subject: key.issue`), so "an approval for this issue" is a result the check runner or `nodrail evidence run` records for the run's own value. A check with `subject: none` reads it from `NODRAIL_KEY_<NAME>`. An evidence requirement takes `max_age` ("newer than 1h") and `count` ("two passing runs on this revision"). Each deny for missing or stale evidence now names what produces it: the MCP tool `nodrail_run_check` for a check's evidence, `nodrail evidence run` for other local evidence, and `nodrail evidence submit` with its flags for CI.
+- 3ff700e: `nodrail <command> --help` prints that command's lines and flags. `nodrail contracts test --cases <file>` runs contract test cases against the project offline and exits 1 when one fails. `login` and `whoami` warn about a token that never expires or can change the workspace. `nodrail plan` notes two declared Agents or plugin agents that runs and gates would read as one name.
+- a865916: Stability tiers. Stable: rules, receipt gates, the lock, `plan`, `apply`, `destroy` and the Claude Code hook; everything else is preview, and the contract grammar's memory, files, inventory, views and insights are grammar only. `nodrail plan` names each preview object the project uses, and the host when its hook is preview. Every object page, the objects README and `nodrail --help` say each one's tier.
+- dfade04: Connections can be remote MCP servers.
+
+  - **`connections.<name>.url`:** a remote MCP server at an `https://` URL, over streamable HTTP, in place of `command`. Every host starts `nodrail connection run <name>` as for a local connection; Nodrail carries its messages to that URL alone, follows no redirect, and the hook judges every call by the connection's name, so an operation you didn't declare is denied. No host file holds the URL or a header.
+  - **`headers` and `bearer`:** headers sent to the remote server, plain or secrets by reference (`fromEnv`, `fromKeychain`), read only when the host starts it; `bearer` sends one as `Authorization: Bearer <secret>`. `plan` names each secret and whether it is set.
+  - **A permission change:** `nodrail policy lock` lists a new remote server, or a new URL for one, under "Remote servers" with its operations, and a lock with one asks for engine level 9. `apply` checks the server's tools over HTTP before writing anything. A remote server's operations can't declare `input` or `output` yet.
+  - **`nodrail import`** carries an `https://` remote server from Claude Code, Codex or Copilot with its headers, each read from the variable it names, instead of listing it as not carried. An `http://` or SSE server is still listed, with why.
+
+- 008eb04: A run limit can count tool calls (engine level 12): `count: calls`, with a rule's matcher (`command`, or `tool`, `operation` and `resource`, with `condition`) saying which calls hold a slot.
+
+  - **Counted by the hook on this machine,** across the project (every worktree of this clone), in the same lease store as limits per key. A slot is held from the call's start to its outcome, or until its session's turn ends; a call whose outcome never comes holds it for 10 minutes. A full limit denies the call, naming the session that holds the oldest slot.
+  - **Per host:** Claude Code and Copilot give the slot back at every outcome. Codex has no failure event, so a call that fails keeps its slot until its turn ends; `plan` says so. A background call can't be counted, so the limit blocks it (or warns, with `mode: warn`).
+  - **`apply`** installs the outcome and turn hooks the hook gives slots back on, and the lock asks for engine 12.
+  - **Subagents:** a main agent's turn ending gives back only its own calls; a subagent's are given back by their outcomes or its stop. A call's lease is never renewed: it runs out 10 minutes after the call started.
+  - **A guard against mistakes:** the matcher sees commands as the agent spells them, so it can't stop an agent set on getting past it. A command sent to the background with `&` is blocked like `run_in_background`.
+  - **Older engines:** a nodrail before this one that rewrites the lease store drops the `kind` and `agent` it doesn't know, so such a lease is then renewed and given back as a dispatch's: keep every hook on one version.
+  - **Connected projects can't use one yet:** the server refuses a rules file with one, `plan` refuses it with `decide: cloud`, and `apply`, `rules push` and the MCP publish tool refuse to give it to a control plane that doesn't list `limit.calls`.
+
+- 101744a: A run limit can count across this machine (engine level 12): `across: machine` counts in every clone and worktree of the repository on it, whatever `count` says.
+
+  - **Kept at home:** `~/.nodrail/leases/<repository>/leases.json`, the repository named by a digest of its first root commit (before one, its origin, case ignored on GitHub, GitLab and Bitbucket; else its git folder), so no remote setting moves it, with the same lock and whole-file writes as a clone's store. The setup guard keeps agents' commands out of `~/.nodrail/leases`, and a store that can't be read refuses every call it counts.
+  - **One admission across stores:** a call refused by a limit across the machine gives back what it took in the clone, and the other way round, also when a store can't be read.
+  - **`nodrail stop`** gives back the stopped run's leases in the clone's store and the machine's.
+  - **`nodrail leases list --machine`** and **`nodrail leases release <session> --confirm-ended --machine`** read and free this machine's leases; `leases list` now says when a call holds a lease.
+  - **Connected projects can't use one yet:** `plan` refuses it with `decide: cloud`, and no control plane that doesn't list `limit.calls` is given it.
+
+- f8e8f92: A run limit can hold a call for a few seconds while another call holds its slot (engine level 12): `wait: <seconds>`, from 1 to 10.
+
+  - **Bounded, never for a person:** the hook looks at the lease stores every 250 ms without their locks, before it takes the run's lock, and asks for the slot only once every store looks free. A waiting call holds nothing. When the time is up it denies, naming the holder: `This call waited 5 s for a slot; retry after about 5 s.`
+  - **The cap fits every host:** the whole check keeps to its wait plus 1 s, lock waits included; with the run lock's 5 s that stays under Copilot's 20 s hook limit, past which a call goes through.
+  - **Only a limit the hook counts that denies:** sessions, dispatches or calls across the project, or anything across the machine, without `mode: warn`. A call refused by several limits waits for the least `wait` among them, and not at all when one doesn't wait.
+  - The docs now say "nothing waits for a person" where they said "nothing waits".
+
+- f892d6c: A failure policy for connected projects. By default a connected call the control plane can't answer is still blocked. Now a rule file can mark run limits, and budgets the control plane counts (`across: environment`, or telemetry), with `unreachable: allow` (engine level 11):
+
+  - While the control plane can't answer (no network, a time-out, an HTTP 5xx), a call those entries cover goes ahead uncounted. Every run limit that can deny, and every shared budget the call needs, must say `allow`.
+  - Stops and pauses can't be marked. A call goes ahead without an answer only within 30 seconds of the control plane last saying its run isn't stopped and its agent isn't paused. Path locks always block.
+  - The run ledger records each such call as a new `run.unreachable` entry, naming what it went past. `nodrail runs audit` lists these calls and `nodrail status` shows the last one. Readers from before this release skip the entry.
+  - A breaker: after a request that can't connect, or an access check that times out, each request for the next 10 seconds gets a 300 ms limit, so calls aren't each slowed by a full time-out. Every call is still asked, so a server that answers always reports a stop or a pause. It is kept in `~/.nodrail/reach/`, which no command an agent runs may write.
+  - A 3xx or 4xx is an answer and blocks. A reservation the control plane made, with a start it didn't answer, blocks.
+  - `plan` and `policy lock` list each entry that newly goes ahead unanswered. A lock with one asks for engine level 11.
+
+### Patch Changes
+
+- e6795ca: Doc links work from the installed package: a link to a file the package doesn't ship (another package's docs, a test fixture) is made absolute, pinned to the release's tag, when it is packed, and the pack check fails on any relative link that leads nowhere. The CLI ships `examples/otel-collector/strip-identity.yaml`, an OpenTelemetry Collector config that strips the email and account ids from Claude Code's and Codex's telemetry before it leaves the machine; telemetry.md says that without it the email leaves. The docs list every hook event `apply` installs per host, a capability matrix per host, and how to turn on audit mode (`connect: { decide: local, enforce: watch }`) with no server.
+- Updated dependencies [5a19772]
+- Updated dependencies [8819c9a]
+- Updated dependencies [16d6cf8]
+- Updated dependencies [cc1ee78]
+- Updated dependencies [e6795ca]
+- Updated dependencies [dfade04]
+- Updated dependencies [008eb04]
+- Updated dependencies [101744a]
+- Updated dependencies [f8e8f92]
+- Updated dependencies [f892d6c]
+  - @nodrail/sdk@0.17.0
+
 ## 0.13.2
 
 ### Patch Changes
