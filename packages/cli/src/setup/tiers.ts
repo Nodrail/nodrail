@@ -10,6 +10,7 @@ import {
 import { compilePolicies, type ProjectSetup } from "@nodrail/sdk/yaml";
 import { parse } from "yaml";
 import { readProject, type ProposedProject } from "../project/project.ts";
+import { keyNeedNotes } from "../contracts/check-subjects.ts";
 import { checkGateNotes } from "./check-gates.ts";
 import type { Runtime } from "./state.ts";
 
@@ -129,6 +130,7 @@ export function policyNotes(
 ) {
   return [
     ...checkGateNotes(input, policy.text ?? ""),
+    ...keyNeedNotes(policy.text),
     ...tierNotes({
       manifest: (input.proposed ?? readProject(input.root)).manifest,
       setup: policy.setup,

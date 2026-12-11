@@ -8,6 +8,7 @@ import {
   GENERAL_ENGINE_LEVEL,
   isRemote,
   QUERY_ENGINE_LEVEL,
+  readsHistory,
   readsQueries,
   REMOTE_CONNECTION_ENGINE_LEVEL,
   UNREACHABLE_ENGINE_LEVEL,
@@ -147,7 +148,10 @@ function engineFor(effective: string | null, resolution: ProjectResolution) {
     : null;
   if (compiled?.ok && usesUnreachable(compiled.document))
     return UNREACHABLE_ENGINE_LEVEL;
-  if (compiled?.ok && readsQueries(compiled.document))
+  if (
+    compiled?.ok &&
+    (readsQueries(compiled.document) || readsHistory(compiled.document))
+  )
     return QUERY_ENGINE_LEVEL;
   if (resolution.setup.connections.some((each) => isRemote(each.spec)))
     return REMOTE_CONNECTION_ENGINE_LEVEL;

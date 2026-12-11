@@ -30,6 +30,9 @@ const requirementEntry = z
     // its key bound to this run's value with `per`.
     query: z.string().optional(),
     per: z.string().optional(),
+    // Engine version 10: evidence only this recent, and this many times.
+    max_age: z.string().optional(),
+    count: z.number().optional(),
   })
   .refine(
     (entry) => {
@@ -38,6 +41,12 @@ const requirementEntry = z
       ).length;
       if (named !== 1) return false;
       if (entry.query === undefined && entry.per !== undefined) return false;
+      // Age and count read evidence events; a receipt's last step decides.
+      if (
+        entry.evidence === undefined &&
+        (entry.max_age !== undefined || entry.count !== undefined)
+      )
+        return false;
       return (
         entry.agent !== undefined ||
         (entry.verdict === undefined && entry.since === undefined)
@@ -45,7 +54,7 @@ const requirementEntry = z
     },
     {
       message:
-        "A requirement names an agent (with its verdict, a where, or both), an evidence with its authority, or a query",
+        "A requirement names an agent (with its verdict, a where, or both), an evidence with its authority (and its max_age or count), or a query",
     },
   );
 

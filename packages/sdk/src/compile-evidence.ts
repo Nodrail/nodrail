@@ -30,7 +30,10 @@ export function evidenceContracts(
         class: producer.class as "runtime-observed" | "externally-verified",
         verifier: producer.verifier ?? null,
       })),
-      subject: raw.subject === "revision" ? "revision" : "none",
+      subject:
+        raw.subject === "revision" || raw.subject?.startsWith("key.")
+          ? (raw.subject as EvidenceContract["subject"])
+          : "none",
     };
   }
   return found;

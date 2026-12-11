@@ -32,6 +32,7 @@ import {
   sha256,
   type Lock,
 } from "./lockfile.ts";
+import { refuseCheckSubjects } from "../contracts/check-subjects.ts";
 
 function readOptional(path: string) {
   try {
@@ -142,6 +143,7 @@ export function planProject(input: {
   });
   // The contracts go first, in their own entry: the hook reads them there.
   // The checks' pins go last: they name evidence the contracts declare.
+  refuseCheckSubjects(input.manifest, input.root);
   const checks = checksSource(input.manifest);
   const withEntry = (sources: PolicySource[]) => {
     const queries = queriesSource(input.manifest, sources);

@@ -16,6 +16,10 @@ import { UNIT } from "./shapes/limits.ts";
 const key = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/);
 const name = z.string().trim().min(1).max(120);
 const runName = key;
+/** `key.<name>` (engine level 10): one value of a declared key. */
+const keySubject = z.string().regex(/^key\.[a-z][a-z0-9_]{0,31}$/);
+/** A window back from now, as a step query's `since`: `30m`, `1h`, `7d`. */
+const window = z.string().regex(/^([1-9]\d{0,3})([mhd])$/);
 
 /**
  * A gate requirement on evidence (S05 on C01, version 4). Met by the latest
@@ -34,10 +38,27 @@ export const evidenceNeed = z
       "runtime-observed",
       "externally-verified",
     ]),
-    subject: z.literal("revision"),
+    /** Engine level 10 adds `key.<name>`: this run's value of the key. */
+    subject: z.union([z.literal("revision"), keySubject]),
+    /** Engine level 10: only events that finished this recently count. */
+    max_age: window.optional(),
+    /** Engine level 10: at least this many passing events about the subject. */
+    count: z.number().int().min(1).max(20).optional(),
   })
-  .strict();
+  .strict()
+  // Cloud reads neither keys, ages nor counts: such a need is local only.
+  .refine(
+    (need) =>
+      need.authority !== "externally-verified" ||
+      (need.subject === "revision" &&
+        need.max_age === undefined &&
+        need.count === undefined),
+    "Evidence read by key, age or count is runtime-observed at most",
+  );
 export type EvidenceNeed = z.infer<typeof evidenceNeed>;
+
+/** The producer id of the check runner (`nodrail mcp --allow-checks`). */
+export const CHECK_PRODUCER = "runtime:check";
 
 /** A local producer's id, as it records itself: `runtime:check`, `cli:evidence-run`. */
 export const producerId = z
@@ -74,7 +95,7 @@ export const evidenceContract = z
     contract: contractDigestText,
     shape: resolvedShape,
     producers: z.array(evidenceProducer).min(1).max(10),
-    subject: z.enum(["revision", "none"]),
+    subject: z.union([z.enum(["revision", "none"]), keySubject]),
   })
   .strict()
   .refine((value) => contractDigest("shape", value.shape) === value.contract, {

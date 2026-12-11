@@ -19,14 +19,14 @@ import { join } from "node:path";
 import { z } from "zod";
 import { withRunLock } from "./ledger.ts";
 import { openRegular } from "./regular-file.ts";
+import { KEY_NAME, KEY_VALUE } from "./keys.ts";
 import { issueList } from "./runs.ts";
 
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const time = z.iso.datetime({ offset: true });
 export const evidenceName = z.string().regex(/^[a-z][a-z0-9-]{0,62}$/);
 
-/** The producer id of the check runner (`nodrail mcp --allow-checks`). */
-export const CHECK_PRODUCER = "runtime:check";
+export { CHECK_PRODUCER } from "./accountable-document.ts";
 /** The producer id of `nodrail evidence run`. */
 export const EVIDENCE_RUN_PRODUCER = "cli:evidence-run";
 
@@ -45,10 +45,23 @@ export const evidenceEvent = z
         id: z.string().min(1).max(100),
       })
       .strict(),
-    /** The revision the work was at before and after; null when it changed or can't be read. */
+    /**
+     * What the result is about: the revision the work was at before and
+     * after (null when it changed or can't be read), or (engine level 10)
+     * one value of a declared key. A reader that knows only revisions
+     * skips a line about a key: it is never about its revision.
+     */
     subject: z
-      .object({ kind: z.literal("revision"), digest })
-      .strict()
+      .union([
+        z.object({ kind: z.literal("revision"), digest }).strict(),
+        z
+          .object({
+            kind: z.literal("key"),
+            key: z.string().regex(KEY_NAME),
+            value: z.string().regex(KEY_VALUE),
+          })
+          .strict(),
+      ])
       .nullable(),
     observed: z
       .object({

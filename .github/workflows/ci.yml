@@ -27,6 +27,20 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Windows runners keep the OS on C:, where TEMP is, and some minutes
+      # after boot a Defender signature update sets the Storage Service
+      # writing to C: for a minute or more. Tests that make their projects
+      # in TEMP then stall on the disk and time out, whichever were running.
+      # D: is the runner's work drive. The folder is named like Windows' own
+      # Temp: a `tmp` above every project would match Git Bash's /tmp.
+      - if: runner.os == 'Windows'
+        name: Keep temporary files on the work drive
+        shell: pwsh
+        run: |
+          $temp = Join-Path $env:RUNNER_TEMP temp
+          New-Item -ItemType Directory -Force $temp | Out-Null
+          "TEMP=$temp" >> $env:GITHUB_ENV
+          "TMP=$temp" >> $env:GITHUB_ENV
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:

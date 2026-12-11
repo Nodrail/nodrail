@@ -230,19 +230,7 @@ function evidenceNeed(registry: Registry, raw: unknown, at: Path) {
       [...at, "authority"],
       `No producer of ${need.evidence} is ${need.authority}`,
     );
-  if (need.subject === "revision" && declared.subject !== "revision")
-    registry.report(
-      "subject",
-      [...at, "subject"],
-      `${need.evidence} isn't bound to a revision; declare subject: revision on it`,
-    );
-  // v1: an old result never opens a gate for new work.
-  if (need.subject !== "revision")
-    registry.report(
-      "subject",
-      [...at, "subject"],
-      "An evidence requirement says subject: revision, so only evidence about the current work counts",
-    );
+  evidenceSubject(registry, need, declared.subject, at);
   // Cloud keeps no secret path of evidence, so a condition on one could never be evaluated there.
   for (const path of Object.keys(need.where ?? {}))
     if (secretPath(found.shape, path))
@@ -258,8 +246,53 @@ function evidenceNeed(registry: Registry, raw: unknown, at: Path) {
     {
       authority: need.authority,
       subject: need.subject ?? null,
+      ...(need.count === undefined ? {} : { count: need.count }),
+      ...(need.max_age === undefined ? {} : { max_age: need.max_age }),
     },
   );
+}
+
+/**
+ * An evidence requirement names its subject, as its evidence declares it:
+ * `revision`, so an old result never opens a gate for new work, or
+ * `key.<name>`, this run's value of a declared key. Read by age, count or
+ * key, only this machine's events count for now: Cloud's answer reads
+ * none of them, so an externally-verified one would be met regardless.
+ */
+function evidenceSubject(
+  registry: Registry,
+  need: z.infer<typeof evidenceRequirement>,
+  declared: string,
+  at: Path,
+) {
+  const subject = need.subject;
+  if (subject === undefined)
+    return registry.report(
+      "subject",
+      [...at, "subject"],
+      "An evidence requirement says subject: revision, so only evidence about the current work counts",
+    );
+  if (subject !== declared)
+    return registry.report(
+      "subject",
+      [...at, "subject"],
+      `${need.evidence} is about ${declared}; declare subject: ${subject} on it, or require subject: ${declared}`,
+    );
+  const key = subject.startsWith("key.") ? subject.slice(4) : null;
+  if (key !== null && !Object.hasOwn(registry.manifest.keys ?? {}, key))
+    registry.report(
+      "unknown-reference",
+      [...at, "subject"],
+      `No key named ${key} is declared`,
+    );
+  const local =
+    key !== null || need.count !== undefined || need.max_age !== undefined;
+  if (local && need.authority === "externally-verified")
+    registry.report(
+      "authority",
+      [...at, "authority"],
+      "Evidence read by key, age or count is read from this machine's events: require runtime-observed or less",
+    );
 }
 
 // C03: a budget summing one typed numeric argument or result.
