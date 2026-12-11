@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.16.1
+
+- Ship the hook from `@nodrail/sdk` 0.16.1: jobs, webhooks and run lifecycle reporting (preview), agent revisions on each step, `op: matches` rules that judge any word of a command, and a security fix: the setup guard now follows `cd` in a chained command (`cd .. && rm nodrail.yaml` from a subfolder was let through).
+
 ## 0.14.0
 
 - Ship the hook from `@nodrail/sdk` 0.14.0: Codex subagent receipts and usage cost estimates, declared receipt shapes and keys, issue-scoped run limits, checks the hook runs itself as evidence, and a `recorded: false` marker for calls with no rules decision.
