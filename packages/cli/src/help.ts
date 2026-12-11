@@ -186,4 +186,5 @@ const FLAG_HELP: Record<string, string> = {
   event: "The event, as a JSON file, that fills the brief",
   "github-event": "In a job's GitHub workflow, the event's name",
   cases: "A YAML file of contract test cases",
+  plugin: "A Claude Code plugin's folder to read; repeat for more",
 };
