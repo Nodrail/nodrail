@@ -16,6 +16,7 @@ import {
   heldBy,
   holdsSlot,
   perCall,
+  subagentEnd,
 } from "./call-limits.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
@@ -31,7 +32,12 @@ import type { HostDenial } from "./host-denial.ts";
 import { dispatchEnd, dispatchStart, turnEnd } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
 import { legacyGroup, type KeyLimitOf } from "./lease-carry.ts";
-import { leaseExpiry, type FullLease, type LeaseClaim } from "./lease-store.ts";
+import {
+  leaseExpiry,
+  type FullLease,
+  type LeaseClaim,
+  type LeaseRelease,
+} from "./lease-store.ts";
 import {
   admitAcross,
   countsOnMachine,
@@ -54,6 +60,11 @@ import { runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
 
 export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
+export {
+  releaseDispatchOutcome,
+  releaseSubagentCalls,
+} from "./lease-give-back.ts";
+import { giveBack, keyLimitsOf, onMachine } from "./lease-give-back.ts";
 
 /** Where the hook is: its policy, whether a control plane counts runs, and its settings. */
 export type RunLimitPlace = {
@@ -77,13 +88,6 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
       ? `Nodrail: warning: run limit ${limit.id} isn't counted here: ${COORDINATION_NEEDS_CONNECTION}.`
       : `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
   );
-
-/** The limits counted here per key: whose an earlier nodrail's key leases are. */
-const keyLimitsOf = (document: PolicyDocument): KeyLimitOf[] =>
-  runLimitsOf(document).flatMap((limit) => {
-    const key = countedLocally(limit) ? limitPer(limit)?.key : undefined;
-    return key === undefined ? [] : [{ id: limit.id, key }];
-  });
 
 /** A run named by a session id is never shown, as the control plane doesn't. */
 const shown = (run: string) => (run.startsWith("session:") ? null : run);
@@ -216,10 +220,6 @@ function renew(event: Record<string, unknown>, place: Here) {
   }
 }
 
-/** Whether this machine's store is asked: a limit here counts across it. */
-const onMachine = (document: PolicyDocument) =>
-  countsOnMachine(runLimitsOf(document).filter(countedLocally));
-
 /**
  * The limits this machine counts, for one sign of life of a session: the
  * leases its run and, on a dispatch, the dispatch take, keep or give back,
@@ -268,6 +268,7 @@ function countHere(
       claims,
       counted: limits.filter((limit) => !perCall(limit)),
       attempt: place.attemptId,
+      agent: nonEmptyText(event.agent_id) ?? undefined,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
       keyLimits: keyLimitsOf(place.document),
     });
@@ -285,56 +286,6 @@ function countHere(
     ...answers,
     ...(dispatched ? [{ dispatchClaims: [place.attemptId] }] : []),
   ]);
-}
-
-/**
- * Gives back what the host says has ended: a dispatch at its outcome, a
- * session's dispatches as its turn ends, and all it holds as it ends.
- * Never blocks: what isn't given back now still runs out on its own.
- */
-function giveBack(
-  event: Record<string, unknown>,
-  env: Environment,
-  keyLimits?: readonly KeyLimitOf[],
-  { calls = false, machine = false } = {},
-) {
-  // Any call's outcome ends its place, when a limit here counts calls.
-  const ended = dispatchEnd(event) ?? (calls ? callEnd(event) : null);
-  const turn = turnEnd(event);
-  if (!ended && !turn) return null;
-  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  const session = ended?.session ?? turn!;
-  try {
-    releaseAcross(
-      leaseStores(cwd, env, machine),
-      ended
-        ? { session, call: ended.call }
-        : { session, dispatches: event.hook_event_name !== "SessionEnd" },
-      keyLimits,
-    );
-    return null;
-  } catch (error) {
-    return `Nodrail: a run limit lease couldn't be given back (${(error as Error).message}); it stays counted until it runs out.\n`;
-  }
-}
-
-/** A dispatch's outcome gives its lease back; what can't be given back is said. */
-export function releaseDispatchOutcome(
-  event: Record<string, unknown>,
-  place: { env: Environment; document?: PolicyDocument },
-) {
-  const calls = !!place.document && countsCallsHere(place.document);
-  return dispatchEnd(event) || (calls && callEnd(event))
-    ? giveBack(
-        event,
-        place.env,
-        place.document && keyLimitsOf(place.document),
-        {
-          calls,
-          machine: !!place.document && onMachine(place.document),
-        },
-      )
-    : null;
 }
 
 /** Gives back the leases one admission took, once its call is denied after all. */

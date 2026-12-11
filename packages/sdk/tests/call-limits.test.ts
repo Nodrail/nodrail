@@ -3,7 +3,11 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
-import { releaseDispatchOutcome, runLimitGate } from "../src/hook-run-limit.ts";
+import {
+  releaseDispatchOutcome,
+  releaseSubagentCalls,
+  runLimitGate,
+} from "../src/hook-run-limit.ts";
 import { compilePolicies } from "../src/yaml.ts";
 import { runLimitsOf } from "../src/policies.ts";
 
@@ -270,6 +274,104 @@ describe("a limit that counts calls at the hook", () => {
     );
     expect(warned.refusal).toBeUndefined();
     expect(warned.warning).toContain("can't count this call");
+  });
+
+  test("a session's other activity never renews a call's lease: it runs out 10 minutes after the call", () => {
+    const cwd = clone();
+    for (const session of ["a", "b"])
+      runLimitGate(
+        event(cwd, { session_id: session, tool_use_id: `${session}1` }),
+        place(cwd),
+      );
+    for (const minutes of [2, 5, 9])
+      for (const session of ["a", "b"])
+        runLimitGate(
+          event(cwd, {
+            session_id: session,
+            tool_use_id: `${session}-ls-${minutes}`,
+            tool_input: { command: "ls" },
+          }),
+          place(cwd, minutes),
+        );
+    expect(
+      runLimitGate(
+        event(cwd, { session_id: "c", tool_use_id: "c1" }),
+        place(cwd, 9.5),
+      ).refusal,
+    ).toContain("2 of 2");
+    expect(
+      runLimitGate(
+        event(cwd, { session_id: "c", tool_use_id: "c2" }),
+        place(cwd, 10.5),
+      ).refusal,
+    ).toBeUndefined();
+  });
+
+  test("the main agent's turn end keeps a subagent's call; the subagent's stop gives it back", () => {
+    const cwd = clone();
+    const one = compile(`- required_engine_version: 12
+- run_limit: One heavy suite
+  id: heavy
+  max_active_runs: 1
+  count: calls
+  command: { prefix: ./heavy.sh }`);
+    if (!one.ok) throw new Error(JSON.stringify(one.issues));
+    const here = { ...place(cwd), document: one.document };
+    const sub = (agent: string, id: string) =>
+      runLimitGate(
+        event(cwd, { session_id: "a", agent_id: agent, tool_use_id: id }),
+        here,
+      );
+    expect(sub("sub1", "x1").refusal).toBeUndefined();
+    for (const name of ["Stop", "UserPromptSubmit"])
+      runLimitGate(
+        JSON.stringify({ hook_event_name: name, session_id: "a", cwd }),
+        here,
+      );
+    expect(sub("sub2", "x2").refusal).toContain("1 of 1");
+    // Another subagent's stop gives back nothing of sub1's.
+    releaseSubagentCalls(
+      {
+        hook_event_name: "SubagentStop",
+        session_id: "a",
+        agent_id: "sub2",
+        cwd,
+      },
+      here.env,
+    );
+    expect(sub("sub2", "x3").refusal).toContain("1 of 1");
+    releaseSubagentCalls(
+      {
+        hook_event_name: "SubagentStop",
+        session_id: "a",
+        agent_id: "sub1",
+        cwd,
+      },
+      here.env,
+    );
+    expect(sub("sub2", "x4").refusal).toBeUndefined();
+  });
+
+  test("a command sent to the background with & is blocked; redirections are not", () => {
+    const cwd = clone();
+    for (const command of [
+      "./heavy.sh &",
+      "nohup ./heavy.sh &",
+      "./heavy.sh & echo started",
+    ])
+      expect(
+        runLimitGate(
+          event(cwd, { tool_use_id: command, tool_input: { command } }),
+          place(cwd),
+        ).refusal,
+      ).toContain("sent to the background with &");
+    for (const command of ["./heavy.sh 2>&1", "./heavy.sh && echo ok"])
+      expect(
+        runLimitGate(
+          event(cwd, { tool_use_id: command, tool_input: { command } }),
+          place(cwd),
+        ).refusal,
+      ).toBeUndefined();
   });
 
   test("a call refused by a full limit takes no place, and a session's own calls each hold one", () => {

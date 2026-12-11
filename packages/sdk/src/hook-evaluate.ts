@@ -21,6 +21,7 @@ import {
 } from "./hook-budget-standing.ts";
 import { nonEmptyText } from "./text.ts";
 import {
+  releaseSubagentCalls,
   rollbackDeniedDispatch,
   runLimitGate,
   runLimitPlace,
@@ -249,7 +250,18 @@ async function beforeCalls(
   return recordHookStep(event.step, base, { ...context, standing });
 }
 
+/** A step, recorded; a subagent's stop also gives back what its calls hold, runs or not. */
 async function recordHookStep(
+  step: string,
+  base: LocalHookOptions,
+  context: Parameters<typeof stepRecorded>[2],
+) {
+  const ended = releaseSubagentCalls(parseEvent(step) ?? {}, context.env);
+  const result = await stepRecorded(step, base, context);
+  return ended ? { ...result, stderr: `${result.stderr}${ended}` } : result;
+}
+
+async function stepRecorded(
   step: string,
   base: LocalHookOptions,
   context: {

@@ -73,15 +73,17 @@ imports:
   command: { prefix: pnpm test:e2e }
 ```
 
-A third call is denied, naming the session that holds the oldest slot, and retrying works once one ends. A slot is given back at the call's outcome (Claude Code's `PostToolUse` or `PostToolUseFailure`, Codex's and Copilot's `postToolUse`), or when its session's turn ends. A call whose outcome never comes (its process was killed) holds its slot for 10 minutes. On each host:
+A third call is denied, naming the session that holds the oldest slot, and retrying works once one ends. A slot is given back at the call's outcome (Claude Code's `PostToolUse` or `PostToolUseFailure`, Codex's and Copilot's `postToolUse`), or when its session's turn ends. A call whose outcome never comes (its process was killed) holds its slot for 10 minutes from its start: nothing else its session does renews it. A subagent's call is given back by its outcome or its subagent's stop, not by the main agent's turn ending, as a background subagent works on past it. On each host:
 
 - **Claude Code and Copilot:** every outcome gives the slot back.
 - **Codex:** it has no failure event, so a call that fails keeps its slot until its turn ends or for 10 minutes. `plan` says so.
-- **A background call** (`run_in_background: true`) has no outcome the hook sees, so a limit that counts calls blocks it, or warns with `mode: warn`.
+- **A background call** (`run_in_background: true`, or a command a lone `&` sends to the background, `nohup` included) ends before its work does, so a limit that counts calls blocks it, or warns with `mode: warn`.
+
+**It guards against mistakes, not a determined agent.** The agent spells its commands, and the matcher sees only how a command is spelled: a script that runs the suite, a redirection the engine can't take apart, or a shell function hides it from a `command` matcher. Count calls to keep well-meaning agents from overloading a machine; keep what must never run with a deny rule and a sandbox.
 
 ## A limit across this machine
 
-`across: machine` counts in every clone and worktree of the repository on this machine: the repository is named by its origin's host/owner/name (without a remote, by its git folder). Its leases are kept in `~/.nodrail/leases/<repository>/leases.json`, under the same lock, written whole, with values and session ids only as digests. The setup guard keeps agents' commands out of `~/.nodrail/leases`, and a store that can't be read refuses every call it counts. It counts whatever `count` says, runs included: a run's sessions on this machine. Outside a Git repository it can't name the repository, so it blocks. `nodrail leases list --machine` shows its leases, and `nodrail leases release <session> --confirm-ended --machine` frees a session's.
+`across: machine` counts in every clone and worktree of the repository on this machine: the repository is named by the first root commit of what it has checked out, so no remote setting moves it. Before its first commit it is named by its origin's host/owner/name (case ignored on GitHub, GitLab and Bitbucket), and without a remote by its git folder. A fork shares its upstream's store, as they share a root; a branch with a history of its own (an orphan branch) counts in another one. Its leases are kept in `~/.nodrail/leases/<repository>/leases.json`, under the same lock, written whole, with values and session ids only as digests. The setup guard keeps agents' commands out of `~/.nodrail/leases`, and a store that can't be read refuses every call it counts. It counts whatever `count` says, runs included: a run's sessions on this machine. Outside a Git repository it can't name the repository, so it blocks. `nodrail leases list --machine` shows its leases, and `nodrail leases release <session> --confirm-ended --machine` frees a session's. `nodrail stop` gives back the stopped run's leases in both stores, as other clones don't read its ledger. Code the agent runs (not its commands, which the guard checks) can still delete the store and free every slot: like every local limit, it guards against mistakes.
 
 ## Fields
 
