@@ -358,8 +358,9 @@ function holderReason(limit: FullRunLimit) {
       oldest,
       free: `Stop that run in the console or end its session; ${lapse}`,
     };
+  const machine = limit.across === "machine" ? " --machine" : "";
   const ended = holder.session
-    ? ` If that session has ended, \`nodrail leases release ${holder.session} --confirm-ended\` frees it now.`
+    ? ` If that session has ended, \`nodrail leases release ${holder.session} --confirm-ended${machine}\` frees it now.`
     : "";
   if (count === "dispatches")
     return {

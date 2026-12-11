@@ -115,6 +115,7 @@ describe("a run limit across this machine", () => {
     expect(third.refusal).toContain(
       "run limit heavy: 2 of 2 calls are active in machine",
     );
+    expect(third.refusal).toMatch(/--confirm-ended --machine`/);
     expect(
       runLimitGate(call(other, "s4", "t4"), place(home)).refusal,
     ).toBeUndefined();
