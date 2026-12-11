@@ -17,6 +17,7 @@ import { sourceOf, type BudgetMeasure } from "./policies.ts";
 import { pick, type Path, type Place, type Where } from "./positions.ts";
 import { otherwiseProblem } from "./removed-syntax.ts";
 import { isTelemetryEntry, telemetryFields } from "./compile-telemetry.ts";
+import { compileQueryNeeds } from "./compile-queries.ts";
 import { TELEMETRY_ENGINE_LEVEL } from "./telemetry-budget.ts";
 
 type Used = { lists: Set<string>; macros: Set<string> };
@@ -114,6 +115,7 @@ function requirements(
 /** Gates as the evaluator's gates, one per resource or list item, like rules. */
 export function compileGates(compiling: Compiling, rules: RuleCompiler) {
   const results: Compiled[] = [];
+  const queries = compileQueryNeeds(compiling);
   for (const [name, gate] of compiling.state.gates) {
     const { requires, otherwise, ...match } = gate;
     if (gate.enabled === false) {
@@ -144,10 +146,17 @@ export function compileGates(compiling: Compiling, rules: RuleCompiler) {
     }
     const added = contractFields(name, gate, compiling);
     const needs = requirements(gate, requires ?? [], compiling, added.needs);
+    const read = queries.get(name);
+    if (read === null) continue;
     for (const item of rules.compile(name, asRule, compiling))
       results.push({
         ...item,
-        output: { ...item.output, requires: needs, ...added.fields },
+        output: {
+          ...item.output,
+          requires: needs,
+          ...added.fields,
+          ...(read ? { queries: read } : {}),
+        },
       });
   }
   return results;

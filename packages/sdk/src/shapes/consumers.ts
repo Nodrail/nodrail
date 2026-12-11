@@ -59,12 +59,17 @@ function ruleScope(registry: Registry, item: PolicyItem): Scope {
   return { roots, prefixed: true };
 }
 
+/** A requirement on a saved query (engine level 10) reads no contract. */
+const onQuery = (r: unknown): r is object =>
+  typeof r === "object" && r !== null && "query" in r;
+
 const usesContracts = (item: PolicyItem) =>
   Boolean(item.where || item.sum || item.unit) ||
   (item.requires ?? []).some(
     (r) =>
       typeof r === "object" &&
       r !== null &&
+      !onQuery(r) &&
       ["where", "authority", "subject", "evidence"].some((key) => key in r),
   );
 
@@ -74,6 +79,7 @@ const usesGeneral = (item: PolicyItem) =>
     (r) =>
       typeof r === "object" &&
       r !== null &&
+      !onQuery(r) &&
       !("evidence" in r) &&
       !("verdict" in r),
   );
@@ -329,6 +335,8 @@ function policyEntry(registry: Registry, item: PolicyItem, at: Path) {
   if (item.gate !== undefined)
     (item.requires ?? []).forEach((raw, index) => {
       const here = [...at, "requires", index];
+      // Compiled with the gate (compile-queries.ts), never against a contract.
+      if (onQuery(raw)) return;
       if (typeof raw === "object" && raw !== null && "evidence" in raw)
         evidenceNeed(registry, raw, here);
       else receiptNeed(registry, raw, here);

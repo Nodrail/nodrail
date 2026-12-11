@@ -167,3 +167,10 @@ export {
   type SourceAgent,
 } from "./agent-formats.ts";
 export { isWrittenPlace } from "./project-setup-paths.ts";
+export { QUERY_ENGINE_LEVEL } from "./query-entry.ts";
+export {
+  boundQuery,
+  describeQueryNeed,
+  readsQueries,
+  type QueryNeed,
+} from "./query-requirement.ts";

@@ -465,6 +465,8 @@
       "requires[].agent",
       "requires[].authority",
       "requires[].evidence",
+      "requires[].per",
+      "requires[].query",
       "requires[].since",
       "requires[].since.list",
       "requires[].since[]",
@@ -589,6 +591,10 @@
       "sources",
       "sources.evidence",
       "sources.evidence.*"
+    ],
+    "rule file: queries": [
+      "queries",
+      "queries.*"
     ],
     "lock: contracts": [
       "dialect",

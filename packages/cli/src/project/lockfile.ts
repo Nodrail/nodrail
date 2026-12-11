@@ -7,6 +7,8 @@ import {
   compilePolicies,
   GENERAL_ENGINE_LEVEL,
   isRemote,
+  QUERY_ENGINE_LEVEL,
+  readsQueries,
   REMOTE_CONNECTION_ENGINE_LEVEL,
   usesGeneralForm,
   type Catalog,
@@ -133,16 +135,19 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
  * what every lock has said since locks have had a level, 6 once the
  * effective policy uses level 6 syntax (document version 5), or 7 once it
  * has a requirement with only `where` or a receipt with no verdict role,
- * and 9 once a connection is a remote server. A project that uses none of
+ * 9 once a connection is a remote server, and 10 once a gate reads a
+ * saved query. A project that uses none of
  * it keeps its lock byte for byte.
  */
 function engineFor(effective: string | null, resolution: ProjectResolution) {
+  const compiled = effective
+    ? compilePolicies([{ name: "effective.yaml", text: effective }])
+    : null;
+  if (compiled?.ok && readsQueries(compiled.document))
+    return QUERY_ENGINE_LEVEL;
   if (resolution.setup.connections.some((each) => isRemote(each.spec)))
     return REMOTE_CONNECTION_ENGINE_LEVEL;
-  if (!effective) return ACCOUNTABLE_ENGINE_LEVEL;
-  const compiled = compilePolicies([
-    { name: "effective.yaml", text: effective },
-  ]);
+  if (!compiled) return ACCOUNTABLE_ENGINE_LEVEL;
   if (compiled.ok && usesGeneralForm(compiled.document))
     return GENERAL_ENGINE_LEVEL;
   return compiled.ok &&

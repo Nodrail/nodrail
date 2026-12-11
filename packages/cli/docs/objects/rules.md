@@ -1,6 +1,6 @@
 # Rules (rule files, Policy and PolicyBinding)
 
-A rule allows or denies one kind of tool call: a shell command, a file read, a connection's operation, starting a subagent. Rules live in rule files, YAML lists that also hold the entries built on them: [gates](gates.md), [budgets](budgets.md), [loop guards](guards.md), [run limits](run-limits.md) and [path locks](path-locks.md), plus `list`, `macro`, `contracts` and `sources` entries. The project's `imports` compile every rule file, in order, into one effective policy that the hook reads. Every matching rule counts, deny beats allow, and a call no rule allows is blocked. Nothing waits for a person.
+A rule allows or denies one kind of tool call: a shell command, a file read, a connection's operation, starting a subagent. Rules live in rule files, YAML lists that also hold the entries built on them: [gates](gates.md), [budgets](budgets.md), [loop guards](guards.md), [run limits](run-limits.md) and [path locks](path-locks.md), plus `list`, `macro`, `contracts`, `sources` and `queries` entries. The project's `imports` compile every rule file, in order, into one effective policy that the hook reads. Every matching rule counts, deny beats allow, and a call no rule allows is blocked. Nothing waits for a person.
 
 **Stability: stable.** It changes only in a major release, with a migration. See [Stability tiers](README.md#stability-tiers).
 
@@ -156,9 +156,9 @@ Write the docs page you were asked for.
 
 ### `required_engine_version`
 
-| Field                     | Type   | Default | Meaning                                                                                                                                                                                                                                                                                                                |
-| ------------------------- | ------ | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `required_engine_version` | 1 to 8 | 1       | The engine level the file needs; an older engine refuses the file rather than ignore what it can't read. 2: `contains` with a list. 3: gates, budgets. 4: contracts, `where`. 5: evidence, numeric budgets. 6: guards, run limits, path locks, telemetry budgets. 7: requirements with only `where`. 8: `op: matches`. |
+| Field                     | Type    | Default | Meaning                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ------------------------- | ------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `required_engine_version` | 1 to 10 | 1       | The engine level the file needs; an older engine refuses the file rather than ignore what it can't read. 2: `contains` with a list. 3: gates, budgets. 4: contracts, `where`. 5: evidence, numeric budgets. 6: guards, run limits, path locks, telemetry budgets. 7: requirements with only `where`. 8: `op: matches`. 9: remote connections (asked for by the lock). 10: `queries` entries and requirements on a saved query. |
 
 ### `rule`
 
@@ -201,7 +201,7 @@ Write the docs page you were asked for.
 
 A macro's `condition[]` is written as a rule's.
 
-### `contracts` and `sources`
+### `contracts`, `sources` and `queries`
 
 | Field                                                  | Type                       | Default | Meaning                                                                                                                                                                                    |
 | ------------------------------------------------------ | -------------------------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -214,6 +214,7 @@ A macro's `condition[]` is written as a rule's.
 | `contracts.agents.<agent>.brief`                       | as an Agent's `spec.brief` | none    | The brief this agent is started with.                                                                                                                                                      |
 | `contracts.connections.<name>.operations.<tool>.input` | a shape's name             | none    | A connection operation's arguments. `output` is refused here: only a mediated connection reads it.                                                                                         |
 | `sources.evidence.<name>`                              | a producer id              | none    | Pin an evidence to the one local producer whose events count: `runtime:check` (the check runner) or `cli:evidence-run` (level 5). `plan` writes one for every declared [check](checks.md). |
+| `queries.<name>`                                       | a [query](queries.md)      | none    | A saved query a gate's `requires[].query` reads (level 10). `plan` writes one with each query `nodrail.yaml` declares that a gate names, and only those.                                   |
 
 ### Policy and PolicyBinding resources
 

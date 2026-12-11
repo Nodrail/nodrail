@@ -14,6 +14,7 @@ import {
   type TouchTarget,
 } from "./hook-touches.ts";
 import { hookEvidence } from "./hook-evidence.ts";
+import { hookHistory } from "./hook-history.ts";
 import { told } from "./hook-telemetry.ts";
 import { readRun } from "./ledger.ts";
 import {
@@ -66,14 +67,10 @@ export async function decideCall(
   const { caller, accessWarning } = context;
   const coordinated = { document: run.document, connected: !!input.target };
   const integrity = watch ? toolIntegrity(event, base) : null;
-  const evidence =
+  const reads =
     integrity || caller.accessRefusal
-      ? null
-      : await hookEvidence(event, base, {
-          env,
-          file: run.values.evidence,
-          config: connected ? connected.evidence : undefined,
-        });
+      ? { evidence: null, history: null }
+      : await readersOf(event, input);
   // Rules that keep no ledger still honour a local `nodrail stop`.
   const stopped = unledgeredStop(event, env, {
     ledgered: runs || !!base.controlPlaneStops,
@@ -84,7 +81,7 @@ export async function decideCall(
     ...caller,
     ...stopped,
     watch: watch && !integrity && !caller.accessRefusal,
-    evidence,
+    ...reads,
   };
   const prepared = caller.accessRefusal
     ? options
@@ -124,6 +121,19 @@ export async function decideCall(
     return watch && !caller.accessRefusal
       ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
       : result;
+  };
+}
+
+/** What the call's gates read: evidence, and the history saved queries answer from. */
+async function readersOf(event: string, input: CallInput) {
+  const { run, base, env, connected } = input;
+  return {
+    evidence: await hookEvidence(event, base, {
+      env,
+      file: run.values.evidence,
+      config: connected ? connected.evidence : undefined,
+    }),
+    history: hookHistory(event, base.document, env),
   };
 }
 

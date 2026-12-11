@@ -702,6 +702,12 @@
                 },
                 "evidence": {
                   "type": "string"
+                },
+                "query": {
+                  "type": "string"
+                },
+                "per": {
+                  "type": "string"
                 }
               },
               "additionalProperties": false
@@ -1282,6 +1288,23 @@
         },
         "required": [
           "sources"
+        ],
+        "additionalProperties": false
+      },
+      {
+        "type": "object",
+        "properties": {
+          "queries": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_-]{0,62}$"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "queries"
         ],
         "additionalProperties": false
       }

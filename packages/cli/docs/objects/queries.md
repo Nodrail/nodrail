@@ -5,7 +5,7 @@ A saved query is a read of your runs' finished steps that the team names once an
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
 - **Declared in:** `nodrail.yaml`, under `queries:`. At most 50.
-- **Run by:** `nodrail runs query <name>`, the MCP tool `query_steps` (`nodrail mcp`), and a [job's inputs](jobs.md).
+- **Run by:** `nodrail runs query <name>`, the MCP tool `query_steps` (`nodrail mcp`), a [job's inputs](jobs.md), and a [gate](gates.md)'s `requires[].query` (engine level 10).
 
 ## Minimal example
 
@@ -59,6 +59,8 @@ queries:
 ## How it is enforced
 
 A query only reads. Locally it reads the whole records in the run ledger; on the control plane it reads only what each receipt's contract shares, so a `where` on a local field matches nothing there.
+
+A [gate](gates.md) can require a query to reach a count: `requires: [{ query: shipped, per: key.issue, where: { count: { min: 1 } } }]`. The hook answers it from this clone's run ledger, reading only the run files written inside `since`; `per` binds a key filter to the run's own value. Such a query reads one row: no `group_by`, no `list`, and only `count` or `sum(<path>)`.
 
 ## Commands
 
