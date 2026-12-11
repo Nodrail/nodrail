@@ -34,6 +34,8 @@ export type SourceAgent = {
   body: string;
   model: string | null;
   effort: Effort | null;
+  /** The most turns it takes (Claude Code's `maxTurns`). */
+  maxTurns: number | null;
   tools: string[] | null;
   disallowedTools: string[] | null;
   /** The skills it preloads, by name. */
@@ -105,6 +107,20 @@ function effortOf(value: unknown, issues: string[], from: string) {
   return null;
 }
 
+function maxTurnsOf(value: unknown, issues: string[], from: string) {
+  if (value === undefined || value === null) return null;
+  if (
+    Number.isInteger(value) &&
+    (value as number) >= 1 &&
+    (value as number) <= 10000
+  )
+    return value as number;
+  issues.push(
+    `${from}: maxTurns ${JSON.stringify(value)} isn't a whole number from 1 to 10000`,
+  );
+  return null;
+}
+
 const unknownOf = (fields: Record<string, unknown>, known: readonly string[]) =>
   Object.keys(fields).filter((key) => !known.includes(key));
 
@@ -171,6 +187,7 @@ function claudeAgent(
     body,
     model: text(fields.model),
     effort: effortOf(fields.effort, issues, from),
+    maxTurns: maxTurnsOf(fields.maxTurns, issues, from),
     tools: tools === "invalid" ? null : tools,
     disallowedTools: disallowed === "invalid" ? null : disallowed,
     skills,
@@ -182,6 +199,7 @@ function claudeAgent(
       "model",
       "effort",
       "skills",
+      "maxTurns",
     ]),
     issues,
   };
@@ -204,6 +222,7 @@ function codexAgent(source: string, from: string): SourceAgent | string {
         : "",
     model: text(fields.model),
     effort: effortOf(fields.model_reasoning_effort, issues, from),
+    maxTurns: null,
     tools: null,
     disallowedTools: null,
     skills: [],
@@ -292,6 +311,7 @@ function copilotAgent(
     body,
     model: null,
     effort: null,
+    maxTurns: null,
     tools,
     disallowedTools: null,
     skills: [],

@@ -2,6 +2,8 @@
 
 `connect` points the project at a Nodrail server, self-hosted or Nodrail Cloud: which workspace and environment, whether the policy is decided from the server's published copy (`decide: cloud`) or the repository's (`decide: local`), and whether it blocks (`enforce: on`) or only records (`watch`). With `decide: cloud`, `apply` publishes the locked policy to the environment and enrolls the machine; the hook then fetches the policy, checks its SHA-256 against the lock and decides on the machine, reports each decision and step, and reads what only the server holds: shared run limits, externally verified evidence, telemetry budgets.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `connect:`, usually written by `nodrail connect <url> --workspace <slug> --environment <slug>`.
 - **Written to:** `.nodrail/connect.json`, which the hook verifies against the lock before using the machine's credential. Machine credentials live in `~/.nodrail/hosts/`, never in the project.
 
@@ -39,18 +41,35 @@ connect:
 
 ## Fields
 
-| Field                                     | Type                           | Default                   | Meaning                                                                                                                                                                       |
-| ----------------------------------------- | ------------------------------ | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `connect.url`                             | `https://` URL                 | `https://app.nodrail.com` | The server's address. Nodrail Cloud when left out.                                                                                                                            |
-| `connect.workspace`                       | slug                           | required with `cloud`     | The workspace, from the console.                                                                                                                                              |
-| `connect.environment`                     | slug                           | required with `cloud`     | The environment, such as `development` or `production`. An environment serves one project's live policy.                                                                      |
-| `connect.decide`                          | `cloud` or `local`             | required                  | `cloud`: fetch the locked policy the project published, report decisions and read server state. `local`: use the repository's policy; publish, pull, read and report nothing. |
-| `connect.enforce`                         | `on` or `watch`                | `on`                      | `watch` records what the policy would block and blocks nothing; the setup guard still protects the hook's own files.                                                          |
-| `connect.credential`                      | a secret reference             | the enrolled machine's    | An agent installation credential (`ndr_…`) for CI and unattended hosts, never written anywhere.                                                                               |
-| `connect.credential.fromEnv`              | an environment variable's name | none                      | Read it from this variable, such as `NODRAIL_CREDENTIAL` from the CI secret store.                                                                                            |
-| `connect.credential.fromKeychain.service` | text                           | required                  | Or from a macOS Keychain generic password.                                                                                                                                    |
-| `connect.credential.fromKeychain.account` | text                           | none                      | Its account.                                                                                                                                                                  |
-| `connect.report_arguments`                | boolean                        | `false`                   | Include each call's redacted descriptor and the policy's explanation in decision reports.                                                                                     |
+| Field                                     | Type                           | Default                   | Meaning                                                                                                                                                                                    |
+| ----------------------------------------- | ------------------------------ | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `connect.url`                             | `https://` URL                 | `https://app.nodrail.com` | The server's address. Nodrail Cloud when left out.                                                                                                                                         |
+| `connect.workspace`                       | slug                           | required with `cloud`     | The workspace, from the console.                                                                                                                                                           |
+| `connect.environment`                     | slug                           | required with `cloud`     | The environment, such as `development` or `production`. An environment serves one project's live policy.                                                                                   |
+| `connect.decide`                          | `cloud` or `local`             | required                  | `cloud`: fetch the locked policy the project published, report decisions and read server state. `local`: use the repository's policy; publish, pull, read and report nothing.              |
+| `connect.enforce`                         | `on` or `watch`                | `on`                      | `watch` is audit mode: the policy blocks nothing, and the setup guard still protects the hook's own files. Works with `decide: local`, no server. See [Audit mode](#audit-mode-no-server). |
+| `connect.credential`                      | a secret reference             | the enrolled machine's    | An agent installation credential (`ndr_…`) for CI and unattended hosts, never written anywhere.                                                                                            |
+| `connect.credential.fromEnv`              | an environment variable's name | none                      | Read it from this variable, such as `NODRAIL_CREDENTIAL` from the CI secret store.                                                                                                         |
+| `connect.credential.fromKeychain.service` | text                           | required                  | Or from a macOS Keychain generic password.                                                                                                                                                 |
+| `connect.credential.fromKeychain.account` | text                           | none                      | Its account.                                                                                                                                                                               |
+| `connect.report_arguments`                | boolean                        | `false`                   | Include each call's redacted descriptor and the policy's explanation in decision reports.                                                                                                  |
+
+## Audit mode, no server
+
+To try a policy on a repository that already has agents, hooks and plugins without blocking anyone, turn on audit mode. It needs no server, no account and no workspace:
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - "@nodrail/read-only"
+connect:
+  decide: local
+  enforce: watch
+```
+
+Then `nodrail policy lock` and `nodrail apply`, as for any change. Every ordinary call goes ahead; the hook's own files stay protected; `plan`, `apply` and `status` say the mode is watch.
+
+What it records today: each call, with its agent, tool and operation, in the local run ledger (`nodrail policy runs`). It doesn't yet record which calls the policy would have denied. To ask the policy about one, run `nodrail policy check .nodrail/effective.yaml -- <command>`. When the policy fits, set `enforce: on`, lock and apply again.
 
 ## How it is enforced
 

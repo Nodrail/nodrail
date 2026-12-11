@@ -2,7 +2,7 @@
 
 An insight is one measure over a declared binding's records, which the control plane computes: how many, how many were valid, the share of each verdict, how often work was redone, or the sum of a reported number, grouped by up to two reported fields. Denominators include missing, invalid and unsupported records, so a rate never hides the runs that reported nothing.
 
-**Status: engine grammar only.** The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`. Today, measure the same with a [saved query](queries.md) (`count`, `first_pass`, `sum(<path>)`).
+**Stability: grammar only** ([Stability tiers](README.md#stability-tiers)). The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`. Today, measure the same with a [saved query](queries.md) (`count`, `first_pass`, `sum(<path>)`).
 
 - **Declared in:** the engine's contract grammar, under `insights:` (C09).
 

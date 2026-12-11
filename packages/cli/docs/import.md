@@ -27,6 +27,7 @@ nodrail import --agents "~/work/**/review*.md"     # a glob: *, ** and ?
 nodrail import --skills ~/team/skills --mcp ./servers.json
 nodrail import --user                              # your own ~/.claude, ~/.codex, ~/.agents, ~/.copilot agents and skills
 nodrail import --follow-links                      # also read agent files your host folders link to outside the project
+nodrail import --plugin ./vendor/desk-kit          # a Claude Code plugin's agents, skills and MCP servers
 ```
 
 `--agents`, `--skills` and `--mcp` can each be given more than once. A `.md` file is a Claude Code agent, a `.agent.md` file a Copilot one, and a `.toml` file a Codex one. It reads only what you point it at. `--user` reads your agents and skills, never your MCP configs, which hold more than servers.
@@ -60,7 +61,7 @@ An agent file already in the project, outside the folders nodrail writes (for ex
 
 `--into <folder>` puts them somewhere else. Everything `nodrail.yaml` names is a file in the project, so a folder outside it, or your user folders, are copied in, never referenced. It won't write over a `nodrail.yaml` or another file that is already there with other content unless you pass `--force`.
 
-Each agent keeps its `description`, instructions, `model`, `effort`, `tools`, `disallowedTools` and the skills it preloads. See [host-native limits](playbooks.md#give-the-roles-to-your-agents-preview) for how each host takes them.
+Each agent keeps its `description`, instructions, `model`, `effort`, `maxTurns`, `tools`, `disallowedTools` and the skills it preloads. See [host-native limits](playbooks.md#give-the-roles-to-your-agents-preview) for how each host takes them.
 
 ## The same agent on several hosts
 
@@ -72,11 +73,25 @@ When they differ, import shows both files and stops. Make them agree, or choose 
 
 Every field, file or server Nodrail has no place for is listed under **Can't carry over**, never dropped quietly. `--strict` stops when there is any. For example:
 
-- a field such as `color`, `permissionMode`, `maxTurns`, `hooks` or Codex's `sandbox_mode`;
+- a field such as `color`, `memory`, `isolation` or Codex's `sandbox_mode`;
+- `permissionMode`: what an agent may do is your policy's to decide, on every call, so the host's permission mode isn't carried;
+- an agent's own `hooks` and `mcpServers`: put what the hooks check in rules or [checks](objects/checks.md), and declare the servers under `connections`;
 - a remote MCP server: a Nodrail connection runs a local command;
 - an MCP server no agent's tools name: a connection lists the tools agents may call (`mcp__<server>__<tool>`), so add it under `connections` with its operations;
 - a value written into an MCP server's `env`: it is never copied, and the connection reads the variable of the same name from your environment;
 - a skill no agent preloads: it stays where it is, the host keeps offering it, and your policy decides who may load it.
+
+## A Claude Code plugin
+
+`--plugin <folder>` reads a Claude Code plugin, a folder with `.claude-plugin/plugin.json`, as if its agents, skills and MCP servers were the project's own: its `agents/`, `skills/` and `.mcp.json` (or the `agents`, `skills` and `mcpServers` its manifest names). It can be given more than once.
+
+- **Agents** become Agents, read `from` their files when the plugin is in the project, copied in otherwise.
+- **Skills** they preload come with them.
+- **MCP servers** become connections. A tool an agent names as Claude Code names a plugin's (`mcp__plugin_<plugin>_<server>__<tool>`) is renamed as its connection names it (`mcp__<server>__<tool>`). A server that runs from `${CLAUDE_PLUGIN_ROOT}` is carried with the plugin's folder in its place when the plugin is in the project; from a plugin outside the project it isn't carried, so copy the plugin in first.
+- **Hooks** aren't carried. While the plugin stays installed they keep running beside Nodrail's hook, which still judges every call; put what they check in rules or checks to have Nodrail enforce it.
+- **Commands**, output styles and every other part of the plugin aren't carried either, each named under **Can't carry over**.
+
+Once `nodrail.yaml` carries its agents and skills, uninstall the plugin, or the host offers each of them twice. To keep a plugin as a plugin instead, declare it under [`plugins`](objects/plugins.md).
 
 ## Your host files, after apply
 

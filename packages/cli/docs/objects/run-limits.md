@@ -2,6 +2,8 @@
 
 A run limit caps how many runs, sessions or subagent dispatches are active at once: two runs in the project, one session per issue, one dispatch per customer. A call of a run that finds the limit full is denied, naming the run that holds it, and nothing waits: the agent changes course, and retrying works once a slot is free. Use it when several agents work in one repository at once, or to keep two sessions off the same issue.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6).
 - **Counted by:** the control plane, for a project connected with `decide: cloud`. Two kinds also work on one machine without one: a limit across the project that counts sessions or dispatches (`per: key.<name>` or `per: brief.<field>`), kept in `.git/nodrail/leases.json`, and a `mode: warn` limit, which denies nothing.
 

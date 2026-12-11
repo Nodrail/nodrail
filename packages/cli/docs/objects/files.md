@@ -2,7 +2,7 @@
 
 A files contract types Markdown files the team keeps in the repository, such as decision records, runbooks or lessons: which folder and file pattern, a [shape](shapes.md) for the YAML front matter, the level-2 sections each file must have, a size limit, and which agents may write them.
 
-**Status: engine grammar only.** The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`.
+**Stability: grammar only** ([Stability tiers](README.md#stability-tiers)). The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`.
 
 - **Declared in:** the engine's contract grammar, under `files:` (S07).
 

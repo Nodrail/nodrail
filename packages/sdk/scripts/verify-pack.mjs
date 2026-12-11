@@ -13,6 +13,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { checkPackedLinks } from "./doc-links.mjs";
 
 const sdk = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const typescript = resolve(sdk, "node_modules/typescript/bin/tsc");
@@ -59,6 +60,15 @@ try {
   const listing = run("tar", ["-tzf", tarball], folder);
   for (const forbidden of ["/src/", "/tests/", ".env", "node_modules"])
     check(!listing.includes(forbidden), `tarball contains ${forbidden}`);
+  // Every doc link works from the installed package (see doc-links.mjs).
+  const unpacked = join(folder, "unpacked");
+  mkdirSync(unpacked);
+  run("tar", ["-xzf", tarball, "-C", unpacked], folder);
+  const broken = checkPackedLinks(join(unpacked, "package"));
+  check(
+    broken.length === 0,
+    `doc links that lead nowhere:\n${broken.join("\n")}`,
+  );
   const manifest = JSON.parse(
     run("tar", ["-xzOf", tarball, "package/package.json"], folder),
   );

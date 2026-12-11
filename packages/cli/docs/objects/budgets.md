@@ -2,6 +2,8 @@
 
 A budget limits how much agents may do: tool calls in a step, publications per run, the refunded amount per day, tokens or spend the agents' own telemetry measured. Once it is used up, every further call it covers is denied with a reason naming the budget. Every budget is one general form: a count, or a sum of a path, over a window (`per`: a step, a run or a day), for one partition (`across`: one run, the whole environment, or each person). `tool_calls`, `tokens` and `usd` are the older shortcuts for it.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** a rule file, as an entry with `budget:` (engine level 3; `count` and `sum` need 5; telemetry budgets need 6).
 - **Counted by:** the hook, in the run ledger, for `across: run`; only the control plane for `across: environment` or `person` and for telemetry, so those need a project connected with `decide: cloud`.
 

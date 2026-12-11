@@ -56,6 +56,8 @@ const fromResource = (
     ...(agent.skills.length
       ? { skills: agent.skills.map((name) => skills.get(name)!) }
       : {}),
+    // Named as their connection names them, which the file can't say.
+    ...(agent.renamedTools && agent.tools ? { tools: agent.tools } : {}),
   });
 
 /** An Agent resource with only the fields it has. */
@@ -72,6 +74,7 @@ const agentResource = (
       : {}),
     ...(agent.model ? { model: agent.model } : {}),
     ...(agent.effort ? { effort: agent.effort } : {}),
+    ...(agent.maxTurns !== null ? { maxTurns: agent.maxTurns } : {}),
     ...(agent.tools ? { tools: agent.tools } : {}),
     ...(agent.disallowedTools
       ? { disallowedTools: agent.disallowedTools }

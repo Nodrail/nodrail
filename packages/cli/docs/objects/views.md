@@ -2,7 +2,7 @@
 
 A view is a table the control plane shows of one declared binding's records: the columns of a [receipt](receipts.md), an [evidence](evidence.md) or a [memory](memory.md), and the fields people may filter it by. It runs off the machine, so every path it names must be reported by the shape.
 
-**Status: engine grammar only.** The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`. Today, read your records with a [saved query](queries.md).
+**Stability: grammar only** ([Stability tiers](README.md#stability-tiers)). The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`. Today, read your records with a [saved query](queries.md).
 
 - **Declared in:** the engine's contract grammar, under `views:` (C05).
 

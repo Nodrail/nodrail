@@ -6,37 +6,45 @@ Each page below has a paragraph on what the object is, a minimal and a full exam
 
 ## The objects
 
-| Object                           | What it is                                                       | Declared in                              |
-| -------------------------------- | ---------------------------------------------------------------- | ---------------------------------------- |
-| [Project](project.md)            | The project itself: imports, hosts, resources, the lock          | `nodrail.yaml`                           |
-| [Module](modules.md)             | A reusable bundle of rules, skills and roles, imported by name   | `module.yaml`; the catalog               |
-| [Agent](agent.md)                | One agent: instructions, model, tools, skills, brief and receipt | resources file, `kind: Agent`            |
-| [Team](team.md)                  | Who starts, who may hand work to whom                            | resources file, `kind: Team`             |
-| [Skill](skill.md)                | Instructions an agent loads when needed                          | an Agent's `skills`, a module's `skills` |
-| [Connection](connections.md)     | An MCP tool server, its operations and secrets                   | `nodrail.yaml` `connections`             |
-| [Plugin](plugins.md)             | A host plugin folder with its servers                            | `nodrail.yaml` `plugins`                 |
-| [Shape](shapes.md)               | The type of a piece of your data                                 | `nodrail.yaml` `shapes`                  |
-| [Receipt](receipts.md)           | What an agent ends its work with                                 | `nodrail.yaml` `receipts`                |
-| [Evidence](evidence.md)          | A check's result about one exact revision                        | `nodrail.yaml` `evidence`                |
-| [Check](checks.md)               | A declared command that records evidence                         | `nodrail.yaml` `checks`                  |
-| [Key](keys.md)                   | A value runs are grouped and limited by, such as an issue        | `nodrail.yaml` `keys`                    |
-| [Rule](rules.md)                 | Allow or deny a tool call (rules and policies are one object)    | rule files imported by the project       |
-| [Gate](gates.md)                 | Hold a call until a receipt or evidence says so                  | rule files                               |
-| [Budget](budgets.md)             | A count or sum per step, run or day                              | rule files                               |
-| [Guard](guards.md)               | Stop a run that loops or fails over and over                     | rule files                               |
-| [Run limit](run-limits.md)       | How many sessions may work at once, per key                      | rule files                               |
-| [Path lock](path-locks.md)       | One session at a time on matching files                          | rule files                               |
-| [Job](jobs.md)                   | Work started on a trigger: manual, GitHub event, schedule        | `nodrail.yaml` `jobs`                    |
-| [Notification](notifications.md) | A webhook when something happens                                 | `nodrail.yaml` `notifications`           |
-| [Query](queries.md)              | A saved read of your runs' steps                                 | `nodrail.yaml` `queries`                 |
-| [Telemetry](telemetry.md)        | Decision and run spans to an OpenTelemetry receiver              | `nodrail.yaml` `telemetry`               |
-| [Observe](observe.md)            | What each session starts with, next to what `apply` set up       | `nodrail.yaml` `observe`                 |
-| [Connect](connect.md)            | The Nodrail server the project uses                              | `nodrail.yaml` `connect`                 |
-| [Memory](memory.md)              | Typed records kept through a connection (engine grammar only)    | contract grammar                         |
-| [Files](files.md)                | Typed Markdown files in the repository (engine grammar only)     | contract grammar                         |
-| [Inventory](inventory.md)        | Labels that describe the project (engine grammar only)           | contract grammar                         |
-| [View](views.md)                 | A table of a binding's records (engine grammar only)             | contract grammar                         |
-| [Insight](insights.md)           | A measure over a binding's records (engine grammar only)         | contract grammar                         |
+| Object                           | What it is                                                       | Declared in                              | Stability         |
+| -------------------------------- | ---------------------------------------------------------------- | ---------------------------------------- | ----------------- |
+| [Project](project.md)            | The project itself: imports, hosts, resources, the lock          | `nodrail.yaml`                           | stable            |
+| [Module](modules.md)             | A reusable bundle of rules, skills and roles, imported by name   | `module.yaml`; the catalog               | stable            |
+| [Agent](agent.md)                | One agent: instructions, model, tools, skills, brief and receipt | resources file, `kind: Agent`            | preview           |
+| [Team](team.md)                  | Who starts, who may hand work to whom                            | resources file, `kind: Team`             | preview           |
+| [Skill](skill.md)                | Instructions an agent loads when needed                          | an Agent's `skills`, a module's `skills` | preview           |
+| [Connection](connections.md)     | An MCP tool server, its operations and secrets                   | `nodrail.yaml` `connections`             | preview           |
+| [Plugin](plugins.md)             | A host plugin folder with its servers                            | `nodrail.yaml` `plugins`                 | preview           |
+| [Shape](shapes.md)               | The type of a piece of your data                                 | `nodrail.yaml` `shapes`                  | preview           |
+| [Receipt](receipts.md)           | What an agent ends its work with                                 | `nodrail.yaml` `receipts`                | preview           |
+| [Evidence](evidence.md)          | A check's result about one exact revision                        | `nodrail.yaml` `evidence`                | preview           |
+| [Check](checks.md)               | A declared command that records evidence                         | `nodrail.yaml` `checks`                  | preview           |
+| [Key](keys.md)                   | A value runs are grouped and limited by, such as an issue        | `nodrail.yaml` `keys`                    | preview           |
+| [Rule](rules.md)                 | Allow or deny a tool call (rules and policies are one object)    | rule files imported by the project       | stable            |
+| [Gate](gates.md)                 | Hold a call until a receipt or evidence says so                  | rule files                               | stable (receipts) |
+| [Budget](budgets.md)             | A count or sum per step, run or day                              | rule files                               | preview           |
+| [Guard](guards.md)               | Stop a run that loops or fails over and over                     | rule files                               | preview           |
+| [Run limit](run-limits.md)       | How many sessions may work at once, per key                      | rule files                               | preview           |
+| [Path lock](path-locks.md)       | One session at a time on matching files                          | rule files                               | preview           |
+| [Job](jobs.md)                   | Work started on a trigger: manual, GitHub event, schedule        | `nodrail.yaml` `jobs`                    | preview           |
+| [Notification](notifications.md) | A webhook when something happens                                 | `nodrail.yaml` `notifications`           | preview           |
+| [Query](queries.md)              | A saved read of your runs' steps                                 | `nodrail.yaml` `queries`                 | preview           |
+| [Telemetry](telemetry.md)        | Decision and run spans to an OpenTelemetry receiver              | `nodrail.yaml` `telemetry`               | preview           |
+| [Observe](observe.md)            | What each session starts with, next to what `apply` set up       | `nodrail.yaml` `observe`                 | preview           |
+| [Connect](connect.md)            | The Nodrail server the project uses                              | `nodrail.yaml` `connect`                 | preview           |
+| [Memory](memory.md)              | Typed records kept through a connection (engine grammar only)    | contract grammar                         | grammar only      |
+| [Files](files.md)                | Typed Markdown files in the repository (engine grammar only)     | contract grammar                         | grammar only      |
+| [Inventory](inventory.md)        | Labels that describe the project (engine grammar only)           | contract grammar                         | grammar only      |
+| [View](views.md)                 | A table of a binding's records (engine grammar only)             | contract grammar                         | grammar only      |
+| [Insight](insights.md)           | A measure over a binding's records (engine grammar only)         | contract grammar                         | grammar only      |
+
+## Stability tiers
+
+Each object, command and host hook is in one of three tiers:
+
+- **Stable.** Changes only in a major release, with a migration. Stable today: [rules](rules.md) (with [modules](modules.md), which package them), [gates](gates.md) on receipts, the [project](project.md) and its lock (`nodrail policy lock`), `nodrail plan`, `apply` and `destroy`, and the Claude Code hook.
+- **Preview.** Works and is tested, and may change in a minor release; the changelog says how. Everything else, including the Codex and Copilot hooks. `nodrail plan` names each preview object the project uses, and the host when its hook is preview.
+- **Grammar only.** The engine's contract compiler reads and checks it, but `nodrail plan` refuses it in `nodrail.yaml`: nothing enforces it yet.
 
 ## Authoring with an AI
 

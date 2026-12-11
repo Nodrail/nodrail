@@ -1,668 +1,415 @@
-# Roadmap contracts: telemetry, loops, coordination, spend, outcomes, one console
-
-This is the shared contract for six milestones, each built in its own worktree. Names, tables, migration ranges, routes, scopes, attributes, rule syntax, CLI commands, ledger fields, DTOs and file ownership are fixed here. A team that must deviate says so in its report and does not quietly pick another name.
-
-The product rules hold throughout:
-
-- A hook answers within the 25 s host deadline, and the run lock waits at most 5 s. Nothing blocks waiting for anything.
-- Enforcement denies with a clear reason, and the agent changes course and retries. There are no approvals and no `ask` outcome: "Nothing waits for a person; a rule allows or denies."
-- Values never leave the machine. Only states, sha256 digests, counts, amounts and identifiers that are already allowed are sent.
-
-## 0. Build order and branches
-
-| Milestone                       | Branch       | Starts from             | Test database (`NODRAIL_TEST_DATABASE`) |
-| ------------------------------- | ------------ | ----------------------- | --------------------------------------- |
-| M1 Native agent telemetry       | `feat/rm-m1` | `feat/roadmap-base`     | `nodrail_rm_m1`                         |
-| M4 Stuck loops and kill switch  | `feat/rm-m4` | `feat/rm-m1`            | `nodrail_rm_m4`                         |
-| M5 Coordinating parallel agents | `feat/rm-m5` | `feat/rm-m1`            | `nodrail_rm_m5`                         |
-| M2 Budgets on real spend        | `feat/rm-m2` | `feat/rm-m1`            | `nodrail_rm_m2`                         |
-| M3 Cost per surviving PR        | `feat/rm-m3` | `feat/rm-m1`            | `nodrail_rm_m3`                         |
-| M6 One console                  | `feat/rm-m6` | merge of M1+M4+M5+M2+M3 | `nodrail_rm_m6`                         |
-
-M1 is the foundation. It adds `run` and `session` to the per-call access check, `run_sessions`, `runs.key_ref` and `usage_points`, and every later milestone reads them. If M4, M5, M2 or M3 starts before `feat/rm-m1` exists, it codes against section 2 exactly as written and rebases onto `feat/rm-m1` before its final test run. All five are integrated in the order M1, M4, M5, M2, M3, and M6 starts from the result.
-
-Postgres for tests runs at `127.0.0.1:54330` (password `nodrail_local_only`). Each milestone uses only its own database from the table above.
-
-## 1. Migrations
-
-The newest existing migration is `9999940000000-EnrollmentAndAdmission.ts`. Each milestone creates new migrations only inside its own range, steps by `100000000` (for example `9999950000000`, `9999950100000`, …), and never edits an applied migration, including another milestone's.
-
-| Milestone | Range (inclusive)                                                          |
-| --------- | -------------------------------------------------------------------------- |
-| M1        | `9999950000000` – `9999954999999`                                          |
-| M4        | `9999960000000` – `9999964999999`                                          |
-| M5        | `9999970000000` – `9999974999999`                                          |
-| M2        | `9999980000000` – `9999984999999`                                          |
-| M3        | `9999990000000` – `9999994999999`                                          |
-| M6        | `9999996000000` – `9999997999999` (only if it needs one; reads should not) |
-
-`9999998000000` and above stay free for whatever follows.
-
-Every new table must:
-
-- Be declared as an entity in its milestone's own `apps/web/src/server/db/<name>-entities.ts`, and registered with one `...named(<x>Tables),` line appended to the `entities` array in `apps/web/src/server/db/options.ts`, plus one import line.
-- Match its migration exactly, so `pnpm --filter @nodrail/web db:check` reports no drift.
-- Use row security exactly like `reported_events` (`9998300000000-Reporting.ts`):
-  - `ENABLE` and `FORCE ROW LEVEL SECURITY`.
-  - Policy `tenant` with `USING`/`WITH CHECK (workspace_id = nodrail.current_workspace_id())`.
-  - `GRANT SELECT, INSERT[, UPDATE], DELETE … TO nodrail_app` and `GRANT SELECT … TO nodrail_member_read`.
-  - Policy `maintenance` `FOR ALL TO nodrail_maintenance USING (true) WITH CHECK (true)`, with column-limited grants for retention.
-- Have composite foreign keys through `workspace_id` (`inWorkspace`, `member` helpers), `ON DELETE RESTRICT`.
-
-## 2. Schema, by owner
-
-Digest formats used below:
-
-- `run_ref`: `sha256(run key).hex[0:32]`, as `runRef()` in `packages/sdk/src/reporting-spans.ts` computes it.
-- `session_ref`: `sha256(session id).hex[0:32]`, the same hash `runKey()` already uses for session pin files. Raw session ids are never stored. The server hashes `session.id` on ingest and discards it.
-- `path digest`: `sha256(repo-relative POSIX path).hex`, 64 hex characters.
-- `input_sha256`: `fingerprint(tool_input)` from `packages/sdk/src/protocol.ts`, in the form `sha256:<64 hex>`.
-
-### M1
-
-**`nodrail.runs` gains `key_ref text NOT NULL`.**
-
-- A `BEFORE INSERT OR UPDATE OF key` trigger `runs_key_ref` sets it to `substr(encode(sha256(convert_to(key, 'UTF8')), 'hex'), 1, 32)`. The migration backfills it in batches like `EnrollmentAndAdmission` does.
-- Index `runs_key_ref (workspace_id, environment_id, key_ref)`.
-- The entity declares it `@Text({ insert: false, update: false }) keyRef`.
-- This is what joins connected runs, local runs (`reported_events.run`) and PR outcomes on one value.
-
-**`nodrail.run_sessions`** stores which session worked in which run (session ids on runs).
-
-| Column                       | Type        | Notes                                                                               |
-| ---------------------------- | ----------- | ----------------------------------------------------------------------------------- |
-| id                           | uuid pk     |                                                                                     |
-| workspace_id, environment_id | uuid        | FK environment                                                                      |
-| installation_id              | uuid null   | set from an `ndr_` credential; FK installation                                      |
-| user_id                      | uuid null   | set from an `ndp_` token or the installation's `enrollment_owner_id`; FK membership |
-| project_id                   | uuid null   |                                                                                     |
-| run_ref                      | text        | `^[0-9a-f]{32}$`                                                                    |
-| run_id                       | uuid null   | the connected run, once one exists (no FK: retention keeps the row)                 |
-| session_ref                  | text        | `^[0-9a-f]{32}$`                                                                    |
-| first_seen_at, last_seen_at  | timestamptz | default `clock_timestamp()`                                                         |
-
-- Unique `run_sessions_once (workspace_id, environment_id, session_ref, run_ref)`.
-- Index `run_sessions_by_session (workspace_id, environment_id, session_ref)`.
-- Index `run_sessions_by_run (workspace_id, environment_id, run_ref)`.
-- Written from two places:
-  - The access route, connected: the `run` and `session` query parameters.
-  - Reporting ingest, local: the new optional span attribute `nodrail.session` on `nodrail.run.event` spans.
-
-**`nodrail.usage_points`** stores measured usage, one row per kept data point and measure.
-
-| Column                       | Type                | Notes                                                                                                     |
-| ---------------------------- | ------------------- | --------------------------------------------------------------------------------------------------------- |
-| id                           | uuid pk             |                                                                                                           |
-| workspace_id, environment_id | uuid                |                                                                                                           |
-| installation_id, agent_id    | uuid null           | from an `ndr_` credential                                                                                 |
-| user_id                      | uuid null           | from an `ndp_` token, or the installation's `enrollment_owner_id`                                         |
-| project_id                   | uuid null           | from the credential's enrolled project; with `ndp_`, the resource attribute `nodrail.project.id`          |
-| session_ref                  | text                | NOT NULL, `^[0-9a-f]{32}$` (points without `session.id` are rejected)                                     |
-| run_ref                      | text null           | resolved from `run_sessions` at ingest, or later when the mapping arrives                                 |
-| host                         | text                | `'claude-code' \| 'codex'`                                                                                |
-| signal                       | text                | `'metric' \| 'log'`                                                                                       |
-| source                       | text                | `'claude_code.cost.usage' \| 'claude_code.token.usage' \| 'claude_code.api_request' \| 'codex.sse_event'` |
-| model                        | text null           | `^[A-Za-z0-9._:/@\[\]-]{1,100}$`                                                                          |
-| agent_scope                  | text null           | `'main' \| 'subagent' \| 'auxiliary'` (`query_source`; plugin values map to `auxiliary`)                  |
-| agent_name                   | text null           | `agent.name` (the subagent type, or `custom`), `^[a-z0-9][a-z0-9_:-]{0,62}$`                              |
-| token_type                   | text null           | `'input' \| 'output' \| 'cacheRead' \| 'cacheCreation'`                                                   |
-| tokens                       | bigint null         | ≥ 0                                                                                                       |
-| cost_usd                     | numeric(20,10) null | ≥ 0                                                                                                       |
-| temporality                  | text                | `'delta' \| 'cumulative' \| 'event'`                                                                      |
-| window_start, window_end     | timestamptz         | `window_end >= window_start`. For events, both are the event time.                                        |
-| point_key                    | text                | `^[0-9a-f]{64}$`                                                                                          |
-| received_at                  | timestamptz         | `clock_timestamp()`                                                                                       |
-
-Checks:
-
-- `(tokens IS NULL) <> (cost_usd IS NULL)`
-- `(token_type IS NULL) = (tokens IS NULL)`
-
-Indexes:
-
-- Unique `usage_points_once (workspace_id, point_key)`.
-- `usage_points_by_run (workspace_id, environment_id, run_ref)`.
-- `usage_points_by_session (workspace_id, environment_id, session_ref)`.
-- `usage_points_by_time (workspace_id, environment_id, window_end)`.
-- `usage_points_by_person (workspace_id, user_id, window_end)`.
+# Roadmap: audit mode, failure policy, gates on history, admission
 
-Dedupe:
+This roadmap comes from dogfooding Nodrail on a large multi-agent setup (many agents, a plugin, custom hooks and a run orchestrator), the proposal that came out of it, and an independent review of that proposal, checked against `@nodrail/sdk` 0.16.1 and `@nodrail/cli` 0.13.2. The previous roadmap, now built, is [roadmap-2026-11.md](roadmap-2026-11.md). Every new public field is justified against [declare-anything.md](declare-anything.md).
 
-- **delta:** `point_key = sha256("delta\n" + series + "\n" + start_ns + "\n" + end_ns)`, inserted with `ON CONFLICT DO NOTHING`. A re-sent export adds nothing.
-- **cumulative:** `point_key = sha256("cumulative\n" + series + "\n" + start_ns)`, with `ON CONFLICT DO UPDATE SET tokens/cost_usd/window_end = EXCLUDED.* WHERE EXCLUDED.window_end > usage_points.window_end`. One row per series and start time holds the total since that start. A process restart is a new start time, so a new row.
-- **event (log):** `point_key = sha256("event\n" + source + "\n" + session_ref + "\n" + request_id + "\n" + measure)`, with `ON CONFLICT DO NOTHING`. `request_id` is hashed into the key and never stored.
-- `series` = metric name + sorted kept attributes (model, type, query_source, agent.name, session.id) + resource `service.name`.
+## Verdict
 
-**Counting rule, so nothing is counted twice.** It lives only in `apps/web/src/server/modules/usage/effective.ts` (`effectiveUsage()` SQL CTE). For a session that has any `signal = 'log'` rows, only its log rows count. Otherwise its metric rows count. M2, M3 and M6 must call this helper and never sum `usage_points` themselves.
+The direction is right: a control plane with a small number of decision points, and no kind registry yet. The altitude should go one step lower than the proposal. Three of its four building blocks already exist as primitives, and the roadmap should extend them instead of adding `facts`, `admit` and `mode` beside them:
 
-**Retention.** `RUN_DAYS` in `server/maintenance/retention.ts` is exported. `usage_points` older than `RUN_DAYS` by `window_end` go, and so do `run_sessions` by `last_seen_at`, in batches of `BATCH`. M1 adds both deletions as one new function, `expireUsage`.
+| Proposed                    | Already in the code                                                                                                          | What is really missing                                                                               |
+| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| Project-level `mode: audit` | `connect.enforce: watch`, which works with `decide: local` and no server                                                     | Discoverability, and a faithful local record of what would have been denied                          |
+| `facts` provider for gates  | Evidence (shapes, producer classes, verifiers), checks (locked commands), saved queries (`since`, `group_by`, `count`, keys) | A gate requirement on a query, freshness (`max_age`), and evidence about a key instead of a revision |
+| `admit` provider with wait  | Run limits with leases, deny naming the holder, `mode: warn`                                                                 | Counting calls (not only sessions), machine scope, an optional bounded wait                          |
+| `observe`                   | `telemetry:` (OTLP spans to any receiver, queued, never blocking) and `notifications:` webhooks                              | Nothing for now                                                                                      |
 
-**Runtime scope `telemetry:write`.**
+No provider process needs to run inside the hook for M1 to M4. That removes the proposal's two largest risks (latency in the hook path, provider trust) from the near-term plan, and it keeps every new field inside an existing primitive of `docs/design/declare-anything.md`.
 
-- Appended to the `RuntimeScope` union and to `RUNTIME_SCOPES` in `runtime-scopes.ts`.
-- Granted to every existing `installation_credentials` row by M1's migration, using the `DataPlaneScopes` pattern (reversible).
-- Personal tokens use the existing `inventory:write` reporting scope. No new personal scope.
-
-### M4
-
-**`nodrail.runs` gains the stop columns:**
-
-- `stopped_at timestamptz null`
-- `stopped_by uuid null`, with FK `member("stopped_by")`
-- `stop_reason text null`, limited to `length ≤ 500`
-- `stopped_by_guard text null`, matching `keyPattern`
-- Check `runs_stop`: `(stopped_at IS NULL) = (stop_reason IS NULL) AND (stopped_by IS NULL OR stopped_by_guard IS NULL)`
-- Partial index `runs_stopped (workspace_id, environment_id) WHERE stopped_at IS NOT NULL`
-
-**`nodrail.agents` gains `pause_reason text null`** (`length ≤ 500`). Check `agents_pause_reason`: `pause_reason IS NULL OR access_status = 'paused'`.
-
-**The `reported_events_run_event` check is widened** to the full list below. M4 and M2 both use this SQL verbatim, so the result is the same whichever lands first:
-
-```sql
-ALTER TABLE nodrail.reported_events DROP CONSTRAINT reported_events_run_event;
-ALTER TABLE nodrail.reported_events ADD CONSTRAINT reported_events_run_event CHECK (
-  ("kind" = 'run.event') = ("run_event" IS NOT NULL AND "run" IS NOT NULL)
-  AND ("run_event" IS NULL OR "run_event" IN ('step.started', 'step.finished', 'action',
-    'connection.call', 'budget.reserved', 'budget.settled', 'budget.measured',
-    'action.result', 'run.stopped', 'run.resumed'))) NOT VALID;
-ALTER TABLE nodrail.reported_events VALIDATE CONSTRAINT reported_events_run_event;
-```
-
-The entity's `@Check("reported_events_run_event", …)` changes to the same text.
-
-### M5
-
-**`nodrail.active_sessions`** is the registry, kept by hook heartbeats.
+## 1. What the review found in the code
 
-| Column                                                  | Type             | Notes                                         |
-| ------------------------------------------------------- | ---------------- | --------------------------------------------- |
-| id                                                      | uuid pk          |                                               |
-| workspace_id, environment_id, installation_id, agent_id | uuid             | FK installation                               |
-| project_id                                              | uuid null        |                                               |
-| user_id                                                 | uuid null        | installation's `enrollment_owner_id`          |
-| session_ref                                             | text             | `^[0-9a-f]{32}$`                              |
-| run_ref                                                 | text             |                                               |
-| run_id                                                  | uuid null        |                                               |
-| host                                                    | text             |                                               |
-| started_at, last_seen_at                                | timestamptz      | `last_seen_at` is any heartbeat               |
-| last_call_at                                            | timestamptz null | a PreToolUse heartbeat                        |
-| lease_expires_at                                        | timestamptz      | `last_seen_at + ACTIVE_LEASE_SECONDS` (600)   |
-| ended_at                                                | timestamptz null | SessionEnd, or lease expiry seen by the sweep |
-| idle_flagged_at                                         | timestamptz null |                                               |
-
-- Unique `active_sessions_once (workspace_id, installation_id, session_ref)`.
-- Index `active_sessions_live (workspace_id, environment_id, project_id, lease_expires_at) WHERE ended_at IS NULL`.
-- Index `active_sessions_by_run (workspace_id, run_ref)`.
-
-**`nodrail.run_touches`** stores the paths a run touched, as digests only.
-
-- Columns: `workspace_id`, `environment_id`, `project_id uuid null`, `run_ref text`, `run_id uuid null`, `path_digest text ^[0-9a-f]{64}$`, `first_at`, `last_at`, `touches int ≥ 1`.
-- Unique `run_touches_once (workspace_id, environment_id, run_ref, path_digest)`.
-- Index `run_touches_by_path (workspace_id, environment_id, project_id, path_digest)`.
-
-**`nodrail.path_locks`** backs `exclusive_paths`.
-
-- Columns: `workspace_id`, `environment_id`, `scope_key text` (the project id, or `environment`), `lock_key text` (the rule id, keyPattern), `run_ref text`, `run_id uuid null`, `session_ref text`, `acquired_at`, `expires_at`.
-- Unique `path_locks_once (workspace_id, environment_id, scope_key, lock_key)`.
-- A lock whose `expires_at` has passed is free and is taken over in the same statement: `INSERT … ON CONFLICT DO UPDATE … WHERE path_locks.expires_at < clock_timestamp() OR path_locks.run_ref = EXCLUDED.run_ref`.
-
-**`nodrail.environments` gains `idle_after_seconds integer NOT NULL DEFAULT 1200`**, with check `BETWEEN 60 AND 86400`.
-
-**`nodrail.budget_reservations` gains `expires_at timestamptz null`.**
-
-- A reservation with `expires_at` counts while `state = 'reserved' AND expires_at > clock_timestamp()`.
-- Heartbeats move it forward.
-- The maintenance sweep settles expired ones as `released` / `runtime`.
-- Only the `max_active_runs` reservations (one per run, through a `budget_leases` row with `call_key = 'run:<run_ref>'`) set it.
-- The existing checks stay as they are.
-
-### M2
-
-**`nodrail.budget_windows`:**
-
-- `across` widens to `('run', 'environment', 'person')`.
-- New column `user_id uuid null`.
-- The two checks are replaced to add `("across" = 'person') = ("user_id" IS NOT NULL)`, keeping every existing condition.
-- Telemetry budgets keep no reservations. Their standing is computed from `effectiveUsage()` on each standing call, and the window row is locked `FOR SHARE` while it is read.
-
-M2 also runs the `reported_events_run_event` SQL above in its own range. It is idempotent.
-
-### M3
-
-**`nodrail.pr_outcomes`:**
-
-| Column                       | Type             | Notes                                                                           |
-| ---------------------------- | ---------------- | ------------------------------------------------------------------------------- |
-| id                           | uuid pk          |                                                                                 |
-| workspace_id, environment_id | uuid             |                                                                                 |
-| verifier_id                  | uuid             | FK `evidence_verifiers`                                                         |
-| repository_id                | text             | GitHub numeric id                                                               |
-| repository                   | text             | `owner/name`                                                                    |
-| pr_number                    | integer          | > 0                                                                             |
-| head_branch                  | text             | ≤ 200                                                                           |
-| base_branch                  | text             | ≤ 200                                                                           |
-| merge_sha                    | text             | `^[0-9a-f]{40}$`                                                                |
-| merged_at                    | timestamptz      |                                                                                 |
-| merged_unmodified            | boolean          |                                                                                 |
-| reverted                     | boolean          |                                                                                 |
-| reverted_at                  | timestamptz null |                                                                                 |
-| lines_added, lines_removed   | integer          | ≥ 0                                                                             |
-| churn_window_days            | integer          | 1..90, default 7                                                                |
-| churned_lines                | integer null     | null until the window has passed                                                |
-| run_key                      | text             | `<repository host/owner/name>/<head_branch>`, exactly as `runKey()` computes it |
-| run_ref                      | text             | `sha256(run_key)[0:32]`                                                         |
-| observed_at                  | timestamptz      |                                                                                 |
-| received_at                  | timestamptz      |                                                                                 |
-
-- Unique `pr_outcomes_once (workspace_id, environment_id, repository_id, pr_number)`. A later observation replaces the earlier one only when its `observed_at` is newer.
-- Index `pr_outcomes_by_run (workspace_id, environment_id, run_ref)`.
-- Index `pr_outcomes_by_time (workspace_id, environment_id, merged_at)`.
-
-**`nodrail.evidence_verifiers` gains `accepts_outcomes boolean NOT NULL DEFAULT false`.** Outcomes are accepted only from a verifier an admin marked so. OIDC token single use reuses `evidence_token_uses`.
-
-Retention: `pr_outcomes` older than `RUN_DAYS` by `merged_at`, as a new function `expireOutcomes`.
-
-### M6
-
-No new tables. M6 reads everything above.
-
-## 3. Ingest, routes and scopes
-
-Every new route is described in its milestone's own OpenAPI module, `apps/web/src/server/public-api/openapi/<m1-telemetry|m4-stops|m5-coordination|m2-spend|m3-outcomes|m6-dashboard>.ts`. Each module exports `<x>Operations`, which is spread into `entries` in `openapi/index.ts` with one import line and one spread line, appended after `...runtimeOperations,`. `tests/openapi.test.ts` must stay green.
-
-### M1: OTLP metrics and logs
-
-- **Routes:**
-  - `POST /api/v1/otlp/v1/metrics` at `app/api/v1/otlp/v1/metrics/route.ts`.
-  - `POST /api/v1/otlp/v1/logs` at `app/api/v1/otlp/v1/logs/route.ts`.
-  - Both accept `application/json` and `application/x-protobuf`, with the `MAX_OTLP_BODY_BYTES` limit, and answer with the partial-success shape of their signal:
-    - metrics, JSON: `{ partialSuccess: { rejectedDataPoints, errorMessage } }`
-    - logs, JSON: `{ partialSuccess: { rejectedLogRecords, errorMessage } }`
-    - protobuf: field 1 is the varint count and field 2 the message, both inside field 1 of the response.
-  - The protobuf encoder in `traces/route.ts` moves to `apps/web/src/server/http/otlp-answer.ts` (`exportAnswer(rejected, protobuf, message)`), and all three routes use it. M1 owns this move.
-- **Auth:** `Authorization: Bearer ndr_…` runs `withRuntime(token, "telemetry:write", …)`. Workspace, environment, installation, agent, project and person all come from the credential, and resource attributes are ignored. `Bearer ndp_…` runs `withPersonalToken({ scope: "inventory:write", access: "write" })`, and then:
-  - The person comes from the token.
-  - The environment comes from the resource attribute `nodrail.environment` (slug), or the default environment.
-  - The project comes from `nodrail.project.id`.
-  - Any other prefix is `UNAUTHENTICATED`.
-  - The shared dispatch helper is `apps/web/src/server/http/telemetry-auth.ts`.
-- **Decoders:** `packages/sdk/src/otlp-metrics-decode.ts` (`decodeMetrics(body, contentType)`) and `packages/sdk/src/otlp-logs-decode.ts` (`decodeLogs(body, contentType)`).
-  - Both read `fields`, `readVarint`, `readFixed`, the key-value and any-value readers, which M1 exports from `otlp-decode.ts` without changing their behaviour.
-  - Metrics read sum and gauge data points: `as_double` (fixed64, the IEEE-754 bits), `as_int`, `start_time_unix_nano`, `time_unix_nano`, attributes and `aggregation_temporality` (1 = delta, 2 = cumulative).
-  - Logs read `time_unix_nano`, `observed_time_unix_nano`, `body` as a string and attributes, with double values included.
-  - Both are exported from `@nodrail/sdk` and `@nodrail/sdk/otlp`, wherever `decodeSpans` is.
-- **Allowlist** (`apps/web/src/server/modules/usage/allowlist.ts`). Everything else is dropped silently, and dropped points are not counted as rejected. Only points that match the allowlist but are malformed count as rejected.
-
-  | Signal | Name                                                     | Kept attributes → columns                                                                                                                                                                                                                                             |
-  | ------ | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-  | metric | `claude_code.cost.usage`                                 | `model`, `query_source`→agent_scope, `agent.name`, `session.id`→session_ref; value → cost_usd                                                                                                                                                                         |
-  | metric | `claude_code.token.usage`                                | same, plus `type`→token_type; value → tokens                                                                                                                                                                                                                          |
-  | log    | `claude_code.api_request` (`event.name` = `api_request`) | `model`, `cost_usd`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `duration_ms` (kept only in the point's `series`, not stored), `query_source`, `agent_id` present → subagent, `agent.name`, `request_id` (key only), `session.id` |
-  | log    | `codex.sse_event` with `event.kind = response.completed` | `model`, `input_token_count` minus `cached_token_count` → input, `cached_token_count` → cacheRead, `output_token_count` → output, `conversation.id` → session_ref. No cost (Codex exports none).                                                                      |
-  - Never read or stored: `prompt`, `prompt_text`, `response`, `tool_input`, `tool_parameters`, `error`, `body`, `user.email`, `user.account_uuid`, `user.account_id`, `user.id`, `organization.id`, `terminal.type`, `host.*`, `vcs.*`.
-  - For events, `query_source` main means `repl_main_thread` or no `agent_id`. A present `agent_id` means `subagent`, and `compact` or anything else means `auxiliary`.
-  - The fixtures come from the docs: `https://code.claude.com/docs/en/monitoring-usage` (metric, event and attribute names, delta by default, `otelHeadersHelper`, 29-minute helper refresh) and the Codex config docs (`[otel]` section). They go in `apps/web/tests/fixtures/otlp/`.
-
-- **Limits** live in `apps/web/src/contracts/v1/telemetry.ts`:
-  - `MAX_USAGE_POINTS_PER_EXPORT = 5000`; an export with more is `INVALID_INPUT`.
-  - The model length limit.
-  - Telemetry does not count as billable actions; `countCall` rate limiting applies as it does to any runtime call.
-- **The access check** (`GET /api/v1/runtime/access`) gains two optional query parameters, added by M1 on both sides (`packages/sdk/src/hook-access.ts` sends them, the route parses them):
-  - `run`: the raw run key, up to 200 characters, from `runKey(cwd, session, env, { pin: false })`.
-  - `session`: the `session_ref`.
-
-  When both are present, the route calls `noteSession(context, { run, session })` from `server/modules/usage/sessions.ts`. That upserts `run_sessions` and sets `usage_points.run_ref` for that session where it is still null.
-
-- **Reporting** (local runs): `runEventAttributes` gains the optional attribute `"nodrail.session": z.string().regex(/^[0-9a-f]{32}$/).optional()`. M1 appends it after `nodrail.receipt.contract`. Ingest calls `noteSession` for it.
-- **Reads:**
-  - `GET /api/v1/runs/{id}/usage` returns `RunUsageDto`.
-  - `GET /api/v1/reported/runs` and `GET /api/v1/runs` items gain `usage: RunUsageDto | null`.
-  - `GET /api/v1/insights/spend?environment=&range=24h|7d|30d|90d&by=model|person|project|agent` returns `SpendBreakdownDto`. (`90d` was added by M1 so Insights' 90-day window reads spend over the same days.) "Repo" in the console means the enrolled project.
-
-### M4: stop, resume and pause reason
-
-- **Management API** (scope `agents:manage`, write, CSRF as the other PATCH routes):
-  - `PATCH /api/v1/runs/{id}/stop` with body `runStopBody = { reason: string 1..500 }` returns `RunStopDto`.
-  - `PATCH /api/v1/runs/{id}/resume` with body `{}` returns `RunSummaryDto`.
-  - The segment is the existing `[id]`; Next needs one name per level.
-  - Audit events `run.stopped` and `run.resumed` carry `{ run, reason }`.
-- **Agent pause:** `agentAccessBody` becomes `{ status, reason?: string 1..500 }`. The reason is stored in `agents.pause_reason`, cleared on resume, and audited in the existing `agent.paused` event's details. The access route's `reason` becomes `Access for <agent> is paused: <pause_reason>`.
-- **The access check answers `run_stopped`.** Using M1's `run` parameter, the route answers `run_stopped: { at, reason, by: "person" | "guard", guard?: string } | null`. The hook then denies with `Nodrail: run <key> was stopped (<by>): <reason>. A person can resume it in the console or with nodrail resume.`
-- **A guard stop on the host** (`then: stop_run`), in connected mode: `POST /api/v1/runtime/runs/stop` with scope `decisions:write` and body `{ run, guard, reason }`. The reason is the guard's generated reason, and no tool input goes in it. It sets `stopped_by_guard`. No new runtime scope.
-- **Reporting attributes:** `nodrail.input_sha256` (`^sha256:[0-9a-f]{64}$`) on `action`; `nodrail.execution` on `action.result`, reusing the existing attribute; `nodrail.stop.by` (`person|guard`) and `nodrail.stop.guard` on `run.stopped`/`run.resumed`. A local stop's reason text is never reported.
-
-### M5: active runs, caps and overlaps
-
-- **Heartbeats:** every access check that carries `run` and `session` calls `heartbeat(context, { run, session, event })` from `server/modules/coordination/heartbeat.ts`.
-  - M5 adds the optional query parameter `event` = `SessionStart | PreToolUse | SubagentStart | SessionEnd`.
-  - `SessionEnd` sets `ended_at`.
-- **Admission** for `max_active_runs`: on `SessionStart` or the first call of a run, the same access check reserves one slot per run on window `active-runs:<scope_key>`, with `expires_at` = the lease. It answers `run_limit: { id, max, active } | null`, and the hook denies with `Nodrail: run limit <id>: <active> of <max> runs are active in <project|environment>. Wait for one to finish or end an idle session, then retry.`
-- **`POST /api/v1/runtime/touches`**, scope `decisions:write`:
-  - Body: `{ run, session, paths: string[] (≤ 50 path digests), locks: string[] (≤ 20 exclusive_paths rule ids the hook matched locally) }`.
-  - Answer: `{ locks: [{ id, state: "granted" | "held", holder_run: string | null }] }`, where `holder_run` is the holding run's key.
-  - The hook sends it on Edit, Write, MultiEdit, NotebookEdit and Codex `apply_patch` (paths from `*** Add/Update/Delete File:` lines). A 3 s timeout or failure with `locks` non-empty denies, as with access. With no locks, a failure is ignored: overlaps are reporting only.
-- **Reads:**
-  - `GET /api/v1/runs/active?environment=&project=` returns `ActiveRunsDto`.
-  - Run summaries gain `active: RunActivityDto | null`.
-- **Idle:** `PATCH /api/v1/environments/{slug}` accepts `idleAfterSeconds` (scope `workspace:settings`).
-  - The sweep `flagIdleSessions` in `server/maintenance/coordination.ts` runs from the same maintenance entry as retention and sets `idle_flagged_at` when `now - coalesce(last_call_at, started_at) > idle_after_seconds`.
-  - The sweep also ends expired leases and releases their reservations.
-  - **Hook point for M1 spend:** the function takes an optional `spendSince(sessionRef, since)` and does not flag a session that is still spending tokens. M5 ships it as `() => 0`, and M6 wires `effectiveUsage`.
-
-### M2: telemetry budgets
-
-- `GET /api/v1/runtime/budgets/standing?run_ref=&session=&model=` (scope `budgets:reserve`; `model` is the declared model of a subagent being started) answers `TelemetryStandingDto`. As built, M2 sends `run_ref` (the run key's hash) instead of the raw `run` key first planned here, so the key never lands in a URL that access logs keep; the server finds the connected run by `runs.key_ref`:
-
-  ```
-  { budgets: [{ id, name, unit: "usd_cents" | "tokens", used, limit, state: "ok" | "lever" | "exhausted", window: { per, across, endsAt | null }, measuredThrough: string | null, lever?: { model, atPercent } }] }
-  ```
-
-- The hook asks it only when the policy has telemetry budgets. As built, this is not a `hookBudgetAuthority(...).standing()` method in `hook-budgets.ts` (`hookBudgetAuthority` answers one numeric reservation and stays unchanged) but M2's own module `packages/sdk/src/hook-budget-standing.ts`, with the exports `telemetryRefusal(stdin, options, { target, env })` (why the work an event starts is denied, or null), `startNotice(stdin, refusal)` (what a SessionStart/SubagentStart is told) and `declaredModel(event, env)`; `hook-evaluate.ts` calls them. Lever globs are matched with `leverMatches()` in `telemetry-budget.ts`, which resolves Claude Code's aliases (`opus` → `claude-opus-*`), on both the hook and the server.
-- `nodrail apply` adds the policy hook to Claude Code's `SessionStart` when the policy has telemetry budgets (`DesiredSettings.start`, merged with `withOurs` next to `observe`). M5's `want.session` also puts the policy hook on `SessionStart` for connected projects; when both land, keep one policy hook group on `SessionStart` (`start` only matters where `session` is null).
-- **When the hook asks:**
-  - On `SessionStart` and `SubagentStart`.
-  - On `PreToolUse` at most once per call key. It reuses the answer for 10 s per run (cached in memory per hook process only; never on disk).
-  - On the Agent/Task tool with the declared model. That model is `tool_input.model`, else the `model` frontmatter of `.claude/agents/<subagent_type>.md`, read locally. `inherit` or nothing never matches a lever.
-- **Deny reasons:**
-  - Exhausted: `Nodrail: budget <id> used $20.13 of $20.00 this run (measured by telemetry, about a minute behind). Further work in this run is denied.`
-  - A lever: `Nodrail: budget <id> is past 50 %: subagents on claude-opus-* are denied; start it on another model.`
-- **Fix in `apps/web/src/contracts/v1/reporting.ts`:** the `"nodrail.run.event"` line becomes exactly this (M4 makes the identical edit):
-
-  ```ts
-    "nodrail.run.event": z.enum(["step.started", "step.finished", "action", "connection.call", "budget.reserved", "budget.settled", "budget.measured", "action.result", "run.stopped", "run.resumed"]),
-  ```
-
-  M2 adds the budget span attributes: `nodrail.budget` (key), `nodrail.amount` (amount), `nodrail.unit`, `nodrail.state` (`consumed|released|unknown`), `nodrail.call` (`sha256(budget key)[0:32]`, never the raw tool_use_id) and `nodrail.measured.path`. `packages/sdk/src/reporting-spans.ts` emits them.
-
-- **Reads:** `BudgetStatusDto` gains `telemetry: TelemetryBudgetStandingDto[]`, which `GET /api/v1/budgets` returns.
-
-### M3: PR outcomes
-
-- **`POST /api/v1/outcomes`** takes OIDC only, like `POST /api/v1/evidence`.
-  - The verifier must have `accepts_outcomes`, the repository id, the workspace and environment allowed, and a single-use `jti`.
-  - Body `prOutcomeInput`: `{ workspace, environment, repository_id, repository, outcomes: [{ pr_number, head_branch, base_branch, merge_sha, merged_at, merged_unmodified, reverted, reverted_at, lines_added, lines_removed, churn_window_days, churned_lines, observed_at }] (≤ 100) }`.
-  - Answers `{ stored: number, ignored: number }`.
-- **Reads** (scope `read`):
-  - `GET /api/v1/outcomes?environment=&range=` returns `PrOutcomeListDto`.
-  - `GET /api/v1/insights/outcomes?environment=&range=&by=agent|person|project|model` returns `OutcomeInsightsDto`.
-  - Run summaries gain `outcome: PrOutcomeDto | null`, joined by `run_ref`.
-  - Cost comes from `effectiveUsage()` by `run_ref`.
-- **Verifier toggle:** `PATCH /api/v1/verifiers/{id}` accepts `acceptsOutcomes` (admin).
-
-### M6: overview and reads
-
-- `GET /api/v1/overview/dashboard?environment=` returns `OverviewDashboardDto`: spend today, cost per surviving PR (30 d), active runs, stuck runs (idle-flagged or with a loop-guard deny in the last hour), stopped runs and conflicts.
-- `GET /api/v1/runs/{id}/overview` returns `RunOverviewDto`, everything one run page shows.
-
-## 4. Rules language: engine level 6, document version 5
-
-`ENGINE_VERSION` becomes 6. The milestones that add syntax (M4, M5, M2) make this identical edit in `packages/sdk/src/rules-file.ts`, so git merges it cleanly:
-
-```ts
-/**
- * 2 adds `op: contains` with a list; 3 adds gates and budgets (document
- * version 2); 4 adds declared contracts: a `contracts` entry and gate
- * requirements with `where`, `authority` and `subject` (document version 3).
- * 5 adds numeric budgets and evidence (document version 4); 6 adds loop
- * guards, run limits, path locks and telemetry budgets (document version 5).
- * Engines up to 3 refuse a file that asks for 4, so a contract is never
- * read with its checks ignored.
- */
-export const ENGINE_VERSION = 6;
-```
-
-`COORDINATED_DOCUMENT_VERSION = 5 as const` lives in `packages/sdk/src/coordinated-document.ts`. Version 5 is version 4 plus four arrays: `guards`, `run_limits`, `path_locks`, and `limits` widened to include telemetry budgets. The file has this exact skeleton, and each milestone fills only its own marked lines:
-
-```ts
-import { z } from "zod";
-import { documentV4Shape } from "./policy-schema.ts";
-// M4
-import { loopGuard } from "./loop-guard.ts";
-// M5
-import { pathLock, runLimit } from "./coordination-rules.ts";
-// M2
-import { anyLimit } from "./telemetry-budget.ts";
-
-export const COORDINATED_DOCUMENT_VERSION = 5 as const;
-export const documentV5 = z
-  .object({
-    ...documentV4Shape,
-    version: z.literal(COORDINATED_DOCUMENT_VERSION),
-    // M4
-    guards: z.array(loopGuard).max(50),
-    // M5
-    run_limits: z.array(runLimit).max(20),
-    path_locks: z.array(pathLock).max(20),
-    // M2
-    limits: z.array(anyLimit).max(50),
-  })
-  .strict();
-```
-
-Rules for this skeleton:
-
-- A milestone that lands before another leaves the other's lines out.
-- On integration, merge conflicts here are resolved by keeping every milestone's lines.
-- `documentV4Shape` (the v4 object's shape) is exported from `policy-schema.ts`, which holds the version 1–4 schemas, and re-exported from `policies.ts` (`export * from "./policy-schema.ts"`). `coordinated-document.ts` imports it from `./policy-schema.ts`, never from `./policies.ts`: `policies.ts` imports `documentV5` for the union, so importing back from it is a cycle that leaves the shape undefined when the schema is built. M4 landed first and made this split, added `documentV5` to the `policyDocument` union, and added the accessors `guardsOf`, `runLimitsOf` and `pathLocksOf` in `document-kinds.ts` (each returns `[]` below version 5). `runLimitsOf` and `pathLocksOf` return `never[]` until M5 gives them its types and reads `run_limits` and `path_locks`.
-- `compile.ts` emits version 5 only when a file uses level-6 syntax. Otherwise output is unchanged, byte for byte.
-- An older engine refuses a version 5 document and never ignores it.
-
-### M4: loop guard
-
-```yaml
-- required_engine_version: 6
-- guard: Same call again and again
-  id: no-repeats
-  repeats: 5 # allows 5 identical calls in a row, denies the 6th
-  tool: shell # optional; with operation, as rules match
-  step_agent: dev # optional
-  then: stop_run # optional; default deny
-- guard: Failing call breaker
-  id: breaker
-  failures: 3 # after 3 identical failures in a row, the next identical call is denied
-```
-
-- Exactly one of `repeats` or `failures`, an integer from 2 to 100. `id`, `title`, `desc` and `enabled` work as they do for rules.
-- Compiled form: `{ id, name, kind: "repeats" | "failures", count, tool: string | null, operation: string | null, agent: string | null, then: "deny" | "stop_run" }`.
-- **"Identical"** means the same `tool`, `operation` and `input_sha256`. **"In a row"** means consecutive `action` entries of the same step agent (`main` outside steps); other agents' entries do not break a streak. Denied attempts count too, so repeating the denied call keeps it denied.
-- **The breaker:** the streak is the run of consecutive identical `action.result` entries with `execution: "failed"`. Any recorded action with a different triple by that agent, or a success, closes the breaker.
-- The guard is evaluated by the engine (`simulate`, pure, from the history passed in), so `decideAndRecord` sees it under the run lock.
-- Watch mode reports `would_deny` and never stops a run.
-- Reason: `Nodrail: guard no-repeats: shell ran with the same input 5 times in a row (limit 5). Change the approach or the input, then retry.`
-- `then: stop_run` also records `run.stopped` (`by: "guard"`). Connected, it calls `POST /api/v1/runtime/runs/stop`.
-- Conformance cases go in the new `packages/sdk/tests/fixtures/conformance-guards.json`, read by a new `packages/sdk/tests/loop-guard.test.ts`.
-
-### M5: run limits and path locks
-
-```yaml
-- run_limit: Two runs at a time
-  id: two-runs
-  max_active_runs: 2
-  across: project # project | environment
-- path_lock: Migrations one run at a time
-  id: migrations
-  exclusive_paths: ["apps/web/src/server/db/migrations/**"]
-```
-
-- Compiled: `run_limits: [{ id, name, max, across }]` and `path_locks: [{ id, name, globs }]`.
-- Globs use the existing `data-globs.ts` matching over repo-relative POSIX paths, matched locally; only rule ids and digests are sent.
-- Both need a control-plane connection. The local hook denies every call they cover with `run limits and path locks are enforced only on a control-plane-managed connection`, and `nodrail plan` fails their activation, exactly as `across: environment` budgets do today.
-
-### M2: telemetry budgets and the model lever
-
-```yaml
-- budget: Run spend
-  id: run-spend
-  spend: { source: telemetry } # USD, in cents
-  unit: usd_cents
-  limit: 2000
-  per: run
-  across: run # run | environment | person
-  models:
-    - { model: "claude-opus-*", deny_subagents_at_percent: 50 }
-- budget: Opus output per person per day
-  id: opus-output
-  tokens: { source: telemetry, types: [output], model: "claude-opus-*" }
-  limit: 2000000
-  per: day
-  timezone: Europe/Madrid
-  across: person
-```
-
-- **Measures**, in `packages/sdk/src/telemetry-budget.ts`:
-  - `{ kind: "spend", model: string | null }`, unit `usd_cents`.
-  - `{ kind: "telemetry_tokens", types: TokenType[] (default all four), model: string | null }`, unit `tokens`.
-- **Labels:** source `telemetry`, label `measured-spend`, shown as **"Measured spend · stops further work"**, added to `BUDGET_LABELS`.
-- `per` is `run` or `day`, and `step` is refused. `across` is `run`, `environment` or `person`.
-- `anyLimit = numericBudget | telemetryBudget`.
-- The `compile-runs.ts` ban on agent-reported `usd` stays word for word. USD is allowed only with `source: telemetry`.
-- Telemetry budgets need a control-plane connection. Local: the hook denies the calls they cover and plan fails activation.
-- The `models` lever: once `used ≥ limit × percent / 100`, starting a subagent (Agent/Task, SubagentStart) whose declared model matches the glob is denied. Main-agent calls are not affected until the budget is exhausted.
-
-## 5. CLI commands, ledger and setup
-
-### Ledger events (`packages/sdk/src/runs.ts` `runEvent` union, owned by M4)
-
-- `action` gains `input_sha256: digest.optional()`, set in `run-calls.ts` `actionEntry` from `callDigest(action)`: the described call (tool, operation, resource, params), not the raw `tool_input`, whose host wording (a Claude Code Bash `description`, `timeout`) varies per call.
-- New `{ type: "action.result", step, agent, at, key: budgetKey, input_sha256: digest.optional(), execution: "succeeded" | "failed" }`. `settleCall` writes it: PostToolUse → succeeded, PostToolUseFailure → failed. Codex and Copilot write it where their outcome event says which.
-- New `{ type: "run.stopped", at, by: "person" | "guard", guard: key.optional(), reason: string 1..500 }`.
-- New `{ type: "run.resumed", at, by: "person" }`.
-- `decideAndRecord` denies while the latest of `run.stopped`/`run.resumed` is `run.stopped`. The check sits before the rules, so even an allow rule can't pass a stopped run.
-
-### Commands (`packages/cli`, each in its own `src/commands/<name>.ts`, one entry appended to the command table in `src/cli.ts`)
-
-- **`nodrail otel-headers <project folder>` (M1)** prints `{"Authorization":"Bearer <credential>"}` on stdout and nothing else.
-  - With a connected project, the credential is the host `ndr_` credential from `readHostCredential`, bound by the folder's applied state.
-  - With local reporting (`telemetry.traces.endpoint` ending in `/api/v1/otlp/v1/traces` with `bearer`), it is the resolved `ndp_` token.
-  - With neither, it exits 1 with a one-line reason.
-  - It is never refused by the setup guard (Claude Code runs it, not an agent tool), and it never writes files.
-- **`nodrail stop [run] --reason <text>` / `nodrail resume [run]` (M4)** work on the local ledger only. They write `run.stopped`/`run.resumed` under `withRunLock`. With no `run`, they use the run of the current folder and branch (`runKey` with no session; `--run` is required when that is null).
-  - The setup guard refuses them to agents, as it does every `nodrail` command.
-  - Connected runs are stopped in the console or through `PATCH /api/v1/runs/{id}/stop`. The CLI says so and does nothing else when the folder is connected.
-- **`nodrail outcome submit --workspace <id> -e <env> [--churn-days 7] [--since 30d]` (M3)** runs in GitHub Actions with `id-token: write`. `--workspace` is the workspace's id, as for `nodrail evidence submit`: the body's `workspace` is a UUID and the OIDC audience names it. It:
-  - Lists the merge commits on the default branch since `--since` with git.
-  - Maps each to its PR number, head branch and head sha by listing the PRs closed into the branch (`GET /repos/{repo}/pulls?state=closed&base=…&sort=updated`, 100 a page), and only for a commit that merged none of them through `GET /repos/{repo}/commits/{sha}/pulls`, using `GITHUB_TOKEN` (read-only metadata). PRs from forks are left out.
-  - Computes the counts with git only:
-    - `merged_unmodified` = `git merge-tree --write-tree <first parent> <PR head>` equals the merge commit's tree.
-    - `reverted` = a later default-branch commit with `This reverts commit <merge sha or a PR commit>`.
-    - `lines_added`/`lines_removed` = numstat of the first parent against the merge.
-    - `churned_lines` = the PR's added lines no longer attributed to PR commits by `git blame` at `merged_at + churn days`, null until then.
-  - Submits with the job's OIDC token.
-  - Ships the example `packages/cli/examples/workflows/nodrail-outcomes.yml` (on `push` to the default branch and `schedule: daily`) and `packages/cli/docs/outcomes.md`.
-
-### Setup (M1, `nodrail apply` / `plan` / `destroy`)
-
-- For Claude Code, `.claude/settings.json` gains `env` entries through `mergeEntries(value, "env", ours?.env ?? [], want.telemetry.env)`, and `otelHeadersHelper` is set to `<launchShell> otel-headers <root>`.
-- `HostState["settings"]` gains `env: string[]` (names nodrail set) and `otelHeadersHelper: string | null` (the value it set). `destroy` takes out exactly those entries, and a helper the person changed stays.
-- Superseded after live testing: Claude Code ignores the exporter switches in a repository's settings. They now go, opt-in, in the person's Claude Code user settings, with a helper that finds the project from its working folder; the project keeps only `OTEL_RESOURCE_ATTRIBUTES`. See `packages/cli/docs/telemetry.md`.
-- Values written:
-  - `CLAUDE_CODE_ENABLE_TELEMETRY=1`
-  - `OTEL_METRICS_EXPORTER=otlp`
-  - `OTEL_LOGS_EXPORTER=otlp`
-  - `OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf`
-  - `OTEL_EXPORTER_OTLP_ENDPOINT=<origin>/api/v1/otlp`
-  - `OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE=delta`
-  - `OTEL_METRICS_INCLUDE_SESSION_ID=true`
-  - `OTEL_RESOURCE_ATTRIBUTES=nodrail.project.id=<uuid>,nodrail.environment=<slug>`
-  - `OTEL_LOG_USER_PROMPTS=0`
-  - `OTEL_LOG_TOOL_DETAILS=0`
-  - `OTEL_LOG_TOOL_CONTENT=0`
-  - `OTEL_LOG_ASSISTANT_RESPONSES=0`
-  - `OTEL_LOG_RAW_API_BODIES=0`
-- `apply` reports a conflict, and never overwrites, when the person's settings set any of those five `OTEL_LOG_*` to another value.
-- No secret goes in any file. The run key is not a resource attribute, because it changes per session. Runs are joined by `session_ref` through `run_sessions`.
-- Telemetry is on when the project is connected or reports locally to a Nodrail origin. `nodrail.yaml` `telemetry.agent_usage: false` (a new optional boolean, default true) turns it off.
-- **Codex:** not set up. Its `[otel]` exporter takes only static headers, so the credential would have to be written into `.codex/config.toml`. `plan` says `Codex usage telemetry: not set up (its exporter needs a static credential in a file)`. The server still accepts `codex.sse_event` from a person's own config.
-- **Copilot:** documented as not yet.
-- `plan` lists the settings change as one step: `agent usage telemetry → <origin> (metrics, logs; no prompts or tool content)`.
-
-M5 adds the policy hook on `SessionStart` and `SessionEnd` for connected projects: a new `want.session` group in `claude-code.ts`'s `DesiredSettings`, merged in `ourHooks` with `withOurs`.
-
-## 6. DTOs (in `apps/web/src/contracts/v1/`; new files unless stated)
-
-- **M1, `usage.ts`:**
-  - `TokenCountsDto = { input: number; output: number; cacheRead: number; cacheCreation: number }`
-  - `UsageByModelDto = { model: string | null; costUsd: string | null; tokens: TokenCountsDto }`
-  - `RunUsageDto = { source: "telemetry"; costUsd: string | null; tokens: TokenCountsDto; byModel: UsageByModelDto[]; byScope: { main: TokenCountsDto; subagent: TokenCountsDto; auxiliary: TokenCountsDto }; measuredThrough: string | null }`
-  - `SpendBreakdownDto = { range; by; rows: { key: string; label: string; costUsd: string | null; tokens: TokenCountsDto }[] }`
-  - USD travels as a decimal string.
-  - Labels: `MEASURED_USAGE_LABEL = "Measured · agent telemetry"` and `REPORTED_USAGE_LABEL = "Agent-reported"`.
-- **M4, `stops.ts`:** `RunStopDto = { at: string; by: { kind: "person"; name: string } | { kind: "guard"; guard: string }; reason: string }`.
-- **M5, `coordination.ts`:**
-  - `RunActivityDto = { sessions: number; lastCallAt: string | null; idle: boolean; leaseExpiresAt: string }`
-  - `ActiveRunDto = { run: string; runId: string | null; project: string | null; person: string | null; activity: RunActivityDto; overlaps: number }`
-  - `RunConflictDto = { runs: [string, string]; paths: number }`
-  - `ActiveRunsDto = { runs: ActiveRunDto[]; conflicts: RunConflictDto[]; mergeOrder: string[] }`
-  - Merge order: fewest overlaps first, then the oldest `started_at`.
-- **M2, `telemetry-budgets.ts`:** `TelemetryBudgetStandingDto` (as in section 3) and `TelemetryStandingDto`.
-- **M3, `outcomes.ts`:**
-  - `PrOutcomeDto = { repository; prNumber; headBranch; mergedAt; mergedUnmodified; reverted; churnedLines: number | null; linesAdded; costUsd: string | null; survived: boolean }`, where `survived` = merged and not reverted and churn ≤ 50 % of the lines added.
-  - `PrOutcomeListDto`
-  - `OutcomeInsightsDto = { by; totals; truncated: boolean; rows: { key; label; runs; mergeRate: number | null; merged; mergedUnmodified; reverted; surviving; churnRate; costPerMergedUsd: string | null; costPerSurvivingUsd: string | null }[] }`, where `totals` is a row's figures over every PR and run once, and `mergeRate` is the share of runs with measured usage in the window (off a repository's base branch) whose branch had a PR merged in it.
-- **M6, `dashboard.ts`:** `OverviewDashboardDto` and `RunOverviewDto = RunSummaryDto & { usage; stop; active; outcome; budgets: TelemetryBudgetStandingDto[]; guards: { id; kind; at }[]; overlaps: RunConflictDto[] }`.
-- **Shared, `runs.ts` `RunSummaryDto`:** fields are appended after `status`, in milestone order: `usage: RunUsageDto | null` (M1), `stop: RunStopDto | null` (M4), `active: RunActivityDto | null` (M5), `outcome: PrOutcomeDto | null` (M3). `LocalRunDto` gains `usage` (M1) and `stop` (M4) the same way.
-
-## 7. File ownership
-
-Owned means only that milestone changes the file or creates it. Anything not listed is owned by nobody: change it only if the feature requires it, and say so in the report.
-
-| Milestone | Owns (creates or changes)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| --------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| M1        | `packages/sdk/src/otlp-{metrics,logs}-decode.ts`, `otlp-decode.ts` (exports only), `session-ref.ts`; `apps/web/src/app/api/v1/otlp/v1/{metrics,logs}/route.ts`, `traces/route.ts` (encoder move), `server/http/{otlp-answer,telemetry-auth}.ts`; `server/modules/usage/**`; `server/db/usage-point-entities.ts`; `contracts/v1/{usage,telemetry}.ts`; `app/api/v1/runs/[id]/usage`, `app/api/v1/insights/spend`; `features/usage/**`; `packages/cli/src/commands/otel-headers.ts`, `src/setup/claude-settings.ts`, `src/setup/state.ts`; `packages/sdk/src/telemetry-schema.ts`; `server/maintenance/retention.ts` (export `RUN_DAYS`, `expireUsage`) |
-| M4        | `packages/sdk/src/{loop-guard,run-stop}.ts`, `runs.ts` (ledger union), `run-hook.ts` (`actionEntry`, `settleCall`, stop check), `simulator.ts` (guards); `server/modules/stops/**`; `server/db/run-entities.ts` (stop columns); `contracts/v1/stops.ts`; `app/api/v1/runs/[id]/{stop,resume}`, `app/api/v1/runtime/runs/stop`; `server/modules/agents` pause reason, `contracts/v1/management.ts` `agentAccessBody`; `packages/cli/src/commands/{stop,resume}.ts`; `features/stops/**`                                                                                                                                                                |
-| M5        | `packages/sdk/src/{coordination-rules,hook-touches}.ts`; `server/modules/coordination/**`, `server/maintenance/coordination.ts`; `server/db/coordination-entities.ts`; `contracts/v1/coordination.ts`; `app/api/v1/runtime/touches`, `app/api/v1/runs/active`; `features/live/**`; `packages/cli/src/setup/claude-code.ts` (`want.session`)                                                                                                                                                                                                                                                                                                           |
-| M2        | `packages/sdk/src/telemetry-budget.ts`, `hook-budgets.ts`, `budget-ledger.ts` (only where standing is read), `compile-runs.ts` (new measures; the ban stays); `server/modules/budgets/telemetry-*.ts`, `server/db/budget-entities.ts`; `app/api/v1/runtime/budgets/standing`; `contracts/v1/{telemetry-budgets,runtime-budgets,budgets}.ts`; `features/policies` budgets pages                                                                                                                                                                                                                                                                        |
-| M3        | `server/modules/outcomes/**`, `server/db/outcome-entities.ts`, `evidence-entities.ts` (`accepts_outcomes`); `contracts/v1/outcomes.ts`; `app/api/v1/outcomes`, `app/api/v1/insights/outcomes`, `app/api/v1/verifiers/[id]` (toggle); `packages/cli/src/commands/outcome.ts`, `packages/cli/src/outcomes/**` (git computations), examples and docs; `features/outcomes/**`                                                                                                                                                                                                                                                                             |
-| M6        | `server/modules/dashboard/**`, `contracts/v1/dashboard.ts`, `app/api/v1/overview/dashboard`, `app/api/v1/runs/[id]/overview`; `features/overview/**`, the run page layout; `packages/cli/src/mcp/roadmap-tools.ts`; `packages/sdk/src/client` read methods                                                                                                                                                                                                                                                                                                                                                                                            |
-
-### Shared files: append-only, at a fixed spot
-
-- **`contracts/v1/reporting.ts`:** the `nodrail.run.event` line is the one fixed line in section 3, written by M4 and M2 identically. New attributes are appended at the end of `runEventAttributes`, in the order M1 (`nodrail.session`), M4, M2. `LocalRunDto` fields are appended at the end.
-- **`server/modules/reporting/ingest.ts`:** each milestone puts its span-to-details mapping in `server/modules/reporting/details-<m4|m2>.ts` and adds one call line. M1 adds the `noteSession` call.
-- **`app/api/v1/runtime/access/route.ts`:** the parameters `run` and `session` (M1) and `event` (M5) are parsed in the block after `call`. Each milestone calls one function from its own module after `readRuntimeBinding`, and spreads one optional key into the JSON answer:
-  - M1 `noteSession`
-  - M4 `runStop(context, run)` → `run_stopped`
-  - M5 `heartbeat` and `admitRun` → `run_limit`
-- **`packages/sdk/src/hook-access.ts`:** M1 adds `run` and `session` to `query`. Each milestone appends one optional field to `accessReply` (`run_stopped` M4, `run_limit` M5) and one branch building the refusal. A stopped run is checked first, then the run limit, then the agent pause.
-- **`packages/sdk/src/hook-evaluate.ts`:** each milestone adds one call to its own module. The checks run in this order, and the first denial wins:
-  1. Stopped run (M4)
-  2. Run limit (M5)
-  3. Telemetry standing (M2)
-  4. Engine decision with loop guards (M4, inside `decideAndRecord`)
-  5. Path locks (M5, after the rules allow)
-- **`packages/sdk/src/run-hook.ts`:** only M4 changes `actionEntry`/`settleCall`/`decideAndRecord`. M5 and M2 work through `hook-evaluate.ts`, not here.
-- **`packages/sdk/src/policies.ts`, `document-kinds.ts`, `rules-file.ts`, `coordinated-document.ts`:** as in section 4.
-- **`server/db/options.ts`:** one import and one `...named(…)` line each.
-- **`server/maintenance/retention.ts`:** M1 exports `RUN_DAYS`. M1 and M3 each add one function and one call line, and M5 adds its sweep in its own file.
-- **`openapi/index.ts`:** one import and one spread each (section 3).
-- **`packages/cli/src/cli.ts`:** one command-table entry each, appended. `packages/cli/docs/cli.md` gets one section each, appended.
-- **Console navigation (`features/shell/navigation.ts`):** no new top-level section.
-  - M5 adds a "Live" tab to Activity through `page-tabs`.
-  - M1 and M3 add Insights panels as new components.
-  - M2 extends the Policies → Budgets page.
-  - Run pages get exactly one JSX line per milestone, placed after the timeline: `<RunUsagePanel/>` (M1), `<RunStopControl/>` (M4), `<RunActivityPanel/>` (M5), `<RunOutcomePanel/>` (M3).
-  - M6 then replaces the layout with the unified run page.
-  - Keep the design tokens, `features/*` component patterns and the accessibility tests. Every new component needs a component test.
-- **`packages/cli/src/mcp/server.ts`:** only M6 adds tools, as one `registerRoadmapTools(server, options)` line. The tools are read-only (`annotations: readOnly`): `get_run_overview`, `get_spend`, `list_active_runs`, `list_pr_outcomes` and `get_dashboard`. A stop is exposed only as the `stop` field of run reads. There is no tool that stops, resumes or pauses.
-
-## 8. Docs and changesets
-
-- **M1:** `packages/cli/docs/telemetry.md` (new). Also `packages/sdk/docs/runs.md` § "Hooks that report elsewhere" (one paragraph) and `packages/cli/docs/compatibility.md` (Codex/Copilot rows).
-- **M4:** `packages/sdk/docs/rules.md` § "Loop guards" (new) and `packages/sdk/docs/runs.md` § "Stopping a run" (new).
-- **M5:** `packages/sdk/docs/rules.md` § "Run limits and path locks" (new).
-- **M2:** `packages/cli/docs/budgets.md` § "Telemetry budgets" (new).
-- **M3:** `packages/cli/docs/outcomes.md` (new).
-- **M6:** `packages/cli/docs/mcp.md` (new tools).
-
-Each milestone adds `.changeset/rm-<m>-<topic>.md`: `minor` for `@nodrail/sdk` and/or `@nodrail/cli` when it changes them. Server-only changes need none.
-
-## 9. Testing
-
-- **Backend tests** (`pnpm --filter @nodrail/web test:backend`) run with `NODRAIL_TEST_DATABASE=nodrail_rm_<m>` only. Each milestone covers:
-  - RLS on every new table, including that another workspace sees nothing.
-  - Migrations up and down.
-  - `db:check` drift.
-- **Package tests:** `pnpm --filter @nodrail/sdk test` and `pnpm --filter @nodrail/cli test`.
-- **OTLP:** M1's tests decode protobuf and JSON fixtures for both temporalities. They check that delta re-sends and cumulative updates are kept once, and that forbidden attributes never reach a row (assert on the stored JSON).
-- **OIDC:** M3 mints local OIDC test keys as the evidence tests do, and its outcome computations run against a scripted git repo with a merged, a reverted and a churned PR.
-- **Not run by milestones:** Playwright e2e runs only in the final Verify stage, and no milestone starts dev servers on 3100/3201.
+1. **Local watch mode exists, but its ledger record is thin and partly wrong.**
+   - A watched denial is written as a plain `action` with `outcome: deny` (`packages/sdk/src/run-calls.ts`). The ledger doesn't say it was watched, which rule denied it, or why. `would_deny` exists only in telemetry (`packages/sdk/src/hook-telemetry.ts`).
+   - `nodrail policy runs show` prints `agent tool operation: deny` and nothing more (`packages/sdk/src/runs-cli.ts`).
+   - A watched denial that went ahead is recorded with `change: false`, because `ahead` is computed from the policy outcome (`packages/sdk/src/run-hook.ts`). The call did run. Gates that use `since` then see no change where there was one, and budgets reserve nothing. Audit data from a watched run under-reports what enforcement would later see.
+2. **The proposal's acceptance "zero blocked calls" contradicts a deliberate design.** In watch mode the setup guard still denies writes to the hook's own files (`packages/sdk/src/hook-decide-call.ts`; `packages/sdk/src/local-hook.ts`). That must stay. The acceptance should read "zero calls blocked by policy".
+3. **Per-entry warn modes already exist**: `run_limit.mode: warn` (`packages/sdk/src/coordination-rules.ts`), budget `warn_at`. An engine-wide mode plus these is enough; no third mechanism is needed.
+4. **`--unmatched allow` exists** on the hook (`packages/sdk/src/hook-evaluate.ts`; `packages/sdk/src/hook-setup.ts`), which leaves calls no rule covers to the host. It is the other half of a brownfield start, and it has no place in `nodrail.yaml`.
+5. **Hook time limits are not uniform.** Copilot's hook is installed with `timeoutSec: 20` (`packages/cli/src/setup/copilot.ts`). The Claude Code and Codex hooks are installed with no timeout, so the host default applies. `docs/design/roadmap-2026-11.md` states a 25 s host deadline and a 5 s run lock (`LOCK_WAIT_MS`, `packages/sdk/src/ledger.ts`). The proposal's `wait: ≤60s` doesn't fit Copilot as installed today.
+6. **The ledger's `action` event is strict** (`packages/sdk/src/runs.ts`), and readers refuse a known type that doesn't parse (`packages/sdk/src/ledger.ts`). A new field on `action` makes an older nodrail in another worktree of the same clone fail closed. New records must be new `run.*` types (skipped by older readers) and must decide nothing.
+7. **The server also evaluates gates** for connected and plugin-only hosts (`packages/cli/docs/objects/gates.md`). Any new requirement form needs a server implementation or a capability check at publish time.
+
+---
+
+## 2. Assessment of the proposed altitude
+
+### 2.1 Audit mode as an engine-wide property: agree, already built
+
+Keep `connect.enforce` as the one field. A second top-level `mode:` would be a noun beside an existing one, which rule 2 of declare-anything forbids. What is missing is fidelity and tooling (M1).
+
+### 2.2 `on_error` per entry: agree with the need, narrow the scope
+
+The 3-second access check answers three things at once: paused agents, stopped runs, shared run limits (`packages/cli/docs/objects/connect.md`). They don't deserve the same failure policy.
+
+- **A stop or a pause must never fail open.** They are the kill switch. An agent that can make the server unreachable (a firewall rule, a hosts entry, a proxy variable) would disarm it.
+- **Shared limits, shared budgets and server-held evidence** are where a team may accept "go ahead when the server can't answer".
+
+So the field belongs on the entries whose count the server holds, not on the connection. The proposal's third value, `warn`, is `allow` with a message; the hook should always print that message, so two values are enough.
+
+The acceptance "p95 under 150 ms with the server unreachable" can't be met by a per-call timeout alone: a black-holed connection costs the full timeout each call. It needs a short-lived "unreachable" marker beside the capability cache (`~/.nodrail`, already protected from the agent: `packages/sdk/src/rules-guard.ts`).
+
+### 2.3 `facts`: disagree with a new noun and with providers in the hook path
+
+The proposal's example, "reviewer SHIP within 7d, count ≥ 1, per key", is two existing primitives joined:
+
+- **History across runs is a Read.** A saved query already filters by agent, receipt fields and keys, over a window, and counts. A gate should be able to require one.
+- **A verdict from another system is Evidence.** It already has shapes, three authority classes, a pinned producer and a verifier model. It lacks freshness by time and a subject other than the revision.
+
+The proposal left open whether facts should reuse evidence or be a sibling. Reuse it. A sibling would be the second type system the review itself warns about.
+
+On providers: the proposal wants a locked command or HTTP provider called from the gate, with a cache and a timeout. The existing pattern is better and needs no hook-path spawn. A gate denies and says which check would satisfy it. The agent calls `nodrail_run_check`, or a job or a person runs it. The gate opens on retry. That is deny-and-retry, as everywhere else in the product. It also settles authority honestly:
+
+- a command on the agent's machine is `runtime-observed`, never more;
+- a fact with real authority comes through the server's verifiers, where the agent can't touch it and no credential for the other system sits on a laptop.
+
+"Rebuild the built-in receipt lookup on the same interface" should be dropped. It rewrites the most security-sensitive read in the engine for no user-visible gain.
+
+### 2.4 `admit` with a bounded wait: agree, with a tighter bound and a different mechanism
+
+**R398.** The letter of R398 is "nothing waits for a person". A wait for a slot that another process holds, with a fixed bound and a deny at the end, doesn't wait for a person. The hook already waits for machines: 5 s for the run lock, 3 s for the server. So there is no conflict with R398 itself. There is a conflict with two broader sentences that need amending in the same PR: `docs/design/roadmap-2026-11.md` ("Nothing blocks waiting for anything") and `packages/cli/docs/objects/run-limits.md` ("nothing waits").
+
+**The bound.** 60 s doesn't fit. Use a cap that fits the tightest installed host limit minus the other waits. With Copilot at 20 s, the run lock at 5 s and the server check at 3 s, that is about 10 s. Raise it per host only after measuring.
+
+**The mechanism.** Three constraints the proposal doesn't state:
+
+1. The wait must happen outside the run lock, and the decision must be retaken inside it. Otherwise one waiting call stalls every other hook event of its run. `decideCall` already has this prepare-then-decide split (`packages/sdk/src/hook-decide-call.ts`).
+2. The proposal's example slot covers commands (`jest`, `vitest`). Today's limits count runs, sessions and dispatches, not calls. "Run limits become the default admit provider" hides a new count. A call-scoped lease is taken at `PreToolUse` and given back at `PostToolUse` or `PostToolUseFailure`. Codex has no failure event (`packages/cli/docs/budgets.md`), and background shell calls have no end event at all, so there the lease ends only by its time limit. This must be stated per host, and a limit that can't be counted on a host must be refused by `plan`, as limits are today.
+3. In connected mode the server must not hold the request open. It answers with `retry_after`, and the client polls inside its own bound.
+
+**Daemon.** Not needed. A lease store per machine is the existing store (`packages/sdk/src/lease-store.ts`) in `~/.nodrail/` instead of `.git/nodrail/`. The setup guard already protects that folder. Environment scope stays with the server, where it is today.
+
+**Is the wait worth it?** It is the least certain piece. A deny with "held by run X, free in about N s" already works with every agent. Ship call counting and machine scope first, measure how agents handle the deny, and add `wait` only if the retries are wasteful. It is a separate, optional step in M4.
+
+### 2.5 No kind registry until two providers exist: agree, and add a stricter gate
+
+"Two independently written providers" is necessary but not sufficient. See the gates in M6.
+
+### 2.6 Security and compatibility across the plan
+
+- **The hook stays fail-closed.** Every new field defaults to today's behaviour. Fail-open is opt-in, per entry, in a locked file, and shown by `plan` as a permission change.
+- **The setup guard holds in watch mode.** No milestone changes that.
+- **Engine level.** The engine is at 8 (`packages/sdk/src/rules-file.ts`). Each new rule-file field needs `required_engine_version: 9` or higher in its file, so an older nodrail refuses the policy instead of ignoring the field. The lock's `engine` is derived from the policy (`packages/cli/src/project/lockfile.ts`); the lock format (`lock: 2`) doesn't change.
+- **Ledger.** New records are `run.*` types that decide nothing. `action` is not extended.
+- **Protocol.** Each thing the server must read is a new name in `CONTROL_PLANE_FEATURES` (`packages/sdk/src/protocol.ts`). `apply` refuses to publish a policy that uses a feature the server doesn't answer, instead of stripping a field that changes a decision. `forServer` stripping stays for record-only fields.
+
+---
+
+## 3. Roadmap
+
+Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent enough to stack. M5 and later are gated.
+
+### M0. Cheap fixes (parallel, one PR each)
+
+| #    | Fix                                                                                                                | Surface         | Files                                                                                                         | Size |
+| ---- | ------------------------------------------------------------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------- | ---- |
+| 0.1  | `nodrail <sub> --help` prints that command's usage                                                                 | none            | `packages/cli/src/cli.ts`, `packages/cli/src/help.ts`                                                         | S    |
+| 0.2  | `cli.md` plan table lists every hook event `apply` installs, per host                                              | docs            | `packages/cli/docs/cli.md`; add a per-host capability matrix to `packages/cli/docs/compatibility.md`          | S    |
+| 0.3  | SDK doc links work from the installed package                                                                      | docs, build     | Rewrite `../../../sdk/docs/…` to absolute site URLs at build, plus a link check in CI over the packed tarball | S    |
+| 0.4  | Document local audit mode where people look for it                                                                 | docs            | `packages/cli/docs/objects/connect.md`, `concepts.md`, `playbooks.md`, getting started                        | S    |
+| 0.5  | Stability tiers: define `stable`, `preview`, `grammar only`; mark each object and command                          | docs            | `packages/cli/docs/objects/README.md`, each object page, `help.ts`                                            | S    |
+| 0.6  | `nodrail login` warns when the stored token has no expiry or holds admin scopes; `nodrail status` shows the expiry | CLI text        | `packages/cli/src/commands/auth.ts`, `status.ts`                                                              | S    |
+| 0.7  | `nodrail contracts test --cases <file>` over the existing `compileContracts({ cases })`                            | one CLI command | `packages/cli/src/commands/contracts.ts`                                                                      | S    |
+| 0.8  | `plan` warns when two declared agent names normalise to the same name                                              | none            | `packages/sdk/src/names.ts`, `packages/sdk/src/project-agents.ts`                                             | S    |
+| 0.9  | Remote MCP connections                                                                                             | see below       |                                                                                                               | M    |
+| 0.10 | Plugin import                                                                                                      | see below       |                                                                                                               | M    |
+
+**0.9 Remote MCP connections.**
+
+- Surface: `connections.<name>.url` (https only) as the alternative to `command`, and `connections.<name>.headers.<name>` taking the same secret references as `env`. Extends the connection adapter (rule 3); no new primitive.
+- Files: `packages/sdk/src/connections.ts`, `packages/cli/src/setup/connections.ts`, the Claude Code and Codex writers, `packages/cli/src/import/` (stop listing remote servers under "Can't carry over").
+- Security: the URL is locked. Header values are references, never written. `plan` shows a new remote server as a permission change. The hook judges calls by server and operation as today. OAuth stays with the host.
+- Compatibility: additive; a file using `url` needs the new engine level.
+- Tests and e2e: Claude Code on a scratch repo calls a declared operation of a local HTTPS MCP stub (allowed), then an undeclared one (denied). Same on Codex.
+- Docs: `objects/connections.md`, `import.md`.
+- Open question: Copilot's support for remote servers.
+
+**0.10 Plugin import.**
+
+- Surface: `nodrail import --plugin <folder>`. It reads a Claude Code plugin's agents, skills and MCP servers into Agent resources, skills and `plugins:`. Hooks inside a plugin are listed under "Can't carry over" with a note that they keep running beside Nodrail's hook.
+- Files: `packages/cli/src/import/discover.ts`, `sources.ts`, `plan.ts`.
+- Out: `permissionMode` and `maxTurns` stay uncarried until an owner decision gives them a place in the Agent resource.
+- e2e: import a scratch plugin with two agents, one skill and one MCP server; `plan` is clean; `apply` then `destroy` restores every file.
+
+**Telemetry identity.** A host sends `user.email` with its telemetry; Nodrail discards it on arrival. See decision 5.
+
+---
+
+### M1. Audit mode that tells the truth
+
+**Goal.** A team with existing hooks, plugins and MCP servers turns Nodrail on without blocking anything, and after a day reads exactly which calls enforcement would have denied and why.
+
+**User-visible outcome.**
+
+- `nodrail import --watch` (and `nodrail connect --local --watch`) writes `connect: { decide: local, enforce: watch }`.
+- `nodrail runs audit [--since 7d]` lists every would-deny, grouped by rule, with counts, the agent, and the reason. `--json` for tools.
+- `nodrail plan` on a watched project says how many calls the current policy would have denied in the window.
+
+**Surface.**
+
+- `nodrail.yaml`: none. `connect.enforce` is reused.
+- CLI: `runs audit`; the `--watch` flags.
+- Ledger: one new record type, `run.watched`: the call's key, the rule or gate id, the reason class (`rule`, `gate`, `budget`, `guard`, `limit`, `unmatched`). It decides nothing, so it is safe as a skippable `run.*` type.
+- Behaviour fix: a watched call that went ahead is recorded with `change` as it really was, and reserves its budgets, so later gates and budgets see the real history.
+- Declare-anything: no new primitive. The audit list is a Read over the ledger.
+
+**Files.** `packages/sdk/src/run-hook.ts` (`wentAhead`), `run-calls.ts`, `runs.ts` (event union), `runs-cli.ts`, `hook-decide-call.ts`; `packages/cli/src/commands/import.ts`, `connect.ts`, `read.ts`; `docs/design/surface.json`.
+
+**Migration and compatibility.** Additive. An older nodrail reading the same clone skips `run.watched`. The `change` fix alters what a watched run records from this version on; say so in the changelog. No engine level bump.
+
+**Security.**
+
+- Watch mode is in the lock; the hook already refuses a connection file whose mode differs from the lock (`packages/sdk/src/hook-connection.ts`). An agent can't switch itself to watch.
+- The setup guard still denies in watch mode. Keep the test that proves it.
+- `plan --require-active` keeps failing on a watched project (`packages/cli/src/setup/enforced.ts`), so CI can't mistake watch for enforcement.
+
+**Tests.** Unit: `run.watched` written once per would-deny; `change` true for a watched edit; an older reader skips the record. Integration: the existing watch tests extended to `decide: local`.
+
+**e2e acceptance** (scratch repo, real hosts, no server, then repeated against a self-hosted server with `decide: cloud`):
+
+1. A repo with its own `PreToolUse` hook, one plugin with a skill and an MCP server, and a default-deny policy. In watch mode a Claude Code session edits a file, runs a shell command, calls the MCP tool and loads the skill. Zero calls are blocked by policy. `runs audit` lists each one with its rule.
+2. In the same session the agent tries to edit `.claude/settings.json`. It is denied.
+3. A gate "review before push" with `since: [dev]`: dev edits, push is attempted. `runs audit` shows the gate would have held. Switching to `enforce: on` and repeating gives a real deny with the same reason.
+4. The same three on Codex.
+
+**Docs.** `objects/connect.md`, `concepts.md`, `playbooks.md` (a "bring Nodrail to an existing repo" playbook), `sdk/docs/runs.md`, the site's getting-started page.
+
+**Size.** M.
+
+**Risks and open questions.** Whether `enforce` should also be settable without a `connect:` block (Decision 1).
+
+---
+
+### M2. Failure policy for connected projects
+
+**Goal.** A network blip doesn't stop every agent, and the kill switch still can't be disarmed by cutting the network.
+
+**User-visible outcome.** A team marks the shared limits and budgets it is willing to skip when the server can't answer. Everything else still blocks. `nodrail status` says when the hook last went ahead without the server.
+
+**Surface.**
+
+- Rule file, on `run_limit`, `path_lock`, `budget` with `across:`, and a gate requirement with `authority: externally-verified`: `unreachable: deny | allow` (default `deny`). It extends the Limit, Budget and Gate primitives with a field of the same family as `missing` and `mode`. No field name or value carries a team's meaning.
+- Not configurable: stops and pauses. When the server can't answer, the hook uses the last verified answer for at most a short fixed grace, then blocks.
+- Engine level 9.
+- Ledger: `run.unreachable` record (which entry went ahead unanswered).
+- Protocol: none. This is client behaviour.
+
+**Files.** `packages/sdk/src/hook-access.ts`, `coordination-rules.ts`, `compile-coordination.ts`, `budgets.ts`, `hook-budget-standing.ts`, `evidence-remote.ts`, `hook-policy-status.ts`; a breaker file beside `capabilities.json` (`packages/sdk/src/capabilities.ts`); `packages/cli/src/commands/status.ts`; the permission-change renderer (`packages/sdk/src/permission-changes.ts`).
+
+**Migration and compatibility.** Default is today's behaviour. A policy using the field asks for engine 9, so older hooks refuse it rather than ignore it.
+
+**Security.**
+
+- `plan` shows every `unreachable: allow` as a permission change.
+- The breaker file lives under `~/.nodrail`, which the setup guard protects. It holds only "unreachable until T", with T at most 30 s ahead, so a stale or forged file can't hold the hook open.
+- State the residual risk in the docs: an agent that can cut the network gets past exactly the entries marked `allow`, and nothing else.
+
+**Tests.** Unit: each entry kind with the server refused, timed out and black-holed. Breaker: opens after one timeout, closes after its time or one success.
+
+**e2e acceptance** (self-hosted server, two machines or two home folders):
+
+1. A shared run limit with `unreachable: allow` and a shared budget without it. Stop the server. A call under the limit goes ahead; p95 hook overhead over 50 calls is under 150 ms after the first. A call under the budget is denied.
+2. Stop a run in the console, then cut the network. The run's next call is denied.
+3. Start the server again. The next call asks it within the breaker's time.
+
+**Docs.** `objects/connect.md`, `run-limits.md`, `budgets.md`, `path-locks.md`, `gates.md`, `sdk/docs/security-model.md`.
+
+**Size.** M.
+
+**Risks and open questions.** The grace for stops and pauses (Decision 3). Whether path locks may ever fail open: recommended no, since two agents then edit the same files; allow the field only on limits and budgets in the first PR.
+
+---
+
+### M3. Gates on history and on fresh external evidence
+
+Two PRs, either order.
+
+#### M3a. A gate requirement on a saved query
+
+**Goal.** "The reviewer said ship for this issue in the last 7 days" is a gate, with no custom hook.
+
+**Surface.**
+
+- Rule file: `requires: [{ query: <name>, per: key.<name>, where: { count: { min: 1 } } }]`. `query` names a declared query. `per` binds the query's key filter to the current run's value of that key. `where` tests the query's measures.
+- Authority is fixed at `agent-reported`: the query reads receipts. The docs and `contracts explain` say so.
+- Engine level 9.
+- Protocol: feature `gate.query`. `apply` refuses to publish to a server without it.
+- Declare-anything: Gate gains one more thing it can require, and that thing is the existing Read primitive. No field name or verdict word is built in.
+
+**Files.** `packages/sdk/src/policy-schema.ts`, `compile-runs.ts`, `step-query.ts` (a bounded, indexed read), `simulator.ts`, `run-hook.ts`; `apps/web/src/server/modules/steps` and `runtime` for the server side; `packages/cli/src/contracts/explain.ts`.
+
+**Migration and compatibility.** Additive at engine 9.
+
+**Security.**
+
+- The requirement reads other runs' ledgers in `.git/nodrail/runs/`, which the guard already protects.
+- A hole in any ledger file the query must read means unmet, as for a run's own history.
+- Cost: the hook reads only runs inside the window, through a per-clone index written under the run lock. Budget: under 50 ms at 1,000 runs. `plan` refuses a window over the existing 90-day cap.
+
+**Tests.** `policy test --cases` gains a `history:` list of runs. Cases: met, too old, wrong key, wrong verdict, count below the minimum.
+
+**e2e acceptance.** Scratch repo with a key `issue` from the branch. Session 1 on branch `ENG-1`: the reviewer subagent returns `ship`. Session 2, a new run on the same branch: `git push` is allowed. Session 3 on `ENG-2`: denied, and the reason names the query and the key. Repeat connected, with the server answering. Repeat on Codex.
+
+**Size.** M.
+
+#### M3b. Fresh evidence about a key
+
+**Goal.** "System X says this issue is approved, checked in the last hour" is a gate.
+
+**Surface.**
+
+- `evidence.<name>.subject: key.<name>` (beside `revision` and `none`): each result is about one value of a declared key.
+- `checks.<name>.subject: none`: run the command without a copy of the work; it receives the run's key values as environment variables.
+- Gate: `requires[].max_age: <window>` on an evidence requirement, and `requires[].subject: key.<name>`.
+- Engine level 9. Protocol feature `evidence.keyed` for the server's evidence status route.
+- Declare-anything: Shape, Source, Key and Gate each gain a value in an existing field. The command is a Source. A provider registry is not involved.
+
+**Files.** `packages/sdk/src/evidence.ts`, `run-evidence.ts`, `compile-evidence.ts`, `project-manifest.ts` (`declaredChecks`), `packages/cli/src/mcp/check-tools.ts`, `commands/evidence.ts`, `evidence-submit.ts`; `apps/web/src/server/modules/evidence`.
+
+**Migration and compatibility.** Additive at engine 9. The evidence file format gains a subject kind; older readers of the same clone must treat an unknown subject kind as "not about this", which they do by digest mismatch. Verify with a test before shipping.
+
+**Security.**
+
+- The check's command is in the locked `nodrail.yaml`. The agent supplies only its name.
+- A local check is `runtime-observed`. A gate that must hold against the agent asks for `externally-verified`, which only the server's verifiers give.
+- The command runs outside the hook, so a slow or dead system can't block a session. The gate simply stays unmet, and the reason names the check.
+- A check with `subject: none` runs in the live environment with the person's credentials. `plan` shows it as a permission change.
+
+**e2e acceptance.** A stub "approval service" on localhost. The check `approval` queries it for the run's issue. Push is denied with "no approval for ENG-1 newer than 1h; run check approval". The agent calls `nodrail_run_check approval`; the push is allowed. Kill the stub: the check records `missing` and the gate stays shut. Wait past `max_age` (set to 1 minute for the test): shut again. Connected variant: CI submits the same evidence with a verifier, and the gate asks for `externally-verified`.
+
+**Docs.** `objects/gates.md`, `evidence.md`, `checks.md`, `queries.md`, `keys.md`, `recipes.md` (both recipes from the proposal, generic), `sdk/docs/contracts.md`.
+
+**Size.** M to L.
+
+**Risks and open questions.** Whether the hook should ever run a check itself on an unmet gate. Recommended no (Decision 4).
+
+---
+
+### M4. Admission: count calls, machine scope, then an optional bounded wait
+
+Three PRs in order. Stop after the second if the numbers say so.
+
+#### M4a. A limit that counts calls
+
+**Surface.** `run_limit.count: calls`, with the rule matcher fields (`tool`, `operation`, `command`, `resource`) saying which calls hold a slot. Held from the call's start to its outcome. `plan` refuses it on a host that reports no outcome for that kind of call, and says which.
+**Engine level** 10. **Protocol** feature `limit.calls`.
+**Declare-anything.** The Limit primitive already says "what to count"; this is one more value, and the matcher is the rule's own.
+**Files.** `packages/sdk/src/coordination-rules.ts`, `compile-coordination.ts`, `hook-run-limit.ts`, `lease-store.ts`, `run-lifecycle.ts`; `apps/web/src/server/modules/coordination`.
+**Size.** M.
+
+#### M4b. Machine scope
+
+**Surface.** `run_limit.across: machine`. Leases in `~/.nodrail/leases/<project id>.json`, same store, same lock.
+**Security.** The folder is already protected by the setup guard. Values and session ids are digests, as today. `nodrail leases list --machine`.
+**Compatibility.** A connected project counts `machine` locally and everything else on the server.
+**Size.** S.
+
+#### M4c. Bounded wait (only if M4a and M4b show wasteful retries)
+
+**Surface.** `run_limit.wait: <seconds>`, 1 to the cap (10 s to start). When full, the hook polls the lease store outside the run lock until a slot frees or the time ends, then decides inside the lock. At the end it denies with the holder and `retry_after`. Connected: the server's answer carries `retry_after` (feature `limit.retry_after`); the client polls.
+**Per host.** `plan` refuses a `wait` larger than the host's installed hook limit minus 8 s, and `apply` sets an explicit timeout on the Claude Code and Codex hooks so the number is known rather than assumed.
+**Docs to amend.** `docs/design/roadmap-2026-11.md` and `objects/run-limits.md`: "Nothing waits for a person. A limit may hold a call for a declared number of seconds while another call holds its slot."
+**Size.** M.
+
+**e2e acceptance for M4** (one machine, two clones, three sessions, no server):
+
+1. `count: calls`, `command: { list: [heavy] }` where `heavy` is a 30 s script, `max_active_runs: 2`, `across: machine`. Three Claude Code sessions run it at once. Two run. The third is denied, naming a holder. Retried after one ends, it runs.
+2. Kill a holder's process mid-call. Its lease ends at its time limit, and `nodrail leases list --machine` shows it until then.
+3. With `wait: 10` and a 5 s script: the third proceeds within 10 s with no deny.
+4. No contention: p95 hook time over 200 calls is within 5 ms of the M1 baseline.
+5. Codex: the same limit; a failed call's lease ends by time limit, and `plan` says so in advance.
+6. Connected: the same with `across: environment` on a self-hosted server and two machines.
+
+**Docs.** `objects/run-limits.md`, `concepts.md` ("Where state is kept"), `compatibility.md`, `recipes.md` ("a mutex for heavy jobs").
+
+**Risks and open questions.** Fairness: polling gives no order. Accept that for 10 s waits; real queuing belongs to `job run`. Long silent calls (a session lease lasts 10 minutes after its last heartbeat): a call-scoped lease lasts as long as its call, which fixes the case the proposal describes for calls. For sessions, renew the session's lease while one of its calls is open.
+
+---
+
+### M5. External authority through the server (gated)
+
+**Goal.** A fact from another system that holds against the agent, without CI in the middle.
+
+**Start only when** at least one team has M3b in use and asks for `externally-verified` from a system that isn't GitHub Actions.
+
+**Surface.** A second verifier type in the console: a signed webhook the other system calls, or an HTTPS lookup the server makes, mapped to a declared evidence. No `nodrail.yaml` change: `producers: [{ class: externally-verified, verifier: <name> }]` already exists. **Files.** `apps/web/src/server/modules/evidence`, the verifier settings UI, OpenAPI. **Security.** The other system's credential lives on the server. The payload is validated against the evidence's pinned shape, and only declared, `share: cloud` fields are stored. **e2e.** A stub system posts a signed approval; a gate asking `externally-verified` opens on a laptop; a forged signature is refused. **Size.** M.
+
+---
+
+### M6. Provider contract v0 (gated)
+
+This is the first point at which a process other than Nodrail takes part in a decision.
+
+**Gates. All must hold:**
+
+1. M1 to M4 are released and at least two teams use M3 or M4 in enforcement, not watch.
+2. There are two written requests that the recipes can't meet, each with the reason. "A check plus a gate is too slow" needs a measurement.
+3. Two implementations exist that were written by different people against a draft contract, and both pass one conformance suite.
+4. The measured hook budget leaves room: p95 with one provider call stays under 300 ms on Claude Code and Codex.
+
+**Shape if it opens.**
+
+- One protocol first: a command, JSON on stdin and stdout, one request per process. HTTP only from the server side (M5), never from the hook.
+- Two roles only: a Source that answers a declared evidence (`facts`), and a Limit counter (`admit`). `observe` stays OTLP and webhooks.
+- Declared on the object it serves (`evidence.<name>.producers[].command`, `run_limit.counter.command`), with `timeout_ms`, `ttl`, and `unreachable` from M2. No `kinds:` key.
+- Locked, listed in `.nodrail/protected.txt`, shown by `plan` as a permission change, given a minimal payload built from declared `share` fields.
+- Authority is capped at `runtime-observed`.
+- One version number for the contract, carried in the request.
+
+**Size.** L.
+
+---
+
+### M7. Kind registry and the long-term vision (gated)
+
+**Gates. All must hold:**
+
+1. M6 is released and two providers not written by the maintainers are in use.
+2. At least two of those providers need a declaration that no existing object can carry. If each fits under `evidence`, `run_limit`, `connections` or `jobs`, the registry isn't needed.
+3. The provider contract has gone one minor release without a breaking change.
+
+**Then, in order:**
+
+- **Kinds as shapes.** A kind's schema is a shape. A resource of that kind is a value validated by the shape engine. No second type system.
+- **Environment bindings.** One declaration, a different provider per environment. Until then, an `imports` overlay per environment.
+- **Experiments.** A job with `runs_on: command` over a saved query of past runs, scored with checks, outcomes and spend. It needs no kind if jobs gain a corpus input, which they nearly have (`run.inputs`).
+
+---
+
+## 4. Out of scope
+
+- An LLM router or orchestrator, a vector store, a CI system, a sandbox.
+- A daemon on developer machines.
+- Queuing work. A limit may hold a call for seconds; queues belong to whatever launches jobs.
+- An approval or `ask` outcome inside Nodrail. Human review stays in GitHub.
+- Normalising events across hosts beyond what adapters do today. Publish the per-host capability matrix instead (M0.2).
+- `context`, `tools`, `run` and `reconcile` extension points. They are skills, connections, jobs and `plan`.
+- Rebuilding the receipt lookup behind a provider interface.
+- A redesign of CLI tokens beyond the warning in M0.6.
+
+## 5. Decisions put to the maintainers
+
+1. **Where audit mode is declared.** Keep `connect.enforce` as the only field, or add a top-level `enforce:` that works without a `connect:` block.
+   Recommendation: keep `connect.enforce`. One field, no migration. Fix discoverability with `import --watch` and the docs. Revisit only if users keep missing it.
+2. **Whether a hook may wait for a slot at all, and the cap.**
+   Recommendation: yes, opt-in per limit, capped at 10 s, shipped last (M4c) and only if M4a and M4b show wasteful retries. Amend the two "nothing waits" sentences to "nothing waits for a person".
+3. **What may fail open when the server can't answer.**
+   Recommendation: shared run limits and shared budgets only, per entry. Never stops, pauses or path locks. Stops and pauses use the last verified answer for at most 60 s, then block.
+4. **Whether any provider process runs inside the hook before M6.**
+   Recommendation: no. Facts arrive as evidence recorded by checks, CI or server verifiers, and gates deny and name the check. This is the main departure from the proposal's M2.
+5. **Telemetry identity (`user.email`).** Stripping it before it leaves needs a local collector, which is a daemon, or a change in the host.
+   Recommendation: don't build a collector. Keep discarding on arrival, document how a team points the host at its own OTel Collector with a delete-attribute rule in front of Nodrail, and ask the host vendor for a switch.
+6. **Which objects are declared stable first** (M0.5).
+   Recommendation: rules, receipt gates, the lock, `plan`, `apply`, `destroy`, and the hook on Claude Code. Everything connected stays preview until M2 ships.
+7. **`permissionMode` and `maxTurns` on the Agent resource.** They are host-specific, so they would be adapter fields.
+   Recommendation: carry `maxTurns` as a host-neutral `max_turns` where hosts support it; leave `permissionMode` uncarried, since Nodrail's rules are meant to replace it.
+
+## 6. Decisions taken (2026-12-11)
+
+All seven recommendations accepted, with these conditions:
+
+1. **Audit mode stays in `connect.enforce`**, and must work with no server on a clone that has never connected (`decide: local, enforce: watch`). `plan` prints "audit mode available" when it finds hooks or plugins already in the repo. (M1)
+2. **Hook wait:** opt-in, capped at 10 s, built last (M4c). After the cap: deny with a retry-after and name who holds the slot. Reword the two "nothing waits" docs to "nothing waits for a person".
+3. **Fail open:** only shared limits and budgets may be set to allow when the server can't answer; stops, pauses and path locks always block. Every call let through this way is recorded in the ledger and shown by audit. (M2)
+4. **No provider in the hook before M6**, on condition that gates can require evidence by history: `max_age`, `count >= N`, `per: key`, `since: <revision>` (M3). A deny names the exact command that produces the missing evidence.
+5. **Telemetry email:** ship a copy-paste OpenTelemetry Collector config that strips it; telemetry.md says plainly that without it the email leaves the machine. (M0)
+6. **Stable first:** rules, receipt gates, the lock, plan/apply/destroy, the Claude Code hook. Everything else is marked beta or preview in the docs and in `plan` output. (M0)
+7. **Agent:** host-neutral `max_turns`; no `permissionMode`. `import` warns about every field it drops (permissionMode, hooks, MCP env), never silently. (M0)
