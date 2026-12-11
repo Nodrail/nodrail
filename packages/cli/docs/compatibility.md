@@ -22,6 +22,25 @@ On that profile, the support-desk example passed every check in the workspace ac
 
 The example's `nodrail.yaml` names these versions under `tested:`. Other versions aren't refused: `plan` marks them `?`, unverified. The minimums are still enforced: Claude Code 2.1.295 and Codex 0.169.0. Declarative setup on Windows supports Claude Code.
 
+## Capabilities per host
+
+At a glance; the two tables below give the detail. "Yes" means `apply` sets it up and the hook enforces it; "partly" says what is missing.
+
+|                                                 | Claude Code         | Codex                                                     | Copilot CLI                             |
+| ----------------------------------------------- | ------------------- | --------------------------------------------------------- | --------------------------------------- |
+| Rules on each tool call                         | yes                 | yes                                                       | yes; a review is a deny                 |
+| The calling agent, per call                     | yes, subagents too  | yes, by Codex's agent role                                | partly: every call is the entry agent's |
+| Receipt gates                                   | yes                 | yes, once each hook is trusted in `/hooks`                | yes                                     |
+| Numeric budgets settled on the outcome          | yes                 | partly: no failure event, a failed call stays counted     | yes                                     |
+| `failures` loop guard                           | yes                 | no: its outcome doesn't say a call failed                 | yes                                     |
+| Run limits and path locks given back at the end | yes                 | partly: no session end, a local lease runs out on its own | connected only, by time                 |
+| Plugins                                         | yes                 | partly: the person runs `codex plugin add`                | not yet                                 |
+| Agent usage telemetry                           | yes                 | not from a project's config                               | not yet                                 |
+| Nodrail can confirm the hook runs               | no: configured only | yes                                                       | no: configured only                     |
+| Hook time limit                                 | the host's default  | the host's default                                        | 20 s; a timeout lets the call through   |
+
+Which hook events `apply` installs for each is in [Hook events](cli.md#hook-events-apply-installs).
+
 ## What each host proves
 
 |                                                 | Claude Code                                                                                                                                                                                          | Codex                                                                                                                                                                                                                             | Copilot CLI                                                                                                                                      |
