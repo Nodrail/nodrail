@@ -189,6 +189,8 @@ describe("a reading can't be steered by what the repository configures", () => {
         writeFileSync(join(folder, "big.dat"), "large content\n");
         if (process.env.NODRAIL_LFS_DEBUG) {
           const sh = (c: string) => spawnSync("sh", ["-c", c], { cwd: folder, encoding: "utf8" });
+          const desc = Object.getOwnPropertyDescriptor(process.env, "PATH");
+          console.error("DBG keys", JSON.stringify(Object.keys(process.env).filter((k) => k.toLowerCase() === "path")), "frozen", Object.isFrozen(process.env), "proto", Object.getPrototypeOf(process.env) === Object.prototype, "desc", JSON.stringify({ ...desc, value: String(desc?.value).slice(0, 80) }), "bin", bin, "PATHnow", String(process.env.PATH).slice(0, 120));
           console.error("DBG which", sh("command -v git-lfs; echo PATH=$PATH; echo HOME=$HOME").stdout);
           console.error("DBG cfg", git(folder, "config", "--show-origin", "--list").stdout);
           console.error("DBG env", Object.keys(process.env).filter((k) => k.startsWith("GIT")).join(","));
