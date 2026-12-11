@@ -62,6 +62,12 @@ export type ImportOptions = {
    * places nodrail writes, is referenced where it is: an Agent `from` it.
    */
   copy?: boolean;
+  /**
+   * Audit mode: nodrail.yaml gets `connect: { decide: local, enforce:
+   * watch }`, so the hook records what the policy would deny and blocks
+   * nothing, with no server.
+   */
+  watch?: boolean;
 };
 
 const FIELDS: Field[] = [
@@ -374,7 +380,7 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
     plan.skills.push({ name: skill.name, from: skill.from });
   write(
     "nodrail.yaml",
-    manifestText(found.hosts, into, connections),
+    manifestText(found.hosts, into, connections, options.watch === true),
     "the project",
   );
   plan.adoption = {

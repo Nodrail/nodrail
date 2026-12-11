@@ -795,6 +795,18 @@
       "reason",
       "type"
     ],
+    "run.watched": [
+      "agent",
+      "at",
+      "key",
+      "operation",
+      "outcome",
+      "reason",
+      "rule",
+      "step",
+      "tool",
+      "type"
+    ],
     "step.finished": [
       "agent",
       "at",

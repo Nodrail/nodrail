@@ -104,6 +104,32 @@ The export is one ordinary rules file. Check it like any other with `nodrail pol
 
 **6. Activate it.** Until now nothing governs an agent. Adding a module installs no hook and runs nothing. Agents follow the policy once you point an enforcement point at the export. See [Activate an export](#activate-an-export).
 
+## Bring Nodrail to an existing repository
+
+A repository that already has Claude Code, Codex or Copilot setup (agents, hooks, plugins, MCP servers) can run Nodrail in audit mode first. Audit mode needs no server and blocks nothing. `nodrail plan` in such a repository, before there is a `nodrail.yaml`, says so and prints these commands:
+
+```sh
+nodrail import --watch --yes     # nodrail.yaml from your agents, with connect: { decide: local, enforce: watch }
+nodrail add @nodrail/read-only   # or your own rules file; this also locks
+nodrail apply                    # installs the hook beside your own hooks
+```
+
+Then work as usual. Your own hooks stay, and Nodrail's hook runs beside them. When the policy would deny a call, the call goes ahead and the hook records it. The ledger keeps the call as it happened: a write counts as a change, and the budgets it used stay used. Then read what would have been blocked:
+
+```sh
+nodrail runs audit               # by rule: calls, agents, operations; --since 24h|7d|30d, --json
+nodrail plan                     # "Audit: N calls would have been denied in the last 7 days"
+```
+
+Tune the policy until the audit shows only calls you mean to block. Then switch to enforcement and apply again:
+
+```sh
+nodrail connect --local          # enforce: on, and the lock records it
+nodrail apply
+```
+
+A repository with no agents gets an empty Team. The Team is what carries the setup guard: agents still can't edit the hook's files, and they can't run `nodrail` themselves, so they can't turn audit mode back on. `nodrail connect --local --watch` turns audit mode on in a project that already has a `nodrail.yaml`. On a project connected to a server, add `--watch` to `nodrail connect <url>`.
+
 ## What the lock checks
 
 `nodrail policy export --frozen` reads only what was locked. Before it prints anything it checks, offline:
@@ -645,7 +671,7 @@ connected policy check.
 
 `decide: local` uses the repository policy and skips control-plane
 publication, policy pulls, evidence reads and decision reporting.
-With `enforce: watch`, inspect the local record with `nodrail policy runs`.
+With `enforce: watch`, `nodrail runs audit` lists what the policy would have denied, grouped by rule; see [Bring Nodrail to an existing repository](#bring-nodrail-to-an-existing-repository).
 
 #### CI and unattended hosts
 

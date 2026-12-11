@@ -11,8 +11,8 @@ import { activity, insights, parseInsightDays, run } from "./commands/read.ts";
 import { legacyConnect, parseLegacyConnectArgs } from "./commands/connect.ts";
 import { runsEntry } from "./commands/query.ts";
 import {
+  checkConnectArgs,
   connectProject,
-  connectionTarget,
 } from "./commands/connect-project.ts";
 import { connection, parseConnectionArgs } from "./commands/connection.ts";
 import { connector, parseConnectorArgs } from "./commands/connector.ts";
@@ -144,8 +144,8 @@ const commands: Record<string, Entry> = {
   add: { run: add, options: [], validate: ({ args }) => parseAddArgs(args) },
   connect: {
     run: connectProject,
-    options: ["runtime", "details"],
-    validate: connectionTarget,
+    options: ["runtime", "details", "local", "watch"],
+    validate: checkConnectArgs,
   },
   plan: {
     run: plan,
@@ -183,6 +183,7 @@ const commands: Record<string, Entry> = {
       "strict",
       "copy",
       "follow-links",
+      "watch",
     ],
     validate: ({ values }) => checkImportArgs(values),
   },

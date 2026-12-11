@@ -129,7 +129,9 @@ export function writeAgents(
           `${copy.place}: apply rewrites it from nodrail.yaml, with a header naming its source${agent.description ? "" : " and a description"}; ${copy.host === "claude-code" ? "its fields and instructions stay the same" : "the fields Nodrail carries stay the same"}. nodrail destroy puts your ${copy.real !== null && copy.real !== copy.place ? "link" : "file"} back.`,
         );
   }
-  if (merged.length > 0)
+  // With --watch and no agents, a Team of the person's own sessions: apply
+  // still needs one to install the hook and its setup guard.
+  if (merged.length > 0 || options.watch)
     resources.push(
       resource("Team", "imported", {
         members: merged.map(({ agent }) => agent.name),
@@ -150,6 +152,7 @@ export function manifestText(
   hosts: Runtime[],
   into: string,
   connections: object,
+  watch = false,
 ) {
   const manifest = {
     kind: "nodrail.project/v1",
@@ -160,6 +163,10 @@ export function manifestText(
         : {}),
     resources: `./${into}/agents.yaml`,
     ...(Object.keys(connections).length ? { connections } : {}),
+    ...(watch ? { connect: { decide: "local", enforce: "watch" } } : {}),
   };
-  return `# Written by nodrail import. Add a policy with nodrail add, then run nodrail plan.\n${stringify(manifest, { lineWidth: 0 })}`;
+  const header = watch
+    ? "# Written by nodrail import --watch: audit mode, no server. The hook records\n# what the policy would deny and blocks nothing; nodrail runs audit lists it.\n# Add a policy with nodrail add, then run nodrail plan.\n"
+    : "# Written by nodrail import. Add a policy with nodrail add, then run nodrail plan.\n";
+  return `${header}${stringify(manifest, { lineWidth: 0 })}`;
 }

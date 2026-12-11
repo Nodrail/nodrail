@@ -86,6 +86,16 @@ Every object has a page in [Objects](objects/README.md), with its fields, exampl
 5. **Run**: agents work as usual. The hook decides each call from the locked policy and records each run's steps, receipts and actions.
 6. **Read**: `nodrail runs`, `nodrail runs query`, `nodrail mcp`, or the console.
 
+### Audit mode
+
+`connect: { decide: local, enforce: watch }` runs the loop without blocking anything and without a server. The hook decides each call as it would in enforcement mode. When the policy would deny a call, the hook lets it go ahead and records two entries in the run ledger: what happened, which is the call with its real `change` and the budgets it used, and a `run.watched` entry saying what enforcement would have done and why (`rule`, `gate`, `budget`, `guard` or `unmatched`). `nodrail runs audit` groups those entries by rule. `nodrail plan` on a watched project prints how many calls would have been denied in the last 7 days. Three things still hold in audit mode:
+
+- The setup guard still denies an agent's edit to the hook's own files.
+- The lock pins the mode, so an agent can't switch a project to watch.
+- `plan --require-active` fails, because the policy isn't enforced.
+
+To bring Nodrail to a repository that already has hooks, plugins or MCP servers, see [Bring Nodrail to an existing repository](playbooks.md#bring-nodrail-to-an-existing-repository).
+
 ## See also
 
 - [Objects](objects/README.md) and [Authoring with an AI](objects/README.md#authoring-with-an-ai).

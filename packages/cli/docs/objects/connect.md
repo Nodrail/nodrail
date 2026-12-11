@@ -59,9 +59,25 @@ connect:
 - The policy itself comes from a verified cached copy whose digest matches the lock when it can't be fetched. With no cache, a mismatched live policy or a rejected credential, the hook blocks in enforcement mode.
 - The first enrollment claims the project id in the workspace for the person who enrolls; another person needs `projects:apply` from an admin.
 
+## Audit mode, no server
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - "@nodrail/read-only"
+connect:
+  decide: local
+  enforce: watch
+```
+
+The repository's policy decides, and nothing is sent anywhere. When the policy would deny a call, the call goes ahead. The run ledger records the call as it happened, with its real `change` and the budgets it used, plus a `run.watched` entry naming the rule, gate, budget or guard that would have denied it. `nodrail runs audit` reads those entries back. The lock pins `enforce`, so an agent that edits `.nodrail/connect.json` gets its calls refused. See [Bring Nodrail to an existing repository](../playbooks.md#bring-nodrail-to-an-existing-repository).
+
 ## Commands
 
-- `nodrail connect <url> --workspace <slug> --environment <slug>`: write `connect`, sign in, lock and plan.
+- `nodrail connect <url> --workspace <slug> --environment <slug>`: write `connect`, sign in, lock and plan. `--watch` sets `enforce: watch`.
+- `nodrail connect --local [--watch]`: `decide: local`, no server; without `--watch`, `enforce: on`.
+- `nodrail import --watch`: a new `nodrail.yaml` already in audit mode.
+- `nodrail runs audit [--since 24h|7d|30d] [--json]`: what audit mode would have denied, by rule.
 - `nodrail login --url <url>`: sign in for management commands; `--token-stdin` for CI.
 - `nodrail apply`: publish and enroll this machine. `nodrail status`: the last connected policy check.
 

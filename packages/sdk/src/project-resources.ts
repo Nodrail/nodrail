@@ -95,7 +95,11 @@ const teamSpec = z
      * own, and the members are only what it may start.
      */
     entry: resourceName.optional(),
-    members: z.array(resourceName).min(1).max(50),
+    /**
+     * The agents it sets up. None is a team of the person's own sessions:
+     * apply installs the hook and the setup guard, and no agent files.
+     */
+    members: z.array(resourceName).max(50),
     /** Who may start whom. Nothing else may be started. */
     handoffs: z
       .array(z.object({ from: resourceName, to: resourceName }).strict())

@@ -51,6 +51,8 @@ export type Values = {
   mcp?: string[];
   into?: string;
   user?: boolean;
+  local?: boolean;
+  watch?: boolean;
   prefer?: string;
   "dry-run"?: boolean;
   force?: boolean;
