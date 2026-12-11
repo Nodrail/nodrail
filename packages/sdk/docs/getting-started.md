@@ -140,7 +140,7 @@ connect:
   enforce: watch
 ```
 
-Lock and apply, work as usual, then read the local record with `nodrail policy runs`. Switch to `enforce: on` when the policy fits. See [Audit mode](../../cli/docs/objects/connect.md#audit-mode-no-server).
+Lock and apply, work as usual, then run `nodrail runs audit` to see what the policy would have denied, grouped by rule. Switch to `enforce: on` when the policy fits. See [Audit mode](../../cli/docs/objects/connect.md#audit-mode-no-server).
 
 ## Gate commands in scripts
 

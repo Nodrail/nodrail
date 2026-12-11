@@ -67,9 +67,11 @@ connect:
   enforce: watch
 ```
 
-Then `nodrail policy lock` and `nodrail apply`, as for any change. Every ordinary call goes ahead; the hook's own files stay protected; `plan`, `apply` and `status` say the mode is watch.
+`nodrail connect --local --watch` writes this block and locks it. On a repository with no `nodrail.yaml` yet, `nodrail import --watch` does the same. Then `nodrail apply`. `plan`, `apply` and `status` show watch as the mode.
 
-What it records today: each call, with its agent, tool and operation, in the local run ledger (`nodrail policy runs`). It doesn't yet record which calls the policy would have denied. To ask the policy about one, run `nodrail policy check .nodrail/effective.yaml -- <command>`. When the policy fits, set `enforce: on`, lock and apply again.
+The repository's policy decides, and nothing is sent anywhere. A call the policy would deny goes ahead. The run ledger records it as it happened, with its real `change` and the budgets it used, and adds a `run.watched` entry naming the rule, gate, budget or guard that would have denied it. `nodrail runs audit` reads those entries back, grouped by rule. `nodrail plan` prints how many calls would have been denied in the last 7 days.
+
+Even in audit mode, the hook's own files stay protected. The lock pins `enforce`, so if an agent edits `.nodrail/connect.json`, its calls are refused. When the policy fits, run `nodrail connect --local` (`enforce: on`), then `apply` again. See [Bring Nodrail to an existing repository](../playbooks.md#bring-nodrail-to-an-existing-repository).
 
 ## How it is enforced
 
@@ -80,7 +82,10 @@ What it records today: each call, with its agent, tool and operation, in the loc
 
 ## Commands
 
-- `nodrail connect <url> --workspace <slug> --environment <slug>`: write `connect`, sign in, lock and plan.
+- `nodrail connect <url> --workspace <slug> --environment <slug>`: write `connect`, sign in, lock and plan. `--watch` sets `enforce: watch`.
+- `nodrail connect --local [--watch]`: `decide: local`, no server; without `--watch`, `enforce: on`.
+- `nodrail import --watch`: a new `nodrail.yaml` already in audit mode.
+- `nodrail runs audit [--since 24h|7d|30d] [--json]`: what audit mode would have denied, by rule.
 - `nodrail login --url <url>`: sign in for management commands; `--token-stdin` for CI.
 - `nodrail apply`: publish and enroll this machine. `nodrail status`: the last connected policy check.
 

@@ -9,18 +9,24 @@ export const PROJECT = {
     skills: ".claude/skills",
     mcp: ".mcp.json",
     kept: ["CLAUDE.md", ".claude/CLAUDE.md"],
+    /** Files that hold the host's own hooks and plugins: they stay, beside Nodrail's hook. */
+    settings: [".claude/settings.json", ".claude/settings.local.json"],
   },
   codex: {
     agents: ".codex/agents",
     skills: ".agents/skills",
     mcp: ".codex/config.toml",
     kept: ["AGENTS.md", "AGENTS.override.md"],
+    /** Files that hold the host's own hooks and plugins: they stay, beside Nodrail's hook. */
+    settings: [".codex/hooks.json"],
   },
   copilot: {
     agents: ".github/agents",
     skills: ".github/skills",
     mcp: ".github/mcp.json",
     kept: [".github/copilot-instructions.md"],
+    /** Files that hold the host's own hooks and plugins: they stay, beside Nodrail's hook. */
+    settings: [],
   },
 } as const;
 

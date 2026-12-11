@@ -205,7 +205,6 @@
               "pattern": "^[a-z0-9][a-z0-9_-]{0,62}$"
             },
             "members": {
-              "minItems": 1,
               "maxItems": 50,
               "type": "array",
               "items": {

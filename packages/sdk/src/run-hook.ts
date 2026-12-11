@@ -230,7 +230,11 @@ function decideAndRecord(
   );
   const { result, action, decision } = judged;
   if (!action || !decision) return { result, wentAhead: false };
-  const ahead = wentAhead(decision.outcome, options.unmatched);
+  const allowed = wentAhead(decision.outcome, options.unmatched);
+  // Watched, a call the policy denies goes ahead anyway: recorded as what
+  // happened, so later gates and budgets read the real history.
+  const watched = !!options.watch && !allowed;
+  const ahead = allowed || watched;
   let notes = pinned.notes;
   try {
     // The brief of a dispatch that goes ahead can give keys their values.
@@ -240,7 +244,7 @@ function decideAndRecord(
     if (briefed !== pinned) notes += briefed.notes;
     const keys = reportedKeys(briefed.events, options.document);
     recordCall(event, options, place, {
-      call: { key, step, action, decision, ahead },
+      call: { key, step, action, decision, ahead, watched },
       tell: (entry) => reported(options, run, entry, { keys }),
     });
   } catch (error) {

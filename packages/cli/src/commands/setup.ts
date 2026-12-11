@@ -33,6 +33,7 @@ import {
 } from "../setup/enforced.ts";
 import { changesUserSettings, userSettingsOf } from "../setup/user-usage.ts";
 import { mark, planText } from "../setup/plan-text.ts";
+import { auditLine, auditNotes, noManifestHint } from "../setup/audit-mode.ts";
 import { spawnSync } from "../spawn.js";
 
 /** The answer `--usage-telemetry` or `--no-usage-telemetry` gives, if either. */
@@ -84,6 +85,8 @@ function target(command: Command, name: "plan" | "apply") {
 export async function plan(command: Command, proposed?: ProposedProject) {
   const { io, values } = command;
   const { root, runtime, again } = target(command, "plan");
+  const hint = proposed ? null : noManifestHint(root, io.home, io.env);
+  if (hint) throw new CliError(hint);
   const { result, live, active, revisionPending } = await enforcement(
     command,
     {
@@ -97,6 +100,8 @@ export async function plan(command: Command, proposed?: ProposedProject) {
     },
     proposed,
   );
+  const { audit, notes } = auditNotes(result, root, io.env);
+  result.notes.push(...notes);
   command.print(
     {
       runtime: result.runtime,
@@ -112,6 +117,7 @@ export async function plan(command: Command, proposed?: ProposedProject) {
       hook_configured: enforced(active),
       policy_revision_pending: revisionPending,
       mode: modeOf(result),
+      ...(audit ? { audit } : {}),
       revision: result.revision,
       applied: appliedRevisions(result),
       checks: result.checks,
@@ -143,6 +149,7 @@ export async function plan(command: Command, proposed?: ProposedProject) {
         "",
         hookStatus(active, result.connect?.decide === "cloud"),
         `Policy revision pending: ${revisionPending ? "yes" : "no"}.`,
+        ...(audit ? [auditLine(audit)] : []),
         ...(result.runtime === "codex" && active.state !== "verified"
           ? [`Codex won't run the policy yet: ${active.detail}.`]
           : []),
