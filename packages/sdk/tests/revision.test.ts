@@ -187,6 +187,14 @@ describe("a reading can't be steered by what the repository configures", () => {
         const { folder, head } = repository();
         writeFileSync(join(folder, ".gitattributes"), "*.dat filter=lfs\n");
         writeFileSync(join(folder, "big.dat"), "large content\n");
+        if (process.env.NODRAIL_LFS_DEBUG) {
+          const sh = (c: string) => spawnSync("sh", ["-c", c], { cwd: folder, encoding: "utf8" });
+          console.error("DBG which", sh("command -v git-lfs; echo PATH=$PATH; echo HOME=$HOME").stdout);
+          console.error("DBG cfg", git(folder, "config", "--show-origin", "--list").stdout);
+          console.error("DBG env", Object.keys(process.env).filter((k) => k.startsWith("GIT")).join(","));
+          const traced = spawnSync("git", ["add", "big.dat"], { cwd: folder, encoding: "utf8", env: { ...process.env, GIT_TRACE: "1" } });
+          console.error("DBG trace", traced.stderr);
+        }
         git(folder, "add", ".gitattributes", "big.dat");
         git(folder, "commit", "-qm", "filtered");
         expect(git(folder, "cat-file", "blob", "HEAD:big.dat").stdout).toBe(
