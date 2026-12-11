@@ -2,7 +2,7 @@
 
 Inventory labels describe a project for reports and the control plane's inventory: which team owns it, its cost centre, its product. You declare a [shape](shapes.md) whose properties are single values, and the project's values for them. Labels describe; they never grant a role, move billing or change a project's tenant.
 
-**Status: engine grammar only.** The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`.
+**Stability: grammar only** ([Stability tiers](README.md#stability-tiers)). The engine's contract compiler (`@nodrail/sdk`) reads it and checks it, but `nodrail plan` refuses it in `nodrail.yaml` in this release, so nothing enforces it yet. The examples below are checked with the engine's compiler, not with `plan`.
 
 - **Declared in:** the engine's contract grammar, under `inventory:` (S09).
 

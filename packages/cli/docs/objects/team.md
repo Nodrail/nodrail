@@ -2,6 +2,8 @@
 
 A Team is the agents that work together in one session: which agent the session starts as (`entry`), who is on it (`members`), and who may start whom (`handoffs`). Handoffs are the only way work moves between members: a member may start exactly the members it hands off to, and no other. Declare a Team whenever a host should be set up with your agents; `plan` and `apply` need one to set up a host.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** a resource file the project's [`resources`](project.md#fields) names, as a document with `kind: Team`. With more than one Team, the project's `team` says which one to start.
 - **Written to:** the host's session settings: Claude Code's `"agent"` in `.claude/settings.json`, Codex's `.codex/config.toml`, Copilot's `copilot --agent <entry>`.
 - **Enforced by:** rules the Team adds to the effective policy, after everything else (below).

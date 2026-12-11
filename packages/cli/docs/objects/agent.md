@@ -2,6 +2,8 @@
 
 An Agent is one coding agent your team runs: its name, when the host should hand it work, its instructions, its skills, its model, the tools the host offers it, and the data it starts with (a brief) and ends with (a receipt). `nodrail apply` writes it into each host's own agent file, and the policy hook judges every call it makes by its name. Declare one Agent per role your agents play, such as `dev`, `qa` or `reviewer`, and group them in a [Team](team.md).
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** a resource file the project's [`resources`](project.md#fields) names, as a document with `kind: Agent`.
 - **Written to:** `.claude/agents/<name>.md` (Claude Code), `.codex/agents/<name>.toml` or the entry agent's `.codex/config.toml` (Codex), `.github/agents/<name>.agent.md` (Copilot).
 - **Read by:** the hook, which names each call by the agent that made it; rules' `agent`, gates' `requires`, budgets' `step_agent`.

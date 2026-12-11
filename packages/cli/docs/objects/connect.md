@@ -2,6 +2,8 @@
 
 `connect` points the project at a Nodrail server, self-hosted or Nodrail Cloud: which workspace and environment, whether the policy is decided from the server's published copy (`decide: cloud`) or the repository's (`decide: local`), and whether it blocks (`enforce: on`) or only records (`watch`). With `decide: cloud`, `apply` publishes the locked policy to the environment and enrolls the machine; the hook then fetches the policy, checks its SHA-256 against the lock and decides on the machine, reports each decision and step, and reads what only the server holds: shared run limits, externally verified evidence, telemetry budgets.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `connect:`, usually written by `nodrail connect <url> --workspace <slug> --environment <slug>`.
 - **Written to:** `.nodrail/connect.json`, which the hook verifies against the lock before using the machine's credential. Machine credentials live in `~/.nodrail/hosts/`, never in the project.
 

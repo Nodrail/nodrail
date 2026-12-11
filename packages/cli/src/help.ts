@@ -3,6 +3,9 @@ export const HELP = `nodrail — your Nodrail workspace from the terminal
 
 Usage: nodrail <command> [options]
 
+Stable: rules (policy …), policy lock, plan, apply, destroy and the Claude Code hook.
+Everything else is preview and may change in a minor release; see docs/objects.
+
   login                  Sign in using your browser; --token-stdin for a personal token
   logout                 Forget the saved token
   whoami                 The person, workspace, role and scopes behind the token
@@ -25,9 +28,9 @@ Project policy (offline, no account; run where nodrail.yaml is)
   eject <agent> | --all  Write out an Agent read \`from\` a host file in full (preview)
   example [name] [dir]   Copy an example project, such as support-desk (preview)
   connect <url>          Connect this project, sign in if needed, then plan
-  plan [folder]          What \`nodrail apply\` would set up for the team (preview)
-  apply [folder]         Set up the team on its host, after showing the plan (preview)
-  destroy [folder]       Remove generated setup and disconnect this machine (preview)
+  plan [folder]          What \`nodrail apply\` would set up for the team
+  apply [folder]         Set up the team on its host, after showing the plan
+  destroy [folder]       Remove generated setup and disconnect this machine
                          Published policy, history, connect: in nodrail.yaml and your
                          personal login stay. Use nodrail logout to end your login.
   status [folder]        Each host as apply set it up, next to what is there now (preview)

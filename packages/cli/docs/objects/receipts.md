@@ -2,6 +2,8 @@
 
 A receipt is what an agent ends its work with: a `nodrail-receipt` YAML block at the end of its final message, typed by a [shape](shapes.md) you declare. The hook reads it when the agent's step ends, validates it against the shape, and records it as the step's record in the run. Gates wait for receipts, budgets add up their usage, queries group by their fields, and the control plane keeps what they share. Declare a receipt for every agent whose result another agent, a gate or a report depends on.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `receipts:`. An [Agent](agent.md) picks one with `spec.receipt`, or gets the receipt of its own name.
 - **Written to:** a marked section at the end of the agent's generated file, telling it exactly what to end with, with an example validated against the shape.
 - **Read by:** the hook, at `SubagentStop` (Claude Code, Codex) or `subagentStop` (Copilot); [gates](gates.md); [queries](queries.md).

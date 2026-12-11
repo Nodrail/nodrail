@@ -2,6 +2,8 @@
 
 The project is the root object: one `nodrail.yaml` at the top of a repository. It says what the policy is made of (`imports`), where the agents and teams are declared (`resources`), which hosts to set up (`runtime` or `runtimes`), and holds every other object on these pages as a top-level key. `nodrail plan` reads it, with the files it names, and `nodrail apply` sets the hosts up from it. Its lock, `nodrail.lock.yaml`, is written by `nodrail` and committed next to it.
 
+**Stability: stable.** It changes only in a major release, with a migration. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, at the repository's root. A file it imports may be another manifest with `kind: nodrail.project/v1` and its own `imports`, but only the root may set up hosts.
 - **Read by:** `nodrail policy lock`, `plan`, `apply`, `status` and `destroy`.
 - **Needs:** at least one import that holds rules, or `plan` says "The project has no rules yet".

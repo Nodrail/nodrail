@@ -2,6 +2,8 @@
 
 Evidence is the declared result of a check about one exact revision of the work: tests passed, a scan found nothing, CI went green on this commit. Unlike a [receipt](receipts.md), which an agent reports about itself, evidence is recorded by something other than the agent: the check runner on this machine (`runtime-observed`), or CI verified by the control plane (`externally-verified`). A [gate](gates.md) can require it, with the least authority it trusts, so an agent can't talk its way past a check.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `evidence:`, with a [shape](shapes.md) for its value (engine level 5).
 - **Produced by:** a declared [check](checks.md) run through `nodrail mcp --allow-checks` or a job; `nodrail evidence run <name> -- <command>`; or `nodrail evidence submit <name>` from a GitHub Actions job, checked against a verifier.
 - **Kept in:** `.git/nodrail/runs/evidence/<name>.jsonl` on this machine (never committed), or the control plane for externally verified evidence.

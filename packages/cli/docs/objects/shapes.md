@@ -2,6 +2,8 @@
 
 A shape is the type of a piece of your own data: the receipt an agent ends with, the brief it is started with, a tool's arguments or result, a check's result. Nodrail has no built-in fields: you name each property, give it a type, bounds, allowed values and instructions (`for`), and say which property is the verdict or the findings (`role`), what may be reported and what may leave the machine. Every other object that carries data points at a shape by name: [receipts](receipts.md), an [Agent's brief](agent.md), a [connection's](connections.md) `input` and `output`, [evidence](evidence.md).
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `shapes:`, the one registry (dialect 1). At most 128 per project, imports included.
 - **Pinned by:** the lock, which records each shape's contract and projection digests (below).
 - **Read by:** the hook and the engine, which validate values against the resolved shape; the control plane, which keeps only what a shape shares.

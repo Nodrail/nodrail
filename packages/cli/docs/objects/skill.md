@@ -2,6 +2,8 @@
 
 A Skill is a folder of guidance an agent can load when it needs it: a `SKILL.md` with a `name` and a `description` in its frontmatter, and any files beside it. Skills are not a kind of their own in Nodrail: an [Agent](agent.md) lists the folders it uses in `spec.skills`, and `apply` copies each into the host's skills folder. Use a Skill for know-how several agents share, or that an agent needs only sometimes, and keep the agent's instructions short.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** an Agent's `spec.skills`, as `./` folders read from the resource file's folder.
 - **Written to:** `.claude/skills/<skill>/` (Claude Code), `.agents/skills/<skill>/` (Codex), `.github/skills/<skill>/` (Copilot).
 - **Protected:** each Skill's files are in the lock and in `.nodrail/protected.txt`, so no agent can change one with its file tools, except a [job](jobs.md) that lists the file under `changes`.
