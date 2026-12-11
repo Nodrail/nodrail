@@ -13,6 +13,7 @@ import {
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { hookCommand } from "../src/hook-command.ts";
 import {
@@ -720,12 +721,15 @@ describe("the breaker", () => {
   });
 
   test("hooks writing side by side lose no answer", async () => {
+    /** An import of the SDK's own source, as a URL on every platform. */
+    const source = (file: string) =>
+      pathToFileURL(join(import.meta.dirname, "../src", file)).href;
     const root = home();
     const writer = join(root, "writer.ts");
     writeFileSync(
       writer,
-      `import { reachOf } from ${JSON.stringify(join(import.meta.dirname, "../src/hook-unreachable.ts"))};
-import { compilePolicies } from ${JSON.stringify(join(import.meta.dirname, "../src/yaml.ts"))};
+      `import { reachOf } from ${JSON.stringify(source("hook-unreachable.ts"))};
+import { compilePolicies } from ${JSON.stringify(source("yaml.ts"))};
 const [, , home, name] = process.argv;
 const compiled = compilePolicies([{ name: "rules.yaml", text: ${JSON.stringify(ALLOWED)} }]);
 if (!compiled.ok) throw new Error("policy");
@@ -737,14 +741,16 @@ for (let n = 0; n < 40; n += 1) {
 reach.told("stopped", false);
 `,
     );
-    const tsx = join(import.meta.dirname, "../node_modules/.bin/tsx");
     const names = ["a", "b", "c", "d"];
     await Promise.all(
       names.map(
         (name) =>
           new Promise<void>((done, failed) =>
-            execFile(tsx, [writer, root, name], (error) =>
-              error ? failed(error) : done(),
+            execFile(
+              process.execPath,
+              ["--import", "tsx", writer, root, name],
+              { cwd: join(import.meta.dirname, "..") },
+              (error) => (error ? failed(error) : done()),
             ),
           ),
       ),
