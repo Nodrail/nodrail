@@ -461,7 +461,9 @@ describe("hook", () => {
           "changes folder by cd, and the hook can't tell before it runs which folder its paths are in; from there resources could name the setup",
         );
         // Nothing after it could reach the setup: the rules decide.
-        const harmless = await from('cd "$(git rev-parse --show-toplevel)" && ls');
+        const harmless = await from(
+          'cd "$(git rev-parse --show-toplevel)" && ls',
+        );
         expect(harmless.stdout).not.toContain("changes folder");
         expect(harmless.stdout).not.toContain("part of the setup");
       },
@@ -579,13 +581,19 @@ describe("hook", () => {
         },
       ],
       ["Bash", { command: "echo '[filter \"lfs\"]' >> ~/.gitconfig" }],
-      ["Bash", { command: 'git config --global filter.lfs.clean "sed s/a/b/"' }],
+      [
+        "Bash",
+        { command: 'git config --global filter.lfs.clean "sed s/a/b/"' },
+      ],
       ["Bash", { command: "git config --system core.fsmonitor x" }],
       ["Bash", { command: "git config --file=/tmp/c a.b c" }],
       ["Bash", { command: "git config -f /tmp/c a.b c" }],
       ["Bash", { command: "git config --edit --global" }],
       ["Bash", { command: "git config set --global a.b c" }],
-      ["Bash", { command: "git -C sub -c x.y=1 -c a.b=2 config --global a.b c" }],
+      [
+        "Bash",
+        { command: "git -C sub -c x.y=1 -c a.b=2 config --global a.b c" },
+      ],
       ["Bash", { command: "HOME=/tmp GIT_TRACE=1 git config --global a.b c" }],
       ["Bash", { command: "env -i sudo git --no-pager config --global a.b c" }],
       ["Bash", { command: "npm test && /usr/bin/git config --global a.b c" }],
