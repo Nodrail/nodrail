@@ -26,6 +26,11 @@ import {
   type BriefContract,
 } from "./shapes/brief.ts";
 import { evidenceContracts, pinSources } from "./compile-evidence.ts";
+import {
+  checkHistoryLevels,
+  checkSourceLevels,
+  historyOf,
+} from "./compile-history.ts";
 import { levelOf, queryGates, readsQueries } from "./compile-queries.ts";
 import { compileContracts } from "./shapes/compile.ts";
 import type { InputContract } from "./shapes/inputs.ts";
@@ -115,13 +120,6 @@ function itemsOf(compiling: Compiling): Item[] {
 const tooLow = `Contract fields need required_engine_version: ${CONTRACTS_ENGINE_LEVEL} in this file, so older engines refuse it.`;
 const tooLowFor = (what: string) =>
   `${what} need required_engine_version: ${ACCOUNTABLE_ENGINE_LEVEL} in this file, so older engines refuse it.`;
-
-/** A `sources` entry needs engine level 5 in its own file. */
-function checkSourceLevels(compiling: Compiling) {
-  for (const place of compiling.state.sources?.values() ?? [])
-    if (levelOf(compiling, place.file) < ACCOUNTABLE_ENGINE_LEVEL)
-      compiling.collector.error(place, tooLowFor("Evidence sources"));
-}
 
 /** Contract fields need engine version 4 in their own file, so older engines refuse it. */
 function checkLevels(compiling: Compiling, items: Item[]) {
@@ -269,7 +267,7 @@ function evidenceNeedsOf(
           contract: contract.contract,
           where: conditions.get(`policy.${index + 1}.requires.${at}`) ?? [],
           authority: need.authority as EvidenceNeed["authority"],
-          subject: "revision" as const,
+          ...historyOf(need),
         },
       ];
     });
@@ -373,7 +371,8 @@ export function compileGateContracts(
   const pinned = compiling.state.sources ?? new Map();
   if (!compiling.state.contracts && !used && !pinned.size) return null;
   checkLevels(compiling, items);
-  checkSourceLevels(compiling);
+  checkSourceLevels(compiling, tooLowFor("Evidence sources"));
+  checkHistoryLevels(compiling);
   if (!compiling.state.contracts) {
     pinSources(compiling, {});
     return null;

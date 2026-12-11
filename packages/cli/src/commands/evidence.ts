@@ -53,6 +53,7 @@ import {
   parsedSubcommand,
   runSubcommand,
 } from "./subcommands.ts";
+import { keySubject, subjectKey } from "../contracts/key-subject.ts";
 
 export { SUBMIT_EXIT } from "./evidence-submit.ts";
 
@@ -139,6 +140,19 @@ function parseRunArgs(rest: string[]) {
   return { name, values, command };
 }
 
+/** What the recorded result is about, in words. */
+function subjectWords(
+  subject: EvidenceEvent["subject"],
+  before: string | null,
+  problem: string | null | undefined,
+) {
+  if (subject?.kind === "key") return `, for ${subject.key} ${subject.value}`;
+  if (subject) return `, subject ${short(subject.digest)}`;
+  return before === null
+    ? `; the revision can't be read (${problem ?? "git didn't answer"}), so the subject is unknown`
+    : "; the work changed while it ran, so the subject is unknown";
+}
+
 async function run(
   { name, values, command }: ReturnType<typeof parseRunArgs>,
   io: Io,
@@ -150,6 +164,11 @@ async function run(
     throw new CliError(
       `${name} counts only when ${pinned} records it (the policy's sources pin it), so \`nodrail evidence run\` can't produce it.`,
     );
+  const key = subjectKey(contract.subject);
+  // A result about a key is about this run's value, read before it runs.
+  const about = key
+    ? keySubject(io, document, { evidence: name, key })
+    : null;
   const ledger = ledgerDirectory(io.cwd, io.env);
   const folder = mkdtempSync(join(tmpdir(), "nodrail-evidence-"));
   const out = join(folder, "result.json");
@@ -166,10 +185,11 @@ async function run(
     if (ran.error)
       io.err(`nodrail: ${command[0]} couldn't start: ${ran.error}`);
     // A revision that changed while it ran: the result is about neither.
-    const subject =
-      before !== null && before === after
+    const subject: EvidenceEvent["subject"] =
+      about ??
+      (before !== null && before === after
         ? { kind: "revision" as const, digest: before }
-        : null;
+        : null);
     const reading = readResult(out, contract);
     const event: EvidenceEvent = {
       type: "evidence.recorded",
@@ -188,12 +208,7 @@ async function run(
       value: reading.value,
     };
     recordEvidence(ledger, event);
-    const why =
-      subject === null
-        ? before === null
-          ? `; the revision can't be read (${first.problem ?? "git didn't answer"}), so the subject is unknown`
-          : "; the work changed while it ran, so the subject is unknown"
-        : `, subject ${short(subject.digest)}`;
+    const why = subjectWords(subject, before, first.problem);
     const said =
       reading.state === "missing"
         ? "missing: the command wrote nothing to $NODRAIL_EVIDENCE_OUT"
@@ -277,7 +292,7 @@ function show({ name, values }: ReturnType<typeof parseShowArgs>, io: Io) {
       .reverse()
       .map(
         (e) =>
-          `  ${e.observed.finished_at}  ${e.validation.state.padEnd(7)}  subject ${short(e.subject?.digest)}${e.subject?.digest === subject && subject ? " (this revision)" : ""}  exit ${e.observed.exit_code}  contract ${short(e.contract)}`,
+          `  ${e.observed.finished_at}  ${e.validation.state.padEnd(7)}  ${e.subject?.kind === "key" ? `for ${e.subject.key} ${e.subject.value}` : `subject ${short(e.subject?.digest)}${e.subject?.digest === subject && subject ? " (this revision)" : ""}`}  exit ${e.observed.exit_code}  contract ${short(e.contract)}`,
       ),
     ...gates.map(
       (g) =>

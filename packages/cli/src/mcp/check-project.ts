@@ -20,6 +20,7 @@ import {
   HARDENED_ARGS,
   repositoryConfig,
 } from "@nodrail/sdk/revision";
+import type { PolicyDocument } from "@nodrail/sdk";
 import { declaredChecks } from "@nodrail/sdk/yaml";
 import { parse } from "yaml";
 import { contractOf } from "../commands/evidence-shared.ts";
@@ -187,6 +188,8 @@ export type Selected = {
   contract: ReturnType<typeof contractOf>;
   /** The digest of the check's definition, recorded with each run. */
   definition: string;
+  /** The locked policy: a check about a key reads its declaration here. */
+  policy: PolicyDocument;
 };
 
 /**
@@ -216,6 +219,7 @@ export function prepareChecks(root: string, home: string) {
         // refuses a result records it as invalid evidence.
         contract: contractOf(policy, name, "runtime-observed"),
         definition: definitionOf(name, check),
+        policy,
       },
     ]),
   );

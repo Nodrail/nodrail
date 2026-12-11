@@ -14,6 +14,7 @@ import {
 } from "./limits.ts";
 import { CLASSIFICATIONS, ROLES } from "./types.ts";
 import { keysField } from "../keys.ts";
+import { evidenceSubject, requirementHistory } from "./subjects.ts";
 
 export const shapeName = z
   .string()
@@ -200,7 +201,7 @@ const producerDecl = z
 const evidenceDecl = z.strictObject({
   shape: shapeName,
   producers: z.array(producerDecl).min(1).max(10),
-  subject: z.enum(["revision", "none"]).default("none"),
+  subject: evidenceSubject,
 });
 
 // S06: typed memory records behind a connection.
@@ -398,7 +399,7 @@ export const evidenceRequirement = z.strictObject({
   evidence: shapeName,
   where: whereDecl.optional(),
   authority: gateAuthority,
-  subject: z.literal("revision").optional(),
+  ...requirementHistory,
 });
 
 /** A rule-file item's contract fields; the rest belongs to rules-file.ts. */

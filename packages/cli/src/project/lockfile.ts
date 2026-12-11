@@ -8,6 +8,7 @@ import {
   GENERAL_ENGINE_LEVEL,
   isRemote,
   QUERY_ENGINE_LEVEL,
+  readsHistory,
   readsQueries,
   REMOTE_CONNECTION_ENGINE_LEVEL,
   usesGeneralForm,
@@ -143,7 +144,10 @@ function engineFor(effective: string | null, resolution: ProjectResolution) {
   const compiled = effective
     ? compilePolicies([{ name: "effective.yaml", text: effective }])
     : null;
-  if (compiled?.ok && readsQueries(compiled.document))
+  if (
+    compiled?.ok &&
+    (readsQueries(compiled.document) || readsHistory(compiled.document))
+  )
     return QUERY_ENGINE_LEVEL;
   if (resolution.setup.connections.some((each) => isRemote(each.spec)))
     return REMOTE_CONNECTION_ENGINE_LEVEL;

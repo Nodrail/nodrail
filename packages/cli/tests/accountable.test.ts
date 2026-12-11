@@ -965,7 +965,9 @@ describe("usage and edges", () => {
       (await p.run("evidence", "show", "ci-tests", "--json")).out,
     ) as { events: unknown[]; gates: { unmet: string }[] };
     expect(shown.events).toEqual([]);
-    expect(shown.gates[0]!.unmet).toBe("no ci-tests for this revision");
+    expect(shown.gates[0]!.unmet).toBe(
+      "no ci-tests for this revision; run nodrail evidence run ci-tests -- <its command>",
+    );
     const q = await repoProject(
       SHARED.replace("across: environment", "across: run"),
     );

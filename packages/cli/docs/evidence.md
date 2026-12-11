@@ -109,10 +109,11 @@ So a check's command, setup or mapping changes only through a commit, and the te
 
 **What a check's result is about.** The `subject` of a check is one of:
 
-| `subject`        | The check runs on                                                                                             | Its result is bound to                                                   |
-| ---------------- | ------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
-| `work` (default) | HEAD's files, with the tracked changes and the untracked files git doesn't ignore as the live tree holds them | the work's revision: the commit, those changes and those untracked files |
-| `commit`         | HEAD's files alone; the check refuses to run while the tree has any change or untracked file                  | the commit's revision, the one CI evidence for it has                    |
+| `subject`         | The check runs on                                                                                             | Its result is bound to                                                                                                                       |
+| ----------------- | ------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `work` (default)  | HEAD's files, with the tracked changes and the untracked files git doesn't ignore as the live tree holds them | the work's revision: the commit, those changes and those untracked files                                                                     |
+| `commit`          | HEAD's files alone; the check refuses to run while the tree has any change or untracked file                  | the commit's revision, the one CI evidence for it has                                                                                        |
+| `none` (level 10) | a copy of the work, as with `work`; the command reads the run's key value from `NODRAIL_KEY_<NAME>`           | the run's value of the key its evidence declares (`subject: key.<name>`), such as an approval for this issue; never a value the agent passes |
 
 An untracked file that git doesn't ignore is part of the work's revision and of the copy, whoever wrote it. For a gate on a push or a pull request, declare `subject: commit`: the result is about exactly what is pushed.
 

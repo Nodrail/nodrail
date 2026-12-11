@@ -18,7 +18,12 @@ import {
 } from "./local-hook.ts";
 import { evidenceOf, isAccountable, type PolicyDocument } from "./policies.ts";
 import { subjectReader } from "./run-steps.ts";
-import type { EvidenceReader, RemoteStatus } from "./run-evidence.ts";
+import {
+  localOnly,
+  type EvidenceReader,
+  type RemoteStatus,
+} from "./run-evidence.ts";
+import type { EvidenceNeed } from "./accountable-document.ts";
 
 const hasEvidence = (document: PolicyDocument) =>
   isAccountable(document) &&
@@ -61,6 +66,26 @@ function ledgerOf(cwd: string, env: Environment) {
 }
 
 /**
+ * The unmet evidence requirements Cloud may answer: those of the gates
+ * that cover the call, except one read by key, age or count, which Cloud's
+ * answer couldn't meet.
+ */
+export const remoteAsks = (
+  gates: readonly {
+    id: string;
+    applies: boolean;
+    evidence?: { index: number; need: EvidenceNeed }[];
+  }[],
+) =>
+  gates.flatMap((gate) =>
+    gate.applies
+      ? (gate.evidence ?? []).flatMap(({ index, need }) =>
+          localOnly(need) ? [] : [{ gate: gate.id, index }],
+        )
+      : [],
+  );
+
+/**
  * The evidence reader for one hook call, or null when the rules have no
  * evidence requirement. Never throws: what can't be read is unmet.
  */
@@ -93,11 +118,7 @@ export async function hookEvidence(
     evidence: reader,
     subject: revision,
   });
-  const unmet = (decision?.gates ?? []).flatMap((gate) =>
-    gate.applies
-      ? (gate.evidence ?? []).map(({ index }) => ({ gate: gate.id, index }))
-      : [],
-  );
+  const unmet = remoteAsks(decision?.gates ?? []);
   if (!unmet.length) return reader;
   const subject = revision?.();
   if (!subject) return reader;
