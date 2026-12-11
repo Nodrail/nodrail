@@ -121,9 +121,11 @@ export type CallMatch = z.infer<typeof callMatch>;
 
 /**
  * The most seconds a limit may hold a call while another holds its slot
- * (`wait`, engine level 12). It fits the tightest host's hook limit
- * (Copilot's 20 s, past which a call goes through) less the hook's other
- * waits (5 s for the run lock, 3 s for the control plane).
+ * (`wait`, engine level 12). The whole run limit gate keeps to its wait
+ * plus WAIT_MARGIN_MS (limit-wait.ts), at most 11 s, which with the run
+ * lock's 5 s stays under the tightest host's hook limit (Copilot's 20 s,
+ * past which a call goes through). A limit that waits is never counted by
+ * a control plane, so no request to one adds to it.
  */
 export const MAX_WAIT_SECONDS = 10;
 

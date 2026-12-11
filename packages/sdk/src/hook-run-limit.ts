@@ -31,6 +31,7 @@ import {
   leaseStores,
   releaseAcross,
   renewAcross,
+  peekAcross,
 } from "./lease-stores.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import {
@@ -219,30 +220,35 @@ function countHere(
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   let result: ReturnType<typeof admitAcross>;
   let waited: number | null;
+  let at = place.now;
   try {
     const stores = leaseStores(cwd, place.env, countsOnMachine(limits));
-    const admit = (now: Date) =>
-      admitAcross(stores, {
-        session: named.session,
-        run: named.run,
-        now,
-        claims,
-        counted: limits.filter((limit) => !perCall(limit)),
-        attempt: place.attemptId,
-        agent: nonEmptyText(event.agent_id) ?? undefined,
-        stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
-        keyLimits: keyLimitsOf(place.document),
-      });
-    ({ result, waited } = admitWaiting(admit, limits, place.now));
+    const base = {
+      session: named.session,
+      run: named.run,
+      claims,
+      counted: limits.filter((limit) => !perCall(limit)),
+      attempt: place.attemptId,
+      agent: nonEmptyText(event.agent_id) ?? undefined,
+      stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
+      keyLimits: keyLimitsOf(place.document),
+    };
+    ({ result, waited, at } = admitWaiting(
+      {
+        admit: (now, lockWait) =>
+          admitAcross(stores, { ...base, now, lockWait }),
+        peek: (now) => peekAcross(stores, { ...base, now }),
+      },
+      limits,
+      place.now,
+    ));
   } catch (error) {
     const why = `its lease couldn't be kept (${(error as Error).message})`;
     return combined([...answers, ...claims.map(({ of }) => cannot(of, why))]);
   }
   for (const full of result.full) {
     const claim = claims.find((each) => each.limit.id === full.limit.id)!;
-    answers.push(
-      fullAnswer(full, claim.value, place.now, { ...claim.of, waited }),
-    );
+    answers.push(fullAnswer(full, claim.value, at, { ...claim.of, waited }));
   }
   const dispatched =
     result.created && claims.some((claim) => claim.call !== undefined);

@@ -112,6 +112,7 @@ function changing<T>(
   directory: string,
   change: (leases: Lease[]) => { leases: Lease[] | null; result: T },
   keyLimits?: readonly KeyLimitOf[],
+  lockWait = LOCK_WAIT_MS,
 ) {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   const file = fileOf(directory);
@@ -139,7 +140,7 @@ function changing<T>(
       return result;
     },
     undefined,
-    { wait: LOCK_WAIT_MS, busy: BUSY },
+    { wait: lockWait, busy: BUSY },
   );
 }
 
@@ -183,6 +184,8 @@ type Admitting = {
   stopped?: (run: string) => boolean;
   /** The limits counted per key here, to carry an earlier nodrail's leases. */
   keyLimits?: readonly KeyLimitOf[];
+  /** How long to wait for the store's lock: what the hook's budget has left. */
+  lockWait?: number;
 };
 
 /** What fills one claim's (limit, value) ahead of this call. */
@@ -374,8 +377,16 @@ export function admitLeases(directory: string, input: Admitting) {
       return { leases, result: { full, created } };
     },
     input.keyLimits,
+    input.lockWait,
   );
 }
+
+/**
+ * The limits full for this call as the store stands, read without the lock
+ * and changing nothing: what a waiting call looks at between admissions.
+ */
+export const peekFull = (directory: string, input: Admitting) =>
+  admitted(read(fileOf(directory)), input).full;
 
 /**
  * A sign of life of a session: its leases are renewed, so they don't

@@ -7,6 +7,7 @@ import {
   MAX_CALL_MATCHES,
   MAX_WAIT_SECONDS,
   callMatch,
+  limitCount,
 } from "./coordination-rules.ts";
 import type { Compiling, RunLimitEntry } from "./compile-coordination.ts";
 import type { RuleCompiler } from "./compile-runs.ts";
@@ -148,10 +149,14 @@ export function waitProblem(
       at,
       "a limit with mode: warn never holds a call, so it can't wait.",
     ];
-  if ((entry.across ?? "project") === "environment")
+  const across = entry.across ?? "project";
+  if (
+    across === "environment" ||
+    (across === "project" && limitCount(entry) === "runs")
+  )
     return [
       at,
-      "wait is for a limit the hook counts on this machine (across project or machine); the control plane doesn't hold a call.",
+      "wait is for a limit the hook counts on this machine (sessions, dispatches or calls across the project, or anything across the machine); the control plane doesn't hold a call.",
     ];
   return null;
 }

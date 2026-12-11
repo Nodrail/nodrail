@@ -42,26 +42,61 @@ export function waitFor(
 }
 
 /**
- * Admits the call and, while a limit that waits is full, asks again until a
- * slot frees or its time is up: the admission that let it in, or the last
- * refusal and how long it waited.
+ * What the last admission may still wait for the store's lock past the
+ * wait itself. The whole gate fits in at most MAX_WAIT_SECONDS plus this,
+ * well inside the tightest host's hook limit with the run lock's wait
+ * (coordination-rules.ts).
+ */
+export const WAIT_MARGIN_MS = 1000;
+
+type Asking<T> = {
+  /** A full admission, under each store's lock, waiting at most `lockWait` for it. */
+  admit: (now: Date, lockWait?: number) => T;
+  /** The limits full for the call as the stores stand, read without a lock. */
+  peek: (now: Date) => FullLease[];
+};
+
+/**
+ * Admits the call and, while a limit that waits is full, looks again
+ * without a lock until every store looks free, then asks for a full
+ * admission, until a slot is had or the wait is up. One budget from the
+ * first admission: the last one waits for the lock only for what is left,
+ * plus WAIT_MARGIN_MS. The admission that let it in, or the refusal as the
+ * last look saw it, with when that was and how long it waited.
  */
 export function admitWaiting<T extends { full: FullLease[] }>(
-  admit: (now: Date) => T,
+  { admit, peek }: Asking<T>,
   limits: readonly RunLimit[],
   start: Date,
-): { result: T; waited: number | null } {
+): { result: T; waited: number | null; at: Date } {
+  const began = Date.now();
+  const clock = () => new Date(start.getTime() + (Date.now() - began));
   let result = admit(start);
   const seconds = waitFor(result.full, limits);
-  if (!seconds) return { result, waited: null };
-  const began = Date.now();
+  if (!seconds) return { result, waited: null, at: start };
   const deadline = began + seconds * 1000;
-  for (let left = deadline - began; left > 0; left = deadline - Date.now()) {
-    pause(Math.min(POLL_MS, left));
-    result = admit(new Date(start.getTime() + (Date.now() - began)));
-    if (!denying(result.full).length) return { result, waited: null };
+  let at = clock();
+  let seen = result.full;
+  while (Date.now() < deadline) {
+    pause(Math.min(POLL_MS, deadline - Date.now()));
+    at = clock();
+    seen = looked(peek, at) ?? seen;
+    if (denying(seen).length) continue;
+    const lockWait = Math.max(0, deadline + WAIT_MARGIN_MS - Date.now());
+    result = admit(at, lockWait);
+    seen = result.full;
+    if (!denying(seen).length) return { result, waited: null, at };
   }
-  return { result, waited: seconds };
+  return { result: { ...result, full: seen }, waited: seconds, at };
+}
+
+/** A look without the lock; none when a store can't be read, so the admission says why. */
+function looked(peek: Asking<unknown>["peek"], at: Date) {
+  try {
+    return peek(at);
+  } catch {
+    return [];
+  }
 }
 
 /** A limit its holders fill, said with the oldest of them. */
