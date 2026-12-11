@@ -1,5 +1,6 @@
 import { agentSources, sourceSteps, type SourcePlan } from "./agent-sources.ts";
 import { hasLegacySetup, LEGACY_HINT } from "./legacy.ts";
+import { nameCollisionNotes } from "./name-collisions.ts";
 import { launcherCheck } from "./launcher.ts";
 import { HOST_NAMES } from "./state.ts";
 import type { ProjectSetup, SetupConnection } from "@nodrail/sdk/yaml";
@@ -367,6 +368,7 @@ function notesFor(
       (name) =>
         `Agent ${name} isn't on team ${setup.team!.name}; it isn't set up.`,
     ),
+    ...nameCollisionNotes(root, setup),
     `apply records what it writes in ${STATE_FILE}.`,
     ...(telemetry ? [telemetry] : []),
     ...connectNotes(setup),

@@ -52,4 +52,6 @@ export const options = {
   all: { type: "boolean" },
   event: { type: "string" },
   "github-event": { type: "string" },
+  /** `nodrail contracts test`: the file of contract test cases. */
+  cases: { type: "string" },
 } as const;

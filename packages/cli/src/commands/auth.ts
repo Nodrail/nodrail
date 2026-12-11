@@ -7,7 +7,7 @@ import {
   saveToken,
 } from "../config.ts";
 import type { Command } from "../context.ts";
-import { whoami } from "../format.ts";
+import { whoami, tokenWarnings } from "../format.ts";
 import { UsageError } from "../io.ts";
 import { browserLogin } from "./browser-login.ts";
 
@@ -49,6 +49,7 @@ export async function login(command: Command) {
         ? `Logged in to ${url}.`
         : `Logged in to ${url}. Create or join a workspace in the console.`,
   );
+  for (const warning of me ? tokenWarnings(me) : []) io.err(warning);
   if (io.env.NODRAIL_TOKEN)
     io.err("Note: NODRAIL_TOKEN is set and is used instead for its origin.");
 }
@@ -73,6 +74,7 @@ export async function showWhoami(command: Command) {
   noArgs(command);
   const me = await (await command.api()).me();
   command.print(me, () => whoami(me, command.url));
+  for (const warning of tokenWarnings(me)) command.io.err(warning);
 }
 
 export function requireArg(command: Pick<Command, "args">, name: string) {

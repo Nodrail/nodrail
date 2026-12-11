@@ -35,11 +35,13 @@ import { bundledCatalog } from "../project/catalog.ts";
 import { readBounded } from "../read-bounded.ts";
 import { MANIFEST_FILE } from "../project/lockfile.ts";
 import { readProject, resolveWithContracts } from "../project/project.ts";
+import { testCases } from "./contracts-test.ts";
 
 const USAGE = `Usage:
   nodrail contracts render <agent|brief:agent> The sections for an agent's file, or one brief's
   nodrail contracts validate <target> <file>   Check a sample against a contract
   nodrail contracts explain <binding|gate>     What it asks for, and what satisfies it
+  nodrail contracts test --cases <file>        Run contract test cases: valid or invalid, as expected
 <target> is a binding (receipt:reviewer, brief:triage, input:stripe.refund,
 output:stripe.refund) or a shape (shape:x, or its name).`;
 
@@ -453,9 +455,10 @@ function validate(command: Command, contracts: CompiledContracts) {
   if (!valid) throw new CliError(`${file} doesn't match ${label}.`);
 }
 
-/** `nodrail contracts <render|validate|explain>`. */
+/** `nodrail contracts <render|validate|explain|test>`. */
 export async function contracts(command: Command) {
   const [sub] = command.args;
+  if (sub === "test") return testCases(command, USAGE);
   if (sub === "explain") {
     const [target, ...rest] = command.args.slice(1);
     if (!target || rest.length > 0) throw new UsageError(USAGE);

@@ -61,6 +61,7 @@ Save the following files in the same project.
 
 ```markdown
 <!-- resources/reviewer.md -->
+
 Review the proposed change and record a receipt.
 ```
 
@@ -83,7 +84,7 @@ issue: ENG-42
 findings: { blocker: 0, major: 1 }
 anchor: fresh
 ```
-`````
+````
 
 From the project folder:
 
@@ -251,7 +252,7 @@ A `format: header` brief gets `key: value` lines instead (`agent: publisher`, th
 
 ## Commands
 
-All three read `nodrail.yaml` and its resources in this folder, and the file you give. They write nothing, run no tool and need no account. `--json` gives the same answer as JSON.
+All four read `nodrail.yaml` and its resources in this folder, and the file you give. They write nothing, run no tool and need no account. `--json` gives the same answer as JSON.
 
 ### `nodrail contracts render <agent | brief:agent>`
 
@@ -286,6 +287,37 @@ Gate "Merge after review" (id reviewed)
 ```
 
 For a binding it shows the shape, the contract and projection digests, each property with whether it is reported (an object of findings counts as `counts of blocker, major`, written `0 blocker / 1 major` on a header line), what is withheld, and the gates and rules that read it; a `where` on a field Cloud can't read is marked `not reported, so never met in Nodrail Cloud`.
+
+### `nodrail contracts test --cases <file>`
+
+Runs contract test cases against the project's contracts, as the engine's compiler runs them: each case is a value, the binding or shape it is checked against, and whether it should be `valid` or `invalid`. The file is YAML or JSON: a list of cases, or `cases:` holding one. The fields are in [Contract test cases](objects/shapes.md#contract-test-cases).
+
+```yaml
+cases:
+  - name: ship is a verdict
+    target: receipt:reviewer
+    value:
+      {
+        verdict: ship,
+        issue: ENG-1,
+        anchor: fresh,
+        findings: { blocker: 0, major: 0 },
+      }
+    expect: valid
+  - name: maybe is not
+    target: shape:reviewer-result
+    value: { verdict: maybe }
+    expect: invalid
+```
+
+```text
+$ nodrail contracts test --cases contract-cases.yaml
+pass  ship is a verdict
+pass  maybe is not
+2 of 2 passed.
+```
+
+A case that fails says what it expected and what it got. Exit code 1 when any case fails, or names a binding or shape the project doesn't declare. Run it in CI next to `nodrail plan`.
 
 ## The lock and the review
 

@@ -58,6 +58,7 @@ export type Values = {
   copy?: boolean;
   "follow-links"?: boolean;
   all?: boolean;
+  cases?: string;
   event?: string;
   "github-event"?: string;
 };
