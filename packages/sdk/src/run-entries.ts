@@ -26,17 +26,26 @@ const requirementEntry = z
     subject: z.string().optional(),
     // Engine version 5: a requirement on evidence (S05), instead of an agent.
     evidence: z.string().optional(),
+    // Engine version 10: a requirement on a saved query of the runs' steps,
+    // its key bound to this run's value with `per`.
+    query: z.string().optional(),
+    per: z.string().optional(),
   })
   .refine(
-    (entry) =>
-      entry.evidence === undefined
-        ? entry.agent !== undefined
-        : entry.agent === undefined &&
-          entry.verdict === undefined &&
-          entry.since === undefined,
+    (entry) => {
+      const named = [entry.agent, entry.evidence, entry.query].filter(
+        (value) => value !== undefined,
+      ).length;
+      if (named !== 1) return false;
+      if (entry.query === undefined && entry.per !== undefined) return false;
+      return (
+        entry.agent !== undefined ||
+        (entry.verdict === undefined && entry.since === undefined)
+      );
+    },
     {
       message:
-        "A requirement names an agent (with its verdict, a where, or both), or an evidence with its authority",
+        "A requirement names an agent (with its verdict, a where, or both), an evidence with its authority, or a query",
     },
   );
 

@@ -1,6 +1,6 @@
 # Key
 
-A key is a value your team groups and limits its runs by: the issue a run works on, a customer, a release train. Nothing is built in: you name each key, list where its value comes from (an environment variable, a field of a dispatch's brief, or the branch name), what a value must look like, and whether it may leave the machine. Each run pins its keys' values in its ledger. Then `nodrail runs --key issue=ENG-123` lists a ticket's runs, a [run limit](run-limits.md) `per: key.issue` keeps one session per ticket, a [job](jobs.md) sets the key from its event, and spend and PR outcomes add up by it.
+A key is a value your team groups and limits its runs by: the issue a run works on, a customer, a release train. Nothing is built in: you name each key, list where its value comes from (an environment variable, a field of a dispatch's brief, or the branch name), what a value must look like, and whether it may leave the machine. Each run pins its keys' values in its ledger. Then `nodrail runs --key issue=ENG-123` lists a ticket's runs, a [run limit](run-limits.md) `per: key.issue` keeps one session per ticket, a [gate](gates.md) `requires: [{ query: shipped, per: key.issue }]` waits for a ship on this run's ticket, a [job](jobs.md) sets the key from its event, and spend and PR outcomes add up by it.
 
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 

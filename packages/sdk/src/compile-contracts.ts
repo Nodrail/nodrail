@@ -26,6 +26,7 @@ import {
   type BriefContract,
 } from "./shapes/brief.ts";
 import { evidenceContracts, pinSources } from "./compile-evidence.ts";
+import { levelOf, queryGates, readsQueries } from "./compile-queries.ts";
 import { compileContracts } from "./shapes/compile.ts";
 import type { InputContract } from "./shapes/inputs.ts";
 import {
@@ -65,12 +66,10 @@ const CONTRACT_FIELDS = ["where", "authority", "subject"] as const;
 
 // Without `verdict`, a requirement reads only its agent's declared receipt.
 const usesContracts = (entry: RequirementEntry) =>
-  entry.evidence !== undefined ||
-  entry.verdict === undefined ||
-  CONTRACT_FIELDS.some((field) => entry[field] !== undefined);
-
-const levelOf = (compiling: Compiling, file: string) =>
-  compiling.state.levels?.get(file) ?? 0;
+  entry.query === undefined &&
+  (entry.evidence !== undefined ||
+    entry.verdict === undefined ||
+    CONTRACT_FIELDS.some((field) => entry[field] !== undefined));
 
 /** A rule or gate as the contracts compiler reads a rule-file item. */
 type Item = {
@@ -327,11 +326,12 @@ export function documentOf(
   const limits = all.filter(isNumericOutput);
   const evidence = contracts?.evidence ?? {};
   // Telemetry budgets are version 5's: older engines refuse it, never ignore them.
+  const accounted = { ...runs, gates: queryGates(runs.gates, !!contracts) };
   if (limits.some(isTelemetryOutput))
     return {
       version: 5,
       rules,
-      ...runs,
+      ...accounted,
       limits,
       ...declared(contracts),
       evidence,
@@ -339,12 +339,13 @@ export function documentOf(
   const accountable =
     limits.length > 0 ||
     Object.keys(evidence).length > 0 ||
-    (contracts?.evidenceNeeds.size ?? 0) > 0;
+    (contracts?.evidenceNeeds.size ?? 0) > 0 ||
+    readsQueries(runs);
   if (accountable)
     return {
       version: 4,
       rules,
-      ...runs,
+      ...accounted,
       limits,
       ...declared(contracts),
       evidence,

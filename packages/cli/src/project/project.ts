@@ -12,6 +12,7 @@ import {
 import {
   asOnDisk,
   checksSource,
+  queriesSource,
   contractHost,
   contractsSource,
   projectContracts,
@@ -142,11 +143,15 @@ export function planProject(input: {
   // The contracts go first, in their own entry: the hook reads them there.
   // The checks' pins go last: they name evidence the contracts declare.
   const checks = checksSource(input.manifest);
-  const withEntry = (sources: PolicySource[]) => [
-    ...(entry ? [entry] : []),
-    ...sources,
-    ...(checks ? [checks] : []),
-  ];
+  const withEntry = (sources: PolicySource[]) => {
+    const queries = queriesSource(input.manifest, sources);
+    return [
+      ...(entry ? [entry] : []),
+      ...sources,
+      ...(checks ? [checks] : []),
+      ...(queries ? [queries] : []),
+    ];
+  };
   const pending = resolution.modules.filter((use) => use.missing.length > 0);
   // What is in effect must compile. While a module waits for values, the
   // whole project is checked with stand-ins, so a file that layers over the

@@ -19,6 +19,7 @@ import {
   type Where,
 } from "./positions.ts";
 import { addSources, sourcesItem, type SourcesEntry } from "./sources-entry.ts";
+import { addQueries, queriesItem, type DeclaredQuery } from "./query-entry.ts";
 import {
   pathLockItem,
   runLimitItem,
@@ -54,10 +55,12 @@ export {
  * in the same documents. 8 adds `op: matches`, a pattern on a text or on
  * any item of a list, such as any word of a command. 9 adds remote
  * connections (a `url` in place of a `command`), asked for only by a lock
- * that has one. Engines up to 3 refuse a file that asks for 4, so a
- * contract is never read with its checks ignored.
+ * that has one. 10 adds gate requirements on saved queries (a `queries`
+ * entry and `requires[].query`), and on evidence about a key or within an
+ * age. Engines up to 3 refuse a file that asks for 4, so a contract is
+ * never read with its checks ignored.
  */
-export const ENGINE_VERSION = 9;
+export const ENGINE_VERSION = 10;
 export { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
 
 const MAX_FILE_BYTES = 1024 * 1024;
@@ -132,6 +135,7 @@ function kindOf(item: unknown) {
     "budget",
     "contracts",
     "sources",
+    "queries",
     "guard",
     "run_limit",
     "path_lock",
@@ -155,6 +159,8 @@ export type State = {
   contracts?: Located<{ contracts: ContractsEntry }>;
   /** Engine version 5: each evidence's pinned local producer, from `sources` entries. */
   sources?: Map<string, Place & { id: string }>;
+  /** Engine version 10: saved queries a gate requirement names, from `queries` entries. */
+  queries?: Map<string, DeclaredQuery>;
   /** The engine version each file asks for, by file name. */
   levels?: Map<string, number>;
 };
@@ -249,6 +255,7 @@ const schemas = {
   budget: budgetItem,
   contracts: contractsItem,
   sources: sourcesItem,
+  queries: queriesItem,
   guard: guardItem,
   run_limit: runLimitItem,
   path_lock: pathLockItem,
@@ -310,7 +317,7 @@ function checkEntry(
   if (!schema || !isMap(doc.getIn([index], true))) {
     collector.error(
       here,
-      "Expected a list, macro, rule, gate, budget, guard, run_limit, path_lock, contracts, sources or required_engine_version entry.",
+      "Expected a list, macro, rule, gate, budget, guard, run_limit, path_lock, contracts, sources, queries or required_engine_version entry.",
     );
     return null;
   }
@@ -368,6 +375,13 @@ function addEntry(
       value.sources as SourcesEntry,
       here,
       (state.sources ??= new Map()),
+      collector,
+    );
+  if (kind === "queries")
+    return addQueries(
+      value.queries as never,
+      here,
+      (state.queries ??= new Map()),
       collector,
     );
   const located = { ...value, ...here } as never;

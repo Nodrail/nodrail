@@ -29,6 +29,14 @@ export const CONTROL_PLANE_FEATURES = [
 export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
 
 /**
+ * What a control plane lists in `features` when it decides gates on saved
+ * queries (engine level 10) itself, for the hosts it decides for. No
+ * control plane does yet: `apply` refuses to publish such a gate to one
+ * that doesn't list it, and a host's own hook decides it locally.
+ */
+export const GATE_QUERY_FEATURE = "gate.query";
+
+/**
  * How a hand-back is named to the rules: `claude-code subagenthandback`.
  * It delivers the subagent's final report to its caller, as a stop does,
  * and acts on nothing else, so when no rule covers it it goes ahead: a rule

@@ -15,6 +15,7 @@ import { revisionBindings } from "../project/revision-bindings.ts";
 import { revisionBody } from "../commands/workspace.ts";
 import { connectUrl } from "./connect.ts";
 import { servedSubmission } from "./connect-notifications.ts";
+import { whoAndLive } from "./connect-features.ts";
 import type { AppliedEnrollment } from "./applied-enrollment.ts";
 import { EFFECTIVE_FILE } from "./claude-code.ts";
 import { planEnrollment } from "./plan-enrollment.ts";
@@ -184,15 +185,9 @@ async function reviewPolicy(
   { api, binding }: Destination,
   declared: Submission,
 ) {
-  const { workspace } = binding;
-  const me = await api.me();
-  if (me.workspace.slug !== workspace)
-    return {
-      failure: fail(
-        `Sign in with access to workspace ${workspace} at ${api.url}.`,
-      ),
-    };
-  const live = await api.liveRules();
+  const seen = await whoAndLive(api, binding.workspace, declared.yaml);
+  if ("problem" in seen) return { failure: fail(seen.problem) };
+  const { me, live } = seen;
   const served = servedSubmission(declared, live);
   const { intended, yaml, declarations } = served.submission;
   const writer =

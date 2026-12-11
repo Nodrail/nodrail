@@ -29,7 +29,7 @@ import {
   receiptOf,
   receiptSection,
 } from "../contracts/render.ts";
-import { policyItems } from "../contracts/sources.ts";
+import { policyItems, queriesSource } from "../contracts/sources.ts";
 import { CliError, UsageError } from "../io.ts";
 import { bundledCatalog } from "../project/catalog.ts";
 import { readBounded } from "../read-bounded.ts";
@@ -57,9 +57,11 @@ function here(root: string) {
     catalog: bundledCatalog(),
   });
   const { items } = policyItems(resolution);
+  // The saved queries a gate reads, as plan carries them to the hook.
+  const queries = queriesSource(project.manifest, resolution.sources);
   return {
     contracts,
-    items,
+    items: queries ? [...items, ...(parse(queries.text) as unknown[])] : items,
     team: resolution.setup.team,
   };
 }

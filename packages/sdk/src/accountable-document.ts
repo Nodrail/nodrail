@@ -229,6 +229,8 @@ type EvidenceDocument = Omit<PinnedDocument, "gates"> & {
   evidence: Record<string, { name: string; contract: string }>;
   gates: (PinnedDocument["gates"][number] & {
     evidence?: (Pinned & { evidence: string })[];
+    /** Engine level 10: requirements on saved queries. */
+    queries?: unknown[];
   })[];
 };
 
@@ -284,7 +286,7 @@ export function checkPins(
       );
   document.gates.forEach((gate, index) => {
     const evidence = gate.evidence ?? [];
-    if (!gate.requires.length && !evidence.length)
+    if (!gate.requires.length && !evidence.length && !gate.queries?.length)
       issue(context, ["gates", index, "requires"], "A gate requires something");
     evidence.forEach((need, at) => {
       if (document.evidence[need.evidence]?.contract !== need.contract)

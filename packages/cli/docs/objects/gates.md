@@ -1,10 +1,10 @@
 # Gate
 
-A gate holds a call back until something already happened in the same run: "don't push until the reviewer said ship, after the last code change", or "don't deploy until the tests passed on this exact revision". It matches calls exactly as a rule does, and instead of an `effect` it has `requires`: each requirement names an agent whose last finished step must have ended with a receipt that qualifies, or an [evidence](evidence.md) that must hold. An unmet gate denies, with a reason that says what is missing, so the agent can get it done and try again. A met gate allows nothing by itself: the rules still decide.
+A gate holds a call back until something already happened in the same run: "don't push until the reviewer said ship, after the last code change", or "don't deploy until the tests passed on this exact revision". It matches calls exactly as a rule does, and instead of an `effect` it has `requires`: each requirement names an agent whose last finished step must have ended with a receipt that qualifies, an [evidence](evidence.md) that must hold, or a [saved query](queries.md) of the runs' steps that must reach a count: "the reviewer said ship for this issue in the last 7 days". An unmet gate denies, with a reason that says what is missing, so the agent can get it done and try again. A met gate allows nothing by itself: the rules still decide.
 
-**Stability: stable** for requirements on receipts; a requirement on [evidence](evidence.md) is preview. See [Stability tiers](README.md#stability-tiers).
+**Stability: stable** for requirements on receipts; a requirement on [evidence](evidence.md) or on a [query](queries.md) is preview. See [Stability tiers](README.md#stability-tiers).
 
-- **Declared in:** a rule file, as an entry with `gate:` (engine level 3; `where` needs 4, `evidence` needs 5, a requirement with only `where` needs 7).
+- **Declared in:** a rule file, as an entry with `gate:` (engine level 3; `where` needs 4, `evidence` needs 5, a requirement with only `where` needs 7, `query` needs 10).
 - **Read by:** the hook, with the run's history from the run ledger (`.git/nodrail/runs/`), or the control plane for a connected or plugin-only host.
 
 ## Minimal example
@@ -126,19 +126,22 @@ Review the diff and report your verdict and findings.
 
 A gate takes every matching field of a [rule](rules.md#rule) (`tool`, `operation`, `resource`, `command`, `condition`, `where`, `agent`, `installation`, `expires`, `tags`) and the fields [every entry](rules.md#every-entry) has, but no `effect`. Then:
 
-| Field                     | Type                                                        | Default                            | Meaning                                                                                                                                                                                           |
-| ------------------------- | ----------------------------------------------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `gate`                    | text, at most 200                                           | required                           | The gate's unique name.                                                                                                                                                                           |
-| `requires[]`              | list, 1 to 20                                               | required                           | Requirements, all of which must be met.                                                                                                                                                           |
-| `requires[].agent`        | an agent's name                                             | required for a receipt requirement | The agent whose last finished step must qualify.                                                                                                                                                  |
-| `requires[].verdict`      | a verdict, or a list of up to 20                            | none                               | Any of these verdicts meets it: the value of the receipt's `role: verdict` property. Optional with a declared receipt, whose `where` can decide alone.                                            |
-| `requires[].since`        | an agent, a list of agents, or `{ list: <name> }`           | the whole run                      | The step must have started and finished after these agents' latest work, and after any change by an agent the gate doesn't wait for. Without it, any time in the run counts.                      |
-| `requires[].since.list`   | a list's name                                               | none                               | The agents, from a `list` entry.                                                                                                                                                                  |
-| `requires[].where.<path>` | a value, `{ min, max }` or `{ in: [...] }`                  | none                               | Conditions on the receipt's own values (level 4), or on the evidence's. `findings.blocker: 0`, `status: passed`.                                                                                  |
-| `requires[].evidence`     | an evidence's name                                          | none                               | Instead of `agent`: the latest [evidence](evidence.md) about this revision must be valid and meet `where` (level 5).                                                                              |
-| `requires[].authority`    | `agent-reported`, `runtime-observed`, `externally-verified` | `agent-reported` for receipts      | The least trusted producer that counts. Required with `evidence`. A receipt is `agent-reported`; a local check is `runtime-observed`; CI evidence checked by a verifier is `externally-verified`. |
-| `requires[].subject`      | `revision`                                                  | none                               | Only a step or evidence about the current revision of the work (commit plus changes) counts.                                                                                                      |
-| `otherwise`               | `deny`                                                      | `deny`                             | What happens while a requirement is unmet. `deny` is the only value.                                                                                                                              |
+| Field                        | Type                                                        | Default                            | Meaning                                                                                                                                                                                                     |
+| ---------------------------- | ----------------------------------------------------------- | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `gate`                       | text, at most 200                                           | required                           | The gate's unique name.                                                                                                                                                                                     |
+| `requires[]`                 | list, 1 to 20                                               | required                           | Requirements, all of which must be met.                                                                                                                                                                     |
+| `requires[].agent`           | an agent's name                                             | required for a receipt requirement | The agent whose last finished step must qualify.                                                                                                                                                            |
+| `requires[].verdict`         | a verdict, or a list of up to 20                            | none                               | Any of these verdicts meets it: the value of the receipt's `role: verdict` property. Optional with a declared receipt, whose `where` can decide alone.                                                      |
+| `requires[].since`           | an agent, a list of agents, or `{ list: <name> }`           | the whole run                      | The step must have started and finished after these agents' latest work, and after any change by an agent the gate doesn't wait for. Without it, any time in the run counts.                                |
+| `requires[].since.list`      | a list's name                                               | none                               | The agents, from a `list` entry.                                                                                                                                                                            |
+| `requires[].where.<path>`    | a value, `{ min, max }` or `{ in: [...] }`                  | none                               | Conditions on the receipt's own values (level 4), or on the evidence's. `findings.blocker: 0`, `status: passed`.                                                                                            |
+| `requires[].evidence`        | an evidence's name                                          | none                               | Instead of `agent`: the latest [evidence](evidence.md) about this revision must be valid and meet `where` (level 5).                                                                                        |
+| `requires[].authority`       | `agent-reported`, `runtime-observed`, `externally-verified` | `agent-reported` for receipts      | The least trusted producer that counts. Required with `evidence`. A receipt is `agent-reported`; a local check is `runtime-observed`; CI evidence checked by a verifier is `externally-verified`.           |
+| `requires[].subject`         | `revision`                                                  | none                               | Only a step or evidence about the current revision of the work (commit plus changes) counts.                                                                                                                |
+| `requires[].query`           | a [saved query](queries.md)'s name                          | none                               | Instead of `agent`: the query, over finished steps of every run on this clone, must reach `where` (level 10). The query reads one row: no `group_by` or `list`, and only `count` or `sum(<path>)` measures. |
+| `requires[].per`             | `key.<name>`, a declared [key](keys.md)                     | none                               | With `query`: the query reads only runs with this run's value of the key. A run with no value doesn't meet it.                                                                                              |
+| `requires[].where.<measure>` | `{ min: <number> }`                                         | `count: { min: 1 }`                | With `query`: the least each named measure must reach. Only a lower bound: a run this machine's ledger lost can only lower a measure, never open the gate.                                                  |
+| `otherwise`                  | `deny`                                                      | `deny`                             | What happens while a requirement is unmet. `deny` is the only value.                                                                                                                                        |
 
 ## How it is enforced
 
@@ -146,13 +149,43 @@ A gate takes every matching field of a [rule](rules.md#rule) (`tool`, `operation
 2. **No history means unmet**: no run, no finished step, no valid receipt, a verdict not listed.
 3. **The latest step decides.** A later failing step closes a gate an earlier one opened.
 4. **The step must cover all the work.** A change by any other agent after the step started (a file edit, a shell command that isn't a look-around) undoes it.
+5. **A query reads this clone's history.** The hook answers a `query` requirement from the run ledger: only run files written inside the query's `since`, each read whole. A line it can't read in any of them leaves the requirement unmet. The key's value comes from where the [key](keys.md) is read (a branch, a variable), so a query requirement is agent-reported, like a receipt. A control plane decides it only once it lists `gate.query`; until then `apply` refuses to publish such a gate to it, and each machine's hook decides it.
 
 Receipts are agent-reported: a gate on one proves the step reported a verdict, not that the work was good. For a gate that must hold against the agent itself, require `externally-verified` evidence from CI.
+
+### A gate on a saved query
+
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - ./policies/push.yaml
+keys:
+  issue:
+    from: ["branch:([A-Z][A-Z0-9]+-\\d+)"]
+queries:
+  shipped:
+    agent: reviewer
+    where: { verdict: ship }
+    since: 7d
+```
+
+```yaml policies/push.yaml
+- required_engine_version: 10
+- rule: Push
+  command: { prefix: git push }
+  effect: allow
+- gate: Shipped before a push
+  command: { prefix: git push }
+  requires:
+    - { query: shipped, per: key.issue, where: { count: { min: 1 } } }
+```
+
+On branch `ENG-2` with no ship for it in a week, the push is denied with: `shipped for issue ENG-2 has count 0 in the last 7d, below 1; reviewer must finish a step the query counts (nodrail runs query shipped --key issue=ENG-2 shows them)`.
 
 ## Commands
 
 - `nodrail contracts explain <gate>`: what a gate waits for and what satisfies each requirement.
-- `nodrail policy test <rules> --cases <file>`: test a gate against recorded runs.
+- `nodrail policy test <rules> --cases <file>`: test a gate against recorded runs; a case's `keys` and `history` (earlier runs, each `ago`) test a gate on a query.
 - `nodrail policy runs show <run>`: the run's steps and receipts as the hook recorded them.
 
 ## See also

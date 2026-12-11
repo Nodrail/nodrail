@@ -87,6 +87,7 @@ const GROUP_PAGES: Record<string, string[]> = {
   "rule file: path_lock": ["path-locks.md", "rules.md"],
   "rule file: contracts": ["rules.md"],
   "rule file: sources": ["rules.md"],
+  "rule file: queries": ["rules.md", "queries.md"],
   "lock: contracts": ["shapes.md"],
   "contract test case": ["shapes.md"],
 };

@@ -42,6 +42,7 @@ import {
 } from "../src/run-entries";
 import { MAIN_AGENT, runEvent } from "../src/runs";
 import { sourcesItem } from "../src/sources-entry";
+import { queriesItem } from "../src/query-entry";
 import {
   PRODUCER_CLASSES,
   SERVER_ROLES,
@@ -172,6 +173,7 @@ function configSurface() {
     "rule file: path_lock": keyPaths(pathLockItem),
     "rule file: contracts": keyPaths(contractsItem),
     "rule file: sources": keyPaths(sourcesItem),
+    "rule file: queries": keyPaths(queriesItem),
     "lock: contracts": keyPaths(lockDecl),
     "contract test case": keyPaths(caseDecl),
   };
