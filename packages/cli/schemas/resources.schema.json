@@ -107,6 +107,11 @@
                 "max"
               ]
             },
+            "maxTurns": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 10000
+            },
             "receipt": {
               "type": "string",
               "pattern": "^[a-z][a-z0-9-]{0,62}$"

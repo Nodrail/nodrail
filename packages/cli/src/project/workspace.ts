@@ -85,6 +85,8 @@ export function agentRevisions(
         tools: agent.tools,
         disallowedTools: agent.disallowedTools,
         effort: agent.effort,
+        // Only when set, so an agent without one keeps its revision.
+        ...(agent.maxTurns !== null ? { maxTurns: agent.maxTurns } : {}),
       };
       const files = contentFiles(
         root,

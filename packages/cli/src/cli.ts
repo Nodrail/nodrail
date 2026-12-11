@@ -175,6 +175,7 @@ const commands: Record<string, Entry> = {
       "agents",
       "skills",
       "mcp",
+      "plugin",
       "into",
       "user",
       "prefer",

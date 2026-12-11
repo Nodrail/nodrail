@@ -35,6 +35,7 @@ describe("the agent file adapters", () => {
       body: "You review.\n\nKeep it short.",
       model: "sonnet",
       effort: "high",
+      maxTurns: null,
       tools: ["Read", "Grep"],
       disallowedTools: ["Write"],
       skills: ["a", "b"],

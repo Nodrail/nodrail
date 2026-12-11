@@ -142,6 +142,7 @@ export async function importSetup(command: Command) {
       agents: [...command.args, ...(values.agents ?? [])],
       skills: values.skills ?? [],
       mcp: values.mcp ?? [],
+      plugins: values.plugin ?? [],
       user: values.user === true,
       followLinks: values["follow-links"] === true,
     }),

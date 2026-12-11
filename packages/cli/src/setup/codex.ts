@@ -292,6 +292,11 @@ export function codexLosses(agents: readonly SetupAgent[]) {
         (field) =>
           `Agent ${agent.name}: Codex can't limit an agent's tools, so ${field} isn't set there; the policy hook still judges every call.`,
       ),
+    ...(agent.maxTurns !== null
+      ? [
+          `Agent ${agent.name}: Codex has no per-agent turn limit, so maxTurns isn't set there; the policy hook still judges every call.`,
+        ]
+      : []),
     ...(agent.model && !codexModel(agent)
       ? [
           `Agent ${agent.name}: model ${agent.model} is Claude Code's, so Codex isn't given it and starts the agent on its own default model.`,
