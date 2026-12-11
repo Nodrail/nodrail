@@ -160,6 +160,15 @@ const list = (items: string[], max = 3) =>
     : items.join(", ");
 
 export function auditText(audit: Audit) {
+  const { unreachable } = audit;
+  // Nothing watched, but calls went ahead unanswered: the hook enforces,
+  // so what watch mode would have denied says nothing here.
+  if (!audit.total && unreachable.total)
+    return [
+      `${audit.source} · last ${audit.since}`,
+      ...unreachableText(unreachable),
+      ...audit.notes,
+    ].join("\n");
   const lines = [
     `${audit.source} · last ${audit.since} · ${audit.total} call${audit.total === 1 ? "" : "s"} would have been denied`,
   ];
@@ -181,28 +190,28 @@ export function auditText(audit: Audit) {
       "No calls recorded in this window. Audit mode records only where the hook watches: connect: { decide: local, enforce: watch } in nodrail.yaml, then nodrail apply.",
     );
   else lines.push("Nothing would have been denied.");
-  const { unreachable } = audit;
-  if (unreachable.total) {
-    lines.push(
-      "",
-      `${unreachable.total} call${unreachable.total === 1 ? "" : "s"} went ahead while the control plane couldn't answer (unreachable: allow)`,
-      table([
-        ["WENT PAST", "CALLS", "AGENTS", "OPERATIONS"],
-        ...unreachable.groups.map((group) => [
-          group.entries.length
-            ? list(group.entries)
-            : "(no limit or budget; stop and pause unconfirmed)",
-          String(group.calls),
-          list(group.agents),
-          list(group.operations),
-        ]),
-      ]),
-    );
-  }
+  if (unreachable.total) lines.push("", ...unreachableText(unreachable));
   lines.push(...audit.notes);
   return lines.join("\n");
 }
 
+/** The calls that went ahead while the control plane couldn't answer. */
+function unreachableText(unreachable: Audit["unreachable"]) {
+  return [
+    `${unreachable.total} call${unreachable.total === 1 ? "" : "s"} went ahead while the control plane couldn't answer (unreachable: allow)`,
+    table([
+      ["WENT PAST", "CALLS", "AGENTS", "OPERATIONS"],
+      ...unreachable.groups.map((group) => [
+        group.entries.length
+          ? list(group.entries)
+          : "(no limit or budget; stop and pause unconfirmed)",
+        String(group.calls),
+        list(group.agents),
+        list(group.operations),
+      ]),
+    ]),
+  ];
+}
 export async function runsAudit(command: Command) {
   const audit = localAudit(
     command.io.cwd,

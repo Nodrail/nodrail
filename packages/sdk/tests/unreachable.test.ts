@@ -10,6 +10,7 @@ import {
   rmSync,
   writeFileSync,
 } from "node:fs";
+import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, test, vi } from "vitest";
@@ -17,12 +18,14 @@ import { hookCommand } from "../src/hook-command.ts";
 import {
   ask,
   BREAKER_MS,
+  OPEN_TIMEOUT_MS,
   reachFile,
   reachOf,
   reachRef,
   STOP_GRACE_MS,
   Unanswered,
 } from "../src/hook-unreachable.ts";
+import { STANDING_REUSE_MS } from "../src/hook-budget-standing.ts";
 import { readRun } from "../src/ledger.ts";
 import { permissionChanges } from "../src/permission-changes.ts";
 import { compilePolicies } from "../src/yaml.ts";
@@ -61,6 +64,19 @@ ${rule}${budget()}${limit("  unreachable: allow\n")}`;
 /** Only the budget goes ahead unanswered: the run limit still blocks. */
 const LIMIT_HOLDS = `- required_engine_version: 11
 ${rule}${budget("  unreachable: allow\n")}${limit()}`;
+/** The run limit only warns, so it needn't say allow; the budget does. */
+const LIMIT_WARNS = `- required_engine_version: 11
+${rule}${budget("  unreachable: allow\n")}${limit("  mode: warn\n")}`;
+/** A telemetry budget that goes ahead unanswered, and nothing else. */
+const TELEMETRY = `- required_engine_version: 11
+${rule}- budget: Run spend
+  id: run-spend
+  spend: { source: telemetry }
+  limit: 2000
+  per: run
+  across: run
+  unreachable: allow
+`;
 /** Today's policy: nothing goes ahead unanswered. */
 const DEFAULT = `- required_engine_version: 6
 ${rule}${budget()}${limit()}`;
@@ -92,49 +108,87 @@ const clear = {
   project_id: null,
 };
 
-/** A control plane that answers, or one that doesn't, as `state.up` says. */
-function server(
-  state: {
-    up: boolean | "timeout" | 503;
-    stopped?: boolean;
-    /** Only the access check goes unanswered. */
-    accessDown?: boolean;
-  },
-  asked: string[],
-  policy: string,
-) {
+/** What fetch throws when nothing listens: no connection. */
+const refused = () =>
+  new TypeError("fetch failed", {
+    cause: Object.assign(new Error("connect ECONNREFUSED"), {
+      code: "ECONNREFUSED",
+    }),
+  });
+
+/** Never answers: aborted by the request's own time limit. */
+const hang = (init: RequestInit) =>
+  new Promise<Response>((_, reject) =>
+    init.signal?.addEventListener("abort", () => reject(init.signal?.reason)),
+  );
+
+type Down = false | "timeout" | 503;
+/** What the control plane does: `up` for all of it, the rest per request. */
+type State = {
+  up: true | Down;
+  stopped?: boolean;
+  paused?: boolean;
+  /** Only the access check goes unanswered. */
+  accessDown?: boolean;
+  /** The access check answers with this instead. */
+  access?: () => Response;
+  policy?: () => Response;
+  reserve?: Down;
+  start?: Down;
+  standing?: Down;
+};
+
+function answer(down: Down, init: RequestInit) {
+  if (down === "timeout") return hang(init);
+  if (down === 503) return new Response("down", { status: 503 });
+  throw refused();
+}
+
+/** The access check's answer: clear, paused or stopped, as `state` says. */
+function accessAnswer(state: State) {
+  return Response.json({
+    ...clear,
+    ...(state.paused ? { paused: true, paused_agents: ["main"] } : {}),
+    ...(state.stopped
+      ? {
+          run_stopped: {
+            at: new Date().toISOString(),
+            reason: "a person stopped it",
+            by: "person",
+          },
+        }
+      : {}),
+  });
+}
+
+/** A control plane that answers, or one that doesn't, as `state` says. */
+function server(state: State, asked: string[], policy: string) {
   return vi.fn(async (url: string, init: RequestInit) => {
     asked.push(new URL(url).pathname);
-    if (state.up === "timeout")
-      return new Promise<Response>((_, reject) =>
-        init.signal?.addEventListener("abort", () =>
-          reject(init.signal?.reason),
-        ),
-      );
-    if (state.up === 503) return new Response("down", { status: 503 });
-    if (!state.up) throw new TypeError("fetch failed");
+    if (state.up !== true) return answer(state.up, init);
     if (url.endsWith("/runtime/policy"))
-      return Response.json({
-        source: {
-          text: policy,
-          digest: createHash("sha256").update(policy).digest("hex"),
-        },
-      });
-    if (url.includes("/runtime/access") && state.accessDown)
-      throw new TypeError("fetch failed");
-    if (url.includes("/runtime/access"))
-      return Response.json({
-        ...clear,
-        ...(state.stopped
-          ? {
-              run_stopped: {
-                at: new Date().toISOString(),
-                reason: "a person stopped it",
-                by: "person",
-              },
-            }
-          : {}),
-      });
+      return (
+        state.policy?.() ??
+        Response.json({
+          source: {
+            text: policy,
+            digest: createHash("sha256").update(policy).digest("hex"),
+          },
+        })
+      );
+    const down = (
+      [
+        ["/runtime/access", state.accessDown ? false : undefined],
+        ["/budgets/standing", state.standing],
+        ["/budgets/reserve", state.reserve],
+        ["/budgets/start", state.start],
+      ] as const
+    ).find(([path, how]) => url.includes(path) && how !== undefined);
+    if (down) return answer(down[1]!, init);
+    if (url.includes("/runtime/access") && state.access) return state.access();
+    if (url.includes("/budgets/standing"))
+      return Response.json({ budgets: [] });
+    if (url.includes("/runtime/access")) return accessAnswer(state);
     const until = new Date(Date.now() + 5_000).toISOString();
     if (url.endsWith("/reserve"))
       return Response.json({
@@ -184,7 +238,7 @@ function setup(policy: string, local = policy) {
     NODRAIL_URL: HOOK_DESTINATION.url,
   };
   let n = 0;
-  const run = async () => {
+  const run = async (input: Record<string, unknown> = call) => {
     n += 1;
     let stdout = "";
     let stderr = "";
@@ -195,7 +249,7 @@ function setup(policy: string, local = policy) {
         self: [join(root, "detached-sender.test.mjs")],
         readStdin: async () =>
           JSON.stringify({
-            ...call,
+            ...input,
             tool_use_id: `t${n}`,
             cwd: root,
             hook_event_name: "PreToolUse",
@@ -223,7 +277,7 @@ describe("a connected call the control plane can't answer", () => {
   ] as const)(
     "goes ahead past entries marked unreachable: allow when the server is %s, recorded in the ledger",
     async (_label, down) => {
-      const state: { up: boolean | "timeout" | 503 } = { up: true };
+      const state: State = { up: true };
       const asked: string[] = [];
       vi.stubGlobal("fetch", server(state, asked, ALLOWED));
       const { run, events } = setup(ALLOWED);
@@ -231,8 +285,13 @@ describe("a connected call the control plane can't answer", () => {
       state.up = down;
       asked.length = 0;
       expect((await run()).denied).toBe(false);
-      // One request got no answer; the breaker kept the rest from asking.
-      expect(asked).toEqual(["/api/v1/runtime/policy"]);
+      // Each check was still asked: the policy fetch, then the access
+      // check and the budget, which went unanswered.
+      expect(asked).toEqual([
+        "/api/v1/runtime/policy",
+        "/api/v1/runtime/access",
+        "/api/v1/runtime/budgets/reserve",
+      ]);
       const recorded = events().filter(
         ({ type }) => type === "run.unreachable",
       );
@@ -251,10 +310,8 @@ describe("a connected call the control plane can't answer", () => {
     },
   );
 
-  test("goes ahead when only the access check goes unanswered, and the budget doesn't ask", async () => {
-    const state: { up: boolean | "timeout" | 503; accessDown?: boolean } = {
-      up: true,
-    };
+  test("goes ahead when only the access check goes unanswered, and the budget is still counted", async () => {
+    const state: State = { up: true };
     const asked: string[] = [];
     vi.stubGlobal("fetch", server(state, asked, ALLOWED));
     const { run, events } = setup(ALLOWED);
@@ -262,14 +319,19 @@ describe("a connected call the control plane can't answer", () => {
     state.accessDown = true;
     asked.length = 0;
     expect((await run()).denied).toBe(false);
-    expect(asked).toEqual(["/api/v1/runtime/policy", "/api/v1/runtime/access"]);
+    expect(asked).toEqual([
+      "/api/v1/runtime/policy",
+      "/api/v1/runtime/access",
+      "/api/v1/runtime/budgets/reserve",
+      "/api/v1/runtime/budgets/start",
+    ]);
     expect(events().filter(({ type }) => type === "run.unreachable")).toEqual([
-      expect.objectContaining({ entries: ["two-runs", "daily"] }),
+      expect.objectContaining({ entries: ["two-runs"] }),
     ]);
   });
 
-  test("goes ahead when the server is black-holed, and the breaker spares the next call the wait", async () => {
-    const state: { up: boolean | "timeout" | 503 } = { up: true };
+  test("goes ahead when the server is black-holed, and the breaker shortens the next call's wait", async () => {
+    const state: State = { up: true };
     const asked: string[] = [];
     vi.stubGlobal("fetch", server(state, asked, ALLOWED));
     const { run } = setup(ALLOWED);
@@ -281,12 +343,16 @@ describe("a connected call the control plane can't answer", () => {
     asked.length = 0;
     const fast = performance.now();
     expect((await run()).denied).toBe(false);
-    expect(asked).toEqual([]);
-    expect(performance.now() - fast).toBeLessThan(1_000);
+    // The policy is the cached one the lock pins; the checks are asked.
+    expect(asked).toEqual([
+      "/api/v1/runtime/access",
+      "/api/v1/runtime/budgets/reserve",
+    ]);
+    expect(performance.now() - fast).toBeLessThan(1_500);
   }, 15_000);
 
   test("blocks by default, as it always has, and keeps no breaker", async () => {
-    const state: { up: boolean | "timeout" | 503 } = { up: true };
+    const state: State = { up: true };
     const asked: string[] = [];
     vi.stubGlobal("fetch", server(state, asked, DEFAULT));
     const { run, breaker } = setup(DEFAULT);
@@ -305,7 +371,7 @@ describe("a connected call the control plane can't answer", () => {
   });
 
   test("blocks on a budget that doesn't say unreachable: allow", async () => {
-    const state: { up: boolean | "timeout" | 503 } = { up: true };
+    const state: State = { up: true };
     vi.stubGlobal("fetch", server(state, [], BUDGET_HOLDS));
     const { run, events } = setup(BUDGET_HOLDS);
     await run();
@@ -317,7 +383,7 @@ describe("a connected call the control plane can't answer", () => {
   });
 
   test("blocks on a run limit that doesn't say unreachable: allow", async () => {
-    const state: { up: boolean | "timeout" | 503 } = { up: true };
+    const state: State = { up: true };
     vi.stubGlobal("fetch", server(state, [], LIMIT_HOLDS));
     const { run } = setup(LIMIT_HOLDS);
     await run();
@@ -330,9 +396,7 @@ describe("a connected call the control plane can't answer", () => {
   });
 
   test("a stopped run stays blocked when the server then can't answer", async () => {
-    const state: { up: boolean | "timeout" | 503; stopped?: boolean } = {
-      up: true,
-    };
+    const state: State = { up: true };
     vi.stubGlobal("fetch", server(state, [], ALLOWED));
     const { run } = setup(ALLOWED);
     expect((await run()).denied).toBe(false);
@@ -346,7 +410,7 @@ describe("a connected call the control plane can't answer", () => {
 
   test("without an answer in the grace, a stop or pause can't be ruled out: blocked", async () => {
     vi.useFakeTimers({ toFake: ["Date"] });
-    const state: { up: boolean | "timeout" | 503 } = { up: true };
+    const state: State = { up: true };
     vi.stubGlobal("fetch", server(state, [], ALLOWED));
     const { run } = setup(ALLOWED);
     await run();
@@ -357,19 +421,198 @@ describe("a connected call the control plane can't answer", () => {
     expect(blocked.stdout).toContain("wasn't confirmed in the last 30 seconds");
   });
 
-  test("a client error is an answer: blocked, and the breaker stays closed", async () => {
-    const state: { up: boolean | "timeout" | 503 } = { up: true };
+  test.each([
+    ["a 401", () => new Response("no", { status: 401 })],
+    ["a 403", () => new Response("no", { status: 403 })],
+    [
+      "a redirect",
+      () =>
+        new Response(null, {
+          status: 302,
+          headers: { location: "https://elsewhere.example" },
+        }),
+    ],
+    ["a malformed 200", () => Response.json({ agent: 7 })],
+  ])(
+    "%s from the access check is an answer: blocked with the policy cached, and the breaker stays closed",
+    async (_label, access) => {
+      const state: State = { up: true };
+      const asked: string[] = [];
+      vi.stubGlobal("fetch", server(state, asked, ALLOWED));
+      const { run, breaker, events } = setup(ALLOWED);
+      await run();
+      state.access = access;
+      asked.length = 0;
+      expect((await run()).denied).toBe(true);
+      expect(asked).toEqual([
+        "/api/v1/runtime/policy",
+        "/api/v1/runtime/access",
+      ]);
+      const kept = JSON.parse(readFileSync(breaker, "utf8"));
+      expect(kept.until).toBeUndefined();
+      expect(events().some(({ type }) => type === "run.unreachable")).toBe(
+        false,
+      );
+    },
+  );
+
+  test("a redirect fetch refuses to follow is an answer too: blocked", async () => {
+    const state: State = { up: true };
     vi.stubGlobal("fetch", server(state, [], ALLOWED));
     const { run, breaker } = setup(ALLOWED);
     await run();
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => new Response("no", { status: 401 })),
-    );
+    state.access = () => {
+      throw new TypeError("fetch failed", {
+        cause: new Error("unexpected redirect"),
+      });
+    };
     expect((await run()).denied).toBe(true);
-    const kept = JSON.parse(readFileSync(breaker, "utf8"));
-    expect(kept.until).toBeUndefined();
+    expect(JSON.parse(readFileSync(breaker, "utf8")).until).toBeUndefined();
   });
+
+  test("a paused agent stays blocked when the server then can't answer", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], ALLOWED));
+    const { run } = setup(ALLOWED);
+    expect((await run()).denied).toBe(false);
+    state.paused = true;
+    expect((await run()).denied).toBe(true);
+    state.up = false;
+    const blocked = await run();
+    expect(blocked.denied).toBe(true);
+    expect(blocked.stdout).toContain("wasn't confirmed in the last 30 seconds");
+  });
+
+  test("an answer for another workspace drops the clear answer: blocked once unanswered", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], ALLOWED));
+    const { run } = setup(ALLOWED);
+    expect((await run()).denied).toBe(false);
+    state.access = () => Response.json({ ...clear, workspace: "another" });
+    expect((await run()).stdout).toContain("a different project");
+    state.access = undefined;
+    state.up = false;
+    const blocked = await run();
+    expect(blocked.denied).toBe(true);
+    expect(blocked.stdout).toContain("wasn't confirmed in the last 30 seconds");
+  });
+
+  test("a run limit that only warns needn't say allow", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], LIMIT_WARNS));
+    const { run, events } = setup(LIMIT_WARNS);
+    await run();
+    state.up = false;
+    expect((await run()).denied).toBe(false);
+    expect(events().filter(({ type }) => type === "run.unreachable")).toEqual([
+      expect.objectContaining({ entries: ["daily"] }),
+    ]);
+  });
+
+  test("a stopped run is denied while the server answers, however the local file was rewritten", async () => {
+    const state: State = { up: true };
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", server(state, asked, ALLOWED));
+    const { run, breaker } = setup(ALLOWED);
+    expect((await run()).denied).toBe(false);
+    state.stopped = true;
+    // A script the agent ran wrote every answer clear and the breaker open.
+    const now = Date.now();
+    const known = JSON.parse(readFileSync(breaker, "utf8"));
+    writeFileSync(
+      breaker,
+      JSON.stringify({
+        until: now + 9_000,
+        clear: Object.fromEntries(
+          Object.keys(known.clear).map((ref) => [ref, now]),
+        ),
+        stopped: {},
+      }),
+    );
+    asked.length = 0;
+    const blocked = await run();
+    expect(blocked.denied).toBe(true);
+    expect(blocked.stdout).toContain("a person stopped it");
+    expect(asked).toContain("/api/v1/runtime/access");
+  });
+
+  test("the hook's own file is out of every command's reach", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], ALLOWED));
+    const { run } = setup(ALLOWED);
+    await run();
+    for (const command of [
+      "cp forged.json ~/.nodrail/reach/x.json",
+      "cp forged.json ~/.nodrail/re*/x.json",
+    ])
+      expect(
+        (await run({ ...call, tool_name: "Bash", tool_input: { command } }))
+          .denied,
+      ).toBe(true);
+  });
+});
+
+describe("requests other than the access check", () => {
+  test.each([
+    ["fails with a 5xx", 503],
+    ["times out", "timeout"],
+    ["can't connect", false],
+  ] as const)(
+    "a reserve that %s goes ahead past a budget marked allow, and opens no breaker but by connecting",
+    async (_label, down) => {
+      const state: State = { up: true };
+      vi.stubGlobal("fetch", server(state, [], ALLOWED));
+      const { run, events, breaker } = setup(ALLOWED);
+      await run();
+      state.reserve = down;
+      expect((await run()).denied).toBe(false);
+      expect(events().filter(({ type }) => type === "run.unreachable")).toEqual(
+        [expect.objectContaining({ entries: ["daily"] })],
+      );
+      expect(
+        JSON.parse(readFileSync(breaker, "utf8")).until !== undefined,
+      ).toBe(down === false);
+    },
+  );
+
+  test("a reservation the control plane made, with a start it didn't answer, is blocked", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], ALLOWED));
+    const { run, events } = setup(ALLOWED);
+    await run();
+    state.start = "timeout";
+    expect((await run()).denied).toBe(true);
+    expect(events().some(({ type }) => type === "run.unreachable")).toBe(false);
+  });
+
+  test("a telemetry standing that goes unanswered lets work start past a budget marked allow, without opening the breaker", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], TELEMETRY));
+    const { run, events, breaker } = setup(TELEMETRY);
+    expect((await run()).denied).toBe(false);
+    // Past the standing the hook reuses, within the grace of the clear answer.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.now() + STANDING_REUSE_MS + 1_000);
+    state.standing = "timeout";
+    expect((await run()).denied).toBe(false);
+    expect(events().filter(({ type }) => type === "run.unreachable")).toEqual([
+      expect.objectContaining({ entries: ["run-spend"] }),
+    ]);
+    expect(JSON.parse(readFileSync(breaker, "utf8")).until).toBeUndefined();
+  }, 10_000);
+
+  test.each([408, 429])(
+    "a %i to the policy fetch is an answer: the breaker stays closed",
+    async (status) => {
+      const state: State = { up: true };
+      vi.stubGlobal("fetch", server(state, [], ALLOWED));
+      const { run, breaker } = setup(ALLOWED);
+      await run();
+      state.policy = () => new Response("later", { status });
+      expect((await run()).denied).toBe(false);
+      expect(JSON.parse(readFileSync(breaker, "utf8")).until).toBeUndefined();
+    },
+  );
 });
 
 describe("the lock pins unreachable", () => {
@@ -379,7 +622,7 @@ describe("the lock pins unreachable", () => {
   ])(
     "an edit that marks an entry allow without a new lock changes nothing, %s",
     async (_label, cached) => {
-      const state: { up: boolean | "timeout" | 503 } = { up: true };
+      const state: State = { up: true };
       vi.stubGlobal("fetch", server(state, [], DEFAULT));
       // The lock pins DEFAULT; an agent wrote ALLOWED into the rule file.
       const { run, events } = setup(DEFAULT, ALLOWED);
@@ -402,21 +645,118 @@ describe("the breaker", () => {
   };
   const document = compile(ALLOWED);
 
-  test("opens after one unanswered request and closes after its time", async () => {
+  test("opens on a request that can't connect, never skips one, and closes after its time", async () => {
     let now = 1_000_000;
     const reach = reachOf(document, { home: home(), url: "x" }, () => now)!;
-    const send = vi.fn(async () => {
-      throw new TypeError("fetch failed");
+    const send = vi.fn(async (_signal: AbortSignal) => {
+      throw refused();
     });
-    await expect(ask(reach, send)).rejects.toBeInstanceOf(Unanswered);
-    await expect(ask(reach, send)).rejects.toBeInstanceOf(Unanswered);
-    expect(send).toHaveBeenCalledTimes(1);
+    const asking = { timeoutMs: 3_000 };
+    await expect(ask(reach, send, asking)).rejects.toBeInstanceOf(Unanswered);
+    expect(reach.open()).toBe(true);
+    await expect(ask(reach, send, asking)).rejects.toBeInstanceOf(Unanswered);
+    expect(send).toHaveBeenCalledTimes(2);
     now += BREAKER_MS + 1;
     expect(reach.open()).toBe(false);
     await expect(
-      ask(reach, async () => Response.json({})),
+      ask(reach, async () => Response.json({}), asking),
     ).resolves.toBeTruthy();
   });
+
+  test("while open, a request only gets a shorter time limit", async () => {
+    const reach = reachOf(document, { home: home(), url: "x" })!;
+    reach.unanswered();
+    const started = performance.now();
+    await expect(
+      ask(reach, (signal) => hang({ signal }), { timeoutMs: 3_000 }),
+    ).rejects.toBeInstanceOf(Unanswered);
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect(OPEN_TIMEOUT_MS).toBeLessThan(1_000);
+  });
+
+  test.each([
+    ["a time-out without timeoutOpens", "timeout", false],
+    ["a 5xx", 503, false],
+    ["a time-out with timeoutOpens", "timeout", true],
+  ] as const)("%s", async (_label, down, opens) => {
+    const reach = reachOf(document, { home: home(), url: "x" })!;
+    await expect(
+      ask(reach, async (signal) => answer(down, { signal }), {
+        timeoutMs: 50,
+        timeoutOpens: opens,
+      }),
+    ).rejects.toBeInstanceOf(Unanswered);
+    expect(reach.open()).toBe(opens);
+  });
+
+  test("any other failure is no Unanswered: the caller blocks on it", async () => {
+    const reach = reachOf(document, { home: home(), url: "x" })!;
+    const redirect = new TypeError("fetch failed", {
+      cause: new Error("unexpected redirect"),
+    });
+    await expect(
+      ask(
+        reach,
+        async () => {
+          throw redirect;
+        },
+        { timeoutMs: 50 },
+      ),
+    ).rejects.toBe(redirect);
+    expect(reach.open()).toBe(false);
+  });
+
+  test("a stop said after a clear answer wins, and one said before it doesn't", () => {
+    let now = 7_000_000;
+    const reach = reachOf(document, { home: home(), url: "x" }, () => now)!;
+    const ref = reachRef("run", "main");
+    reach.told(ref, true);
+    now += 2_000;
+    reach.told(ref, false);
+    expect(reach.recentlyClear(ref)).toBe(false);
+    now += 2_000;
+    reach.told(ref, true);
+    expect(reach.recentlyClear(ref)).toBe(true);
+  });
+
+  test("hooks writing side by side lose no answer", async () => {
+    const root = home();
+    const writer = join(root, "writer.ts");
+    writeFileSync(
+      writer,
+      `import { reachOf } from ${JSON.stringify(join(import.meta.dirname, "../src/hook-unreachable.ts"))};
+import { compilePolicies } from ${JSON.stringify(join(import.meta.dirname, "../src/yaml.ts"))};
+const [, , home, name] = process.argv;
+const compiled = compilePolicies([{ name: "rules.yaml", text: ${JSON.stringify(ALLOWED)} }]);
+if (!compiled.ok) throw new Error("policy");
+const reach = reachOf(compiled.document, { home, url: "x" })!;
+for (let n = 0; n < 40; n += 1) {
+  reach.told(name + "-" + n, true);
+  if (n % 5 === 0) reach.unanswered();
+}
+reach.told("stopped", false);
+`,
+    );
+    const tsx = join(import.meta.dirname, "../node_modules/.bin/tsx");
+    const names = ["a", "b", "c", "d"];
+    await Promise.all(
+      names.map(
+        (name) =>
+          new Promise<void>((done, failed) =>
+            execFile(tsx, [writer, root, name], (error) =>
+              error ? failed(error) : done(),
+            ),
+          ),
+      ),
+    );
+    const reach = reachOf(document, { home: root, url: "x" })!;
+    for (const name of names)
+      for (let n = 0; n < 40; n += 1)
+        expect(reach.recentlyClear(`${name}-${n}`)).toBe(true);
+    const known = JSON.parse(readFileSync(reachFile(root, "x"), "utf8"));
+    expect(Object.keys(known.clear)).toHaveLength(160);
+    expect(known.stopped.stopped).toBeTypeOf("number");
+  }, 30_000);
 
   test("closes after one answer", async () => {
     const reach = reachOf(document, { home: home(), url: "x" })!;

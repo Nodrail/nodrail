@@ -9,7 +9,7 @@ import type { RemoteConfig } from "./evidence-remote.ts";
 import type { PolicyDocument } from "./policies.ts";
 import { controlPlaneOrigin, hookCredential } from "./hook-credential.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
-import { breakerHolds } from "./hook-unreachable.ts";
+import { breakerHolds, unansweredBy } from "./hook-unreachable.ts";
 import { spoolFolder } from "./telemetry.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -97,7 +97,7 @@ async function pullPolicy(
   config: RemoteConfig,
   cache: Cached | null,
   fetcher: typeof fetch,
-  /** Told the request went unanswered: no network, a time-out or a 5xx. */
+  /** Told the request couldn't connect or timed out: the breaker opens. */
   asked: { home: string; unanswered?: boolean },
 ): Promise<Pull | string | { refusal: string }> {
   const offline = (unanswered = true): Pull | string => {
@@ -119,14 +119,14 @@ async function pullPolicy(
       redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
-  } catch {
-    return offline();
+  } catch (error) {
+    return offline(unansweredBy(error) !== null);
   }
   if (response.status === 304 && cache?.etag)
     return { source: cache.source, etag: cache.etag, save: false };
   // A 408 or 429 is an answer, if not the policy: the breaker stays closed.
   if ([408, 429].includes(response.status)) return offline(false);
-  if (response.status >= 500) return offline();
+  if (response.status >= 500) return offline(false);
   if (!response.ok)
     return {
       refusal:
@@ -134,7 +134,7 @@ async function pullPolicy(
         `policy fetch returned HTTP ${response.status}`,
     };
   const payload = await response.text().catch(() => undefined);
-  if (payload === undefined) return offline();
+  if (payload === undefined) return offline(false);
   return readLivePolicy(payload, response.headers.get("etag"));
 }
 

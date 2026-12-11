@@ -140,17 +140,20 @@ function budgetRequest(
   send: typeof fetch,
 ) {
   const { url, credential } = config.destination;
-  return ask(config.reach ?? null, () =>
-    send(`${url}/api/v1/runtime/budgets/${path}`, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${credential}`,
-      },
-      body: JSON.stringify(body),
-      redirect: "error",
-      signal: AbortSignal.timeout(500),
-    }),
+  return ask(
+    config.reach ?? null,
+    (signal) =>
+      send(`${url}/api/v1/runtime/budgets/${path}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${credential}`,
+        },
+        body: JSON.stringify(body),
+        redirect: "error",
+        signal,
+      }),
+    { timeoutMs: 500 },
   );
 }
 
@@ -246,12 +249,16 @@ async function reserved(
   if (!answer.ok) throw new Error("Reservation failed");
   const reply = response.parse(await answer.json());
   if (!canStart(reply, ids)) return fromReply(reply, ids);
+  // Reserved, the control plane answered: a start it doesn't answer blocks.
   const claim = await startLease(
     { ...config, policyDigest: config.policyDigest, agent: options.caller },
     key,
     reply.expires_at,
     send,
-  );
+  ).catch((error: unknown) => {
+    if (error instanceof Unanswered) return null;
+    throw error;
+  });
   if (!claim)
     return unavailable("The shared budget execution claim was refused.");
   const readings = readingFields(

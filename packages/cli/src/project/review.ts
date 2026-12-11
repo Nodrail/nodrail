@@ -147,7 +147,6 @@ function remoteChanges(baseline: Baseline, plan: ProjectPlan) {
   });
 }
 
-/** The document last reviewed, or null before the first one. */
 /**
  * Run limits and budgets that now go ahead, or no longer go ahead, when the
  * control plane can't answer (`unreachable: allow`): each loosens what the
@@ -172,6 +171,7 @@ function unreachableChanges(
   ];
 }
 
+/** The document last reviewed, or null before the first one. */
 function reviewed(baseline: Baseline) {
   if (!baseline.text) return null;
   const result = compilePolicies([

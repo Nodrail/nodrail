@@ -94,5 +94,8 @@ describe("runs audit", () => {
     );
     expect(text).toContain("daily, two-runs");
     expect(text).toContain("stop and pause unconfirmed");
+    // Enforced, nothing was watched: no watch-mode wording.
+    expect(text).not.toContain("would have been denied");
+    expect(text).not.toContain("Audit mode records only");
   });
 });

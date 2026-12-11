@@ -141,16 +141,19 @@ async function askStanding(
       (entry): entry is [string, string] => entry[1] !== null,
     ),
   );
-  const response = await ask(reach, () =>
-    (target.fetch ?? fetch)(
-      `${target.url}/api/v1/runtime/budgets/standing?${params}`,
-      {
-        headers: { authorization: `Bearer ${target.token}` },
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.timeout(STANDING_TIMEOUT_MS),
-      },
-    ),
+  const response = await ask(
+    reach,
+    (signal) =>
+      (target.fetch ?? fetch)(
+        `${target.url}/api/v1/runtime/budgets/standing?${params}`,
+        {
+          headers: { authorization: `Bearer ${target.token}` },
+          cache: "no-store",
+          redirect: "error",
+          signal,
+        },
+      ),
+    { timeoutMs: STANDING_TIMEOUT_MS },
   );
   if (!response.ok) throw new Error("Standing failed");
   const reply = telemetryStanding.parse(await response.json());

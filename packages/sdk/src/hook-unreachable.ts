@@ -3,27 +3,42 @@
 // policy without one blocks every connected call it can't get answered, as
 // it always has, and none of this is read or written.
 //
-// Two facts are kept in one small file under ~/.nodrail/reach, per control
-// plane, which the setup guard keeps agents from writing:
-// - the breaker: "unanswered until T", T at most BREAKER_MS ahead. Set by
-//   one request that got no answer (a network error, a time-out, a 5xx);
-//   while it holds, the hook doesn't ask, so a call isn't slowed by a
-//   time-out each. One answer, or T passing, closes it.
+// Facts are kept in one small file under ~/.nodrail/reach, per control
+// plane, which the setup guard keeps agents' commands from writing. Every
+// change is made under a lock, so hooks running side by side lose none.
+// - the breaker: "unanswered until T", T at most BREAKER_MS ahead. Set by a
+//   request that couldn't connect, or an access check that timed out.
+//   While it holds, requests are still sent, with a shorter time limit:
+//   a control plane that answers always says whether a run is stopped.
 // - when the control plane last said a run and its agent were neither
-//   stopped nor paused. Stops and pauses can't be marked `allow`: without
-//   an answer, a call goes ahead only within STOP_GRACE_MS of such an
-//   answer, so a stop or pause given while the network is cut holds every
-//   call once the grace is over. A stored time ahead of now, or older than
-//   the grace, says nothing.
+//   stopped nor paused, and when it last said they were. Stops and pauses
+//   can't be marked `allow`: without an answer, a call goes ahead only
+//   within STOP_GRACE_MS of a "neither" answer, and only when no stop or
+//   pause was said since, so a stop or pause given while the network is
+//   cut holds every call once the grace is over. A stored time ahead of
+//   now, or older than the grace, says nothing.
+// These are local files: code the agent runs, outside the hook's sight, can
+// rewrite them during an outage (docs/security-model.md).
 import { createHash, randomUUID } from "node:crypto";
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { withProcessLock } from "./local-lock.ts";
 import type { PolicyDocument } from "./policies.ts";
 import { usesUnreachable } from "./unreachable-entries.ts";
 
-/** How long one unanswered request keeps the hook from asking again. */
+/** How long one request that couldn't connect keeps the breaker open. */
 export const BREAKER_MS = 10_000;
+/** The time limit of each request while the breaker is open. */
+export const OPEN_TIMEOUT_MS = 300;
+/** How long a change to the file waits for another hook's. */
+const LOCK_WAIT_MS = 500;
 /** How long a run's last "neither stopped nor paused" answer stands in for one. */
 export const STOP_GRACE_MS = 30_000;
 /** A clear answer this recent isn't written again: one write per second at most. */
@@ -40,6 +55,8 @@ export class Unanswered extends Error {
 const stored = z.object({
   until: z.number().optional(),
   clear: z.record(z.string(), z.number()).default({}),
+  /** When it last said a run and agent were stopped or paused. */
+  stopped: z.record(z.string(), z.number()).default({}),
 });
 type Stored = z.infer<typeof stored>;
 
@@ -47,9 +64,9 @@ type Stored = z.infer<typeof stored>;
 export type Reach = {
   /** The policy, whose entries say what goes ahead unanswered. */
   document: PolicyDocument;
-  /** Whether the breaker holds: asking now is skipped, as unanswered. */
+  /** Whether the breaker holds: requests get a shorter time limit. */
   open(): boolean;
-  /** A request got no answer: the breaker opens. */
+  /** A request couldn't connect: the breaker opens. */
   unanswered(): void;
   /** A request was answered: the breaker closes. */
   answered(): void;
@@ -75,34 +92,60 @@ export const reachRef = (run: string | undefined, agent: string) =>
     .digest("hex")
     .slice(0, 32);
 
+const EMPTY: Stored = { clear: {}, stopped: {} };
+
 function read(file: string): Stored {
   try {
     return stored.parse(JSON.parse(readFileSync(file, "utf8")));
   } catch {
-    return { clear: {} };
+    return EMPTY;
   }
 }
 
 /** Written whole, or not at all: a reader never sees half a file. */
 function write(file: string, value: Stored) {
+  const temporary = `${file}.${randomUUID()}`;
+  writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
+  renameSync(temporary, file);
+}
+
+/**
+ * Changes the file under its lock, so a change another hook makes at the
+ * same time is never lost. False when it couldn't be made.
+ */
+function change(file: string, edit: (known: Stored) => Stored | null) {
   try {
     mkdirSync(join(file, ".."), { recursive: true, mode: 0o700 });
-    const temporary = `${file}.${randomUUID()}`;
-    writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
-    renameSync(temporary, file);
+    withProcessLock(
+      `${file}.lock`,
+      () => {
+        const next = edit(read(file));
+        if (next) write(file, next);
+      },
+      undefined,
+      { wait: LOCK_WAIT_MS },
+    );
+    return true;
   } catch {
-    // Unkept, the next call asks the control plane and finds out again.
+    return false;
   }
 }
 
 /** Only what can still say something: answers within the grace. */
-function current(clear: Stored["clear"], now: number) {
+function current(answers: Record<string, number>, now: number) {
   return Object.fromEntries(
-    Object.entries(clear).filter(
+    Object.entries(answers).filter(
       ([, at]) => at <= now && now - at <= STOP_GRACE_MS,
     ),
   );
 }
+
+/** What is kept at `now`: the breaker as given, and answers within the grace. */
+const kept = (known: Stored, now: number, until?: number): Stored => ({
+  ...(until === undefined ? {} : { until }),
+  clear: current(known.clear, now),
+  stopped: current(known.stopped, now),
+});
 
 /** Whether the breaker in `file` holds at `at`: never past BREAKER_MS ahead. */
 function holds(file: string, at: number) {
@@ -112,8 +155,9 @@ function holds(file: string, at: number) {
 
 /**
  * Whether the breaker for the control plane at `url` holds. Only a policy
- * with an entry marked `unreachable: allow` ever opens it, so the policy
- * fetch, which comes before the policy is read, skips asking only then.
+ * with an entry marked `unreachable: allow` ever opens it. The policy
+ * fetch, which comes before the policy is read, skips asking only then:
+ * the cache it falls back on is the policy the lock pins.
  */
 export const breakerHolds = (home: string, url: string, at = Date.now()) =>
   holds(reachFile(home, url), at);
@@ -133,60 +177,106 @@ export function reachOf(
   return {
     document,
     open: () => holds(file, now()),
+    // Each change reads the time under the lock: a time read before it
+    // could be older than an answer another hook kept while it waited.
     unanswered() {
-      const at = now();
-      const known = read(file);
-      write(file, { until: at + BREAKER_MS, clear: current(known.clear, at) });
-    },
-    answered() {
-      const known = read(file);
-      if (known.until === undefined) return;
-      write(file, { clear: current(known.clear, now()) });
-    },
-    told(ref, clear) {
-      const at = now();
-      const known = read(file);
-      const was = known.clear[ref];
-      if (clear && was !== undefined && was <= at && at - was < REWRITE_MS)
-        return;
-      if (!clear && was === undefined) return;
-      const rest = current(known.clear, at);
-      delete rest[ref];
-      write(file, {
-        ...(known.until === undefined ? {} : { until: known.until }),
-        clear: clear ? { ...rest, [ref]: at } : rest,
+      change(file, (known) => {
+        const at = now();
+        return kept(known, at, at + BREAKER_MS);
       });
     },
-    recentlyClear(ref) {
-      const at = read(file).clear[ref];
+    answered() {
+      if (read(file).until === undefined) return;
+      change(file, (known) => kept(known, now()));
+    },
+    told(ref, clear) {
+      const was = read(file).clear[ref];
       const time = now();
-      return at !== undefined && at <= time && time - at <= STOP_GRACE_MS;
+      if (clear && was !== undefined && was <= time && time - was < REWRITE_MS)
+        return;
+      const saved = change(file, (known) => {
+        const at = now();
+        const next = kept(known, at, known.until);
+        if (clear) next.clear[ref] = at;
+        else {
+          delete next.clear[ref];
+          next.stopped[ref] = at;
+        }
+        return next;
+      });
+      // A stop or pause that couldn't be kept: nothing is taken as clear.
+      if (!saved && !clear) rmSync(file, { force: true });
+    },
+    recentlyClear(ref) {
+      const known = read(file);
+      const at = known.clear[ref];
+      const stopped = known.stopped[ref];
+      const time = now();
+      return (
+        at !== undefined &&
+        at <= time &&
+        time - at <= STOP_GRACE_MS &&
+        (stopped === undefined || stopped < at)
+      );
     },
   };
 }
 
+/** Why a request got no answer, or null when it failed some other way. */
+export function unansweredBy(error: unknown): "connection" | "timeout" | null {
+  if (!(error instanceof Error)) return null;
+  if (error.name === "TimeoutError") return "timeout";
+  const causes = [error, (error as { cause?: unknown }).cause];
+  const cause = causes[1] as { errors?: unknown[] } | undefined;
+  if (Array.isArray(cause?.errors)) causes.push(...cause.errors);
+  return causes.some((each) =>
+    CONNECTION_CODES.has(String((each as { code?: unknown })?.code)),
+  )
+    ? "connection"
+    : null;
+}
+
+/** A request that couldn't reach the control plane at all. */
+const CONNECTION_CODES = new Set([
+  "ECONNREFUSED",
+  "ECONNRESET",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EHOSTUNREACH",
+  "ENETUNREACH",
+  "UND_ERR_CONNECT_TIMEOUT",
+]);
+
 /**
- * Sends a request the breaker allows: a network error, a time-out or a 5xx
- * throws Unanswered and opens the breaker; any other answer closes it.
- * Without a reach (a policy with nothing marked `allow`) it only says
- * which failures were unanswered.
+ * Sends a request with `timeoutMs`, or OPEN_TIMEOUT_MS while the breaker
+ * holds. Unanswered is thrown when it couldn't connect, ran out of time or
+ * got a 5xx: the call goes ahead only past entries marked `allow`. Only a
+ * failure to connect, or a time-out where `timeoutOpens`, opens the
+ * breaker. Anything else, a redirect too, is an answer the caller blocks
+ * on. Without a reach (nothing marked `allow`) it only says which failures
+ * were unanswered.
  */
 export async function ask(
   reach: Reach | null,
-  send: () => Promise<Response>,
+  send: (signal: AbortSignal) => Promise<Response>,
+  {
+    timeoutMs,
+    timeoutOpens = false,
+  }: { timeoutMs: number; timeoutOpens?: boolean },
 ): Promise<Response> {
-  if (reach?.open()) throw new Unanswered("it was unreachable moments ago");
+  const limit = reach?.open()
+    ? Math.min(timeoutMs, OPEN_TIMEOUT_MS)
+    : timeoutMs;
   let response: Response;
   try {
-    response = await send();
+    response = await send(AbortSignal.timeout(limit));
   } catch (error) {
-    reach?.unanswered();
-    throw new Unanswered((error as Error).name || "network error");
+    const why = unansweredBy(error);
+    if (!why) throw error;
+    if (why === "connection" || timeoutOpens) reach?.unanswered();
+    throw new Unanswered(why === "timeout" ? "it timed out" : "no connection");
   }
-  if (response.status >= 500) {
-    reach?.unanswered();
-    throw new Unanswered(`HTTP ${response.status}`);
-  }
+  if (response.status >= 500) throw new Unanswered(`HTTP ${response.status}`);
   reach?.answered();
   return response;
 }

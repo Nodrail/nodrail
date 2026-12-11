@@ -27,6 +27,7 @@ import { stopDenial, type HostDenial } from "./host-denial.ts";
 import {
   ask,
   reachRef,
+  Unanswered,
   unansweredReasons,
   type Reach,
 } from "./hook-unreachable.ts";
@@ -241,15 +242,22 @@ async function checkAccess(
   });
   let response: Response;
   try {
-    response = await ask(reach, () =>
-      (config.fetch ?? fetch)(`${config.url}/api/v1/runtime/access?${query}`, {
-        headers: { authorization: `Bearer ${config.token}` },
-        cache: "no-store",
-        redirect: "error",
-        signal: AbortSignal.timeout(3_000),
-      }),
+    response = await ask(
+      reach,
+      (signal) =>
+        (config.fetch ?? fetch)(
+          `${config.url}/api/v1/runtime/access?${query}`,
+          {
+            headers: { authorization: `Bearer ${config.token}` },
+            cache: "no-store",
+            redirect: "error",
+            signal,
+          },
+        ),
+      { timeoutMs: 3_000, timeoutOpens: true },
     );
-  } catch {
+  } catch (error) {
+    if (!(error instanceof Unanswered)) return { accessRefusal: unavailable };
     return unanswered(reach, { agent, run: place.run });
   }
   try {
@@ -283,7 +291,8 @@ function unanswered(
   reach: Reach | null,
   { agent, run }: { agent?: string; run?: string },
 ) {
-  if (!reach || !agent) return { accessRefusal: unavailable };
+  // A call in no run leaves no record of going ahead: it never does.
+  if (!reach || !agent || !run) return { accessRefusal: unavailable };
   if (!reach.recentlyClear(reachRef(run, agent)))
     return { accessRefusal: unansweredReasons.unconfirmed };
   const limits = unansweredRunLimits(reach.document);
