@@ -2,6 +2,8 @@
 
 A module is a packaged, versioned set of rules files: a playbook for one way of working, such as "a triage agent may label issues and nothing else". Its rules name roles (`triage`, `qa`), not your agents, and it may ask for values, such as your repository. A project imports it by name, gives it its values under `with`, and binds its roles to its own [Agents](agent.md) with a [PolicyBinding](rules.md#policy-and-policybinding-resources). The catalog ships inside `@nodrail/cli`: there is no registry and nothing is downloaded.
 
+**Stability: stable.** It changes only in a major release, with a migration. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `module.yaml` (`kind: nodrail.module/v1`) at the top of each module version in the catalog, `packages/cli/catalog/<scope>/<name>/<version>/`.
 - **Used by:** a project's [`imports`](project.md#fields), as `"@nodrail/<name>"` or `"@nodrail/<name>@<version>"`.
 - **Pinned by:** the lock, which records each module's exact version and the SHA-256 of every file in it. A module whose files differ from the lock at the same version is refused.

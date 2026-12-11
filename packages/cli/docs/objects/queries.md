@@ -2,6 +2,8 @@
 
 A saved query is a read of your runs' finished steps that the team names once and reuses: a scorecard, the lessons of the last month, the gates that held. It filters by agent, by any field of a step's record and by declared keys, groups by a field or a key, and measures counts, first-pass rates, gate fail rates and sums. Nodrail gives no query a meaning: you choose what to read. The same query runs on this machine's run ledger or on the control plane.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `queries:`. At most 50.
 - **Run by:** `nodrail runs query <name>`, the MCP tool `query_steps` (`nodrail mcp`), and a [job's inputs](jobs.md).
 

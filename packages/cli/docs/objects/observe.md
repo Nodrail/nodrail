@@ -2,6 +2,8 @@
 
 Observation records, at each session's start, how each host stands next to what `apply` set up: the revision, whether the hook runs, how many set-up files changed since, and how many agents, skills, MCP servers, plugins and hooks the host loads that Nodrail doesn't manage. By default it records counts only; `names` also records their names, which says what tools a person uses, so it is the project's choice. Records stay on the machine unless [telemetry](telemetry.md) sends them.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** `nodrail.yaml`, under `observe:`. Without it, observation is on, counts only.
 - **Run by:** a session-start hook `apply` adds on each host, which runs `nodrail observe` apart and returns at once.
 - **Kept in:** `~/.nodrail/observations/`.

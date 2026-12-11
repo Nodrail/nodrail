@@ -2,6 +2,8 @@
 
 A loop guard notices an agent stuck repeating itself, the same call with the same input again and again or the same failing call, and denies the repeat with a reason that names it, so the agent changes course. With `then: stop_run` it also stops the run, so every later call in it is denied until a person resumes it. A guard only ever denies.
 
+**Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
+
 - **Declared in:** a rule file, as an entry with `guard:` (engine level 6).
 - **Judged by:** the hook, against the run ledger, or the control plane for a call submitted in a run.
 
