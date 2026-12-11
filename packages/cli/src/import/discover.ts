@@ -1,5 +1,5 @@
 import { lstatSync, readdirSync, realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { CliError } from "../io.ts";
 import {
@@ -25,6 +25,8 @@ import {
   type Skipped,
   type SourceFile,
 } from "./sources.ts";
+import type { Found, ImportSources } from "./found.ts";
+import { readPlugin } from "./plugin.ts";
 import {
   AGENT_SUFFIX,
   agentHost,
@@ -35,60 +37,7 @@ import {
 
 export { agentPlace };
 
-/** A skill folder found, with its files by path inside it. */
-export type FoundSkill = {
-  name: string;
-  from: string;
-  /** Its folder in the project, when it was read from there. */
-  place: string | null;
-  /** Its real folder in the project, links followed, or null when outside. */
-  real: string | null;
-  files: { path: string; content: Buffer }[];
-  /** Files it holds that can't be copied, said whole. */
-  losses: string[];
-};
-
-/** A host file read and left as it is, which hosts keep reading. */
-export type KeptFile = { from: string; why: string };
-
-export type Found = {
-  /** The hosts whose setup was found, in a stable order. */
-  hosts: Runtime[];
-  agents: FoundAgent[];
-  skills: FoundSkill[];
-  servers: FoundServer[];
-  kept: KeptFile[];
-  /** Files that can't be read as what they were taken for. */
-  unreadable: string[];
-  /**
-   * Files left out, each with why: Markdown beside the agents that isn't an
-   * agent, such as notes; a link not followed; a file over 1 MB.
-   */
-  skipped: string[];
-  /** What import read through a link, and what that means for apply. */
-  notes: string[];
-  /** Each file read from outside the project, as shown, and where it is. */
-  outside: string[];
-  /** Codex's project config, when it holds more than MCP servers. */
-  codexConfigOther: { from: string; keys: string[] } | null;
-};
-
-export type ImportSources = {
-  root: string;
-  home: string;
-  env: Record<string, string | undefined>;
-  /** Folders or globs of agent files, besides the hosts' own places. */
-  agents: string[];
-  skills: string[];
-  mcp: string[];
-  /** Also the person's own user-level agents and skills. */
-  user: boolean;
-  /**
-   * Follow an agent file a host's own agents folder links to outside the
-   * project, read only: the link itself, not a folder or a skill's files.
-   */
-  followLinks?: boolean;
-};
+export type { Found, FoundSkill, ImportSources, KeptFile } from "./found.ts";
 
 /** What to do about a link out of a host's agents folder. */
 const FOLLOW_HINT =
@@ -118,11 +67,12 @@ class Discovery {
     notes: [],
     outside: [],
     codexConfigOther: null,
+    pluginLosses: [],
   };
   private readonly seen = new Set<string>();
   /** The project's real path: links may always lead inside it. */
   private readonly real: string;
-  private readonly roots: Roots;
+  readonly roots: Roots;
 
   constructor(private readonly input: ImportSources) {
     this.real = realRoot(input.root);
@@ -185,13 +135,13 @@ class Discovery {
     );
 
   /** A file left out, listed once with why. */
-  private readonly skip = (skipped: Skipped) => {
+  readonly skip = (skipped: Skipped) => {
     const line = skipped.shown(this.shown);
     if (!this.found.skipped.includes(line)) this.found.skipped.push(line);
   };
 
   /** What is at a path; null, and listed, when it is a link not followed. */
-  private kind(full: string, roots: Roots = this.roots) {
+  kind(full: string, roots: Roots = this.roots) {
     return skipping(
       () => kindAt(full, roots),
       (skipped) => {
@@ -207,7 +157,7 @@ class Discovery {
   }
 
   /** A path's real place in the project, `/`-separated; null when outside. */
-  private realIn(full: string) {
+  realIn(full: string) {
     const inside = relative(this.real, realpathSync(full));
     if (inside === "" || inside.startsWith("..") || inside.includes(`:${sep}`))
       return null;
@@ -348,7 +298,7 @@ class Discovery {
   }
 
   /** A file's bytes, read once; one from outside the project is said. */
-  private source(full: string, roots: Roots) {
+  source(full: string, roots: Roots) {
     const source = readSource(full, this.shown(full), roots);
     this.outsideRead(full);
     return source;
@@ -423,6 +373,11 @@ class Discovery {
       }
   }
 
+  /** A Claude Code plugin folder, read as the project's own. */
+  plugin(path: string) {
+    readPlugin(this, resolve(this.input.root, path), path);
+  }
+
   /** The person's own agents and skills, read only, never their MCP configs. */
   user() {
     const { env, home } = this.input;
@@ -492,6 +447,7 @@ export function discover(input: ImportSources): Found {
   for (const path of input.agents) discovery.pointedAgents(path);
   for (const path of input.skills) discovery.pointedSkills(path);
   for (const path of input.mcp) discovery.pointedServers(path);
+  for (const path of input.plugins ?? []) discovery.plugin(path);
   const { found } = discovery;
   found.hosts.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
   return found;

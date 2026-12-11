@@ -418,18 +418,48 @@ describe("nodrail import, from Claude Code", () => {
     expect((await p.run("import", "--yes", "--force")).code).toBe(0);
   });
 
-  test("a field it has no place for is named, never dropped quietly", async () => {
+  test("each field it has no place for is named, never dropped quietly", async () => {
+    const dropped = [
+      "color",
+      "permissionMode",
+      "hooks",
+      "mcpServers",
+      "memory",
+      "background",
+      "isolation",
+    ];
     const p = project({
       ".claude/agents/fancy.md": agent(
-        "name: fancy\ndescription: Has extras.\ncolor: blue\npermissionMode: plan\nmaxTurns: 3",
+        [
+          "name: fancy",
+          "description: Has extras.",
+          "color: blue",
+          "permissionMode: plan",
+          "hooks: { PreToolUse: [] }",
+          "mcpServers: [db]",
+          "memory: project",
+          "background: true",
+          "isolation: worktree",
+          "maxTurns: 3",
+        ].join("\n"),
         "Hi.\n",
       ),
     });
     const { out } = await p.run("import", "--dry-run");
-    for (const key of ["color", "permissionMode", "maxTurns"])
+    for (const key of dropped)
       expect(out).toContain(
         `! .claude/agents/fancy.md: ${key} has no place in a Nodrail Agent`,
       );
+    expect(out).toContain(
+      "permissionMode has no place in a Nodrail Agent: what an agent may do is your policy's to decide",
+    );
+    expect(out).toContain(
+      "hooks has no place in a Nodrail Agent: an agent's own hooks aren't carried",
+    );
+    // maxTurns has a place: it is carried, not named as lost.
+    expect(out).not.toContain("maxTurns has no place");
+    expect((await p.run("import", "--yes")).code).toBe(0);
+    expect(p.read("agents/agents.yaml")).toContain("maxTurns: 3");
   });
 
   test("an MCP server no agent's tools name isn't carried, and says how to add it", async () => {

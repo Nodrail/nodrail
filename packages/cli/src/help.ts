@@ -22,6 +22,7 @@ Project policy (offline, no account; run where nodrail.yaml is)
   import [<path>…]       Bring your agents, skills and MCP servers from Claude Code, Codex
                          and Copilot into nodrail.yaml; shows what it can't carry (preview)
                          --follow-links: also agent files linked from outside the project
+                         --plugin <folder>: a Claude Code plugin's agents, skills and MCP servers
   eject <agent> | --all  Write out an Agent read \`from\` a host file in full (preview)
   example [name] [dir]   Copy an example project, such as support-desk (preview)
   connect <url>          Connect this project, sign in if needed, then plan
