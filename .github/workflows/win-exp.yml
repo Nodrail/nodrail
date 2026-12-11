@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cfg: [base, w2]
+        cfg: [base, dtemp]
         rep: [1, 2, 3]
     steps:
       - name: Start sampler
@@ -25,6 +25,13 @@ jobs:
       - name: Sampler
         shell: pwsh
         run: Start-Process pwsh -ArgumentList "-NoProfile","-File","$env:GITHUB_WORKSPACE\.github\ci-exp\sample.ps1","$env:RUNNER_TEMP\samples.txt" -WindowStyle Hidden
+      - name: Temp on D
+        if: matrix.cfg == 'dtemp'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\tmp" | Out-Null
+          "TEMP=$env:RUNNER_TEMP\tmp" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP\tmp" >> $env:GITHUB_ENV
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -45,7 +52,6 @@ jobs:
         working-directory: packages/cli
         run: |
           case "${{ matrix.cfg }}" in
-            w2) args="--coverage --maxWorkers=2";;
             *) args="--coverage";;
           esac
           start=$(date +%s)
@@ -56,6 +62,8 @@ jobs:
         shell: pwsh
         run: |
           Get-Content "$env:RUNNER_TEMP\samples.txt"
+          Get-WinEvent -LogName System -MaxEvents 400 | Where-Object { $_.TimeCreated -gt (Get-Date).AddMinutes(-30) -and $_.ProviderName -match 'Service Control|WindowsUpdate|Servicing|Defender' } | Select-Object TimeCreated,ProviderName,Message | Format-Table -AutoSize -Wrap | Out-String -Width 250
+          Get-WinEvent -LogName 'Microsoft-Windows-Windows Defender/Operational' -MaxEvents 40 -ErrorAction SilentlyContinue | Select-Object TimeCreated,Id,Message | Format-Table -AutoSize -Wrap | Out-String -Width 250
           Get-ScheduledTask | Where-Object { $_.State -eq 'Running' } | Select-Object TaskPath,TaskName | Format-Table -AutoSize | Out-String -Width 200
           Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 300 -ErrorAction SilentlyContinue | Where-Object { $_.Id -in 100,102,129,200,201 } | Select-Object TimeCreated,Id,Message | Format-Table -AutoSize -Wrap | Out-String -Width 250
       - name: Summary
