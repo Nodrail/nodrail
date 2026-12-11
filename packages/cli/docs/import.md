@@ -73,7 +73,8 @@ When they differ, import shows both files and stops. Make them agree, or choose 
 Every field, file or server Nodrail has no place for is listed under **Can't carry over**, never dropped quietly. `--strict` stops when there is any. For example:
 
 - a field such as `color`, `permissionMode`, `maxTurns`, `hooks` or Codex's `sandbox_mode`;
-- a remote MCP server: a Nodrail connection runs a local command;
+- a remote MCP server at an `http://` URL, or an SSE one: a connection reaches a remote server only at an `https://` URL, over streamable HTTP. One at an `https://` URL is carried with its headers, each read from the variable it names (`Bearer ${TOKEN}` becomes `bearer`), and Codex's `bearer_token_env_var` and `env_http_headers` too;
+- a value written into a remote server's header: it is never copied, and the connection reads it from a variable named after the header;
 - an MCP server no agent's tools name: a connection lists the tools agents may call (`mcp__<server>__<tool>`), so add it under `connections` with its operations;
 - a value written into an MCP server's `env`: it is never copied, and the connection reads the variable of the same name from your environment;
 - a skill no agent preloads: it stays where it is, the host keeps offering it, and your policy decides who may load it.

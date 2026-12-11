@@ -6,6 +6,8 @@ import {
 import {
   compilePolicies,
   GENERAL_ENGINE_LEVEL,
+  isRemote,
+  REMOTE_CONNECTION_ENGINE_LEVEL,
   usesGeneralForm,
   type Catalog,
   type ProjectResolution,
@@ -130,9 +132,13 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
  * refuses it, and one that can is never refused for being older: level 5,
  * what every lock has said since locks have had a level, 6 once the
  * effective policy uses level 6 syntax (document version 5), or 7 once it
- * has a requirement with only `where` or a receipt with no verdict role. A project that uses none of it keeps its lock byte for byte.
+ * has a requirement with only `where` or a receipt with no verdict role,
+ * and 9 once a connection is a remote server. A project that uses none of
+ * it keeps its lock byte for byte.
  */
-function engineFor(effective: string | null) {
+function engineFor(effective: string | null, resolution: ProjectResolution) {
+  if (resolution.setup.connections.some((each) => isRemote(each.spec)))
+    return REMOTE_CONNECTION_ENGINE_LEVEL;
   if (!effective) return ACCOUNTABLE_ENGINE_LEVEL;
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
@@ -160,7 +166,7 @@ export function lockFor(input: {
   const { resolution, manifest, catalog, effective, content } = input;
   const lock: Lock = {
     lock: content === null ? LOCK_SCHEMA : LOCK_WORKSPACE,
-    engine: engineFor(effective),
+    engine: engineFor(effective, resolution),
     manifest: { path: manifest.path, sha256: sha256(manifest.text) },
     modules: resolution.modules
       .map((use) => {

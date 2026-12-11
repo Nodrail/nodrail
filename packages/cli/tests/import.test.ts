@@ -149,7 +149,8 @@ describe("nodrail import, from Claude Code", () => {
       "= .claude/skills/unused: no agent preloads this skill",
     );
     expect(out).toContain(
-      "! .mcp.json: server remote is a remote server; a Nodrail connection runs a local command, so it isn't carried",
+      // A remote server is carried like any other, once an agent names its tools.
+      "! .mcp.json: server remote isn't carried. A Nodrail connection lists the tools agents may call, and no agent's tools name one (mcp__remote__<tool>).",
     );
     // The host files are exactly as they were.
     for (const [path, content] of Object.entries(before))

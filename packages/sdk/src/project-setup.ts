@@ -185,7 +185,10 @@ function connectionFiles(
  */
 function readData(context: SetupContext, spec: ConnectionSpec, path: string) {
   const data: string[] = [];
-  const program = inProject(context, path, spec.command);
+  const program =
+    spec.command === undefined
+      ? undefined
+      : inProject(context, path, spec.command);
   for (const ref of spec.data ?? []) {
     const file = inProject(context, path, ref);
     if (file === undefined) context.problem(ref, path, LEAVES);

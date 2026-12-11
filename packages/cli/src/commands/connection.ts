@@ -8,7 +8,7 @@ import type { StdioOptions } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { connectionsField } from "@nodrail/sdk/yaml";
+import { connectionsField, isRemote } from "@nodrail/sdk/yaml";
 import { z } from "zod";
 import type { Env } from "../config.ts";
 import type { CompiledContracts } from "../contracts/engine.ts";
@@ -17,6 +17,7 @@ import { connectionEnv } from "../setup/connections.ts";
 import { spawn } from "../spawn.js";
 import { VERSION } from "../version.ts";
 import { serveMediated } from "./connector.ts";
+import { bridgeRemote, remoteHeaders } from "../connectors/mcp-http.ts";
 
 const file = z.object({
   connections: connectionsField,
@@ -61,6 +62,10 @@ export function startConnection(
   stdio: StdioOptions = "inherit",
 ) {
   const { spec, root } = readConnection(path, name);
+  if (spec.command === undefined)
+    throw new Error(
+      "it is a remote server: Nodrail carries it, nothing starts",
+    );
   return spawn(spec.command, spec.args, {
     cwd: root,
     env: connectionEnv(spec, env, root),
@@ -80,6 +85,10 @@ export async function runMediated(
 ) {
   const { spec, root, contracts } = readConnection(path, name);
   if (contracts === null) return false;
+  if (spec.command === undefined)
+    throw new Error(
+      "a remote server's calls can't be mediated yet: declare input and output on a local connection",
+    );
   await serveMediated({
     connection: name,
     command: spec.command,
@@ -88,6 +97,26 @@ export async function runMediated(
     root,
     contracts,
     version: VERSION,
+    ...streams,
+  });
+  return true;
+}
+
+/**
+ * Carries a remote connection's messages to its declared URL, with its
+ * headers' secrets read now; false when it is a local one, so it starts.
+ */
+export async function runRemote(
+  path: string,
+  name: string,
+  env: Env,
+  streams: { stdin: Readable; stdout: Writable },
+) {
+  const { spec } = readConnection(path, name);
+  if (!isRemote(spec)) return false;
+  await bridgeRemote({
+    url: spec.url,
+    headers: remoteHeaders(spec, env),
     ...streams,
   });
   return true;
@@ -114,6 +143,7 @@ export async function connection(args: string[], io: Io): Promise<number> {
   try {
     const streams = { stdin: process.stdin, stdout: process.stdout };
     if (await runMediated(path, name, io.env, streams)) return 0;
+    if (await runRemote(path, name, io.env, streams)) return 0;
   } catch (error) {
     // stdout is the host's protocol channel: errors go to stderr only.
     io.err(`nodrail: connection ${name}: ${(error as Error).message}`);

@@ -1,5 +1,6 @@
 import {
   compilePolicies,
+  isRemote,
   permissionChanges,
   renderPermissionChanges,
   type ModuleUse,
@@ -7,7 +8,14 @@ import {
 import { spawnSync } from "node:child_process";
 import type { ContractsBaseline } from "../contracts/changes.ts";
 import { lineDiff } from "../diff.ts";
-import { LOCK_FILE, readLock, sha256, type Lock } from "./lockfile.ts";
+import { parse } from "yaml";
+import {
+  LOCK_FILE,
+  MANIFEST_FILE,
+  readLock,
+  sha256,
+  type Lock,
+} from "./lockfile.ts";
 import type { ProjectPlan } from "./project.ts";
 
 const indent = (text: string) =>
@@ -16,8 +24,15 @@ const indent = (text: string) =>
     .split("\n")
     .map((line) => `  ${line}`);
 
-/** The policy a change is compared with, and where it came from. */
-export type Baseline = { text: string; source: string };
+/**
+ * The policy a change is compared with, and where it came from; with the
+ * remote servers it reached then, by connection, when that is known.
+ */
+export type Baseline = {
+  text: string;
+  source: string;
+  remotes?: Record<string, string>;
+};
 
 const git = (root: string, args: string[]) =>
   spawnSync("git", args, { cwd: root, encoding: "utf8" });
@@ -31,8 +46,12 @@ export function reviewBaseline(root: string, onDisk: Lock | null): Baseline {
   const last = committedLock(root);
   if (last !== null)
     return "lock" in last
-      ? { text: last.lock.baseline, source: last.source }
-      : { text: "", source: last.source };
+      ? {
+          text: last.lock.baseline,
+          source: last.source,
+          remotes: committedRemotes(root),
+        }
+      : { text: "", source: last.source, remotes: {} };
   if (!onDisk?.effective)
     return { text: "", source: "nothing yet: no policy was in effect" };
   return sha256(onDisk.baseline) === onDisk.effective.sha256
@@ -87,6 +106,46 @@ export function contractsReview(
     : { baseline: null, source: "nothing yet: no lock" };
 }
 
+/** The remote servers the last committed nodrail.yaml declared, by connection. */
+function committedRemotes(root: string): Record<string, string> {
+  const committed = git(root, ["show", `HEAD:./${MANIFEST_FILE}`]);
+  if (committed.status !== 0) return {};
+  let connections: unknown;
+  try {
+    connections = (parse(committed.stdout) as { connections?: unknown })
+      ?.connections;
+  } catch {
+    return {};
+  }
+  if (typeof connections !== "object" || connections === null) return {};
+  return Object.fromEntries(
+    Object.entries(connections).flatMap(([name, spec]) => {
+      const url = (spec as { url?: unknown } | null)?.url;
+      return typeof url === "string" ? [[name, url]] : [];
+    }),
+  );
+}
+
+/**
+ * Each remote server agents may now reach that they couldn't at the last
+ * review, or reach at another URL: a permission change, as a rule that
+ * allows more is. Without a baseline, every one is new.
+ */
+function remoteChanges(baseline: Baseline, plan: ProjectPlan) {
+  const before = baseline.remotes ?? {};
+  return plan.resolution.setup.connections.flatMap(({ name, spec }) => {
+    if (!isRemote(spec) || before[name] === spec.url) return [];
+    const operations = Object.keys(spec.operations).join(", ");
+    return before[name] === undefined
+      ? [
+          `+ connection ${name}: agents may call the remote server ${spec.url} (${operations})`,
+        ]
+      : [
+          `~ connection ${name}: the remote server is now ${spec.url}, was ${before[name]} (${operations})`,
+        ];
+  });
+}
+
 /** The document last reviewed, or null before the first one. */
 function reviewed(baseline: Baseline) {
   if (!baseline.text) return null;
@@ -139,6 +198,12 @@ export function reviewText(baseline: Baseline, plan: ProjectPlan) {
   } else {
     lines.push("Permissions: pending until every module has its values.");
   }
+  const remotes = remoteChanges(baseline, plan);
+  if (remotes.length > 0)
+    lines.push(
+      `Remote servers, compared with ${baseline.source}:`,
+      ...indent(remotes.join("\n")),
+    );
   for (const use of plan.pending) lines.push(...pendingSources(plan, use));
   return lines.join("\n");
 }
