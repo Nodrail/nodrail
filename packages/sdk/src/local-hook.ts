@@ -62,6 +62,12 @@ export type LocalHookOptions = Identity & {
   document: PolicyDocument;
   /** The caller admitted by the control plane for a connected event. */
   caller?: string;
+  /**
+   * The control plane didn't answer and the call goes ahead past these
+   * entries marked `unreachable: allow` (none: only its stop and pause went
+   * unconfirmed, within the grace); recorded before its action.
+   */
+  unanswered?: string[];
   accessRefusal?: string;
   /** What `accessRefusal` is, for the control plane: states and ids only. */
   accessDenial?: HostDenial;

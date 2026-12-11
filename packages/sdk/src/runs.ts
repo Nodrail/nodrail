@@ -11,7 +11,7 @@ import {
   type Requirement,
 } from "./policies.ts";
 import { runKeyEvent } from "./run-keys.ts";
-import { runWatchedEvent } from "./run-watched.ts";
+import { runUnreachableEvent, runWatchedEvent } from "./run-watched.ts";
 import { issueList, mediatedCall } from "./run-mediated.ts";
 export {
   contractCheck,
@@ -183,6 +183,8 @@ export const runEvent = z.discriminatedUnion("type", [
     .strict(),
   /** A call the policy would have denied, which went ahead: see run-watched.ts. */
   runWatchedEvent,
+  /** A call that went ahead while the control plane couldn't answer. */
+  runUnreachableEvent,
   /** A declared key's value for the run (`issue` = `ENG-123`): see run-keys.ts. */
   runKeyEvent,
   /** A job's attempt started, how it ended, a limit refused it: see run-lifecycle.ts. */
@@ -308,7 +310,8 @@ function lastWorkBefore(
       !isAgentEvent(event) ||
       event.type.startsWith("budget.") ||
       event.type === "action.result" ||
-      event.type === "run.watched"
+      event.type === "run.watched" ||
+      event.type === "run.unreachable"
     )
       continue;
     if (named.has(event.agent)) return index;

@@ -14,6 +14,7 @@ The engine enforces what a team declares in `nodrail.yaml` and its rule files. T
 - The Claude Code hook never lets a file tool write, edit, patch or delete the rule files it loaded, whatever the rules say.
 - Loop guards, run limits, path locks and telemetry budgets only deny: none allows what the rules don't. A stopped run is checked before the rules, so not even an allow rule passes it.
 - Run limits, path locks and telemetry budgets, which only a control plane can count, never pass silently without one: the hook denies the calls they cover, and when the control plane can't say where a telemetry budget stands or whether a path lock is free, the call is denied.
+- When the control plane can't answer, a connected call is blocked, unless every run limit and shared budget it needs is marked `unreachable: allow`. Then it goes ahead uncounted, only within 30 seconds of the control plane last saying its run isn't stopped and its agent isn't paused, as this machine's files record it, and the run ledger records it as `run.unreachable`. Stops, pauses and path locks can't be marked. The lock pins the policy, so marking an entry takes a person's new lock.
 
 ## What pause guarantees
 
@@ -36,6 +37,8 @@ The hook on an enrolled host is part of the trusted data plane, like the kubelet
 **Runs are reported, not proven.** Run keys, steps and receipts are what the integration and the agents report. A receipt is what an agent said, and the local run ledger is a file that an agent able to write there can change. With `repo-work`, tests the agent writes and runs can write the local ledger, so local gates guard against mistakes, not against a determined agent; the control plane keeps the history on its server. See the [limits of runs (preview)](runs.md#limits) and protect the ledger as [described there](runs.md#claude-code).
 
 **Measured usage is the host's own account, and late.** Telemetry budgets and run costs count what the agent host's telemetry reported, about a minute behind. A budget stops further work once it is used up; it can't cap the request that crosses it. A host whose telemetry is off or edited reports less.
+
+**Entries marked `unreachable: allow` pass a cut network.** An agent that can cut its machine's network gets past exactly those run limits and budgets, uncounted; stops, pauses, path locks and every other entry still block. The 30 seconds after the control plane last answered for its run are kept in local files under `~/.nodrail/reach`, which commands the agent runs may not write. Code the agent wrote and then ran can still forge them, as above, and pass those entries for as long as a real outage lasts. While the control plane answers, every call is asked, so a forged file doesn't pass a stop or a pause. Stamps the server signs are planned. See [When the control plane can't answer](../../cli/docs/objects/connect.md#when-the-control-plane-cant-answer).
 
 **Loop guards and path locks guard against mistakes.** A loop guard compares a call as described (tool, operation, resource and parameters) by its digest, so a change to what the call does starts a new streak; wording the host adds, such as a Bash call's `description`, does not. A path lock covers the file tools (Edit, Write, MultiEdit, NotebookEdit, `apply_patch`), not files a shell command writes.
 

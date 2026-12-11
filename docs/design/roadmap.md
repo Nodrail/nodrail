@@ -214,6 +214,11 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
 **Size.** M.
 
+**Follow-ups (from the review of #108).**
+
+- Server-signed clear answers: the access reply carries a signed "not stopped, not paused at T" for the run and agent, and the hook keeps that, not its own stamp, so code the agent runs can't forge the grace during an outage. Until then the docs state it.
+- Spool `run.unreachable` records and send them to the control plane once it answers again, so the console shows calls that went ahead uncounted, not only this machine's `nodrail runs audit`.
+
 **Risks and open questions.** The grace for stops and pauses (Decision 3). Whether path locks may ever fail open: recommended no, since two agents then edit the same files; allow the field only on limits and budgets in the first PR.
 
 ---

@@ -9,6 +9,7 @@ import type { RemoteConfig } from "./evidence-remote.ts";
 import type { PolicyDocument } from "./policies.ts";
 import { controlPlaneOrigin, hookCredential } from "./hook-credential.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
+import { breakerHolds, unansweredBy } from "./hook-unreachable.ts";
 import { spoolFolder } from "./telemetry.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -96,11 +97,18 @@ async function pullPolicy(
   config: RemoteConfig,
   cache: Cached | null,
   fetcher: typeof fetch,
+  /** Told the request couldn't connect or timed out: the breaker opens. */
+  asked: { home: string; unanswered?: boolean },
 ): Promise<Pull | string | { refusal: string }> {
-  const offline = (): Pull | string =>
-    cache
+  const offline = (unanswered = true): Pull | string => {
+    asked.unanswered = unanswered;
+    return cache
       ? { source: cache.source, etag: cache.etag, save: false, offline: true }
       : "the control plane is unreachable and no cached policy matches the lock";
+  };
+  // Unanswered moments ago (hook-unreachable.ts): as if unanswered again,
+  // without the wait.
+  if (breakerHolds(asked.home, config.url)) return offline(false);
   let response: Response;
   try {
     response = await fetcher(`${config.url}/api/v1/runtime/policy`, {
@@ -111,13 +119,14 @@ async function pullPolicy(
       redirect: "error",
       signal: AbortSignal.timeout(3_000),
     });
-  } catch {
-    return offline();
+  } catch (error) {
+    return offline(unansweredBy(error) !== null);
   }
   if (response.status === 304 && cache?.etag)
     return { source: cache.source, etag: cache.etag, save: false };
-  if ([408, 429].includes(response.status) || response.status >= 500)
-    return offline();
+  // A 408 or 429 is an answer, if not the policy: the breaker stays closed.
+  if ([408, 429].includes(response.status)) return offline(false);
+  if (response.status >= 500) return offline(false);
   if (!response.ok)
     return {
       refusal:
@@ -125,7 +134,7 @@ async function pullPolicy(
         `policy fetch returned HTTP ${response.status}`,
     };
   const payload = await response.text().catch(() => undefined);
-  if (payload === undefined) return offline();
+  if (payload === undefined) return offline(false);
   return readLivePolicy(payload, response.headers.get("etag"));
 }
 
@@ -148,6 +157,8 @@ export type HookPolicy = {
   watch: boolean;
   warning?: string;
   state?: "live" | "cached";
+  /** The policy fetch was asked and not answered: the cache decided. */
+  unanswered?: boolean;
 };
 
 /** Resolve the setup's policy before any call reaches the evaluator. */
@@ -179,8 +190,9 @@ export async function loadHookPolicy(
   const { policy_digest: pin } = settings;
   const cached = await loadPinnedSource(file, pin, evidence, io.home);
   if (typeof cached === "string") return blocked(cached);
-  const { source, warning, state } = cached;
-  if (!source) return { digest: pin, evidence, watch, warning, state };
+  const { source, warning, state, unanswered } = cached;
+  if (!source)
+    return { digest: pin, evidence, watch, warning, state, unanswered };
   const compiled = compilePolicies([{ name: file, text: source.text }]);
   if (!compiled.ok) return blocked("the verified policy can't be compiled");
   return {
@@ -190,6 +202,7 @@ export async function loadHookPolicy(
     watch,
     warning,
     state,
+    unanswered,
   };
 }
 
@@ -208,7 +221,13 @@ async function loadPinnedSource(
   const folder = spoolFolder(home, file, "policies");
   const cacheFile = join(folder, "live.json");
   const cache = await readCache(cacheFile, scope, pin, token);
-  const pulled = await pullPolicy(evidence, cache, evidence.fetch ?? fetch);
+  const asked: { home: string; unanswered?: boolean } = { home };
+  const pulled = await pullPolicy(
+    evidence,
+    cache,
+    evidence.fetch ?? fetch,
+    asked,
+  );
   if (typeof pulled !== "string" && "refusal" in pulled) return pulled.refusal;
   const matches = typeof pulled !== "string" && matchesPin(pulled.source, pin);
   const source = matches ? pulled.source : cache?.source;
@@ -225,5 +244,5 @@ async function loadPinnedSource(
       source: pulled.source,
     });
   const state = matches && !pulled.offline ? "live" : "cached";
-  return { source, warning, state } as const;
+  return { source, warning, state, unanswered: !!asked.unanswered } as const;
 }

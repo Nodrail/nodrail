@@ -12,6 +12,8 @@ import { telemetryBudgetsOf } from "./policies.ts";
 import { runRef } from "./reporting-spans.ts";
 import type { Environment } from "./run-key.ts";
 import { sessionRef } from "./session-ref.ts";
+import { ask, Unanswered, type Reach } from "./hook-unreachable.ts";
+import { holdingBudgets } from "./unreachable-entries.ts";
 import {
   UNKNOWN_STANDING,
   leverModel,
@@ -124,6 +126,7 @@ export function declaredModel(
  */
 async function askStanding(
   target: StandingTarget,
+  reach: Reach | null,
   query: {
     run_ref: string | null;
     session: string | null;
@@ -138,14 +141,19 @@ async function askStanding(
       (entry): entry is [string, string] => entry[1] !== null,
     ),
   );
-  const response = await (target.fetch ?? fetch)(
-    `${target.url}/api/v1/runtime/budgets/standing?${params}`,
-    {
-      headers: { authorization: `Bearer ${target.token}` },
-      cache: "no-store",
-      redirect: "error",
-      signal: AbortSignal.timeout(STANDING_TIMEOUT_MS),
-    },
+  const response = await ask(
+    reach,
+    (signal) =>
+      (target.fetch ?? fetch)(
+        `${target.url}/api/v1/runtime/budgets/standing?${params}`,
+        {
+          headers: { authorization: `Bearer ${target.token}` },
+          cache: "no-store",
+          redirect: "error",
+          signal,
+        },
+      ),
+    { timeoutMs: STANDING_TIMEOUT_MS },
   );
   if (!response.ok) throw new Error("Standing failed");
   const reply = telemetryStanding.parse(await response.json());
@@ -173,10 +181,20 @@ function placeOf(event: Record<string, unknown>, env: Environment) {
 export async function telemetryRefusal(
   stdin: string,
   options: Pick<LocalHookOptions, "document">,
-  where: { target: StandingTarget | null; env?: Environment },
+  where: Where,
 ): Promise<string | null> {
   return (await telemetryDenial(stdin, options, where))?.reason ?? null;
 }
+
+/** Where standings are asked, and what goes ahead when none is answered. */
+type Where = {
+  target: StandingTarget | null;
+  env?: Environment;
+  /** With entries marked `unreachable: allow`: what goes ahead unanswered. */
+  reach?: Reach | null;
+  /** The telemetry budgets a call went ahead past, unanswered. */
+  onUnanswered?: (ids: string[]) => void;
+};
 
 /**
  * The same refusal, with the budget that made it when one did: null when
@@ -185,10 +203,7 @@ export async function telemetryRefusal(
 export async function telemetryDenial(
   stdin: string,
   options: Pick<LocalHookOptions, "document">,
-  {
-    target,
-    env = process.env,
-  }: { target: StandingTarget | null; env?: Environment },
+  { target, env = process.env, reach = null, onUnanswered }: Where,
 ): Promise<{ reason: string; budget: string | null } | null> {
   const budgets = telemetryBudgetsOf(options.document);
   if (!budgets.length) return null;
@@ -198,12 +213,22 @@ export async function telemetryDenial(
   if (!target) return { reason: unconnectedReason(first), budget: first };
   try {
     const model = declaredModel(event, env);
-    const standing = await askStanding(target, {
+    const standing = await askStanding(target, reach, {
       ...placeOf(event, env),
       model,
     });
     return standingDenial(standing, { model });
-  } catch {
+  } catch (error) {
+    // Unanswered, budgets that all go ahead without it let the work start.
+    const ids = budgets.map(({ id }) => id);
+    if (
+      error instanceof Unanswered &&
+      reach &&
+      !holdingBudgets(reach.document, ids).length
+    ) {
+      onUnanswered?.(ids);
+      return null;
+    }
     return { reason: UNKNOWN_STANDING, budget: null };
   }
 }

@@ -57,10 +57,11 @@ export {
  * connections (a `url` in place of a `command`), asked for only by a lock
  * that has one. 10 adds gate requirements on saved queries (a `queries`
  * entry and `requires[].query`), and on evidence about a key or within an
- * age. Engines up to 3 refuse a file that asks for 4, so a contract is
- * never read with its checks ignored.
+ * age. 11 adds `unreachable: allow` on run limits and shared budgets.
+ * Engines up to 3 refuse a file that asks for 4, so a contract is never
+ * read with its checks ignored.
  */
-export const ENGINE_VERSION = 10;
+export const ENGINE_VERSION = 11;
 export { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
 
 const MAX_FILE_BYTES = 1024 * 1024;

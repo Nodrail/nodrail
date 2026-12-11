@@ -11,7 +11,9 @@ import {
   readsHistory,
   readsQueries,
   REMOTE_CONNECTION_ENGINE_LEVEL,
+  UNREACHABLE_ENGINE_LEVEL,
   usesGeneralForm,
+  usesUnreachable,
   type Catalog,
   type ProjectResolution,
 } from "@nodrail/sdk/yaml";
@@ -136,14 +138,16 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
  * what every lock has said since locks have had a level, 6 once the
  * effective policy uses level 6 syntax (document version 5), or 7 once it
  * has a requirement with only `where` or a receipt with no verdict role,
- * 9 once a connection is a remote server, and 10 once a gate reads a
- * saved query. A project that uses none of
- * it keeps its lock byte for byte.
+ * 9 once a connection is a remote server, 10 once a gate reads a saved
+ * query, and 11 once a run limit or budget says `unreachable: allow`. A
+ * project that uses none of it keeps its lock byte for byte.
  */
 function engineFor(effective: string | null, resolution: ProjectResolution) {
   const compiled = effective
     ? compilePolicies([{ name: "effective.yaml", text: effective }])
     : null;
+  if (compiled?.ok && usesUnreachable(compiled.document))
+    return UNREACHABLE_ENGINE_LEVEL;
   if (
     compiled?.ok &&
     (readsQueries(compiled.document) || readsHistory(compiled.document))

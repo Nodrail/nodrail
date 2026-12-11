@@ -4,7 +4,7 @@ A run limit caps how many runs, sessions or subagent dispatches are active at on
 
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
-- **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6).
+- **Declared in:** a rule file, as an entry with `run_limit:` (engine level 6; `unreachable` needs 11).
 - **Counted by:** the control plane, for a project connected with `decide: cloud`. Two kinds also work on one machine without one: a limit across the project that counts sessions or dispatches (`per: key.<name>` or `per: brief.<field>`), kept in `.git/nodrail/leases.json`, and a `mode: warn` limit, which denies nothing.
 
 ## Minimal example
@@ -57,15 +57,16 @@ For a connected project: two runs at a time in the environment, and one session 
 
 A run limit has `id`, `title`, `desc` and `enabled` as [every entry](rules.md#every-entry) does, and `override`, which only replaces.
 
-| Field             | Type                               | Default    | Meaning                                                                                                                                  |
-| ----------------- | ---------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `run_limit`       | text, at most 200                  | required   | The limit's unique name.                                                                                                                 |
-| `max_active_runs` | 1 to 1000                          | required   | How many may be active at once (per value, with `per`).                                                                                  |
-| `across`          | `project` or `environment`         | `project`  | Count in the enrolled project, or in the whole environment.                                                                              |
-| `per`             | `key.<name>` or `brief.<field>`    | none       | Count per value of a declared [key](keys.md), or of a field of a subagent's brief (a reported, unclassified scalar some brief declares). |
-| `count`           | `runs`, `sessions` or `dispatches` | from `per` | What is counted: `per: key.<name>` counts live sessions, `per: brief.<field>` counts dispatches, no `per` counts runs.                   |
-| `missing`         | `skip` or `deny`                   | `skip`     | A call with no value for `per`: not counted, or refused with where a value comes from.                                                   |
-| `mode`            | `deny` or `warn`                   | `deny`     | `warn` lets the call go ahead and writes the same reason as a warning.                                                                   |
+| Field             | Type                               | Default    | Meaning                                                                                                                                                                                                  |
+| ----------------- | ---------------------------------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `run_limit`       | text, at most 200                  | required   | The limit's unique name.                                                                                                                                                                                 |
+| `max_active_runs` | 1 to 1000                          | required   | How many may be active at once (per value, with `per`).                                                                                                                                                  |
+| `across`          | `project` or `environment`         | `project`  | Count in the enrolled project, or in the whole environment.                                                                                                                                              |
+| `per`             | `key.<name>` or `brief.<field>`    | none       | Count per value of a declared [key](keys.md), or of a field of a subagent's brief (a reported, unclassified scalar some brief declares).                                                                 |
+| `count`           | `runs`, `sessions` or `dispatches` | from `per` | What is counted: `per: key.<name>` counts live sessions, `per: brief.<field>` counts dispatches, no `per` counts runs.                                                                                   |
+| `missing`         | `skip` or `deny`                   | `skip`     | A call with no value for `per`: not counted, or refused with where a value comes from.                                                                                                                   |
+| `mode`            | `deny` or `warn`                   | `deny`     | `warn` lets the call go ahead and writes the same reason as a warning.                                                                                                                                   |
+| `unreachable`     | `deny` or `allow`                  | `deny`     | When the control plane can't answer: block the call, or let it go ahead uncounted, recorded in the run ledger. See [When the control plane can't answer](connect.md#when-the-control-plane-cant-answer). |
 
 ## How it is enforced
 

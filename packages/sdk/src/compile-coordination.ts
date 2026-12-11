@@ -14,10 +14,12 @@ import {
   runLimitMissing,
   runLimitModes,
   runLimitScope,
+  unreachableModes,
   type PathLock,
   type RunLimit,
 } from "./coordination-rules.ts";
 import { briefFieldProblem } from "./brief-group-field.ts";
+import { UNREACHABLE_ENGINE_LEVEL } from "./policy-schema.ts";
 import type { KeyDeclarations } from "./keys.ts";
 import { pick, type Place, type Where } from "./positions.ts";
 import type { BriefContract } from "./shapes/brief.ts";
@@ -38,6 +40,7 @@ const runLimitFields = {
   count: z.enum(runLimitCounts).optional(),
   missing: z.enum(runLimitMissing).optional(),
   mode: z.enum(runLimitModes).optional(),
+  unreachable: z.enum(unreachableModes).optional(),
 };
 
 const pathLockFields = {
@@ -148,25 +151,43 @@ function compileRunLimit(
       `max_active_runs is a whole number from 1 to ${MAX_ACTIVE_RUNS}.`,
     );
   const across = entry.across ?? "project";
-  const partition = partitionProblem(entry, compiling);
-  if (partition) return fail(...partition);
+  const problem =
+    unreachableProblem(entry, compiling) ?? partitionProblem(entry, compiling);
+  if (problem) return fail(...problem);
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
-  // Defaults are left out, so a limit without them compiles as before.
-  const implied = limitCount({ per: entry.per });
-  const output = {
-    id,
-    name: shown,
-    max,
-    across,
-    ...(entry.per ? { per: entry.per } : {}),
-    ...(entry.count && entry.count !== implied ? { count: entry.count } : {}),
-    ...(entry.missing === "deny" ? { missing: "deny" as const } : {}),
-    ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
-  };
+  const output = { id, name: shown, max, across, ...optionsOf(entry) };
   const parsed = runLimit.safeParse(output);
   if (!parsed.success)
     return fail([["id"]], "its id is lowercase letters, digits, _ and -.");
   return { output: parsed.data, compiled };
+}
+
+/** A limit's options as the document carries them: defaults left out, so a limit without them compiles as before. */
+function optionsOf(entry: RunLimitEntry) {
+  const implied = limitCount({ per: entry.per });
+  return {
+    ...(entry.per ? { per: entry.per } : {}),
+    ...(entry.count && entry.count !== implied ? { count: entry.count } : {}),
+    ...(entry.missing === "deny" ? { missing: "deny" as const } : {}),
+    ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
+    ...(entry.unreachable === "allow" ? { unreachable: "allow" as const } : {}),
+  };
+}
+
+/** `unreachable` is new in engine level 11, so an older engine must refuse its file. */
+function unreachableProblem(
+  entry: RunLimitEntry,
+  { levels }: Compiling,
+): [(string | number)[][], string] | null {
+  if (
+    entry.unreachable === undefined ||
+    (levels?.get(entry.file) ?? 0) >= UNREACHABLE_ENGINE_LEVEL
+  )
+    return null;
+  return [
+    [["unreachable"]],
+    `unreachable needs required_engine_version: ${UNREACHABLE_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+  ];
 }
 
 /** Where and why a limit's `per`, `count` or `missing` can't compile, or null. */

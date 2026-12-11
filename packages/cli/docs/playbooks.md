@@ -658,7 +658,9 @@ of this project that the environment still accepts.
 
 Each call also asks the server whether its agent and run may go ahead
 (paused agents, stopped runs, shared run limits), with a 3-second limit; if
-the server can't be reached or doesn't answer, the call is blocked. When the
+the server can't be reached or doesn't answer, the call is blocked, unless
+the run limits and shared budgets it needs are marked `unreachable: allow`
+(see [When the control plane can't answer](objects/connect.md#when-the-control-plane-cant-answer)). When the
 policy can't be fetched, the hook uses a verified cached copy whose digest
 matches the lock. A missing cache, a mismatched live policy or a rejected credential
 blocks a tool call in enforcement mode. With a verified watch configuration,

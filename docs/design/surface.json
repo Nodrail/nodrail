@@ -525,6 +525,7 @@
       "tokens.types[]",
       "tool_calls",
       "unit",
+      "unreachable",
       "usd",
       "warn_at"
     ],
@@ -556,7 +557,8 @@
       "override.*",
       "per",
       "run_limit",
-      "title"
+      "title",
+      "unreachable"
     ],
     "rule file: path_lock": [
       "desc",
@@ -816,6 +818,17 @@
       "by",
       "guard",
       "reason",
+      "type"
+    ],
+    "run.unreachable": [
+      "agent",
+      "at",
+      "entries",
+      "entries[]",
+      "key",
+      "operation",
+      "step",
+      "tool",
       "type"
     ],
     "run.watched": [

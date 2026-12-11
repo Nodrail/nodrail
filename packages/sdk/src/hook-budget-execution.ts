@@ -5,6 +5,7 @@ import type { DecisionSink } from "./decision-report.ts";
 import { hookBudgetAuthority } from "./hook-budgets.ts";
 import type { LocalHookOptions } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
+import type { Reach } from "./hook-unreachable.ts";
 
 export function budgetExecution(
   sink: DecisionSink | null,
@@ -12,11 +13,14 @@ export function budgetExecution(
     env: Environment;
     policyDigest: string | null;
     fetch?: typeof fetch;
+    /** With entries marked `unreachable: allow`: what goes ahead unanswered. */
+    reach?: Reach | null;
   },
 ) {
   const claims: SharedBudgetClaim[] = [];
   return {
     async prepare(event: string, options: LocalHookOptions) {
+      let unanswered: string[] | undefined;
       const budgets =
         sink &&
         (await hookBudgetAuthority(
@@ -26,10 +30,19 @@ export function budgetExecution(
             ...config,
             destination: sink.destination,
             onClaim: (claim) => claims.push(claim),
+            onUnanswered: (ids) => {
+              unanswered = ids;
+            },
           },
           config.fetch,
         ));
-      return { ...options, budgets: budgets || undefined };
+      return {
+        ...options,
+        budgets: budgets || undefined,
+        ...(unanswered
+          ? { unanswered: [...(options.unanswered ?? []), ...unanswered] }
+          : {}),
+      };
     },
     finish(result: HookResult, copilot = false): HookResult {
       if (!claims.length) return result;

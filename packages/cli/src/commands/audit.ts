@@ -1,6 +1,8 @@
 // `nodrail runs audit`: what enforcement would have denied while the hook
 // only watched (`connect.enforce: watch`), read from this machine's run
-// ledger, grouped by the rule, gate, budget or guard that would have denied.
+// ledger, grouped by the rule, gate, budget or guard that would have denied;
+// and what went ahead while the control plane couldn't answer, grouped by
+// the entries marked `unreachable: allow` it went past.
 import { ledgerDirectory, readRuns } from "@nodrail/sdk/ledger";
 import type { Command } from "../context.ts";
 import { table } from "../format.ts";
@@ -31,6 +33,17 @@ export type AuditGroup = {
   last: string;
 };
 
+/** Calls that went ahead while the control plane couldn't answer. */
+export type UnreachableGroup = {
+  /** The entries marked `unreachable: allow` they went past; none: only stop and pause went unconfirmed. */
+  entries: string[];
+  calls: number;
+  agents: string[];
+  operations: string[];
+  first: string;
+  last: string;
+};
+
 export type Audit = {
   source: "local";
   since: Window;
@@ -39,6 +52,8 @@ export type Audit = {
   /** Runs in the window that recorded any call at all. */
   runs: number;
   groups: AuditGroup[];
+  /** Calls that went ahead while the control plane couldn't answer. */
+  unreachable: { total: number; groups: UnreachableGroup[] };
   notes: string[];
 };
 
@@ -48,7 +63,9 @@ type Runs = ReturnType<typeof readRuns>;
 export function auditOf(runs: Runs, since: Window, now: Date): Audit {
   const after = now.getTime() - WINDOWS[since] * 24 * 60 * 60 * 1000;
   const groups = new Map<string, AuditGroup>();
+  const unanswered = new Map<string, UnreachableGroup>();
   let total = 0;
+  let unreachable = 0;
   let active = 0;
   for (const { events } of runs) {
     let counted = false;
@@ -57,6 +74,22 @@ export function auditOf(runs: Runs, since: Window, now: Date): Audit {
       if (event.type === "action" && !counted) {
         counted = true;
         active += 1;
+      }
+      if (event.type === "run.unreachable") {
+        unreachable += 1;
+        const entries = [...event.entries].sort();
+        const id = entries.join("\u0000");
+        const group = unanswered.get(id) ?? {
+          entries,
+          calls: 0,
+          agents: [],
+          operations: [],
+          first: event.at,
+          last: event.at,
+        };
+        tally(group, event);
+        unanswered.set(id, group);
+        continue;
       }
       if (event.type !== "run.watched") continue;
       total += 1;
@@ -70,13 +103,7 @@ export function auditOf(runs: Runs, since: Window, now: Date): Audit {
         first: event.at,
         last: event.at,
       };
-      group.calls += 1;
-      const operation = `${event.tool} ${event.operation}`;
-      if (!group.agents.includes(event.agent)) group.agents.push(event.agent);
-      if (!group.operations.includes(operation))
-        group.operations.push(operation);
-      if (event.at < group.first) group.first = event.at;
-      if (event.at > group.last) group.last = event.at;
+      tally(group, event);
       groups.set(id, group);
     }
   }
@@ -88,8 +115,28 @@ export function auditOf(runs: Runs, since: Window, now: Date): Audit {
     groups: [...groups.values()].sort(
       (a, b) => b.calls - a.calls || (a.rule ?? "").localeCompare(b.rule ?? ""),
     ),
+    unreachable: {
+      total: unreachable,
+      groups: [...unanswered.values()].sort(
+        (a, b) =>
+          b.calls - a.calls || a.entries.join().localeCompare(b.entries.join()),
+      ),
+    },
     notes: [],
   };
+}
+
+/** One more call in a group: its agent, operation and time. */
+function tally(
+  group: Omit<AuditGroup, "rule" | "reason"> | UnreachableGroup,
+  event: { agent: string; tool: string; operation: string; at: string },
+) {
+  group.calls += 1;
+  const operation = `${event.tool} ${event.operation}`;
+  if (!group.agents.includes(event.agent)) group.agents.push(event.agent);
+  if (!group.operations.includes(operation)) group.operations.push(operation);
+  if (event.at < group.first) group.first = event.at;
+  if (event.at > group.last) group.last = event.at;
 }
 
 /** The audit of the run ledger in `cwd`, files it can't read said and left out. */
@@ -113,6 +160,15 @@ const list = (items: string[], max = 3) =>
     : items.join(", ");
 
 export function auditText(audit: Audit) {
+  const { unreachable } = audit;
+  // Nothing watched, but calls went ahead unanswered: the hook enforces,
+  // so what watch mode would have denied says nothing here.
+  if (!audit.total && unreachable.total)
+    return [
+      `${audit.source} · last ${audit.since}`,
+      ...unreachableText(unreachable),
+      ...audit.notes,
+    ].join("\n");
   const lines = [
     `${audit.source} · last ${audit.since} · ${audit.total} call${audit.total === 1 ? "" : "s"} would have been denied`,
   ];
@@ -134,10 +190,28 @@ export function auditText(audit: Audit) {
       "No calls recorded in this window. Audit mode records only where the hook watches: connect: { decide: local, enforce: watch } in nodrail.yaml, then nodrail apply.",
     );
   else lines.push("Nothing would have been denied.");
+  if (unreachable.total) lines.push("", ...unreachableText(unreachable));
   lines.push(...audit.notes);
   return lines.join("\n");
 }
 
+/** The calls that went ahead while the control plane couldn't answer. */
+function unreachableText(unreachable: Audit["unreachable"]) {
+  return [
+    `${unreachable.total} call${unreachable.total === 1 ? "" : "s"} went ahead while the control plane couldn't answer (unreachable: allow)`,
+    table([
+      ["WENT PAST", "CALLS", "AGENTS", "OPERATIONS"],
+      ...unreachable.groups.map((group) => [
+        group.entries.length
+          ? list(group.entries)
+          : "(no limit or budget; stop and pause unconfirmed)",
+        String(group.calls),
+        list(group.agents),
+        list(group.operations),
+      ]),
+    ]),
+  ];
+}
 export async function runsAudit(command: Command) {
   const audit = localAudit(
     command.io.cwd,

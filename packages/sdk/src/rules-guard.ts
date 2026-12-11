@@ -156,6 +156,7 @@ export function setupGuard(list: string): SetupGuard {
       canonicalPath(resolve(list)),
       canonicalPath(join(homedir(), ".nodrail")),
     ],
+    roots: [canonicalPath(join(homedir(), ".nodrail", "reach"))],
   };
 }
 
@@ -173,6 +174,9 @@ export function connectedSetup(file: string, home = homedir()): SetupGuard {
       ],
       root,
     ),
+    // What the hook knows of the control plane being reachable: no command
+    // may write there, by any wildcard either (hook-unreachable.ts).
+    roots: [canonicalPath(join(home, ".nodrail", "reach"))],
   };
 }
 

@@ -204,9 +204,18 @@ export const numericBudget = z
     timezone: z.string().min(1).max(64).nullable(),
     across: z.enum(["run", "environment"]),
     effect: z.literal("deny"),
+    /**
+     * Set only to go ahead uncounted when the control plane can't answer,
+     * on a budget it counts (across the environment); without it, blocks.
+     */
+    unreachable: z.literal("allow").optional(),
   })
   .strict()
   .superRefine(dayWindowIssues)
+  .refine((b) => !b.unreachable || b.across === "environment", {
+    path: ["unreachable"],
+    message: "Only a budget the control plane counts can go ahead without it",
+  })
   .refine((b) => !(b.per === "step" && b.across === "environment"), {
     path: ["across"],
     message: "A step is one machine's; share a run or day instead",

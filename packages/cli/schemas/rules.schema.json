@@ -928,6 +928,13 @@
           "otherwise": {
             "type": "string"
           },
+          "unreachable": {
+            "type": "string",
+            "enum": [
+              "deny",
+              "allow"
+            ]
+          },
           "enabled": {
             "type": "boolean"
           },
@@ -955,6 +962,7 @@
                 "source",
                 "warn_at",
                 "otherwise",
+                "unreachable",
                 "enabled"
               ]
             },
@@ -1097,6 +1105,13 @@
               "warn"
             ]
           },
+          "unreachable": {
+            "type": "string",
+            "enum": [
+              "deny",
+              "allow"
+            ]
+          },
           "override": {
             "type": "object",
             "propertyNames": {
@@ -1111,7 +1126,8 @@
                 "per",
                 "count",
                 "missing",
-                "mode"
+                "mode",
+                "unreachable"
               ]
             },
             "additionalProperties": {

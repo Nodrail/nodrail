@@ -6,6 +6,8 @@ export {
   usesGeneralForm,
   withoutVerdictRole,
 } from "./general-form.ts";
+export { unreachableAllowed, usesUnreachable } from "./unreachable-entries.ts";
+export { UNREACHABLE_ENGINE_LEVEL } from "./policy-schema.ts";
 export {
   permissionChanges,
   type PermissionChange,
