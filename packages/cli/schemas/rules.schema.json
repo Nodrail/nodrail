@@ -1088,7 +1088,8 @@
             "enum": [
               "runs",
               "sessions",
-              "dispatches"
+              "dispatches",
+              "calls"
             ]
           },
           "missing": {
@@ -1112,6 +1113,172 @@
               "allow"
             ]
           },
+          "tool": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "resource": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "exact",
+                      "prefix"
+                    ]
+                  },
+                  "list": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "list"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "any",
+                      "exact",
+                      "prefix"
+                    ]
+                  },
+                  "value": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "kind",
+                  "match"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 512
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "prefix": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 512
+                  }
+                },
+                "required": [
+                  "prefix"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "list": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                  },
+                  "match": {
+                    "type": "string",
+                    "enum": [
+                      "exact",
+                      "prefix"
+                    ]
+                  }
+                },
+                "required": [
+                  "list"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "condition": {
+            "maxItems": 20,
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "object",
+                  "properties": {
+                    "macro": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                    }
+                  },
+                  "required": [
+                    "macro"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string",
+                      "enum": [
+                        "in",
+                        "contains",
+                        "matches"
+                      ]
+                    },
+                    "list": {
+                      "type": "string",
+                      "pattern": "^[A-Za-z0-9_.-]{1,64}$"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "list"
+                  ],
+                  "additionalProperties": false
+                },
+                {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string"
+                    },
+                    "op": {
+                      "type": "string"
+                    },
+                    "value": {}
+                  },
+                  "required": [
+                    "field",
+                    "op",
+                    "value"
+                  ],
+                  "additionalProperties": false
+                }
+              ]
+            }
+          },
           "override": {
             "type": "object",
             "propertyNames": {
@@ -1127,7 +1294,12 @@
                 "count",
                 "missing",
                 "mode",
-                "unreachable"
+                "unreachable",
+                "tool",
+                "operation",
+                "resource",
+                "command",
+                "condition"
               ]
             },
             "additionalProperties": {

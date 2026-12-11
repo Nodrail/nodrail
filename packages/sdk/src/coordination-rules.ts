@@ -6,6 +6,7 @@
 // on this machine (lease-store.ts), and path locks and the rest need one.
 // No Node modules: browsers bundle this.
 import { z } from "zod";
+import { condition, resourceScope } from "./policy-schema.ts";
 import { expandBraces, globSegment } from "./secrets.ts";
 
 /** The engine level a file asks for to use run limits or path locks. */
@@ -21,9 +22,15 @@ export const runLimitScope = z.enum(runLimitScopes);
 
 /**
  * What a run limit counts: runs (a run's sessions count once), live
- * sessions, or in-flight subagent dispatches.
+ * sessions, in-flight subagent dispatches, or in-flight tool calls its
+ * matcher covers (engine level 12).
  */
-export const runLimitCounts = ["runs", "sessions", "dispatches"] as const;
+export const runLimitCounts = [
+  "runs",
+  "sessions",
+  "dispatches",
+  "calls",
+] as const;
 export type RunLimitCount = (typeof runLimitCounts)[number];
 
 /** What a run with no value for a limit's `per` gets: refused, or not counted. */
@@ -66,6 +73,43 @@ export function limitCount(limit: {
 export const countedLocally = (limit: RunLimit) =>
   limit.across === "project" && limitCount(limit) !== "runs";
 
+/**
+ * The rule file level that added `count: calls` and its matcher, which a
+ * file must ask for so an older engine refuses it instead of counting
+ * something else.
+ */
+export const CALLS_ENGINE_LEVEL = 12;
+
+/** Whether a document has a run limit that counts calls (engine level 12). */
+export const usesCallLimits = (document: object) =>
+  "run_limits" in document &&
+  Array.isArray(document.run_limits) &&
+  document.run_limits.some(
+    (limit: { count?: RunLimitCount }) => limit.count === "calls",
+  );
+
+/** Whether a limit holds a slot per tool call (`count: calls`). */
+export const countsCalls = (limit: { count?: RunLimitCount }) =>
+  limit.count === "calls";
+
+/**
+ * Which calls hold a slot of a limit that counts calls: what a rule with
+ * the same tool, operation, resource (or command) and conditions matches,
+ * compiled by the rule compiler. One entry per expansion, as a rule's.
+ */
+export const callMatch = z
+  .object({
+    toolKey: z.string().regex(/^[a-z0-9_-]{1,64}$/),
+    operationKey: z.string().regex(/^[a-z0-9_.-]{1,128}$/),
+    resource: resourceScope,
+    conditions: z.array(condition).max(20),
+  })
+  .strict();
+export type CallMatch = z.infer<typeof callMatch>;
+
+/** Most matcher expansions one limit that counts calls may carry. */
+export const MAX_CALL_MATCHES = 50;
+
 /** What a full run limit does: deny the call (the default), or let it through with a warning. */
 export const runLimitModes = ["deny", "warn"] as const;
 export type RunLimitMode = (typeof runLimitModes)[number];
@@ -94,6 +138,14 @@ export const ACTIVE_LEASE_SECONDS = 600;
  */
 export const DISPATCH_LEASE_SECONDS = 3600;
 
+/**
+ * How long a call holds its place of a limit that counts calls when its
+ * outcome never comes (its process was killed): as long as the longest
+ * shell call Claude Code runs (10 minutes). A call's outcome, or its
+ * session's turn or end, gives it back sooner.
+ */
+export const CALL_LEASE_SECONDS = 600;
+
 export const runLimit = z
   .object({
     id: key,
@@ -108,6 +160,8 @@ export const runLimit = z
     missing: z.literal("deny").optional(),
     /** Set only to warn: a limit without it denies. */
     mode: z.literal("warn").optional(),
+    /** With `count: calls`: which calls hold a slot. */
+    calls: z.array(callMatch).min(1).max(MAX_CALL_MATCHES).optional(),
     /**
      * Set only to go ahead uncounted when the control plane can't answer:
      * a limit without it blocks then (hook-unreachable.ts).
@@ -121,7 +175,13 @@ export const runLimit = z
   .refine(
     (limit) => !limitPer(limit)?.brief || limitCount(limit) === "dispatches",
     { message: "a run limit per brief field counts dispatches" },
-  );
+  )
+  .refine((limit) => countsCalls(limit) === (limit.calls !== undefined), {
+    message: "a run limit that counts calls says which, and only it does",
+  })
+  .refine((limit) => !countsCalls(limit) || limit.across !== "environment", {
+    message: "a run limit that counts calls is counted on this machine",
+  });
 export type RunLimit = z.infer<typeof runLimit>;
 
 /** Globs one path lock may hold. */
@@ -257,6 +317,7 @@ const UNITS: Record<RunLimitCount, [string, string]> = {
   runs: ["run", "runs"],
   sessions: ["session", "live sessions"],
   dispatches: ["dispatch", "subagent dispatches"],
+  calls: ["call", "calls"],
 };
 
 /** Why a call with no value for a limit's `per` is refused, and how to give it one. */
@@ -294,6 +355,11 @@ function holderReason(limit: FullRunLimit) {
     return {
       oldest,
       free: `It is given back when that dispatch finishes or its session stops or ends; ${lapse}${ended}`,
+    };
+  if (count === "calls")
+    return {
+      oldest,
+      free: `It is given back when that call finishes or its session's turn ends; else its lease runs out ${within(holder.expires_in_seconds)} from now.${ended}`,
     };
   const stop = holder.run
     ? `Stop that run (nodrail stop ${holder.run} --reason <why>)`

@@ -1,0 +1,103 @@
+// Compiling a run limit that counts calls (engine level 12): its matcher,
+// compiled by the rule compiler as a rule with the same fields would be.
+// The rest of a run limit is compiled in compile-coordination.ts.
+import type { z } from "zod";
+import {
+  CALLS_ENGINE_LEVEL,
+  MAX_CALL_MATCHES,
+  callMatch,
+} from "./coordination-rules.ts";
+import type { Compiling, RunLimitEntry } from "./compile-coordination.ts";
+import type { RuleCompiler } from "./compile-runs.ts";
+
+/** The fields a limit that counts calls says which calls by. */
+const MATCH_FIELDS = [
+  "tool",
+  "operation",
+  "resource",
+  "command",
+  "condition",
+] as const;
+
+/**
+ * Which calls a limit that counts calls holds a slot for: its matcher,
+ * compiled as a rule with the same fields would be (deny semantics, so a
+ * missing parameter still counts the call); null for another limit, or
+ * the first problem and where.
+ */
+export function callsOf(
+  name: string,
+  entry: RunLimitEntry,
+  { levels, rules }: Compiling,
+):
+  | { matches: z.infer<typeof callMatch>[] }
+  | { problem: [(string | number)[][], string] }
+  | null {
+  const set = MATCH_FIELDS.filter((field) => entry[field] !== undefined);
+  if (entry.count !== "calls")
+    return set.length
+      ? {
+          problem: [
+            [[set[0]!]],
+            `${set.join(", ")} say which calls a limit counts: set count: calls.`,
+          ],
+        }
+      : null;
+  if ((levels?.get(entry.file) ?? 0) < CALLS_ENGINE_LEVEL)
+    return {
+      problem: [
+        [["count"]],
+        `count: calls needs required_engine_version: ${CALLS_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+      ],
+    };
+  if (entry.across === "environment")
+    return {
+      problem: [
+        [["across"]],
+        "a limit that counts calls is counted by the hook on this machine: across project or machine, not environment.",
+      ],
+    };
+  if (!set.length || !rules)
+    return {
+      problem: [
+        [["count"]],
+        "a limit that counts calls says which, with the fields a rule matches by: command, or tool, operation and resource (and condition).",
+      ],
+    };
+  const asRule = {
+    ...Object.fromEntries(set.map((field) => [field, entry[field]])),
+    effect: "deny",
+    file: entry.file,
+    line: entry.line,
+    column: entry.column,
+    locate: entry.locate,
+  } as Parameters<RuleCompiler["compile"]>[1];
+  const problem = rules.compiler.problem(name, asRule);
+  if (problem)
+    return {
+      problem: [
+        problem.paths,
+        problem.message.replace(/^Rule "[^"]*":? ?/, "its matcher: "),
+      ],
+    };
+  const matches = rules.compiler
+    .compile(name, asRule, rules.compiling)
+    .map(({ output }) =>
+      callMatch.parse({
+        toolKey: output.toolKey,
+        operationKey: output.operationKey,
+        resource: output.resource,
+        conditions: output.conditions,
+      }),
+    );
+  if (!matches.length)
+    return { problem: [[["count"]], "its matcher matches no call."] };
+  if (matches.length > MAX_CALL_MATCHES)
+    return {
+      problem: [
+        [["command"], ["resource"]],
+        `its matcher expands to ${matches.length} matches; at most ${MAX_CALL_MATCHES}.`,
+      ],
+    };
+  return { matches };
+}

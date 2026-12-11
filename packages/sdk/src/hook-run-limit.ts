@@ -10,8 +10,18 @@ import { randomUUID } from "node:crypto";
 import { nonEmptyText, type HookResult } from "./actions.ts";
 import { deniesCall } from "./hook-touches.ts";
 import {
+  callEnd,
+  callStart,
+  countsCallsHere,
+  heldBy,
+  holdsSlot,
+  perCall,
+  subagentEnd,
+} from "./call-limits.ts";
+import {
   COORDINATION_NEEDS_CONNECTION,
   countedLocally,
+  countsCalls,
   limitCount,
   limitPer,
   runLimitReason,
@@ -29,6 +39,7 @@ import {
   renewLeases,
   type FullLease,
   type LeaseClaim,
+  type LeaseRelease,
 } from "./lease-store.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import {
@@ -36,7 +47,6 @@ import {
   combined,
   dispatchValues,
   said,
-  cannotDispatch,
   valueOf,
   type RunLimitAnswer,
 } from "./limit-values.ts";
@@ -149,23 +159,24 @@ function runOf(
 
 type Claim = LeaseClaim & { of: RunLimit };
 
+type Claiming = {
+  document: PolicyDocument;
+  keys: Record<string, string>;
+  start: ReturnType<typeof dispatchStart>;
+  /** The call a limit that counts calls holds a slot for. */
+  call: ReturnType<typeof callStart> | null;
+};
+
 /** What each limit claims for the call, and the ones that refuse it first. */
-function claimsOf(
-  asked: RunLimit[],
-  input: {
-    document: PolicyDocument;
-    keys: Record<string, string>;
-    start: ReturnType<typeof dispatchStart>;
-  },
-) {
+function claimsOf(asked: RunLimit[], input: Claiming) {
   const answers: RunLimitAnswer[] = [];
   const claims: Claim[] = [];
   const { start } = input;
   const counted = start && !("unsupported" in start) ? start : null;
   for (const limit of asked) {
-    const count = limitCount(limit);
-    if (count === "dispatches" && start && "unsupported" in start) {
-      answers.push(cannotDispatch(limit, start));
+    const held = heldBy(limit, input);
+    if ("answer" in held) {
+      answers.push(held.answer);
       continue;
     }
     const valued = valueOf(limit, { ...input, start: counted });
@@ -174,9 +185,14 @@ function claimsOf(
     const field = limitPer(limit)?.brief;
     claims.push({
       of: limit,
-      limit: { id: limit.id, max: limit.max, mode: limit.mode, count },
+      limit: {
+        id: limit.id,
+        max: limit.max,
+        mode: limit.mode,
+        count: limitCount(limit),
+      },
       value: valued.value,
-      ...(count === "dispatches" && counted ? { call: counted.call } : {}),
+      ...held,
       ...(field !== undefined && valued.raw !== undefined
         ? { legacy: legacyGroup(limit.id, field, valued.raw) }
         : {}),
@@ -213,13 +229,21 @@ function countHere(
   limits: RunLimit[],
   place: Here,
 ): RunLimitAnswer {
-  const start =
-    event.hook_event_name === "PreToolUse"
-      ? dispatchStart(event, place.host)
-      : null;
+  const pre = event.hook_event_name === "PreToolUse";
+  const start = pre ? dispatchStart(event, place.host) : null;
+  // A limit that counts calls asks only of a call its matcher covers.
+  const holding = pre
+    ? limits.filter(
+        (limit) =>
+          countsCalls(limit) && holdsSlot(limit, event, place.host, place.now),
+      )
+    : [];
+  const call = holding.length ? callStart(event) : null;
   // Dispatch limits say nothing of a call that starts none.
-  const asked = limits.filter(
-    (limit) => limitCount(limit) !== "dispatches" || start,
+  const asked = limits.filter((limit) =>
+    countsCalls(limit)
+      ? holding.includes(limit)
+      : limitCount(limit) !== "dispatches" || start,
   );
   if (!asked.length) return (renew(event, place), {});
   const named = runOf(event, asked, place);
@@ -228,6 +252,7 @@ function countHere(
     document: place.document,
     keys: named.keys,
     start,
+    call,
   });
   // Refused before counting: nothing is taken.
   if (answers.some((answer) => answer.refusal)) return combined(answers);
@@ -240,9 +265,10 @@ function countHere(
       now: place.now,
       claims,
       counted: limits
-        .filter((limit) => limitCount(limit) !== "dispatches")
+        .filter((limit) => !perCall(limit))
         .map((limit) => limit.id),
       attempt: place.attemptId,
+      agent: nonEmptyText(event.agent_id) ?? undefined,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
       keyLimits: keyLimitsOf(place.document),
     });
@@ -271,25 +297,36 @@ function giveBack(
   event: Record<string, unknown>,
   env: Environment,
   keyLimits?: readonly KeyLimitOf[],
+  calls = false,
 ) {
-  const ended = dispatchEnd(event);
+  // Any call's outcome ends its place, when a limit here counts calls.
+  const ended = dispatchEnd(event) ?? (calls ? callEnd(event) : null);
   const turn = turnEnd(event);
-  if (!ended && !turn) return null;
+  const subagent = subagentEnd(event);
+  if (!ended && !turn && !subagent) return null;
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  const session = ended?.session ?? turn!;
+  const release: LeaseRelease = ended
+    ? { session: ended.session, call: ended.call }
+    : turn
+      ? { session: turn, dispatches: event.hook_event_name !== "SessionEnd" }
+      : subagent!;
   try {
-    const directory = nodrailDirectory(cwd, env);
-    releaseLeases(
-      directory,
-      ended
-        ? { session, call: ended.call }
-        : { session, dispatches: event.hook_event_name !== "SessionEnd" },
-      keyLimits,
-    );
+    releaseLeases(nodrailDirectory(cwd, env), release, keyLimits);
     return null;
   } catch (error) {
     return `Nodrail: a run limit lease couldn't be given back (${(error as Error).message}); it stays counted until it runs out.\n`;
   }
+}
+
+/**
+ * A subagent's stop gives back what its calls hold; what can't be given
+ * back is said. Asked before its step is recorded, as a step can't always be.
+ */
+export function releaseSubagentCalls(
+  event: Record<string, unknown>,
+  env: Environment,
+) {
+  return subagentEnd(event) ? giveBack(event, env) : null;
 }
 
 /** A dispatch's outcome gives its lease back; what can't be given back is said. */
@@ -297,8 +334,14 @@ export function releaseDispatchOutcome(
   event: Record<string, unknown>,
   place: { env: Environment; document?: PolicyDocument },
 ) {
-  return dispatchEnd(event)
-    ? giveBack(event, place.env, place.document && keyLimitsOf(place.document))
+  const calls = !!place.document && countsCallsHere(place.document);
+  return dispatchEnd(event) || (calls && callEnd(event))
+    ? giveBack(
+        event,
+        place.env,
+        place.document && keyLimitsOf(place.document),
+        calls,
+      )
     : null;
 }
 
@@ -357,7 +400,8 @@ export function runLimitGate(
   if (!event || !SIGNS_OF_LIFE.has(name)) return {};
   const env = place.env ?? process.env;
   const here = limits.filter(countedLocally);
-  if (here.length) giveBack(event, env, keyLimitsOf(place.document));
+  if (here.length)
+    giveBack(event, env, keyLimitsOf(place.document), here.some(countsCalls));
   if (name === "SessionEnd") return {};
   const answers = notCountedHere(event, limits, place.host);
   const attemptId = randomUUID();

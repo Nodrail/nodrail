@@ -12,6 +12,8 @@ import {
   readsQueries,
   REMOTE_CONNECTION_ENGINE_LEVEL,
   UNREACHABLE_ENGINE_LEVEL,
+  CALLS_ENGINE_LEVEL,
+  usesCallLimits,
   usesGeneralForm,
   usesUnreachable,
   type Catalog,
@@ -139,30 +141,41 @@ const HEADER = `# Written by \`nodrail add\` and \`nodrail policy lock\`. Commit
  * effective policy uses level 6 syntax (document version 5), or 7 once it
  * has a requirement with only `where` or a receipt with no verdict role,
  * 9 once a connection is a remote server, 10 once a gate reads a saved
- * query, and 11 once a run limit or budget says `unreachable: allow`. A
- * project that uses none of it keeps its lock byte for byte.
+ * query, 11 once a run limit or budget says `unreachable: allow`, and 12
+ * once a run limit counts calls. A project that uses none of it keeps its
+ * lock byte for byte.
  */
 function engineFor(effective: string | null, resolution: ProjectResolution) {
   const compiled = effective
     ? compilePolicies([{ name: "effective.yaml", text: effective }])
     : null;
-  if (compiled?.ok && usesUnreachable(compiled.document))
-    return UNREACHABLE_ENGINE_LEVEL;
-  if (
-    compiled?.ok &&
-    (readsQueries(compiled.document) || readsHistory(compiled.document))
-  )
-    return QUERY_ENGINE_LEVEL;
+  const document = compiled?.ok ? compiled.document : null;
+  // The newest syntax first: a lock asks for the highest level it uses.
+  const newest = document
+    ? NEWER_LEVELS.find(([uses]) => uses(document))
+    : undefined;
+  if (newest) return newest[1];
   if (resolution.setup.connections.some((each) => isRemote(each.spec)))
     return REMOTE_CONNECTION_ENGINE_LEVEL;
   if (!compiled) return ACCOUNTABLE_ENGINE_LEVEL;
-  if (compiled.ok && usesGeneralForm(compiled.document))
-    return GENERAL_ENGINE_LEVEL;
-  return compiled.ok &&
-    compiled.document.version === COORDINATED_DOCUMENT_VERSION
+  if (document && usesGeneralForm(document)) return GENERAL_ENGINE_LEVEL;
+  return document?.version === COORDINATED_DOCUMENT_VERSION
     ? COORDINATION_ENGINE_LEVEL
     : ACCOUNTABLE_ENGINE_LEVEL;
 }
+
+type CompiledDocument = Extract<
+  ReturnType<typeof compilePolicies>,
+  { ok: true }
+>["document"];
+
+/** Policy syntax newer than a remote connection's level, newest first. */
+const NEWER_LEVELS: [(document: CompiledDocument) => boolean, number][] = [
+  [usesCallLimits, CALLS_ENGINE_LEVEL],
+  [usesUnreachable, UNREACHABLE_ENGINE_LEVEL],
+  [readsQueries, QUERY_ENGINE_LEVEL],
+  [readsHistory, QUERY_ENGINE_LEVEL],
+];
 
 /** The lock for a resolved project. Same inputs, same bytes, on any machine. */
 export function lockFor(input: {

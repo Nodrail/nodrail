@@ -31,15 +31,15 @@ tools. Every change to this repository follows that split.
 
 ## The primitives
 
-| Primitive | What a team declares | What the engine does |
-|---|---|---|
-| Shape | Fields with types, allowed values, `share`, `classification` | Validates receipts, evidence and briefs; keeps only what may leave |
-| Source | Which adapter or command produces data: host hooks, `checks:`, CI, env, brief or branch | Records what was observed, bound to the run and the code revision |
-| Key | `keys: { <name>: { from: [...], pattern } }` | Extracts and pins a value per run |
-| Gate | `requires: { receipt or evidence, where }` | Opens only on matching, valid, current data |
-| Limit | What to count, `per` which field or key, `max`, `missing`, `mode` | Counts live work per value, locally and in Cloud |
-| Budget | What to `sum`, `per` which field, the window | Holds work when the sum passes the limit |
-| Read | Filters, `group_by`, measures | Lists and aggregates any declared field, the same way locally, in Cloud and over MCP |
+| Primitive | What a team declares                                                                                                             | What the engine does                                                                 |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
+| Shape     | Fields with types, allowed values, `share`, `classification`                                                                     | Validates receipts, evidence and briefs; keeps only what may leave                   |
+| Source    | Which adapter or command produces data: host hooks, `checks:`, CI, env, brief or branch                                          | Records what was observed, bound to the run and the code revision                    |
+| Key       | `keys: { <name>: { from: [...], pattern } }`                                                                                     | Extracts and pins a value per run                                                    |
+| Gate      | `requires: { receipt or evidence, where }`                                                                                       | Opens only on matching, valid, current data                                          |
+| Limit     | What to count (runs, sessions, dispatches, or calls a rule's matcher covers), `per` which field or key, `max`, `missing`, `mode` | Counts live work per value, locally and in Cloud                                     |
+| Budget    | What to `sum`, `per` which field, the window                                                                                     | Holds work when the sum passes the limit                                             |
+| Read      | Filters, `group_by`, measures                                                                                                    | Lists and aggregates any declared field, the same way locally, in Cloud and over MCP |
 
 ## Checking a change
 

@@ -21,11 +21,9 @@ export function hostLosses(
   const members = setup.agents.filter((agent) =>
     setup.team!.members.includes(agent.name),
   );
-  const limits = uncountedDispatches(
-    effectiveDocument(effective),
-    runtime,
-    setup.runtimes,
-  );
+  const document = effectiveDocument(effective);
+  const limits = uncountedDispatches(document, runtime, setup.runtimes);
+  const calls = runtime === "codex" ? codexCallNotes(document) : [];
   const agents =
     runtime === "codex"
       ? codexLosses(members)
@@ -36,7 +34,7 @@ export function hostLosses(
   const usage =
     runtime === "codex" && agentUsage(setup) ? [CODEX_USAGE_NOTE] : [];
   return {
-    notes: [...agents, ...limits.notes, ...usage],
+    notes: [...agents, ...limits.notes, ...calls, ...usage],
     problems: limits.problems,
   };
 }
@@ -80,4 +78,19 @@ export function uncountedDispatches(
     ),
     problems: [],
   };
+}
+
+/**
+ * Codex has no PostToolUseFailure: a call a limit counts that fails keeps
+ * its place until its turn ends or its lease runs out (10 minutes). Said
+ * in advance, never found out.
+ */
+export function codexCallNotes(document: PolicyDocument | null) {
+  if (!document) return [];
+  return runLimitsOf(document)
+    .filter((limit) => limitCount(limit) === "calls")
+    .map(
+      ({ id }) =>
+        `Run limit ${id} counts calls, and Codex doesn't report a failed call: one that fails keeps its place until its turn ends or for 10 minutes.`,
+    );
 }

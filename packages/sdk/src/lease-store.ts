@@ -11,7 +11,7 @@
 // another value, a run stopped (`nodrail stop`). Changed under one lock and
 // written whole (temporary file, then rename), so a reader never sees half
 // a store; values and session ids are kept only as digests.
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import {
   mkdirSync,
   readFileSync,
@@ -20,72 +20,37 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
 import { z } from "zod";
-import {
-  ACTIVE_LEASE_SECONDS,
-  DISPATCH_LEASE_SECONDS,
-  type RunLimitCount,
-} from "./coordination-rules.ts";
+import { type RunLimitCount } from "./coordination-rules.ts";
 import { carryOver, leasesToCarry, type KeyLimitOf } from "./lease-carry.ts";
 import { LOCK_WAIT_MS } from "./ledger.ts";
 import { LockTakenOver } from "./lock-holder.ts";
 import { withProcessLock } from "./local-lock.ts";
 import { sessionRef } from "./session-ref.ts";
+import {
+  LEASE_REF,
+  digest,
+  fileOf,
+  current,
+  entryShape,
+  storeShape,
+  MAX_LEASES,
+  seenOf,
+  BUSY,
+  type Lease,
+} from "./lease-entry.ts";
+export {
+  LEASE_REF,
+  type Lease,
+  digest,
+  fileOf,
+  leaseRef,
+  leaseExpiry,
+  current,
+} from "./lease-entry.ts";
 
 /** How often a sign of life rewrites a session's leases. */
 export const RENEW_SECONDS = 60;
-
-const hex64 = z.string().regex(/^[0-9a-f]{64}$/);
-/** A session as a person names it to `nodrail leases release`. */
-export const LEASE_REF = /^[0-9a-f]{12}$/;
-
-const entryShape = z.object({
-  limit: z.string().min(1).max(63),
-  /** The value's digest. */
-  value: hex64,
-  /** The session's ref (sessionRef). */
-  session: z.string().regex(/^[0-9a-f]{32}$/),
-  run: z.string().min(1).max(200),
-  /** A dispatch's tool call, by digest; none for a session's own lease. */
-  call: hex64.optional(),
-  /** The admission that took it, by digest, to roll it back. */
-  attempt: hex64.optional(),
-  started_at: z.iso.datetime(),
-  seen_at: z.iso.datetime(),
-});
-// Fields a later nodrail adds are read past, and dropped when rewritten.
-export type Lease = z.infer<typeof entryShape>;
-const MAX_LEASES = 10000;
-const storeShape = z.object({
-  leases: z.array(entryShape).max(MAX_LEASES),
-});
-
-export const digest = (value: string) =>
-  createHash("sha256").update(value, "utf8").digest("hex");
-export const fileOf = (directory: string) => join(directory, "leases.json");
-const BUSY = "The run limit leases are busy";
-/** How long a lease holds after its session's last sign of life. */
-const windowOf = (lease: Lease) =>
-  (lease.call === undefined ? ACTIVE_LEASE_SECONDS : DISPATCH_LEASE_SECONDS) *
-  1000;
-
-/** The short ref of a session, as refusals and `nodrail leases list` show it. */
-export const leaseRef = (sessionId: string) =>
-  sessionRef(sessionId).slice(0, 12);
-
-const seenOf = (lease: Lease) => Date.parse(lease.seen_at);
-export const leaseExpiry = (lease: Lease) => seenOf(lease) + windowOf(lease);
-
-/**
- * Whether a lease still holds: its session was seen within a lease, and no
- * further ahead than one (a clock far ahead wrote it, or this one went
- * back), so no clock can keep a value held for good.
- */
-export const current = (lease: Lease, now: Date) => {
-  const left = leaseExpiry(lease) - now.getTime();
-  return left > 0 && left <= 2 * windowOf(lease);
-};
 
 export function read(file: string): Lease[] {
   let text: string;
@@ -212,6 +177,8 @@ type Admitting = {
    */
   counted: readonly string[];
   attempt?: string;
+  /** The subagent making this call (its host agent id), if not the main agent. */
+  agent?: string;
   /** Whether a lease's run was stopped: it has let go. */
   stopped?: (run: string) => boolean;
   /** The limits counted per key here, to carry an earlier nodrail's leases. */
@@ -221,7 +188,9 @@ type Admitting = {
 /** What fills one claim's (limit, value) ahead of this call. */
 function standing(leases: Lease[], claim: LeaseClaim, mine: Mine) {
   const value = digest(claim.value);
-  const dispatches = claim.limit.count === "dispatches";
+  // Places held per tool call: a dispatch's, or a counted call's.
+  const dispatches =
+    claim.limit.count === "dispatches" || claim.limit.count === "calls";
   const held = leases
     .filter(
       (lease) =>
@@ -332,7 +301,7 @@ function admitted(stored: Lease[], input: Admitting) {
   const refused = denies.length > 0;
   // Refused for its session (not one dispatch): it holds no place at all.
   const sessionRefused = denies.some(
-    ({ limit }) => limit.count !== "dispatches",
+    ({ limit }) => limit.count !== "dispatches" && limit.count !== "calls",
   );
   const counted = new Set(input.counted);
   const at = now.toISOString();
@@ -351,7 +320,9 @@ function admitted(stored: Lease[], input: Admitting) {
         return [];
       }
     }
-    if (!due(lease)) return [lease];
+    // A call's lease is never renewed: it runs out CALL_LEASE_SECONDS after
+    // its call started, whatever else its session does meanwhile.
+    if (lease.kind === "call" || !due(lease)) return [lease];
     changed = true;
     return [{ ...lease, run: lease.call ? lease.run : input.run, seen_at: at }];
   });
@@ -366,6 +337,10 @@ function admitted(stored: Lease[], input: Admitting) {
         session: mine.session,
         run: input.run,
         ...(claim.call ? { call: digest(claim.call) } : {}),
+        ...(claim.limit.count === "calls" ? { kind: "call" as const } : {}),
+        ...(claim.limit.count === "calls" && input.agent
+          ? { agent: digest(input.agent) }
+          : {}),
         ...(input.attempt ? { attempt: digest(input.attempt) } : {}),
         started_at: at,
         seen_at: at,
@@ -414,11 +389,13 @@ export function renewLeases(
   keyLimits?: readonly KeyLimitOf[],
 ): number {
   const session = sessionRef(sessionId);
+  // A call's lease is never renewed (see admitted).
+  const renews = (lease: Lease) =>
+    lease.session === session && lease.kind !== "call";
   const due = (leases: Lease[]) =>
     leases.some(
       (lease) =>
-        lease.session === session &&
-        seenOf(lease) + RENEW_SECONDS * 1000 <= now.getTime(),
+        renews(lease) && seenOf(lease) + RENEW_SECONDS * 1000 <= now.getTime(),
     );
   try {
     if (!leasesToCarry(directory) && !due(read(fileOf(directory)))) return 0;
@@ -430,10 +407,10 @@ export function renewLeases(
     (leases) => {
       if (!due(leases)) return { leases: null, result: 0 };
       const at = now.toISOString();
-      const mine = leases.filter((lease) => lease.session === session).length;
+      const mine = leases.filter(renews).length;
       return {
         leases: leases.map((lease) =>
-          lease.session === session ? { ...lease, seen_at: at } : lease,
+          renews(lease) ? { ...lease, seen_at: at } : lease,
         ),
         result: mine,
       };
@@ -445,9 +422,14 @@ export function renewLeases(
 /** Busy on every try: a hook that holds the lock this long is stuck. */
 const RELEASE_TRIES = 3;
 
-/** What to give back: a session's (by id or short ref), a dispatch's, or an admission's. */
+/**
+ * What to give back: a session's (by id or short ref); with `dispatches`,
+ * only what its main agent's tool calls hold, as its turn ends; a
+ * subagent's calls, as it stops; a dispatch's; or an admission's.
+ */
 export type LeaseRelease =
   | { session: string; dispatches?: boolean }
+  | { session: string; agent: string }
   | { session: string; call: string }
   | { attempt: string };
 
@@ -464,8 +446,14 @@ function matcher(release: LeaseRelease) {
     const call = digest(release.call);
     return (lease: Lease) => mine(lease) && lease.call === call;
   }
+  if ("agent" in release) {
+    const agent = digest(release.agent);
+    return (lease: Lease) => mine(lease) && lease.agent === agent;
+  }
   return (lease: Lease) =>
-    mine(lease) && (!release.dispatches || lease.call !== undefined);
+    mine(lease) &&
+    (!release.dispatches ||
+      (lease.call !== undefined && lease.agent === undefined));
 }
 
 /**

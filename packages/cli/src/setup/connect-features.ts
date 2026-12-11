@@ -1,5 +1,9 @@
-import { compilePolicies, readsQueries } from "@nodrail/sdk/yaml";
-import { GATE_QUERY_FEATURE } from "@nodrail/sdk/protocol";
+import {
+  compilePolicies,
+  readsQueries,
+  usesCallLimits,
+} from "@nodrail/sdk/yaml";
+import { GATE_QUERY_FEATURE, LIMIT_CALLS_FEATURE } from "@nodrail/sdk/protocol";
 import type { LiveRules, NodrailApi } from "../api.ts";
 
 /**
@@ -13,11 +17,16 @@ export async function unservedFeature(
   live: () => Promise<Pick<LiveRules, "features">>,
 ): Promise<string | null> {
   const compiled = compilePolicies([{ name: "effective.yaml", text: yaml }]);
+  if (!compiled.ok) return null;
+  const queries = readsQueries(compiled.document);
+  const calls = usesCallLimits(compiled.document);
   // The server is asked only when the policy needs something of it.
-  if (!compiled.ok || !readsQueries(compiled.document)) return null;
+  if (!queries && !calls) return null;
   const features = new Set((await live()).features ?? []);
-  if (!features.has(GATE_QUERY_FEATURE))
+  if (queries && !features.has(GATE_QUERY_FEATURE))
     return `A gate here requires a saved query (requires[].query), which this control plane can't decide: it doesn't list ${GATE_QUERY_FEATURE}. Each machine's hook decides it from its own run ledger; to publish it, upgrade the control plane once it does, or keep the gate out of the policy you publish.`;
+  if (calls && !features.has(LIMIT_CALLS_FEATURE))
+    return `A run limit here counts calls (count: calls), which this control plane can't count: it doesn't list ${LIMIT_CALLS_FEATURE}. A hook without a control plane counts it on its machine; to publish it, upgrade the control plane once it does, or keep the limit out of the policy you publish.`;
   return null;
 }
 
