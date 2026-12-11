@@ -289,6 +289,116 @@
               ]
             }
           },
+          "url": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "headers": {
+            "default": {},
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$"
+            },
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fromEnv": {
+                          "type": "string",
+                          "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                        }
+                      },
+                      "required": [
+                        "fromEnv"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "fromKeychain": {
+                          "type": "object",
+                          "properties": {
+                            "service": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            },
+                            "account": {
+                              "type": "string",
+                              "minLength": 1,
+                              "maxLength": 200
+                            }
+                          },
+                          "required": [
+                            "service"
+                          ],
+                          "additionalProperties": false
+                        }
+                      },
+                      "required": [
+                        "fromKeychain"
+                      ],
+                      "additionalProperties": false
+                    }
+                  ]
+                }
+              ]
+            }
+          },
+          "bearer": {
+            "anyOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "fromEnv": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z_][A-Za-z0-9_]{0,127}$"
+                  }
+                },
+                "required": [
+                  "fromEnv"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "fromKeychain": {
+                    "type": "object",
+                    "properties": {
+                      "service": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      },
+                      "account": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 200
+                      }
+                    },
+                    "required": [
+                      "service"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "fromKeychain"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
           "operations": {
             "type": "object",
             "propertyNames": {
@@ -341,7 +451,6 @@
           }
         },
         "required": [
-          "command",
           "operations"
         ],
         "additionalProperties": false

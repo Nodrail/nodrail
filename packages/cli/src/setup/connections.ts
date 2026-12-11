@@ -1,7 +1,8 @@
 import { launcher } from "./launcher.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { pluginCalls } from "@nodrail/sdk/yaml";
+import { isRemote, pluginCalls } from "@nodrail/sdk/yaml";
+import { remoteHeaders, remoteTools } from "../connectors/mcp-http.ts";
 import type {
   ConnectionSpec,
   ProjectSetup,
@@ -20,6 +21,7 @@ import type { CompiledContracts } from "../contracts/engine.ts";
 import { commandForDisplay } from "../format.ts";
 import { askServer } from "./json-lines.ts";
 import type { DesiredFile } from "./team-files.ts";
+import { mediatedContracts } from "./mediated.ts";
 import { basename, join, resolve } from "node:path";
 
 /**
@@ -104,6 +106,7 @@ export const runnerArgs = (file: string, name: string) => [
 
 /** Resolve the built-in CLI in the generated copy, without changing the declaration. */
 function connectionLaunch(spec: ConnectionSpec): ConnectionSpec {
+  if (spec.command === undefined) return spec;
   return spec.command === "nodrail"
     ? {
         ...spec,
@@ -146,45 +149,6 @@ export function connectionsFile(
   };
 }
 
-/**
- * What each connection with a declared `input` or `output` is checked
- * against, as `nodrail connection run` reads it: its bindings and their
- * compiled shapes, pinned by digest, in the file apply writes. Null when no
- * connection declares one, so that file stays as it was.
- */
-export function mediatedContracts(
-  names: string[],
-  contracts: CompiledContracts | null,
-): Record<string, ConnectionContracts> | null {
-  const found: Record<string, ConnectionContracts> = {};
-  for (const name of names) {
-    const bindings = (contracts?.bindings ?? []).filter(
-      (b) =>
-        (b.surface === "S03" || b.surface === "S04") &&
-        b.shape !== null &&
-        b.name.slice(b.name.indexOf(":") + 1).startsWith(`${name}.`),
-    );
-    if (bindings.length === 0) continue;
-    found[name] = {
-      bindings: bindings.map(({ name: binding, surface, shape }) => ({
-        name: binding,
-        surface,
-        shape,
-      })),
-      shapes: Object.fromEntries(
-        bindings.map((b) => [b.shape!, contracts!.shapes[b.shape!]!]),
-      ),
-    };
-  }
-  return Object.keys(found).length > 0 ? found : null;
-}
-
-/** A connection's slice of the compiled contracts: enough to mediate it. */
-export type ConnectionContracts = {
-  bindings: { name: string; surface: string; shape: string | null }[];
-  shapes: Record<string, CompiledContracts["shapes"][string]>;
-};
-
 /** Whether a plugin brings a server whose calls the hook must read. */
 const pluginServers = (setup: Partial<Pick<ProjectSetup, "plugins">>) =>
   (setup.plugins ?? []).some(
@@ -193,7 +157,11 @@ const pluginServers = (setup: Partial<Pick<ProjectSetup, "plugins">>) =>
 
 /** The names a host must pass through for `fromEnv` secrets to reach it. */
 export const envNames = (spec: ConnectionSpec) =>
-  Object.values(spec.env).flatMap((value) =>
+  [
+    ...Object.values(spec.env),
+    ...Object.values(spec.headers),
+    ...(spec.bearer ? [spec.bearer] : []),
+  ].flatMap((value) =>
     typeof value === "object" && "fromEnv" in value ? [value.fromEnv] : [],
   );
 
@@ -260,7 +228,11 @@ export function secretChecks(
     users.set(key, entry);
   };
   for (const { name, spec } of setup.connections)
-    for (const value of Object.values(spec.env))
+    for (const value of [
+      ...Object.values(spec.env),
+      ...Object.values(spec.headers),
+      ...(spec.bearer ? [spec.bearer] : []),
+    ])
       add(value, `connection ${name}`);
   for (const value of Object.values(setup.telemetry?.traces?.headers ?? {}))
     add(value, "the telemetry sender");
@@ -283,7 +255,20 @@ export function secretChecks(
  * command line, and its environment by name, secrets marked.
  */
 export function connectionLine({ name, spec }: SetupConnection) {
-  const command = commandForDisplay([spec.command, ...spec.args]);
+  if (spec.url !== undefined) {
+    const headers = [
+      ...(spec.bearer
+        ? [`a bearer token (secret ${secretName(spec.bearer)})`]
+        : []),
+      ...Object.entries(spec.headers).map(([key, value]) =>
+        typeof value !== "string"
+          ? `${key} (secret ${secretName(value)})`
+          : key,
+      ),
+    ];
+    return `${name}: calls the remote server ${spec.url}, the only URL it reaches${headers.length > 0 ? `; sends ${headers.join(", ")}` : ""}. Operations: ${Object.keys(spec.operations).join(", ")}`;
+  }
+  const command = commandForDisplay([spec.command!, ...spec.args]);
   const env = Object.entries(spec.env).map(([key, value]) =>
     typeof value !== "string"
       ? `${key} (secret ${secretName(value)})`
@@ -316,6 +301,7 @@ const RUNNERS: Record<string, { pinned: RegExp; example: string }> = {
  * `--package` and `-p` name it too.
  */
 function fetchedPackage(spec: ConnectionSpec) {
+  if (spec.command === undefined) return null;
   const runner = RUNNERS[basename(spec.command)];
   if (!runner) return null;
   const args = spec.args;
@@ -440,9 +426,15 @@ function listTools(input: {
   spec: ConnectionSpec;
   env: Env;
 }): Promise<Tool[]> {
+  if (isRemote(input.spec))
+    return remoteTools(
+      input.spec.url,
+      remoteHeaders(input.spec, input.env),
+      HEALTH_TIMEOUT,
+    );
   const { command, args } = connectionLaunch(input.spec);
   return askServer<Tool[]>({
-    command,
+    command: command!,
     args,
     cwd: input.root,
     env: connectionEnv(input.spec, input.env, input.root),

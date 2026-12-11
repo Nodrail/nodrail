@@ -198,7 +198,14 @@ const digest = (content: Buffer) =>
 function uniqueServers(servers: FoundServer[], plan: ImportPlan) {
   const byName = new Map<string, FoundServer>();
   const said = (server: FoundServer) =>
-    JSON.stringify([server.command, server.args, server.env]);
+    JSON.stringify([
+      server.command,
+      server.args,
+      server.env,
+      server.url,
+      server.headers,
+      server.bearer,
+    ]);
   for (const server of servers) {
     const earlier = byName.get(server.name);
     if (!earlier) byName.set(server.name, server);
@@ -235,7 +242,7 @@ function connectionOf(
   plan: ImportPlan,
 ) {
   plan.losses.push(...server.losses);
-  if (server.command === null) return null;
+  if (server.command === null && server.url === null) return null;
   if (!NAME.test(name)) {
     plan.losses.push(
       `${server.from}: server ${name} isn't a Nodrail name, so it isn't carried`,
@@ -249,11 +256,21 @@ function connectionOf(
     );
     return null;
   }
+  const declared = Object.fromEntries(operations.map((op) => [op, {}]));
+  if (server.url !== null)
+    return {
+      url: server.url,
+      ...(server.bearer ? { bearer: server.bearer } : {}),
+      ...(Object.keys(server.headers).length
+        ? { headers: server.headers }
+        : {}),
+      operations: declared,
+    };
   return {
     command: server.command,
     ...(server.args.length ? { args: server.args } : {}),
     ...(Object.keys(server.env).length ? { env: server.env } : {}),
-    operations: Object.fromEntries(operations.map((op) => [op, {}])),
+    operations: declared,
   };
 }
 

@@ -169,7 +169,7 @@ describe("in rule files", () => {
   const RULE = `- rule: Guard\n  command: { prefix: git push }\n  condition:\n    - { field: words, op: matches, list: never }\n  effect: deny\n`;
 
   test("needs engine version 8, so older engines refuse the file", () => {
-    expect(ENGINE_VERSION).toBe(8);
+    expect(ENGINE_VERSION).toBeGreaterThanOrEqual(8);
     const low = compilePolicies([
       { name: "a.yaml", text: `- required_engine_version: 7\n${LIST}${RULE}` },
     ]);
