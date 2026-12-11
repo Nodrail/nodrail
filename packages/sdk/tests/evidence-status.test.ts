@@ -4,7 +4,12 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { fetchEvidenceStatus } from "../src/evidence-remote";
-import { evidenceShortfall } from "../src/run-evidence";
+import { evidenceShortfall as shortfallWithRemedy } from "../src/run-evidence";
+
+/** The reason without the command that produces the evidence (tested in keyed-evidence.test.ts). */
+const evidenceShortfall = (...args: Parameters<typeof shortfallWithRemedy>) =>
+  shortfallWithRemedy(...args)?.replace(/; (run |CI submits it: ).*$/, "") ??
+  null;
 
 const fixture = (name: string) =>
   readFileSync(

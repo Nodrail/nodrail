@@ -12,11 +12,13 @@
 // verified ones come from Cloud's answer for the published requirement,
 // never from a condition this side sends.
 import type { EvidenceContract } from "./accountable-document.ts";
+import { CHECK_PRODUCER } from "./accountable-document.ts";
 import type { EvidenceEvent } from "./evidence.ts";
 import type { EvidenceNeed } from "./policies.ts";
 import { unreadableRevision } from "./run-receipts.ts";
 import { satisfiesAuthority } from "./shapes/authority.ts";
 import { matchWhere } from "./shapes/validate.ts";
+import { sinceMs } from "./step-query.ts";
 
 /**
  * Cloud's answer for one published requirement and subject: the
@@ -75,16 +77,43 @@ function remoteReason(need: EvidenceNeed, status: RemoteStatus | null) {
   return words?.(need, status) ?? `Cloud couldn't confirm ${need.evidence}`;
 }
 
-/** The latest local event of the evidence, and the latest about this revision. */
-function latest(events: EvidenceEvent[], subject: string) {
-  let any: EvidenceEvent | null = null;
-  let here: EvidenceEvent | null = null;
-  for (const event of events) {
-    any = event;
-    if (event.subject?.digest === subject) here = event;
-  }
-  return { any, here };
+/** Whether the event is about the subject the requirement reads now. */
+const about = (event: EvidenceEvent, subject: Subject) =>
+  subject.kind === "revision"
+    ? event.subject?.kind === "revision" &&
+      event.subject.digest === subject.digest
+    : event.subject?.kind === "key" &&
+      event.subject.key === subject.key &&
+      event.subject.value === subject.value;
+
+/** A clock this far ahead of ours is still read as now; further, never. */
+const SKEW_MS = 5 * 60_000;
+
+/**
+ * The events about the subject that count now: finished no later than
+ * now (give or take the skew), and inside `max_age` when it has one.
+ */
+function current(
+  events: EvidenceEvent[],
+  subject: Subject,
+  need: EvidenceNeed,
+  now: Date,
+) {
+  const newest = now.getTime() + SKEW_MS;
+  const oldest = need.max_age
+    ? now.getTime() - sinceMs(need.max_age)
+    : -Infinity;
+  return events.filter((event) => {
+    if (!about(event, subject)) return false;
+    const at = Date.parse(event.observed.finished_at);
+    return at <= newest && at >= oldest;
+  });
 }
+
+/** The subject a requirement reads: the revision, or this run's key value. */
+export type Subject =
+  | { kind: "revision"; digest: string }
+  | { kind: "key"; key: string; value: string };
 
 /** The one local producer whose events count for the evidence, or null for any. */
 export function pinnedProducer(
@@ -107,45 +136,138 @@ function producerShortfall(
   return null;
 }
 
-function localShortfall(
+/** Why the event can't meet the requirement, or null when it can. */
+function eventShortfall(
   need: EvidenceNeed,
-  events: EvidenceEvent[],
-  at: { subject: string; clean: string | null; pinned: string | null },
+  here: EvidenceEvent,
+  pinned: string | null,
 ): string | null {
-  const { subject, clean } = at;
-  const { any, here } = latest(events, subject);
-  if (!here) {
-    if (any?.subject && clean && any.subject.digest === clean)
-      return `your tree has uncommitted or untracked changes; ${need.evidence} was recorded for the commit only`;
-    return any?.subject
-      ? `no ${need.evidence} for this revision (the latest is for ${short(any.subject.digest)}…; the work changed since)`
-      : `no ${need.evidence} for this revision`;
-  }
-  const producer = producerShortfall(need, here, at.pinned);
+  const producer = producerShortfall(need, here, pinned);
   if (producer) return producer;
   if (here.contract !== need.contract)
     return `the latest ${need.evidence} was validated against another revision of its contract; run the producer again under the published contract`;
   if (here.validation.state === "missing")
-    return `the latest ${need.evidence} for this revision has no result: its command wrote none`;
+    return `the latest ${need.evidence} ${wordsFor(need)} has no result: its command wrote none`;
   if (here.validation.state === "invalid") {
     const issues = here.validation.issues.map((i) => `${i.path}: ${i.code}`);
-    return `the latest ${need.evidence} for this revision is invalid (${issues.join(", ") || "invalid"})`;
+    return `the latest ${need.evidence} ${wordsFor(need)} is invalid (${issues.join(", ") || "invalid"})`;
   }
   if (need.where.length && !matchWhere(need.where, here.value))
-    return `the latest ${need.evidence} for this revision doesn't meet the where conditions`;
+    return `the latest ${need.evidence} ${wordsFor(need)} doesn't meet the where conditions`;
   return null;
+}
+
+/** "for this revision", or "for issue ENG-1". */
+const wordsFor = (need: EvidenceNeed, subject?: Subject) =>
+  subject?.kind === "key"
+    ? `for ${subject.key} ${subject.value}`
+    : need.subject === "revision"
+      ? "for this revision"
+      : `for this run's ${need.subject.slice(4)}`;
+
+/** Why nothing about the subject counts: none, or none recent enough. */
+function noneShortfall(
+  need: EvidenceNeed,
+  events: EvidenceEvent[],
+  at: { subject: Subject; clean: string | null },
+) {
+  const recent = need.max_age ? ` newer than ${need.max_age}` : "";
+  const { subject } = at;
+  if (subject.kind === "key")
+    return `no ${need.evidence} ${wordsFor(need, subject)}${recent}`;
+  const any = events
+    .filter((event) => event.subject?.kind === "revision")
+    .at(-1);
+  const digest = any?.subject?.kind === "revision" ? any.subject.digest : null;
+  if (digest && digest === subject.digest)
+    return `no ${need.evidence} for this revision${recent}`;
+  if (digest && at.clean && digest === at.clean)
+    return `your tree has uncommitted or untracked changes; ${need.evidence} was recorded for the commit only`;
+  return digest
+    ? `no ${need.evidence} for this revision${recent} (the latest is for ${short(digest)}…; the work changed since)`
+    : `no ${need.evidence} for this revision${recent}`;
+}
+
+function localShortfall(
+  need: EvidenceNeed,
+  events: EvidenceEvent[],
+  at: {
+    subject: Subject;
+    clean: string | null;
+    pinned: string | null;
+    now: Date;
+  },
+): string | null {
+  const counted = current(events, at.subject, need, at.now);
+  const here = counted.at(-1);
+  if (!here) return noneShortfall(need, events, at);
+  // The latest decides: a later failure closes what an earlier pass opened.
+  const latest = eventShortfall(need, here, at.pinned);
+  if (latest) return latest;
+  const least = need.count ?? 1;
+  const passed = counted.filter(
+    (event) => eventShortfall(need, event, at.pinned) === null,
+  ).length;
+  return passed >= least
+    ? null
+    : `${passed} passing ${need.evidence} ${wordsFor(need, at.subject)}${need.max_age ? ` in the last ${need.max_age}` : ""}; this gate needs ${least}`;
+}
+
+/**
+ * What produces the evidence, so an agent can fix a deny without guessing:
+ * the check runner, `nodrail evidence run`, or CI with a verifier.
+ */
+export function evidenceRemedy(
+  need: EvidenceNeed,
+  contract: Pick<EvidenceContract, "producers"> | undefined,
+): string {
+  if (need.authority === "externally-verified")
+    return `CI submits it: nodrail evidence submit ${need.evidence} --result <file> --workspace <id> -e <environment>`;
+  if (pinnedProducer(contract) === CHECK_PRODUCER)
+    return `run check ${need.evidence}: call the MCP tool nodrail_run_check with name ${need.evidence} (a person enables it with nodrail mcp --allow-checks)`;
+  return `run nodrail evidence run ${need.evidence} -- <its command>`;
+}
+
+/** Read by key, age or count: only this machine's events can say. */
+export const localOnly = (need: EvidenceNeed) =>
+  need.subject !== "revision" ||
+  need.count !== undefined ||
+  need.max_age !== undefined;
+
+/** The subject this requirement reads now, or why it can't be read. */
+function subjectOf(
+  need: EvidenceNeed,
+  reading: {
+    subject: string | null;
+    keys?: Record<string, string>;
+    problem?: string | null;
+  },
+): Subject | string {
+  if (need.subject === "revision")
+    return reading.subject
+      ? { kind: "revision", digest: reading.subject }
+      : unreadableRevision(reading.problem);
+  const key = need.subject.slice("key.".length);
+  const value = reading.keys?.[key];
+  return value
+    ? { kind: "key", key, value }
+    : `this run has no ${key}, so ${need.evidence} can't be read for one`;
 }
 
 /**
  * Why an evidence requirement is unmet, or null when it is met. `subject`
- * is the current revision; `clean` the revision of a clean checkout of
- * HEAD, which tells an uncommitted change from a new commit.
+ * is the current revision, read only for a requirement about it; `keys`
+ * the run's pinned key values; `clean` the revision of a clean checkout of
+ * HEAD, which tells an uncommitted change from a new commit. A local
+ * reason ends with what produces the evidence.
  */
 export function evidenceShortfall(
   need: EvidenceNeed,
   where: { gate: string; index: number },
   reading: {
     subject: string | null;
+    keys?: Record<string, string>;
+    now?: Date;
     clean?: string | null;
     evidence: EvidenceReader | null;
     /** The evidence's contract: a `sources` pin on it narrows who counts. */
@@ -154,9 +276,11 @@ export function evidenceShortfall(
     problem?: string | null;
   },
 ): string | null {
-  const { subject, evidence } = reading;
-  if (!subject) return unreadableRevision(reading.problem);
+  const { evidence } = reading;
+  const subject = subjectOf(need, reading);
+  if (typeof subject === "string") return subject;
   if (!evidence) return `${need.evidence} can't be read here`;
+  const remedy = evidenceRemedy(need, reading.contract);
   // A runtime-observed (or weaker) requirement can be met on this machine.
   const local =
     need.authority === "externally-verified"
@@ -165,17 +289,26 @@ export function evidenceShortfall(
           subject,
           clean: reading.clean ?? null,
           pinned: pinnedProducer(reading.contract),
+          now: reading.now ?? new Date(),
         });
   if (need.authority !== "externally-verified" && local === null) return null;
+  // Cloud reads neither keys, ages nor counts: only this machine can say.
+  if (localOnly(need)) return `${local}; ${remedy}`;
   const remote = evidence.remote(where.gate, where.index);
   if (remote?.met) return null;
   // Cloud's reason when only Cloud can meet it, else what was seen here.
   if (need.authority === "externally-verified" || (remote && !local))
-    return remoteReason(need, remote);
-  return local;
+    return `${remoteReason(need, remote)}; ${remedy}`;
+  return `${local}; ${remedy}`;
 }
 
 /** The requirement in words: only declared values. */
 export function describeEvidence(need: EvidenceNeed) {
-  return `${need.evidence} (${need.authority}) on the current revision${need.where.length ? " meeting its where conditions" : ""}`;
+  const about =
+    need.subject === "revision"
+      ? "on the current revision"
+      : `about this run's ${need.subject.slice("key.".length)}`;
+  const age = need.max_age ? `, newer than ${need.max_age}` : "";
+  const times = need.count && need.count > 1 ? `, ${need.count} times` : "";
+  return `${need.evidence} (${need.authority}) ${about}${age}${times}${need.where.length ? " meeting its where conditions" : ""}`;
 }

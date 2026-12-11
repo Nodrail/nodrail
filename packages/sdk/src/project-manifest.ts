@@ -108,9 +108,12 @@ export const declaredChecks = z
       /**
        * What the result is about: `work`, the commit plus its tracked and
        * untracked, not-ignored changes (the default); `commit`, the commit
-       * alone, so the check runs only on a clean tree.
+       * alone, so the check runs only on a clean tree; `none` (engine level
+       * 10), not the code: its evidence is about a key (`subject:
+       * key.<name>`), and the check reads this run's value from
+       * NODRAIL_KEY_<NAME>, such as an approval service's answer.
        */
-      subject: z.enum(["work", "commit"]).default("work"),
+      subject: z.enum(["work", "commit", "none"]).default("work"),
       /** Fields derived from the observation, for contracts that ask for them. */
       record: z
         .record(

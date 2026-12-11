@@ -99,7 +99,8 @@
             "type": "string",
             "enum": [
               "work",
-              "commit"
+              "commit",
+              "none"
             ]
           },
           "record": {
@@ -1506,10 +1507,18 @@
           },
           "subject": {
             "default": "none",
-            "type": "string",
-            "enum": [
-              "revision",
-              "none"
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "revision",
+                  "none"
+                ]
+              },
+              {
+                "type": "string",
+                "pattern": "^key\\.[a-z][a-z0-9_]{0,31}$"
+              }
             ]
           }
         },

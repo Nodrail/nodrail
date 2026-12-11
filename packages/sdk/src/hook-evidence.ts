@@ -18,7 +18,11 @@ import {
 } from "./local-hook.ts";
 import { evidenceOf, isAccountable, type PolicyDocument } from "./policies.ts";
 import { subjectReader } from "./run-steps.ts";
-import type { EvidenceReader, RemoteStatus } from "./run-evidence.ts";
+import {
+  localOnly,
+  type EvidenceReader,
+  type RemoteStatus,
+} from "./run-evidence.ts";
 
 const hasEvidence = (document: PolicyDocument) =>
   isAccountable(document) &&
@@ -95,7 +99,10 @@ export async function hookEvidence(
   });
   const unmet = (decision?.gates ?? []).flatMap((gate) =>
     gate.applies
-      ? (gate.evidence ?? []).map(({ index }) => ({ gate: gate.id, index }))
+      ? (gate.evidence ?? []).flatMap(({ index, need }) =>
+          // Read by key, age or count, Cloud's answer couldn't meet it.
+          localOnly(need) ? [] : [{ gate: gate.id, index }],
+        )
       : [],
   );
   if (!unmet.length) return reader;

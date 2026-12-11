@@ -38,6 +38,7 @@ import {
   type Evaluation,
 } from "./evaluator.ts";
 import { isPlainJson } from "./json.ts";
+import { pinnedKeys } from "./run-keys.ts";
 import {
   describeQueryNeed,
   queryShortfall,
@@ -235,9 +236,15 @@ function unmetEvidence(gate: PolicyGate, checked: Checked, applies: boolean) {
       need,
       { gate: gate.id, index },
       {
-        // A gate that doesn't cover the action never costs a look at the work.
-        subject: applies ? (checked.subject?.() ?? null) : null,
+        // A gate that doesn't cover the action never costs a look at the work,
+        // nor does a requirement about a key.
+        subject:
+          applies && need.subject === "revision"
+            ? (checked.subject?.() ?? null)
+            : null,
         problem: applies ? (checked.subject?.problem?.() ?? null) : null,
+        keys: checked.run ? pinnedKeys(checked.run.events) : {},
+        now: checked.now,
         evidence: checked.evidence,
         contract: isAccountable(checked.document)
           ? checked.document.evidence[need.evidence]

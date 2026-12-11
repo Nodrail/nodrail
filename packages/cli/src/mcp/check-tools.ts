@@ -26,6 +26,11 @@ import {
   type CheckConfig,
   type CheckObservation,
 } from "../project/check-result.ts";
+import {
+  keySubject,
+  keyVariable,
+  subjectKey,
+} from "../contracts/key-subject.ts";
 import { cleanCopy, type CleanCopy } from "./check-copy.ts";
 import { checksRoot, sweepCopies } from "./check-files.ts";
 import { runProcess, type ProcessRun } from "./check-process.ts";
@@ -61,14 +66,19 @@ export const PASSED_ENV = [
  * higher than the checks folder, so git in a check never finds a
  * repository above its copy.
  */
-const envOf = (local: LocalOptions, copy: CleanCopy) => ({
+const envOf = (local: LocalOptions, copy: CleanCopy, about: Subject) => ({
   ...Object.fromEntries(
     PASSED_ENV.flatMap((key) =>
       local.env[key] === undefined ? [] : [[key, local.env[key]!]],
     ),
   ),
   GIT_CEILING_DIRECTORIES: copy.ceiling,
+  // A check about a key reads the run's value here, never from the agent.
+  ...(about?.kind === "key" ? { [keyVariable(about.key)]: about.value } : {}),
 });
+
+/** A key the check's result is about, or null for the revision. */
+type Subject = EvidenceEvent["subject"];
 
 /** Keeps the kill for shutdown, and the group in the copy's marker for a sweep. */
 const tracking =
@@ -153,7 +163,7 @@ function eventOf(
   name: string,
   selected: Selected,
   observed: CheckObservation,
-  revision: string,
+  subject: NonNullable<Subject>,
 ): EvidenceEvent {
   const { check, contract } = selected;
   const result = checkValue(
@@ -169,8 +179,9 @@ function eventOf(
     contract: contract.contract,
     projection: projectShape(contract.shape).digest,
     producer: { class: "runtime-observed", id: CHECK_PRODUCER },
-    // The copy held this revision's files before and after the check ran.
-    subject: { kind: "revision", digest: revision },
+    // The copy held this revision's files before and after the check ran,
+    // or the result is about the run's key value.
+    subject,
     observed,
     validation: valid
       ? { state: "valid", issues: [] }
@@ -182,9 +193,10 @@ function eventOf(
 async function runInCopy(
   { name, selected, local, ledger }: Request,
   run: { kill?: () => void; copy: CleanCopy },
+  about: Subject,
 ) {
   const { check } = selected;
-  const env = envOf(local, run.copy);
+  const env = envOf(local, run.copy, about);
   const refusal = await runSetup(name, check, run, env);
   if (refusal) return refusal;
   const startedAt = new Date().toISOString();
@@ -210,7 +222,12 @@ async function runInCopy(
     finished_at: finishedAt,
     definition: selected.definition,
   };
-  const event = eventOf(name, selected, observed, run.copy.revision);
+  const event = eventOf(
+    name,
+    selected,
+    observed,
+    about ?? { kind: "revision", digest: run.copy.revision },
+  );
   recordEvidence(ledger, event);
   return {
     event: event.event,
@@ -225,6 +242,20 @@ async function runInCopy(
   };
 }
 
+/** The run's key value a `subject: none` check's result is about, else null. */
+function aboutKey(name: string, selected: Selected, local: LocalOptions) {
+  const key = subjectKey(selected.contract.subject);
+  if (selected.check.subject !== "none") return null;
+  if (!key)
+    throw new Error(
+      `${name} has subject: none, but its evidence is about ${selected.contract.subject}; declare subject: key.<name> on the evidence.`,
+    );
+  return keySubject(local, readLocked(local.cwd).manifest, {
+    evidence: name,
+    key,
+  });
+}
+
 type Request = {
   name: string;
   selected: Selected;
@@ -234,18 +265,28 @@ type Request = {
 
 async function executeCheck(request: Request) {
   const { name, selected, local } = request;
+  let about: Subject = null;
+  try {
+    about = aboutKey(name, selected, local);
+  } catch (error) {
+    return notRecorded(name, (error as Error).message);
+  }
   const run: { kill?: () => void; copy?: CleanCopy } = {};
   active.add(run);
   try {
     try {
-      run.copy = await cleanCopy(local.cwd, selected.check.subject);
+      // A check about a key still runs in a copy: never in the live checkout.
+      run.copy = await cleanCopy(
+        local.cwd,
+        selected.check.subject === "commit" ? "commit" : "work",
+      );
     } catch (error) {
       return notRecorded(
         name,
         `The check can't run in a copy of this revision: ${(error as Error).message}.`,
       );
     }
-    return await runInCopy(request, run as { copy: CleanCopy });
+    return await runInCopy(request, run as { copy: CleanCopy }, about);
   } finally {
     active.delete(run);
     // Best effort: a copy left behind is swept at the next start.
@@ -282,7 +323,7 @@ export function registerCheckTools(
   server.registerTool(
     "nodrail_run_check",
     {
-      description: `Run a configured local check in a copy of the current revision and record what it observed (exit code, times, the check's definition) as runtime-observed evidence for this revision. Answers with the end of its output. Available checks: ${[...available.keys()].join(", ")}.`,
+      description: `Run a configured local check in a copy of the current revision and record what it observed (exit code, times, the check's definition) as runtime-observed evidence for this revision, or, for a check about a key, for this run's value of it. Answers with the end of its output. Available checks: ${[...available.keys()].join(", ")}.`,
       inputSchema: { name: checkName },
       annotations: {
         readOnlyHint: false,

@@ -23,11 +23,16 @@ import { permissionChanges } from "../src/permission-changes";
 import { evidenceOf } from "../src/policies";
 import type { NumericBudget, PolicyDocument } from "../src/policies";
 import * as revision from "../src/revision";
-import { evidenceShortfall } from "../src/run-evidence";
+import { evidenceShortfall as shortfallWithRemedy } from "../src/run-evidence";
 import { compilePolicies } from "../src/yaml";
 import { cli } from "./run-cli.ts";
 import { connectFolder } from "./support/connected-folder.ts";
 import { commitAll, scratchRepo } from "./support/hook-answers.ts";
+
+/** The reason without the command that produces the evidence (tested in keyed-evidence.test.ts). */
+const evidenceShortfall = (...args: Parameters<typeof shortfallWithRemedy>) =>
+  shortfallWithRemedy(...args)?.replace(/; (run |CI submits it: ).*$/, "") ??
+  null;
 
 // These tests build real git repositories; spawning git is slow on Windows
 // runners, far past the default 5 s, though nothing hangs.

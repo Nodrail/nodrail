@@ -107,12 +107,41 @@ export function evidenceNeedLines(
     : declaredProducers(items, name);
   const conditions = compiled.length ? compiled : rawConditions(need.where);
   return [
-    `    ${at + 1}. evidence ${name}, authority ${authority}, about the current revision (subject: ${text(need.subject ?? "revision")})`,
+    `    ${at + 1}. evidence ${name}, authority ${authority}, ${aboutWords(need)}`,
     `       Producers: ${producers.length ? producers.map(producerText).join("; ") : "none declared"}.`,
     ...producerLines(producers, authority).map((line) => `       ${line}`),
-    "       Met by the latest event for this exact revision, from a producer of at least that authority, validated with the pinned contract; an old result never opens a gate for new work.",
+    `       ${metWords(need)}`,
     ...conditions.map((c) => `       And ${c}.`),
   ];
+}
+
+/** What an evidence requirement reads: the revision, or this run's key. */
+function aboutWords(need: Record<string, unknown>) {
+  const subject = text(need.subject ?? "revision");
+  const about = subject.startsWith("key.")
+    ? `about this run's ${subject.slice("key.".length)}`
+    : "about the current revision";
+  const age = need.max_age ? `, newer than ${text(need.max_age)}` : "";
+  const times = need.count ? `, ${text(need.count)} times` : "";
+  return `${about}${age}${times} (subject: ${subject})`;
+}
+
+/** What meets it, in words. */
+function metWords(need: Record<string, unknown>) {
+  const subject = text(need.subject ?? "revision");
+  const least = need.count
+    ? `at least ${text(need.count)} events, the latest among them,`
+    : "the latest event";
+  const about = subject.startsWith("key.")
+    ? `for this run's value of ${subject.slice("key.".length)} (the hook's pin, never an agent's argument)`
+    : "for this exact revision";
+  const age = need.max_age
+    ? ` that finished in the last ${text(need.max_age)}`
+    : "";
+  const old = subject.startsWith("key.")
+    ? ""
+    : "; an old result never opens a gate for new work";
+  return `Met by ${least} ${about}${age}, each from a producer of at least that authority and validated with the pinned contract${old}.`;
 }
 
 /** The S05 binding's own lines: its producers and where they are read. */
