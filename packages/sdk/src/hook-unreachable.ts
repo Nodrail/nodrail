@@ -70,8 +70,13 @@ export type Reach = {
   unanswered(): void;
   /** A request was answered: the breaker closes. */
   answered(): void;
-  /** The control plane said the run and agent `ref` names go ahead, or that they don't. */
-  told(ref: string, clear: boolean): void;
+  /**
+   * The control plane said the run and agent `ref` names go ahead, or that
+   * they don't. False when that couldn't be kept: the lock stayed busy, so
+   * nothing is taken as clear for `ref` (a stop that couldn't be kept removes
+   * the file, so nothing is for any run).
+   */
+  told(ref: string, clear: boolean): boolean;
   /** Whether it said `ref` goes ahead within the grace. */
   recentlyClear(ref: string): boolean;
 };
@@ -137,7 +142,9 @@ function replace(temporary: string, file: string, tries = 40) {
 
 /**
  * Changes the file under its lock, so a change another hook makes at the
- * same time is never lost. False when it couldn't be made.
+ * same time is never overwritten. False when it couldn't be made: the lock
+ * stayed busy past its wait. A change dropped that way only ever fails
+ * closed (an answer not kept is a call blocked in an outage).
  */
 function change(file: string, edit: (known: Stored) => Stored | null) {
   try {
@@ -219,7 +226,7 @@ export function reachOf(
       const was = read(file).clear[ref];
       const time = now();
       if (clear && was !== undefined && was <= time && time - was < REWRITE_MS)
-        return;
+        return true;
       const saved = change(file, (known) => {
         const at = now();
         const next = kept(known, at, known.until);
@@ -232,6 +239,7 @@ export function reachOf(
       });
       // A stop or pause that couldn't be kept: nothing is taken as clear.
       if (!saved && !clear) rmSync(file, { force: true });
+      return saved;
     },
     recentlyClear(ref) {
       const known = read(file);
