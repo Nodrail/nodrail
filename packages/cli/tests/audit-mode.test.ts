@@ -73,6 +73,11 @@ describe("audit mode on an existing repository, with no server", () => {
     expect(result.err).toContain(
       "This repository already has Claude Code setup, so audit mode is available with no server: run nodrail import --watch --yes, nodrail add @nodrail/read-only (or your rules file), nodrail apply.",
     );
+    // Hooks and plugins alone are host setup too.
+    const hooksOnly = await repo({
+      ".claude/settings.json": EXISTING[".claude/settings.json"],
+    }).run("plan");
+    expect(hooksOnly.err).toContain("audit mode is available");
     const bare = await repo({}).run("plan");
     expect(bare.err).toBe("nodrail: No nodrail.yaml here.");
   });

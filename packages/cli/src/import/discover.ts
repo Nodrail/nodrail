@@ -413,6 +413,9 @@ class Discovery {
       this.servers(this.source(join(root, places.mcp), this.roots), name);
       this.host(name);
     }
+    // Hooks and plugins alone are setup too: audit mode watches beside them.
+    for (const settings of places.settings)
+      if (this.kind(join(root, settings)) === "file") this.host(name);
     for (const kept of places.kept)
       if (this.kind(join(root, kept)) === "file") {
         this.found.kept.push({
