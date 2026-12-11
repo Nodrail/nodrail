@@ -19,7 +19,7 @@ import {
   type RunLimit,
 } from "./coordination-rules.ts";
 import { briefFieldProblem } from "./brief-group-field.ts";
-import { callsOf, machineProblem } from "./compile-call-limits.ts";
+import { callsOf, machineProblem, waitProblem } from "./compile-call-limits.ts";
 import type {
   Compiling as RuleCompiling,
   RuleCompiler,
@@ -47,6 +47,8 @@ const runLimitFields = {
   missing: z.enum(runLimitMissing).optional(),
   mode: z.enum(runLimitModes).optional(),
   unreachable: z.enum(unreachableModes).optional(),
+  // Engine level 12: seconds a call waits for a slot before it is denied.
+  wait: z.number().optional(),
   // With `count: calls` (engine level 12): which calls hold a slot, as a
   // rule with the same fields matches them.
   tool: ruleFields.tool,
@@ -169,6 +171,7 @@ function compileRunLimit(
   const problem =
     unreachableProblem(entry, compiling) ??
     machineProblem(entry, compiling) ??
+    waitProblem(entry, compiling) ??
     partitionProblem(entry, compiling);
   if (problem) return fail(...problem);
   const calls = callsOf(name, entry, compiling);
@@ -197,6 +200,7 @@ function optionsOf(entry: RunLimitEntry) {
     ...(entry.missing === "deny" ? { missing: "deny" as const } : {}),
     ...(entry.mode === "warn" ? { mode: "warn" as const } : {}),
     ...(entry.unreachable === "allow" ? { unreachable: "allow" as const } : {}),
+    ...(entry.wait !== undefined ? { wait: entry.wait } : {}),
   };
 }
 

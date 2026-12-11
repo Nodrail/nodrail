@@ -576,7 +576,8 @@
       "run_limit",
       "title",
       "tool",
-      "unreachable"
+      "unreachable",
+      "wait"
     ],
     "rule file: path_lock": [
       "desc",

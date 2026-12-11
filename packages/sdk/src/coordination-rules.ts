@@ -95,7 +95,9 @@ export const usesCallLimits = (document: object) =>
   Array.isArray(document.run_limits) &&
   document.run_limits.some(
     (limit: { count?: RunLimitCount; across?: RunLimitScope }) =>
-      limit.count === "calls" || limit.across === "machine",
+      limit.count === "calls" ||
+      limit.across === "machine" ||
+      (limit as { wait?: number }).wait !== undefined,
   );
 
 /** Whether a limit holds a slot per tool call (`count: calls`). */
@@ -116,6 +118,16 @@ export const callMatch = z
   })
   .strict();
 export type CallMatch = z.infer<typeof callMatch>;
+
+/**
+ * The most seconds a limit may hold a call while another holds its slot
+ * (`wait`, engine level 12). The whole run limit gate keeps to its wait
+ * plus WAIT_MARGIN_MS (limit-wait.ts), at most 11 s, which with the run
+ * lock's 5 s stays under the tightest host's hook limit (Copilot's 20 s,
+ * past which a call goes through). A limit that waits is never counted by
+ * a control plane, so no request to one adds to it.
+ */
+export const MAX_WAIT_SECONDS = 10;
 
 /** Most matcher expansions one limit that counts calls may carry. */
 export const MAX_CALL_MATCHES = 50;
@@ -170,6 +182,8 @@ export const runLimit = z
     missing: z.literal("deny").optional(),
     /** Set only to warn: a limit without it denies. */
     mode: z.literal("warn").optional(),
+    /** Seconds a call waits for a slot before it is denied (engine level 12). */
+    wait: z.number().int().min(1).max(MAX_WAIT_SECONDS).optional(),
     /** With `count: calls`: which calls hold a slot. */
     calls: z.array(callMatch).min(1).max(MAX_CALL_MATCHES).optional(),
     /**
@@ -191,6 +205,9 @@ export const runLimit = z
   })
   .refine((limit) => !countsCalls(limit) || limit.across !== "environment", {
     message: "a run limit that counts calls is counted on this machine",
+  })
+  .refine((limit) => limit.wait === undefined || limit.mode !== "warn", {
+    message: "a limit that only warns never holds a call",
   });
 export type RunLimit = z.infer<typeof runLimit>;
 
@@ -313,6 +330,8 @@ export type FullRunLimit = {
    * with `nodrail stop` on this machine. Never on the wire.
    */
   connected?: boolean;
+  /** With `wait`: how long the call waited for a slot before it was denied. */
+  waited_seconds?: number;
 };
 
 const ago = (seconds: number) =>
@@ -387,9 +406,13 @@ export const runLimitReason = (limit: FullRunLimit) => {
   const { oldest, free } = holderReason(limit);
   const value =
     limit.value === undefined ? "" : ` with ${limit.per} ${limit.value}`;
+  const waited =
+    limit.waited_seconds === undefined
+      ? ""
+      : ` This call waited ${limit.waited_seconds} s for a slot; retry after about ${limit.waited_seconds} s.`;
   const said = limit.missing_value
     ? missingReason(limit)
-    : `run limit ${limit.id}: ${limit.active} of ${limit.max} ${many}${value} are active in ${limit.across}${oldest}.`;
+    : `run limit ${limit.id}: ${limit.active} of ${limit.max} ${many}${value} are active in ${limit.across}${oldest}.${waited}`;
   if (limit.mode === "warn")
     return `Nodrail: warning: ${said} This call goes ahead: the limit only warns.`;
   if (limit.missing_value) return `Nodrail: ${said}`;

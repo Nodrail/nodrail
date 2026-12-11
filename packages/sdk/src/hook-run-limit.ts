@@ -16,7 +16,6 @@ import {
   countsCalls,
   limitCount,
   limitPer,
-  runLimitReason,
   SESSION_HEARTBEAT_EVENTS,
   type RunLimit,
 } from "./coordination-rules.ts";
@@ -24,17 +23,15 @@ import type { HostDenial } from "./host-denial.ts";
 import { dispatchStart } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
 import { legacyGroup } from "./lease-carry.ts";
-import {
-  leaseExpiry,
-  type FullLease,
-  type LeaseClaim,
-} from "./lease-store.ts";
+import type { LeaseClaim } from "./lease-store.ts";
+import { admitWaiting, fullAnswer } from "./limit-wait.ts";
 import {
   admitAcross,
   countsOnMachine,
   leaseStores,
   releaseAcross,
   renewAcross,
+  peekAcross,
 } from "./lease-stores.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import {
@@ -51,6 +48,7 @@ import { runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
 
 export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
+export { fullAnswer } from "./limit-wait.ts";
 export {
   releaseDispatchOutcome,
   releaseSubagentCalls,
@@ -80,9 +78,6 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
       : `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
   );
 
-/** A run named by a session id is never shown, as the control plane doesn't. */
-const shown = (run: string) => (run.startsWith("session:") ? null : run);
-
 /** Whether a run was stopped in this repository's ledger (`nodrail stop`). */
 export const stoppedIn = (ledger: string) => (run: string) => {
   try {
@@ -91,33 +86,6 @@ export const stoppedIn = (ledger: string) => (run: string) => {
     return false;
   }
 };
-
-/** A limit its holders fill, said with the oldest of them. */
-export function fullAnswer(
-  { limit, active, holder }: FullLease,
-  value: string,
-  now: Date,
-  of: RunLimit,
-) {
-  const seconds = (ms: number) => Math.max(0, ms / 1000);
-  const per = limitPer(of);
-  return said(
-    of,
-    runLimitReason({
-      ...of,
-      max: limit.max,
-      active,
-      ...(per ? { value } : {}),
-      holder: {
-        run: shown(holder.run),
-        session: holder.session.slice(0, 12),
-        idle_seconds: seconds(now.getTime() - Date.parse(holder.seen_at)),
-        expires_in_seconds: seconds(leaseExpiry(holder) - now.getTime()),
-      },
-    }),
-    active,
-  );
-}
 
 type Here = Required<Pick<RunLimitPlace, "document" | "env" | "now">> & {
   host?: string;
@@ -251,25 +219,36 @@ function countHere(
   if (answers.some((answer) => answer.refusal)) return combined(answers);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   let result: ReturnType<typeof admitAcross>;
+  let waited: number | null;
+  let at = place.now;
   try {
-    result = admitAcross(leaseStores(cwd, place.env, countsOnMachine(limits)), {
+    const stores = leaseStores(cwd, place.env, countsOnMachine(limits));
+    const base = {
       session: named.session,
       run: named.run,
-      now: place.now,
       claims,
       counted: limits.filter((limit) => !perCall(limit)),
       attempt: place.attemptId,
       agent: nonEmptyText(event.agent_id) ?? undefined,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
       keyLimits: keyLimitsOf(place.document),
-    });
+    };
+    ({ result, waited, at } = admitWaiting(
+      {
+        admit: (now, lockWait) =>
+          admitAcross(stores, { ...base, now, lockWait }),
+        peek: (now) => peekAcross(stores, { ...base, now }),
+      },
+      limits,
+      place.now,
+    ));
   } catch (error) {
     const why = `its lease couldn't be kept (${(error as Error).message})`;
     return combined([...answers, ...claims.map(({ of }) => cannot(of, why))]);
   }
   for (const full of result.full) {
     const claim = claims.find((each) => each.limit.id === full.limit.id)!;
-    answers.push(fullAnswer(full, claim.value, place.now, claim.of));
+    answers.push(fullAnswer(full, claim.value, at, { ...claim.of, waited }));
   }
   const dispatched =
     result.created && claims.some((claim) => claim.call !== undefined);

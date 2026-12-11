@@ -4,7 +4,7 @@ This is the shared contract for six milestones, each built in its own worktree. 
 
 The product rules hold throughout:
 
-- A hook answers within the 25 s host deadline, and the run lock waits at most 5 s. Nothing blocks waiting for anything.
+- A hook answers within the 25 s host deadline, and the run lock waits at most 5 s. Nothing waits for a person. A limit may hold a call for a declared number of seconds while another call holds its slot.
 - Enforcement denies with a clear reason, and the agent changes course and retries. There are no approvals and no `ask` outcome: "Nothing waits for a person; a rule allows or denies."
 - Values never leave the machine. Only states, sha256 digests, counts, amounts and identifiers that are already allowed are sent.
 

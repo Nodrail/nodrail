@@ -1114,6 +1114,9 @@
               "allow"
             ]
           },
+          "wait": {
+            "type": "number"
+          },
           "tool": {
             "type": "string"
           },
@@ -1296,6 +1299,7 @@
                 "missing",
                 "mode",
                 "unreachable",
+                "wait",
                 "tool",
                 "operation",
                 "resource",

@@ -8,6 +8,7 @@ import type { RunLimit } from "./coordination-rules.ts";
 import type { KeyLimitOf } from "./lease-carry.ts";
 import {
   admitLeases,
+  peekFull,
   releaseLeases,
   renewLeases,
   type FullLease,
@@ -64,6 +65,8 @@ type Across = {
   attempt: string;
   /** The subagent making the call, if not the main agent. */
   agent?: string;
+  /** How long each store's lock may be waited for. */
+  lockWait?: number;
   claims: (LeaseClaim & { of: RunLimit })[];
   /** Limits that hold a session's place (not per call), each in its store. */
   counted: RunLimit[];
@@ -101,31 +104,50 @@ export function admitAcross(stores: LeaseStore[], input: Across) {
   return { full, created: took.length > 0 && !refused };
 }
 
+/** What one store is asked for this call, or null when it counts none of it. */
+function storeInput(store: LeaseStore, input: Across) {
+  const mine = (limit: RunLimit) => onMachine(limit) === store.machine;
+  const claims = input.claims.filter(({ of }) => mine(of));
+  const counted = input.counted.filter(mine).map((limit) => limit.id);
+  if (store.machine && !claims.length && !counted.length) return null;
+  return {
+    session: input.session,
+    run: input.run,
+    now: input.now,
+    claims,
+    counted,
+    attempt: input.attempt,
+    agent: input.agent,
+    stopped: input.stopped,
+    lockWait: input.lockWait,
+    // Leases an earlier nodrail kept are only ever this clone's.
+    ...(store.machine ? {} : { keyLimits: input.keyLimits }),
+  };
+}
+
 function admitEach(
   stores: LeaseStore[],
   input: Across,
   { full, took }: { full: FullLease[]; took: string[] },
 ) {
   for (const store of stores) {
-    const mine = (limit: RunLimit) => onMachine(limit) === store.machine;
-    const claims = input.claims.filter(({ of }) => mine(of));
-    const counted = input.counted.filter(mine).map((limit) => limit.id);
-    if (store.machine && !claims.length && !counted.length) continue;
-    const result = admitLeases(store.directory, {
-      session: input.session,
-      run: input.run,
-      now: input.now,
-      claims,
-      counted,
-      attempt: input.attempt,
-      agent: input.agent,
-      stopped: input.stopped,
-      // Leases an earlier nodrail kept are only ever this clone's.
-      ...(store.machine ? {} : { keyLimits: input.keyLimits }),
-    });
+    const asked = storeInput(store, input);
+    if (!asked) continue;
+    const result = admitLeases(store.directory, asked);
     full.push(...result.full);
     if (result.created) took.push(store.directory);
   }
+}
+
+/**
+ * The limits full for this call in every store, read without a lock and
+ * changing nothing: whether a waiting call should try its admission again.
+ */
+export function peekAcross(stores: LeaseStore[], input: Across) {
+  return stores.flatMap((store) => {
+    const asked = storeInput(store, input);
+    return asked ? peekFull(store.directory, asked) : [];
+  });
 }
 
 /** Gives back in every store; the first error is thrown once all were tried. */
