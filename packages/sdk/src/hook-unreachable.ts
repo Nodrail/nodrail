@@ -38,7 +38,7 @@ export const BREAKER_MS = 10_000;
 /** The time limit of each request while the breaker is open. */
 export const OPEN_TIMEOUT_MS = 300;
 /** How long a change to the file waits for another hook's. */
-const LOCK_WAIT_MS = 500;
+const LOCK_WAIT_MS = 1_000;
 /** How long a run's last "neither stopped nor paused" answer stands in for one. */
 export const STOP_GRACE_MS = 30_000;
 /** A clear answer this recent isn't written again: one write per second at most. */
@@ -106,7 +106,33 @@ function read(file: string): Stored {
 function write(file: string, value: Stored) {
   const temporary = `${file}.${randomUUID()}`;
   writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
-  renameSync(temporary, file);
+  try {
+    replace(temporary, file);
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/**
+ * Moves `temporary` over `file`. On Windows that fails while another hook
+ * has the file open to read it, for a moment: it is tried again then.
+ */
+function replace(temporary: string, file: string, tries = 40) {
+  for (let left = tries; ; left -= 1) {
+    try {
+      renameSync(temporary, file);
+      return;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (
+        left <= 1 ||
+        process.platform !== "win32" ||
+        !["EPERM", "EACCES", "EBUSY"].includes(code)
+      )
+        throw error;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+    }
+  }
 }
 
 /**
