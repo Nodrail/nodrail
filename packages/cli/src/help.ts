@@ -46,6 +46,7 @@ Project policy (offline, no account; run where nodrail.yaml is)
   contracts render <agent>      The receipt section for an agent's file (preview)
   contracts validate <t> <file> Check a sample against a contract, offline (preview)
   contracts explain <b|gate>    What a binding or gate asks for, and what satisfies it (preview)
+  contracts test --cases <file> Run contract test cases against the project, offline (preview)
 
 Policies (offline, no account), the same as nodrail-policy
   policy init <pack>     A starter rules file: read-only or repo-work
@@ -91,3 +92,104 @@ Options
 
 The token comes from NODRAIL_TOKEN when set, else from \`nodrail login\`.
 Never give a token that can publish to an agent Nodrail governs.`;
+
+/**
+ * What `nodrail <command> --help` prints: that command's lines from HELP,
+ * then the flags it takes, so a person doesn't read every command to find
+ * one. A command HELP doesn't list gets its flags only.
+ */
+export function commandHelp(name: string, flags: readonly string[]): string {
+  const lines = HELP.split("\n");
+  const mine: string[] = [];
+  let inside = false;
+  for (const line of lines) {
+    const command = /^ {2}(\S[^ ]*(?: [a-z][\w-]*)*)/.exec(line);
+    if (command) inside = command[1]!.split(" ")[0] === name;
+    else if (!/^ {3,}\S/.test(line)) inside = false;
+    if (inside) mine.push(line);
+  }
+  const described = optionLines(lines);
+  const own = [
+    ...new Set(
+      flags.map(
+        (flag) =>
+          described.get(flag) ??
+          `  --${flag.padEnd(21)}${FLAG_HELP[flag] ?? ""}`.trimEnd(),
+      ),
+    ),
+  ];
+  return [
+    `Usage: nodrail ${name} [options]`,
+    "",
+    ...(mine.length ? [...mine, ""] : []),
+    ...(own.length ? ["Options", ...own, ""] : []),
+    "Also: --json, -e/--environment, --workspace, --url, -h/--help.",
+    "Every command: nodrail --help",
+  ].join("\n");
+}
+
+/** Each flag's line from HELP's Options section, by flag name. */
+function optionLines(lines: string[]) {
+  const start = lines.indexOf("Options");
+  const found = new Map<string, string>();
+  if (start < 0) return found;
+  let last: string[] = [];
+  for (const line of lines.slice(start + 1)) {
+    if (!line.trim()) break;
+    if (/^ {2}-/.test(line)) {
+      last = [...line.matchAll(/--([a-z][\w-]*)/g)].map((m) => m[1]!);
+      for (const flag of last) found.set(flag, line);
+    } else
+      for (const flag of last) found.set(flag, `${found.get(flag)}\n${line}`);
+  }
+  return found;
+}
+
+/** What a flag does, for the flags the Options section of HELP doesn't name. */
+const FLAG_HELP: Record<string, string> = {
+  "require-active": "Exit 1 unless every host enforces the lock (for CI)",
+  "replace-live": "Take over an environment another project's lock serves",
+  details: "Show every line of the plan, not a summary",
+  strict: "Treat what can't carry over as a problem",
+  yes: "Don't ask before changing anything",
+  "token-stdin": "Read a personal token from stdin instead of the browser",
+  q: "Search text",
+  agent: "Only this agent",
+  outcome: "Only this outcome",
+  range: "all, 24h, 7d or 30d",
+  kind: "Only this event kind",
+  run: "A run's ID",
+  key: "A key's value, name=value; repeat for more",
+  job: "Only this declared job's runs",
+  "job-outcome": "Only runs whose newest attempt ended so",
+  days: "7, 30 or 90",
+  "group-by": "A field or key to count by",
+  measure:
+    "count, first_pass, gate_fail_rate, sum(<path>) or per_merged(<path>); repeat for more",
+  where: "Only steps whose field has this value, path=value; repeat for more",
+  since: "30m, 24h, 7d, up to 90d (30d by default)",
+  list: "Also the newest n matching steps (1 to 100)",
+  source: "local (this clone's ledger) or cloud",
+  reason: "Why, as the denied calls will say",
+  "confirm-ended": "Confirm the session has ended",
+  agents: "Agent files or globs to read; repeat for more",
+  skills: "Skill folders or globs to read; repeat for more",
+  mcp: "MCP config files to read; repeat for more",
+  into: "Write the imported files into this folder",
+  user: "Also your own agents and skills in ~/.claude, ~/.codex, ~/.agents, ~/.copilot",
+  prefer: "claude, codex or copilot: whose copy wins when two differ",
+  "dry-run": "Show what would happen and change nothing",
+  force: "Write over a file that is already there with other content",
+  copy: "Copy every agent file in, instead of reading it with from",
+  "follow-links": "Also agent files linked from outside the project",
+  all: "Every Agent read from a host file",
+  check: "Compare with the pinned commit and change nothing",
+  detach: "Return at once and record in the background",
+  names: "Also keep the names of what nodrail doesn't manage",
+  event: "The event, as a JSON file, that fills the brief",
+  "github-event": "In a job's GitHub workflow, the event's name",
+  cases: "A YAML file of contract test cases",
+  plugin: "A Claude Code plugin's folder to read; repeat for more",
+  local: "No control plane: the repository's policy decides",
+  watch: "Audit mode: record what the policy would deny, block nothing",
+};

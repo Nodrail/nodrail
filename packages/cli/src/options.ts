@@ -53,6 +53,8 @@ export const options = {
   all: { type: "boolean" },
   event: { type: "string" },
   "github-event": { type: "string" },
+  /** `nodrail contracts test`: the file of contract test cases. */
+  cases: { type: "string" },
   /** `nodrail connect --local`: no control plane; the repository's policy decides. */
   local: { type: "boolean" },
   /** Audit mode: record what the policy would deny, block nothing (`connect.enforce: watch`). */
