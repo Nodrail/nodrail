@@ -25,7 +25,9 @@ jobs:
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
+          # npm 11 or later: npm 10 doesn't know the key that signs
+          # attestations made by the staged publish (EMISSINGSIGNATUREKEY).
+          node-version: 24
       - name: Generate and verify
         run: |
           pnpm --filter @nodrail/agent-plugins... install --frozen-lockfile

@@ -8,7 +8,7 @@
   },
   "dependencies": {
     "@anthropic-ai/claude-code": "2.1.322",
-    "@nodrail/sdk": "0.14.0",
+    "@nodrail/sdk": "0.16.1",
     "@openai/codex": "0.155.1",
     "fast-check": "4.10.2"
   },

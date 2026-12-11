@@ -1,6 +1,6 @@
 {
   "name": "nodrail",
-  "version": "0.14.0",
+  "version": "0.16.1",
   "description": "Connect Claude Code to Nodrail, the open control plane for AI coding agents: your team's rules, gates and budgets decide each covered tool call on your Nodrail server, self-hosted or Cloud, which shows every run with its steps and receipts.",
   "author": {
     "name": "Nodrail",
