@@ -171,7 +171,7 @@ export function asOnDisk(
 }
 
 /** Each set-up Agent with its document as written, in the setup's order. */
-function agentDocuments(setup: ProjectSetup, declared: Declared) {
+export function agentDocuments(setup: ProjectSetup, declared: Declared) {
   return setup.agents.flatMap((agent) => {
     const document = (declared.agents.get(agent.file) ?? []).find(
       (each) => isRecord(each.metadata) && each.metadata.name === agent.name,

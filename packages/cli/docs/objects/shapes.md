@@ -104,7 +104,7 @@ receipts:
 
 ### Contract test cases
 
-The engine's contract compiler also reads test cases (C06): a value, the binding or shape it is checked against, and the outcome expected. `@nodrail/sdk`'s `compileContracts({ cases })` runs them, side-effect free; the `nodrail` CLI has no command for them yet.
+The engine's contract compiler also reads test cases (C06): a value, the binding or shape it is checked against, and the outcome expected. `nodrail contracts test --cases <file>` runs a file of them against the project, offline; `@nodrail/sdk`'s `compileContracts({ cases })` runs them too, side-effect free. See [the command](../contracts.md#nodrail-contracts-test---cases-file).
 
 | Field        | Type                                                     | Meaning                                                |
 | ------------ | -------------------------------------------------------- | ------------------------------------------------------ |

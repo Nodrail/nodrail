@@ -295,7 +295,7 @@ Loading a skill (Claude Code's `Skill` tool) is `tool: claude-code`, `operation:
 
 A plugin's MCP tools are read like a connection's, by the server's name: Claude Code calls them `mcp__plugin_<plugin>_<server>__<tool>`, Codex `mcp__<server>__<tool>`. A call whose plugin isn't the one that declares the server, or, on Claude Code, a bare `mcp__<server>__` call to a plugin's server, isn't read as it.
 
-Two types that differ only in those characters get the same name: `team:qa` and `team-qa` are both `team-qa`, and a gate waiting for one is met by the other. Give the subagents you gate on names that stay apart.
+Two types that differ only in those characters get the same name: `team:qa` and `team-qa` are both `team-qa`, and a gate waiting for one is met by the other. Give the subagents you gate on names that stay apart: `nodrail plan` notes any two declared Agents or plugin agents that share a name.
 
 ### Upgrading rules for subagents
 

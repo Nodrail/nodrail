@@ -11,7 +11,7 @@ The project and policy commands need no account and send nothing anywhere.
 
 `plan` and `apply` (preview) set up the desired state in `nodrail.yaml` on each agent host: Claude Code, Codex or Copilot. For the versions they have been tested with, what each host proves, migration notes and limits, see [Compatibility](compatibility.md).
 
-Receipt contracts are enforced by the hook on Claude Code and Copilot; briefs and `nodrail contracts render`, `validate` and `explain` are a preview: see [Declared contracts](contracts.md).
+Receipt contracts are enforced by the hook on Claude Code and Copilot; briefs and `nodrail contracts render`, `validate`, `explain` and `test` are a preview: see [Declared contracts](contracts.md).
 
 ## Install
 
@@ -24,7 +24,7 @@ nodrail --help
 
 With pnpm, run `pnpm setup` once so pnpm has a folder for global commands, then `pnpm add --global @nodrail/cli`.
 
-`nodrail --version` prints the version. `nodrail --help` lists every command.
+`nodrail --version` prints the version. `nodrail --help` lists every command; `nodrail <command> --help` prints that command's lines and flags.
 
 ## Project commands
 
@@ -414,9 +414,9 @@ These work with your workspace on the Nodrail control plane, self-hosted or Nodr
 
 | Command                                | What it does                                                                                                                                    |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `login`                                | Saves a personal token; `--token-stdin` to pipe it                                                                                              |
+| `login`                                | Saves a personal token; `--token-stdin` to pipe it. Warns, as `whoami` does, about a token that never expires or can change the workspace       |
 | `logout`                               | Forgets the saved token                                                                                                                         |
-| `whoami`                               | The person, workspace, role and scopes behind the token                                                                                         |
+| `whoami`                               | The person, workspace, role and scopes behind the token; warns about a token that never expires or can change the workspace                     |
 | `activity`                             | Events; `--q`, `--agent`, `--outcome`, `--kind`, `--range`, `--run`                                                                             |
 | `runs`                                 | Runs, each with its shared keys, job and job outcome; `--q`, `--agent`, `--outcome`, `--range`, `--key issue=ENG-123`, `--job`, `--job-outcome` |
 | `runs query [<name>]`                  | Counts finished steps by any field or key; no token needed (see [Querying steps](#querying-steps))                                              |

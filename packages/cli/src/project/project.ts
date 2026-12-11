@@ -16,6 +16,7 @@ import {
   contractsSource,
   projectContracts,
 } from "../contracts/sources.ts";
+import { projectCases } from "../contracts/cases.ts";
 import { CliError } from "../io.ts";
 import { bundledCatalog } from "./catalog.ts";
 import { effectivePolicy } from "./effective.ts";
@@ -74,6 +75,8 @@ export function resolveWithContracts(input: {
   previous: Lock | null;
   pins?: Record<string, string>;
   catalog: Catalog;
+  /** Contract test cases to run too (`nodrail contracts test`). */
+  cases?: unknown[];
 }) {
   const files = folderHost(input.root);
   // The manifest under review may not be written yet: read it from here.
@@ -96,6 +99,10 @@ export function resolveWithContracts(input: {
   return {
     resolution,
     contracts,
+    tested:
+      input.cases === undefined
+        ? null
+        : projectCases(resolution, read.declared, input.cases),
     /** The rule-file entry that carries the contracts to the hook, or null. */
     entry: contractsSource(resolution, read.declared, contracts),
   };

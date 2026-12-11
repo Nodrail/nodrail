@@ -42,7 +42,7 @@ import { checkMcpCommand } from "./mcp/flags.ts";
 import { describeFailure, exitCodeOf, UsageError, type Io } from "./io.ts";
 
 import { VERSION } from "./version.ts";
-import { HELP } from "./help.ts";
+import { commandHelp, HELP } from "./help.ts";
 import { options } from "./options.ts";
 
 export { VERSION };
@@ -195,13 +195,14 @@ const commands: Record<string, Entry> = {
   },
   contracts: {
     run: contracts,
-    options: [],
+    options: ["cases"],
     validate: subcommand(
-      "contracts render <agent> | validate <target> <file> | explain <binding|gate>",
+      "contracts render <agent> | validate <target> <file> | explain <binding|gate> | test --cases <file>",
       {
         render: 1,
         validate: 2,
         explain: 1,
+        test: 0,
       },
     ),
   },
@@ -329,6 +330,29 @@ export function checkDocumentedCommand(argv: string[]) {
     throw new UsageError("Missing a nodrail command.");
 }
 
+/**
+ * The exit code of a line answered without running a command: the
+ * version, the help, one command's help, or every command for none.
+ * Null when the command should run.
+ */
+function withoutRunning(
+  { entry, name, values }: ReturnType<typeof parseCommand>,
+  io: Io,
+): number | null {
+  if (values.version) {
+    io.out(VERSION);
+    return 0;
+  }
+  if (values.help && entry && name) {
+    io.out(commandHelp(name, entry.options));
+    return 0;
+  }
+  if (entry && !values.help) return null;
+  io.out(HELP);
+  if (!entry && hasLegacySetup(io.cwd, io.home, io.env)) io.out(LEGACY_HINT);
+  return entry || values.help ? 0 : 2;
+}
+
 /** Runs one command line and answers its exit code: 0, 1 error, 2 usage. */
 export async function main(argv: string[], io: Io): Promise<number> {
   try {
@@ -337,17 +361,10 @@ export async function main(argv: string[], io: Io): Promise<number> {
     // These commands parse their own flags and may own stdin and stdout.
     const delegate = forwarded.get(argv[0] ?? "");
     if (delegate) return await delegate.run(argv.slice(1), io);
-    const { entry, name, values, args } = parseCommand(argv);
-    if (values.version) {
-      io.out(VERSION);
-      return 0;
-    }
-    if (values.help || !entry) {
-      io.out(HELP);
-      if (!entry && hasLegacySetup(io.cwd, io.home, io.env))
-        io.out(LEGACY_HINT);
-      return entry || values.help ? 0 : 2;
-    }
+    const parsed = parseCommand(argv);
+    const { entry, name, values, args } = parsed;
+    const answered = withoutRunning(parsed, io);
+    if (answered !== null || !entry) return answered ?? 2;
     await entry.run(await commandFor(io, values as Values, args, name));
     return 0;
   } catch (error) {

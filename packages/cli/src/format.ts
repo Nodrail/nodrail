@@ -117,6 +117,33 @@ export function runsTable(items: Run[]) {
   ]);
 }
 
+/** Scopes that let whoever holds the token change what agents may do. */
+const POWERFUL = [
+  "rules:write",
+  "agents:manage",
+  "members:manage",
+  "workspace:settings",
+];
+
+/**
+ * What a person should know about the token they hold: one that never
+ * expires, and one that can change the workspace, which an agent must
+ * never read. Said on stderr, so --json stays the answer.
+ */
+export function tokenWarnings(me: Me): string[] {
+  const warnings: string[] = [];
+  if (me.token.expires_at === null)
+    warnings.push(
+      "Warning: this token never expires. Create one that does under your account → API tokens, and revoke this one.",
+    );
+  const powerful = me.token.scopes.filter((scope) => POWERFUL.includes(scope));
+  if (powerful.length > 0)
+    warnings.push(
+      `Warning: this token can ${powerful.join(", ")}. Never give it to an agent Nodrail governs; for CI, pass a token with only read as NODRAIL_TOKEN from a secret.`,
+    );
+  return warnings;
+}
+
 export function whoami(me: Me, url: string) {
   const can =
     me.effective_scopes ??
