@@ -35,6 +35,8 @@ import {
 import { reportingHooks, reportingSink } from "./hook-reporting.ts";
 import { told, type Observed } from "./hook-telemetry.ts";
 import { decideCall } from "./hook-decide-call.ts";
+import { reachOf, type Reach } from "./hook-unreachable.ts";
+import { homedir } from "node:os";
 import { parseEvent, type LocalHookOptions } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
@@ -86,6 +88,28 @@ export function hookOptions(
   };
 }
 
+/**
+ * What goes ahead when the control plane can't answer: only on a connected,
+ * enforcing hook whose policy marks entries `unreachable: allow`. Watched,
+ * nothing is blocked for want of an answer, so nothing goes ahead past one.
+ */
+function reachFor(
+  run: HookRun,
+  io: HookIo,
+  settings: HookConnection | null,
+  connected: HookPolicy | null,
+) {
+  const { evidence, watch } = connected ?? {};
+  if (watch || settings?.decide !== "cloud" || !evidence) return null;
+  const reach = reachOf(run.document, {
+    home: io.home ?? homedir(),
+    url: evidence.url,
+  });
+  // The policy fetch went unanswered: the access check needn't wait too.
+  if (connected?.unanswered) reach?.unanswered();
+  return reach;
+}
+
 export async function evaluateHook(
   run: HookRun,
   io: HookIo,
@@ -107,9 +131,10 @@ export async function evaluateHook(
     keyHost: copilot ? "copilot" : undefined,
   };
   const runs = run.document.version !== 1 || digest !== undefined || watch;
+  const reach = reachFor(run, io, input.settings, connected);
   const access = hookAccess(
     run,
-    input,
+    { ...input, reach },
     evidence,
     copilot ? "copilot" : base.host,
   );
@@ -131,6 +156,7 @@ export async function evaluateHook(
     env,
     policyDigest: run.policyDigest ?? null,
     fetch: io.fetch,
+    reach,
   });
   const notices: Observed[] = [];
   const observe = copilot
@@ -148,6 +174,7 @@ export async function evaluateHook(
     runs,
     target,
     standing,
+    reach,
   });
   const finish = (result: HookResult, patch: boolean) =>
     reportPatch(execution.finish(result, patch), notices, base.observe);
@@ -160,14 +187,20 @@ export async function evaluateHook(
   await stops.tell((text) => io.writeError(text));
   // Denied after its touches were told: the change won't happen.
   await touches.settle(decided);
-  // Denied after the control plane counted its dispatch: it won't run.
-  if (target && !copilot && deniesCall(decided))
-    await endDispatch(input.event.stdin, {
-      document: run.document,
-      access,
-      denied: true,
-    });
+  if (target && !copilot)
+    await endDenied(input.event.stdin, decided, run, access);
   return answer(io, decided);
+}
+
+/** Denied after the control plane counted its dispatch: it won't run. */
+async function endDenied(
+  stdin: string,
+  decided: HookResult,
+  run: HookRun,
+  access: ReturnType<typeof accessChecks>,
+) {
+  if (deniesCall(decided))
+    await endDispatch(stdin, { document: run.document, access, denied: true });
 }
 
 /** The access check of each call, which also beats for its session. */
@@ -177,6 +210,7 @@ function hookAccess(
     env: Environment;
     settings: HookConnection | null;
     guards: Guards;
+    reach: Reach | null;
   },
   evidence: HookPolicy["evidence"] | undefined,
   host: string,
@@ -187,6 +221,7 @@ function hookAccess(
     runLimited: runLimitsOf(run.document).length > 0,
     keys: keysOf(run.document),
     document: run.document,
+    reach: input.reach,
   });
 }
 
@@ -271,18 +306,29 @@ async function callerOf(
     run: HookRun;
     standing: StandingTarget | null | undefined;
     env: Environment;
+    reach: Reach | null;
   },
 ) {
   if (access.accessRefusal) return access;
   const checked = withRunLimits(access, runLimitGate(event, context.limited));
   if (checked.accessRefusal) return checked;
+  let unanswered: string[] | undefined;
   const budget =
     context.standing === undefined
       ? null
       : await telemetryDenial(event, context.run, {
           target: context.standing,
           env: context.env,
+          reach: context.reach,
+          onUnanswered: (ids) => {
+            unanswered = ids;
+          },
         });
+  if (unanswered)
+    return {
+      ...checked,
+      unanswered: [...(checked.unanswered ?? []), ...unanswered],
+    };
   if (!budget) return checked;
   return {
     ...checked,
@@ -310,6 +356,7 @@ function prepareCalls(input: {
   target: TouchTarget;
   /** Where telemetry budgets are asked about; undefined when watched. */
   standing: StandingTarget | null | undefined;
+  reach: Reach | null;
 }): PrepareTool {
   const { run, base, env, access } = input;
   const limited = runLimitPlace(run, base, !!input.target, env);
@@ -330,7 +377,7 @@ function prepareCalls(input: {
       const { accessWarning, ...caller } = await callerOf(
         event,
         await access(event),
-        { limited, run, standing: input.standing, env },
+        { limited, run, standing: input.standing, env, reach: input.reach },
       );
       claims = (caller as { dispatchClaims?: string[] }).dispatchClaims;
       return await decideCall(event, input, {

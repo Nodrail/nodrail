@@ -24,6 +24,13 @@ import { sharedKeys, type KeyDeclarations } from "./keys.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
+import {
+  ask,
+  reachRef,
+  unansweredReasons,
+  type Reach,
+} from "./hook-unreachable.ts";
+import { unansweredRunLimits } from "./unreachable-entries.ts";
 
 /** A full run limit, as the access check answers it. */
 const fullLimit = z.object({
@@ -79,6 +86,8 @@ export type AccessHost = {
   keys?: Readonly<KeyDeclarations>;
   /** The policy, whose limits per brief field read a dispatch's brief. */
   document?: PolicyDocument;
+  /** With entries marked `unreachable: allow`: what goes ahead unanswered. */
+  reach?: Reach | null;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -123,6 +132,7 @@ export function accessChecks(
     runLimited = false,
     keys = {},
     document,
+    reach = null,
   }: AccessHost = {},
 ) {
   return async (
@@ -135,6 +145,11 @@ export function accessChecks(
     accessWarning?: string;
     pausedAgents?: string[];
     admission?: { id: string; call: string };
+    /**
+     * Unanswered, the call goes ahead past these entries marked
+     * `unreachable: allow`: present (maybe empty) only then.
+     */
+    unanswered?: string[];
   }> => {
     if (!config || settings?.decide !== "cloud") return {};
     const event = parseEvent(stdin) ?? {};
@@ -163,7 +178,7 @@ export function accessChecks(
     }
     // A run is counted by its session: without one it can't take a slot.
     if (runLimited && !place.session) return { accessRefusal: unplaced };
-    return checkAccess(config, settings, { call, agent, place });
+    return checkAccess(config, settings, { call, agent, place, reach });
   };
 }
 
@@ -210,7 +225,12 @@ function runOf(
 async function checkAccess(
   config: RemoteConfig,
   settings: Extract<HookConnection, { decide: "cloud" }>,
-  { call, agent, place }: { call: string; agent?: string; place: Place },
+  {
+    call,
+    agent,
+    place,
+    reach,
+  }: { call: string; agent?: string; place: Place; reach: Reach | null },
 ) {
   const query = new URLSearchParams({
     call,
@@ -219,25 +239,57 @@ async function checkAccess(
     ...(agent ? { agent } : {}),
     ...place,
   });
+  let response: Response;
   try {
-    const response = await (config.fetch ?? fetch)(
-      `${config.url}/api/v1/runtime/access?${query}`,
-      {
+    response = await ask(reach, () =>
+      (config.fetch ?? fetch)(`${config.url}/api/v1/runtime/access?${query}`, {
         headers: { authorization: `Bearer ${config.token}` },
         cache: "no-store",
         redirect: "error",
         signal: AbortSignal.timeout(3_000),
-      },
+      }),
     );
+  } catch {
+    return unanswered(reach, { agent, run: place.run });
+  }
+  try {
     if (!response.ok)
       return { accessRefusal: (await policyRefusal(response)) ?? unavailable };
-    return accessResult(accessReply.parse(await response.json()), settings, {
+    const reply = accessReply.parse(await response.json());
+    const result = accessResult(reply, settings, {
       call,
       run: place.run ?? null,
     });
+    // A full run limit stops neither the run nor its agent; another
+    // project's credential says nothing about either.
+    if (reach && agent)
+      reach.told(
+        reachRef(place.run, agent),
+        !reply.run_stopped && !reply.paused && "caller" in result,
+      );
+    return result;
   } catch {
     return { accessRefusal: unavailable };
   }
+}
+
+/**
+ * A call the control plane didn't answer: blocked, unless the policy marks
+ * entries `unreachable: allow`, the run and agent were said to be neither
+ * stopped nor paused within the grace, and every run limit that can deny
+ * goes ahead unanswered. Its agent is then the one the hook names.
+ */
+function unanswered(
+  reach: Reach | null,
+  { agent, run }: { agent?: string; run?: string },
+) {
+  if (!reach || !agent) return { accessRefusal: unavailable };
+  if (!reach.recentlyClear(reachRef(run, agent)))
+    return { accessRefusal: unansweredReasons.unconfirmed };
+  const limits = unansweredRunLimits(reach.document);
+  if (limits.holding)
+    return { accessRefusal: unansweredReasons.runLimit(limits.holding) };
+  return { caller: agent, unanswered: limits.allowed };
 }
 
 /** What a full run limit that only warns says, as the call goes ahead. */

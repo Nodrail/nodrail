@@ -139,6 +139,8 @@ export const telemetryBudget = z
     across: z.enum(telemetryAcross),
     models: z.array(modelLever).max(20),
     effect: z.literal("deny"),
+    /** Set only to go ahead unmeasured when the control plane can't answer. */
+    unreachable: z.literal("allow").optional(),
   })
   .strict()
   .superRefine(dayWindowIssues)

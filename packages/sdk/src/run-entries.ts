@@ -155,6 +155,11 @@ const budgetFields = {
   source: z.literal("measured").optional(),
   warn_at: z.number().nullable().optional(),
   otherwise: holdEffect.optional(),
+  /**
+   * Engine version 10: `allow` goes ahead uncounted when the control plane
+   * can't answer, on a budget it counts.
+   */
+  unreachable: z.enum(["deny", "allow"]).optional(),
   enabled: z.boolean().optional(),
 };
 export type BudgetFields = {

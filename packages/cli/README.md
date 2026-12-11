@@ -94,7 +94,9 @@ the machine setup total in the same units in `plan` and `apply`.
 
 If the control plane is unreachable, the hook uses its last verified
 copy when the digest matches the lock. Without a matching copy, enforcement
-mode denies the call with a reason. Watch mode records policy verdicts and
+mode denies the call with a reason. A run limit or shared budget marked
+`unreachable: allow` lets a call go ahead uncounted, briefly, while the
+control plane can't answer; stops, pauses and path locks always block. Watch mode records policy verdicts and
 evaluation failures while leaving ordinary calls to the host's permissions.
 The setup guard stays active in watch mode.
 

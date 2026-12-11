@@ -43,9 +43,13 @@ const reachText = {
   person: " per person",
 };
 
+/** Whether a budget goes ahead uncounted when the control plane can't answer. */
+const failsOpen = (budget: AnyBudget) =>
+  isNumeric(budget) && budget.unreachable === "allow";
+
 export const describeBudget = (budget: AnyBudget) =>
   isNumeric(budget)
-    ? `${budget.limit} ${counted(budget)} ${windowText(budget)}${reachText[budget.across]} (${BUDGET_LABELS[budget.label]})`
+    ? `${budget.limit} ${counted(budget)} ${windowText(budget)}${reachText[budget.across]} (${BUDGET_LABELS[budget.label]})${failsOpen(budget) ? ", goes ahead uncounted when the control plane can't answer" : ""}`
     : `${budget.limit} ${budget.metric} per ${budget.per}`;
 
 /** Where a budget's limit counts, from narrowest to widest. */
@@ -162,9 +166,24 @@ function noticeAspects(before: AnyBudget, after: AnyBudget): Aspect[] {
   return aspects;
 }
 
+/** Going ahead uncounted when the control plane can't answer loosens a budget. */
+function unreachableAspect(before: AnyBudget, after: AnyBudget): Aspect[] {
+  if (failsOpen(before) === failsOpen(after)) return [];
+  return failsOpen(after)
+    ? [
+        {
+          impact: "loosened",
+          warning: true,
+          text: "unreachable deny → allow: goes ahead uncounted when the control plane can't answer",
+        },
+      ]
+    : [{ impact: "tightened", text: "unreachable allow → deny" }];
+}
+
 /** Every aspect of a budget kept under the same id that changed. */
 export function budgetAspects(before: AnyBudget, after: AnyBudget) {
   return [
+    ...unreachableAspect(before, after),
     ...limitAspect(before, after),
     ...reachAspects(before, after),
     ...sourceAspect(before, after),

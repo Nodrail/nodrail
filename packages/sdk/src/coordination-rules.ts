@@ -70,6 +70,12 @@ export const countedLocally = (limit: RunLimit) =>
 export const runLimitModes = ["deny", "warn"] as const;
 export type RunLimitMode = (typeof runLimitModes)[number];
 
+/**
+ * What an entry the control plane counts does when it can't answer: block
+ * (the default), or go ahead uncounted, recorded in the run ledger.
+ */
+export const unreachableModes = ["deny", "allow"] as const;
+
 /** Most runs a limit allows at once. */
 export const MAX_ACTIVE_RUNS = 1000;
 
@@ -102,6 +108,11 @@ export const runLimit = z
     missing: z.literal("deny").optional(),
     /** Set only to warn: a limit without it denies. */
     mode: z.literal("warn").optional(),
+    /**
+     * Set only to go ahead uncounted when the control plane can't answer:
+     * a limit without it blocks then (hook-unreachable.ts).
+     */
+    unreachable: z.literal("allow").optional(),
   })
   .strict()
   .refine((limit) => !limit.missing || limit.per, {

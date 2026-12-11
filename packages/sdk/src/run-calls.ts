@@ -141,6 +141,23 @@ export function watchedEntry(
   };
 }
 
+/** A call that went ahead unanswered, past these entries. */
+export function unreachableEntry(
+  action: Extract<RunEvent, { type: "action" }>,
+  entries: readonly string[],
+): Extract<RunEvent, { type: "run.unreachable" }> {
+  return {
+    type: "run.unreachable",
+    step: action.step,
+    agent: action.agent,
+    at: action.at,
+    ...(action.key ? { key: action.key } : {}),
+    tool: action.tool,
+    operation: action.operation,
+    entries: [...new Set(entries)],
+  };
+}
+
 /**
  * A loop guard with `then: stop_run` that denied this call stops the run
  * too, in the same lock, unless the hook only watches. Its reason is what
@@ -212,6 +229,8 @@ export function recordCall(
   // Before its action, so a reader that meets the action knows already.
   // Never told: it is this machine's audit, not the run's history.
   if (call.watched) record(directory, run, watchedEntry(entry, call.decision));
+  if (call.ahead && options.unanswered)
+    record(directory, run, unreachableEntry(entry, options.unanswered));
   record(directory, run, entry);
   tell(entry);
   const stop = guardStop(call.decision, options);

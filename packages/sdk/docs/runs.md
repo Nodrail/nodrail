@@ -428,6 +428,12 @@ In audit mode (`connect: { decide: local, enforce: watch }` in `nodrail.yaml`), 
 
 `reason` is `rule`, `gate`, `budget`, `guard` or `unmatched` (no rule matched). `rule` is the id that would have denied the call, or null. `nodrail runs audit` groups these entries. They are records and decide no call. Readers from before `run.watched` skip it, as they skip every `run.*` type they don't know.
 
+### Calls that went ahead unanswered
+
+In a connected project whose policy marks run limits or shared budgets `unreachable: allow`, a call can go ahead while the control plane can't answer (see [When the control plane can't answer](../../cli/docs/objects/connect.md#when-the-control-plane-cant-answer)). Before that call's action, the ledger records a `run.unreachable` entry. It has the same `agent`, `step`, `at`, `key`, `tool` and `operation` as the action, and `entries`, such as `["two-runs", "daily-publishing"]`.
+
+`entries` are the run limits and budgets the call went past uncounted. It is empty when the call needed none, and only its run's stop and pause went unconfirmed within the 30-second grace. `nodrail runs audit` groups these entries, and `nodrail status` shows the last one. They are records and decide no call; older readers skip them.
+
 ### Testing gates
 
 A cases file can carry the history a case runs in, so gates and budgets are tested in CI like rules. `run` lists what happened, in order:

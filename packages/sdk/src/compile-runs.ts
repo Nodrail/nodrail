@@ -18,6 +18,7 @@ import { pick, type Path, type Place, type Where } from "./positions.ts";
 import { otherwiseProblem } from "./removed-syntax.ts";
 import { isTelemetryEntry, telemetryFields } from "./compile-telemetry.ts";
 import { TELEMETRY_ENGINE_LEVEL } from "./telemetry-budget.ts";
+import { UNREACHABLE_ENGINE_LEVEL } from "./policy-schema.ts";
 
 type Used = { lists: Set<string>; macros: Set<string> };
 export type Compiling = {
@@ -366,6 +367,8 @@ function compileBudget(
     collector.error(pick(budget, [["otherwise"]]), removed);
     return null;
   }
+  if (budget.unreachable !== undefined)
+    return failsOpen(name, budget, compiling, slug);
   if (isTelemetryEntry(budget))
     return compileTelemetry(name, budget, compiling, slug);
   if (isNumeric(budget)) return compileNumeric(name, budget, compiling, slug);
@@ -389,6 +392,41 @@ function compileBudget(
     warnAt: budget.warn_at ?? null,
     effect: "deny",
   });
+}
+
+/**
+ * A budget with `unreachable` (engine version 10): only one the control
+ * plane counts, across the environment or measured by telemetry, can go
+ * ahead without it; `deny` is the default, so it compiles as if left out.
+ */
+function failsOpen(
+  name: string,
+  budget: Located<BudgetFields>,
+  compiling: Compiling,
+  slug: (text: string) => string,
+): Compiled | null {
+  const { unreachable, ...rest } = budget;
+  const fail = (message: string) => {
+    compiling.collector.error(
+      pick(budget, [["unreachable"]]),
+      `Budget "${name}": ${message}`,
+    );
+    return null;
+  };
+  if (
+    (compiling.state.levels?.get(budget.file) ?? 0) < UNREACHABLE_ENGINE_LEVEL
+  )
+    return fail(
+      `unreachable needs required_engine_version: ${UNREACHABLE_ENGINE_LEVEL} in this file, so older engines refuse it.`,
+    );
+  const compiled = compileBudget(name, rest, compiling, slug);
+  if (!compiled || unreachable !== "allow") return compiled;
+  const { output } = compiled;
+  if (output.source !== "telemetry" && output.across !== "environment")
+    return fail(
+      "unreachable: allow is for a budget the control plane counts: across: environment, or one measured by telemetry. A budget this machine counts never asks it.",
+    );
+  return { ...compiled, output: { ...output, unreachable: "allow" } };
 }
 
 export function compileBudgets(compiling: Compiling, rules: RuleCompiler) {

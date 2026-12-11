@@ -1,5 +1,7 @@
 // What audit mode (`connect.enforce: watch`) records beside a call the
-// policy would have denied, which went ahead because the hook only watches.
+// policy would have denied, which went ahead because the hook only watches;
+// and beside a call that went ahead while the control plane couldn't
+// answer, past entries marked `unreachable: allow`.
 import { z } from "zod";
 import { runName } from "./policies.ts";
 
@@ -40,5 +42,24 @@ export const runWatchedEvent = z
     /** The rule, gate, budget or guard id that would have denied it. */
     rule: z.string().min(1).max(128).nullable(),
     reason: z.enum(watchedReasons),
+  })
+  .strict();
+
+/**
+ * A call that went ahead while the control plane couldn't answer, before
+ * its action: the entries marked `unreachable: allow` it went past, none
+ * when only its run's stop and pause went unconfirmed (within the grace).
+ * A `run.*` type, so an older reader reads past it, and a record only.
+ */
+export const runUnreachableEvent = z
+  .object({
+    type: z.literal("run.unreachable"),
+    step: z.string().min(1).max(200).nullable(),
+    agent: runName,
+    at: z.iso.datetime({ offset: true }),
+    key: runWatchedEvent.shape.key,
+    tool: z.string().min(1).max(64),
+    operation: z.string().min(1).max(128),
+    entries: z.array(z.string().min(1).max(128)).max(200),
   })
   .strict();

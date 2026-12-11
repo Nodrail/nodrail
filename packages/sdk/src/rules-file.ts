@@ -54,11 +54,16 @@ export {
  * in the same documents. 8 adds `op: matches`, a pattern on a text or on
  * any item of a list, such as any word of a command. 9 adds remote
  * connections (a `url` in place of a `command`), asked for only by a lock
- * that has one. Engines up to 3 refuse a file that asks for 4, so a
- * contract is never read with its checks ignored.
+ * that has one. 10 adds `unreachable: allow` on run limits and shared
+ * budgets: what goes ahead when the control plane can't answer. Engines up
+ * to 3 refuse a file that asks for 4, so a contract is never read with its
+ * checks ignored.
  */
-export const ENGINE_VERSION = 9;
-export { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
+export const ENGINE_VERSION = 10;
+export {
+  MATCHES_ENGINE_LEVEL,
+  UNREACHABLE_ENGINE_LEVEL,
+} from "./policy-schema.ts";
 
 const MAX_FILE_BYTES = 1024 * 1024;
 

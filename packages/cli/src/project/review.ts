@@ -3,6 +3,7 @@ import {
   isRemote,
   permissionChanges,
   renderPermissionChanges,
+  unreachableAllowed,
   type ModuleUse,
 } from "@nodrail/sdk/yaml";
 import { spawnSync } from "node:child_process";
@@ -147,6 +148,30 @@ function remoteChanges(baseline: Baseline, plan: ProjectPlan) {
 }
 
 /** The document last reviewed, or null before the first one. */
+/**
+ * Run limits and budgets that now go ahead, or no longer go ahead, when the
+ * control plane can't answer (`unreachable: allow`): each loosens what the
+ * control plane holds while it is cut off.
+ */
+function unreachableChanges(
+  before: Parameters<typeof unreachableAllowed>[0] | null,
+  after: Parameters<typeof unreachableAllowed>[0],
+) {
+  const was = new Set(before ? unreachableAllowed(before) : []);
+  const is = new Set(unreachableAllowed(after));
+  return [
+    ...[...is]
+      .filter((id) => !was.has(id))
+      .map(
+        (id) =>
+          `+ ${id}: goes ahead uncounted when the control plane can't answer (unreachable: allow)`,
+      ),
+    ...[...was]
+      .filter((id) => !is.has(id))
+      .map((id) => `- ${id}: blocks again when the control plane can't answer`),
+  ];
+}
+
 function reviewed(baseline: Baseline) {
   if (!baseline.text) return null;
   const result = compilePolicies([
@@ -184,14 +209,18 @@ function pendingSources(plan: ProjectPlan, use: ModuleUse) {
 export function reviewText(baseline: Baseline, plan: ProjectPlan) {
   const lines: string[] = [];
   if (plan.effective) {
-    const changes = permissionChanges(
-      reviewed(baseline),
-      plan.effective.document,
-    );
+    const before = reviewed(baseline);
+    const changes = permissionChanges(before, plan.effective.document);
     lines.push(
       `Permissions, compared with ${baseline.source}:`,
       ...indent(renderPermissionChanges(changes)),
     );
+    const unanswered = unreachableChanges(before, plan.effective.document);
+    if (unanswered.length > 0)
+      lines.push(
+        `When the control plane can't answer, compared with ${baseline.source}:`,
+        ...indent(unanswered.join("\n")),
+      );
     const diff = lineDiff(baseline.text, plan.effective.text);
     if (diff.length > 0)
       lines.push("Effective policy:", ...diff.map((line) => `  ${line}`));

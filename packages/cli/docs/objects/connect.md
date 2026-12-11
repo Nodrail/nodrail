@@ -76,18 +76,52 @@ Even in audit mode, the hook's own files stay protected. The lock pins `enforce`
 ## How it is enforced
 
 - `plan` compares the environment's live policy with the lock: in sync, apply publishes, drift, or takeover (another project owns the environment; `--replace-live` confirms).
-- Every call asks the server whether its agent and run may go ahead (paused agents, stopped runs, shared run limits), with a 3-second limit. If the server can't be reached or doesn't answer, the call is blocked.
+- Every call asks the server whether its agent and run may go ahead (paused agents, stopped runs, shared run limits), with a 3-second limit. If the server can't be reached or doesn't answer, the call is blocked, unless the policy marks what the call needs `unreachable: allow`: see [When the control plane can't answer](#when-the-control-plane-cant-answer).
 - The policy itself comes from a verified cached copy whose digest matches the lock when it can't be fetched. With no cache, a mismatched live policy or a rejected credential, the hook blocks in enforcement mode.
 - The first enrollment claims the project id in the workspace for the person who enrolls; another person needs `projects:apply` from an admin.
+
+## When the control plane can't answer
+
+By default, a connected call the server doesn't answer is blocked. That includes no network, a request that takes longer than its time limit, and an HTTP 5xx. A policy can mark [run limits](run-limits.md) and the [budgets](budgets.md) the server counts (`across: environment`, or measured by telemetry) with `unreachable: allow` (engine level 10). A call those entries cover then goes ahead uncounted while the server can't answer:
+
+```yaml rules
+- required_engine_version: 10
+- run_limit: Two runs at a time
+  id: two-runs
+  max_active_runs: 2
+  across: environment
+  unreachable: allow
+- budget: Shared publishing
+  id: daily-publishing
+  count: { tool: outbox, operation: publish }
+  limit: 50
+  per: day
+  timezone: UTC
+  across: environment
+  unreachable: allow
+```
+
+Everything else still blocks:
+
+- **Stops and pauses can't be marked.** Without an answer, a call goes ahead only within 30 seconds of the server last saying its run isn't stopped and its agent isn't paused. Past that, every call blocks until the server answers again. A stop or pause given while the network is cut holds every call within 30 seconds at most.
+- **Path locks always block.** Two agents would otherwise edit the same files.
+- **Every run limit that can deny, and every shared budget the call needs, must say `allow`.** One that doesn't blocks the call. A `mode: warn` run limit denies nothing, so it never does.
+- **A 4xx is an answer, not an outage.** A rejected credential or an unknown project blocks the call.
+
+Each call that goes ahead this way is recorded in the run ledger as a `run.unreachable` entry, just before its action. The entry names the entries the call went past. `nodrail runs audit` lists these calls, and `nodrail status` says when the last one was. `plan` and `policy lock` list each entry that newly goes ahead unanswered. The lock pins the policy, so an agent that edits a rule file to add `unreachable: allow` changes nothing until a person locks again.
+
+After one request goes unanswered, the hook doesn't ask the server again for 10 seconds, so calls in an outage aren't each slowed by a time-out. The next call after that asks again, and any answer ends the wait at once. The hook keeps this, and the time of each run's last answer, in `~/.nodrail/reach/`, which the setup guard keeps agents from writing. A file that claims to be more than 10 seconds ahead, or an answer from the future, is ignored, so a forged file can't keep the hook from asking.
+
+The residual risk: an agent that can cut the machine's network gets past exactly the entries marked `allow`, for at most 30 seconds after the server last answered for its run, and nothing else.
 
 ## Commands
 
 - `nodrail connect <url> --workspace <slug> --environment <slug>`: write `connect`, sign in, lock and plan. `--watch` sets `enforce: watch`.
 - `nodrail connect --local [--watch]`: `decide: local`, no server; without `--watch`, `enforce: on`.
 - `nodrail import --watch`: a new `nodrail.yaml` already in audit mode.
-- `nodrail runs audit [--since 24h|7d|30d] [--json]`: what audit mode would have denied, by rule.
+- `nodrail runs audit [--since 24h|7d|30d] [--json]`: what audit mode would have denied, by rule, and what went ahead while the control plane couldn't answer.
 - `nodrail login --url <url>`: sign in for management commands; `--token-stdin` for CI.
-- `nodrail apply`: publish and enroll this machine. `nodrail status`: the last connected policy check.
+- `nodrail apply`: publish and enroll this machine. `nodrail status`: the last connected policy check, and the last call that went ahead without an answer.
 
 ## See also
 

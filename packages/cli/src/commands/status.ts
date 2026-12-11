@@ -1,3 +1,4 @@
+import { ledgerDirectory, readRuns } from "@nodrail/sdk/ledger";
 import { hookStatus } from "../setup/status.ts";
 import { projectPolicyStatus } from "../setup/policy-status.ts";
 import { HOST_NAMES } from "../setup/state.ts";
@@ -113,6 +114,23 @@ function lastLine(last: ReturnType<typeof lastObservation>) {
 }
 
 /**
+ * When the hook last let a call go ahead while the control plane couldn't
+ * answer (`unreachable: allow`), from this clone's run ledger; null: never.
+ */
+function lastUnanswered(root: string, env: Record<string, string | undefined>) {
+  let last: string | null = null;
+  try {
+    for (const { events } of readRuns(ledgerDirectory(root, env), () => {}))
+      for (const event of events)
+        if (event.type === "run.unreachable" && (!last || event.at > last))
+          last = event.at;
+  } catch {
+    // No ledger here: nothing went ahead unanswered.
+  }
+  return last;
+}
+
+/**
  * `nodrail status`: each host here as nodrail last set it up, next to what
  * is there now. It reads only, offline, and changes nothing. Exits 1 when
  * a host drifted, isn't from the locked revision, or doesn't enforce the
@@ -138,16 +156,26 @@ export async function status(command: Command) {
     );
   const last = lastObservation(io.home, root);
   const policy = projectPolicyStatus(root, io.home);
+  const unanswered = lastUnanswered(root, io.env);
   const ready =
     statuses.every(inStep) &&
     !policy.source &&
     policy.mode === "on" &&
     (policy.remote === null || policy.remote.state === "live");
   command.print(
-    { hosts: statuses, inStep: ready, lastObservation: last, policy },
+    {
+      hosts: statuses,
+      inStep: ready,
+      lastObservation: last,
+      policy,
+      lastUnanswered: unanswered,
+    },
     () =>
       [
-        policyText(policy),
+        policyText(policy) +
+          (unanswered
+            ? `\nUnanswered: the hook last let a call go ahead without the control plane at ${unanswered} (unreachable: allow); nodrail runs audit lists them.`
+            : ""),
         ...statuses.map((status) => hostText(status, policy.remote !== null)),
         lastLine(last),
       ].join("\n\n"),

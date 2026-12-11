@@ -37,6 +37,11 @@ const scalar = z.union([z.string().max(256), z.number(), z.boolean()]);
 
 /** The rule file level that added `op: matches` (see rules-file.ts). */
 export const MATCHES_ENGINE_LEVEL = 8;
+/**
+ * The rule file level that added `unreachable: allow` on shared run limits
+ * and budgets (see rules-file.ts and hook-unreachable.ts).
+ */
+export const UNREACHABLE_ENGINE_LEVEL = 10;
 
 export const conditionOperators = [
   "eq",

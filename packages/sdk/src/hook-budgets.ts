@@ -17,6 +17,8 @@ import { readingFields } from "./outcome-readings.ts";
 import { BUDGET_LABELS, limitsOf } from "./policies.ts";
 import { stepOf } from "./run-hook.ts";
 import { runPlacement, type Environment } from "./run-key.ts";
+import { ask, Unanswered, type Reach } from "./hook-unreachable.ts";
+import { holdingBudgets } from "./unreachable-entries.ts";
 
 const response = z.object({
   expires_at: z.iso.datetime({ offset: true }).nullable(),
@@ -51,6 +53,10 @@ type RemoteOptions = {
   env: Environment;
   policyDigest: string | null;
   onClaim?: (claim: SharedBudgetClaim) => void;
+  /** With entries marked `unreachable: allow`: what goes ahead unanswered. */
+  reach?: Reach | null;
+  /** The budgets a call went ahead past, unanswered. */
+  onUnanswered?: (ids: string[]) => void;
 };
 
 function unavailable(reason: string): BudgetAuthority {
@@ -134,16 +140,33 @@ function budgetRequest(
   send: typeof fetch,
 ) {
   const { url, credential } = config.destination;
-  return send(`${url}/api/v1/runtime/budgets/${path}`, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: `Bearer ${credential}`,
-    },
-    body: JSON.stringify(body),
-    redirect: "error",
-    signal: AbortSignal.timeout(500),
-  });
+  return ask(config.reach ?? null, () =>
+    send(`${url}/api/v1/runtime/budgets/${path}`, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: `Bearer ${credential}`,
+      },
+      body: JSON.stringify(body),
+      redirect: "error",
+      signal: AbortSignal.timeout(500),
+    }),
+  );
+}
+
+/**
+ * The call's shared budgets when the control plane didn't answer: each
+ * goes ahead uncounted if every one is marked `unreachable: allow`, else
+ * the call is held as it always was.
+ */
+function unanswered(config: RemoteOptions, ids: Set<string>): BudgetAuthority {
+  const { reach } = config;
+  if (!reach || holdingBudgets(reach.document, ids).length)
+    return unavailable("The control plane could not confirm the reservation.");
+  config.onUnanswered?.([...ids]);
+  return {
+    shared: (_budget, _call, fallback) => ({ ...fallback, state: "ok" }),
+  };
 }
 
 async function authorityFor(
@@ -172,7 +195,40 @@ async function authorityFor(
     return unavailable(
       "The host could not identify this call or its policy revision.",
     );
+  try {
+    return await reserved(
+      { key, options, run, step, calls, ids, amounts },
+      { ...config, policyDigest: config.policyDigest },
+      send,
+    );
+  } catch (error) {
+    if (error instanceof Unanswered) return unanswered(config, ids);
+    throw error;
+  }
+}
 
+/** Reserves the call's shared budgets and starts its lease. */
+async function reserved(
+  {
+    key,
+    options,
+    run,
+    step,
+    calls,
+    ids,
+    amounts,
+  }: {
+    key: string;
+    options: LocalHookOptions;
+    run: string | null;
+    step: ReturnType<typeof stepOf> | null;
+    calls: Map<string, { tool: string; operation: string }>;
+    ids: Set<string>;
+    amounts: [string, number][];
+  },
+  config: RemoteOptions & { policyDigest: string },
+  send: typeof fetch,
+): Promise<BudgetAuthority> {
   const answer = await budgetRequest(
     config,
     "reserve",

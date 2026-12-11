@@ -5,7 +5,7 @@ A path lock lets only one active run change the files that match its globs, such
 **Stability: preview.** It works and is tested, and may change in a minor release; the changelog says how. See [Stability tiers](README.md#stability-tiers).
 
 - **Declared in:** a rule file, as an entry with `path_lock:` (engine level 6).
-- **Enforced by:** the hook, which matches paths on the machine, with the lock held in the control plane. A project needs `connect.decide: cloud`; without one, the hook denies every change a path lock covers and `plan` refuses to activate it.
+- **Enforced by:** the hook, which matches paths on the machine, with the lock held in the control plane. A project needs `connect.decide: cloud`; without one, the hook denies every change a path lock covers and `plan` refuses to activate it. When the control plane can't answer, a change a path lock covers is always blocked: a path lock can't be marked `unreachable: allow`.
 
 ## Minimal example
 
