@@ -19,7 +19,7 @@ import {
   type RunLimit,
 } from "./coordination-rules.ts";
 import { briefFieldProblem } from "./brief-group-field.ts";
-import { callsOf } from "./compile-call-limits.ts";
+import { callsOf, machineProblem } from "./compile-call-limits.ts";
 import type {
   Compiling as RuleCompiling,
   RuleCompiler,
@@ -167,7 +167,9 @@ function compileRunLimit(
     );
   const across = entry.across ?? "project";
   const problem =
-    unreachableProblem(entry, compiling) ?? partitionProblem(entry, compiling);
+    unreachableProblem(entry, compiling) ??
+    machineProblem(entry, compiling) ??
+    partitionProblem(entry, compiling);
   if (problem) return fail(...problem);
   const calls = callsOf(name, entry, compiling);
   if (calls && "problem" in calls) return fail(...calls.problem);

@@ -156,9 +156,20 @@ export function setupGuard(list: string): SetupGuard {
       canonicalPath(resolve(list)),
       canonicalPath(join(homedir(), ".nodrail")),
     ],
-    roots: [canonicalPath(join(homedir(), ".nodrail", "reach"))],
+    roots: guardedState(homedir()),
   };
 }
+
+/**
+ * What the hook keeps at home that decides calls, out of every command's
+ * reach, by any wildcard too: what it knows of the control plane being
+ * reachable (hook-unreachable.ts), and this machine's run limit leases
+ * (lease-stores.ts), which a forged file would empty.
+ */
+const guardedState = (home: string) => [
+  canonicalPath(join(home, ".nodrail", "reach")),
+  canonicalPath(join(home, ".nodrail", "leases")),
+];
 
 /** The installed hook's own files remain protected even without the list. */
 export function connectedSetup(file: string, home = homedir()): SetupGuard {
@@ -174,9 +185,7 @@ export function connectedSetup(file: string, home = homedir()): SetupGuard {
       ],
       root,
     ),
-    // What the hook knows of the control plane being reachable: no command
-    // may write there, by any wildcard either (hook-unreachable.ts).
-    roots: [canonicalPath(join(home, ".nodrail", "reach"))],
+    roots: guardedState(home),
   };
 }
 

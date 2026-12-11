@@ -46,6 +46,45 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
 }
 
 /**
+ * Where this machine keeps the leases of limits `across: machine` for the
+ * repository `cwd` is in: one folder per repository under ~/.nodrail/leases,
+ * named by a digest of its first root commit, so every clone and worktree of
+ * it on this machine share it and no remote setting moves it; before its
+ * first commit, of its origin's host/owner/name, else of its shared git
+ * folder. Null outside git. The setup guard keeps agents' commands out of
+ * the whole folder.
+ */
+export function machineLeaseDirectory(
+  cwd: string,
+  env: Environment = process.env,
+) {
+  const common = git(cwd, ["rev-parse", "--git-common-dir"]);
+  if (!common) return null;
+  const [root] = git(cwd, ["rev-list", "--max-parents=0", "HEAD"])
+    .split("\n")
+    .filter(Boolean)
+    .sort();
+  const remote = repositoryName(git(cwd, ["remote", "get-url", "origin"]));
+  const which = root
+    ? `root:${root}`
+    : remote
+      ? `remote:${caseless(remote)}`
+      : `local:${isAbsolute(common) ? common : resolve(cwd, common)}`;
+  const name = createHash("sha256").update(which).digest("hex").slice(0, 32);
+  return join(machineLeasesRoot(env), name);
+}
+
+/** Hosts whose owner and repository names ignore case. */
+const CASELESS_HOSTS = new Set(["github.com", "gitlab.com", "bitbucket.org"]);
+
+const caseless = (name: string) =>
+  CASELESS_HOSTS.has(name.split("/")[0] ?? "") ? name.toLowerCase() : name;
+
+/** The folder every repository's machine leases are kept under. */
+export const machineLeasesRoot = (env: Environment = process.env) =>
+  join(env.HOME || homedir(), ".nodrail", "leases");
+
+/**
  * Where the check runner makes its clean copies: `checks` in the person's
  * ~/.nodrail, so the MCP server and the setup guard (which protects it
  * like the ledger) find the same folder whatever temp folder each process

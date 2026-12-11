@@ -43,6 +43,7 @@ export type Values = {
   source?: string;
   "token-stdin"?: boolean;
   "confirm-ended"?: boolean;
+  machine?: boolean;
   reason?: string;
   "usage-telemetry"?: boolean;
   "no-usage-telemetry"?: boolean;

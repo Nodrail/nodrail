@@ -266,10 +266,13 @@ function coordinationProblems(
       // Counted only by the hook on this machine, which a connected
       // project's hook doesn't do: the control plane counts its limits.
       ...runLimitsOf(document)
-        .filter((limit) => limitCount(limit) === "calls")
+        .filter(
+          (limit) =>
+            limitCount(limit) === "calls" || limit.across === "machine",
+        )
         .map(
-          ({ id }) =>
-            `Run limit ${id} counts calls, which only a hook without a control plane counts; a project connected with decide: cloud can't use it yet.`,
+          ({ id, across }) =>
+            `Run limit ${id} ${across === "machine" ? "counts across this machine" : "counts calls"}, which only a hook without a control plane counts; a project connected with decide: cloud can't use it yet.`,
         ),
     ];
   return [

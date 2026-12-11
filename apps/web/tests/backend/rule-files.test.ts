@@ -115,6 +115,18 @@ describe("previewing a rules file", () => {
 `,
     );
     expect(issues[0]?.message).toContain("this server doesn't count them yet");
+    const machine = await preview(
+      w,
+      `- required_engine_version: 12
+- run_limit: Two sessions on this machine
+  max_active_runs: 2
+  count: sessions
+  across: machine
+`,
+    );
+    expect(machine.issues[0]?.message).toContain(
+      "this server doesn't count them yet",
+    );
   });
 
   test.each([

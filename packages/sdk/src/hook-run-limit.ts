@@ -9,15 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { nonEmptyText, type HookResult } from "./actions.ts";
 import { deniesCall } from "./hook-touches.ts";
-import {
-  callEnd,
-  callStart,
-  countsCallsHere,
-  heldBy,
-  holdsSlot,
-  perCall,
-  subagentEnd,
-} from "./call-limits.ts";
+import { callStart, heldBy, holdsSlot, perCall } from "./call-limits.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
   countedLocally,
@@ -29,18 +21,21 @@ import {
   type RunLimit,
 } from "./coordination-rules.ts";
 import type { HostDenial } from "./host-denial.ts";
-import { dispatchEnd, dispatchStart, turnEnd } from "./host-dispatch.ts";
+import { dispatchStart } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
-import { legacyGroup, type KeyLimitOf } from "./lease-carry.ts";
+import { legacyGroup } from "./lease-carry.ts";
 import {
-  admitLeases,
   leaseExpiry,
-  releaseLeases,
-  renewLeases,
   type FullLease,
   type LeaseClaim,
-  type LeaseRelease,
 } from "./lease-store.ts";
+import {
+  admitAcross,
+  countsOnMachine,
+  leaseStores,
+  releaseAcross,
+  renewAcross,
+} from "./lease-stores.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import {
   cannot,
@@ -52,10 +47,15 @@ import {
 } from "./limit-values.ts";
 import { parseEvent } from "./local-hook.ts";
 import { keysOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
-import { nodrailDirectory, runKey, type Environment } from "./run-key.ts";
+import { runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
 
 export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
+export {
+  releaseDispatchOutcome,
+  releaseSubagentCalls,
+} from "./lease-give-back.ts";
+import { giveBack, keyLimitsOf, onMachine } from "./lease-give-back.ts";
 
 /** Where the hook is: its policy, whether a control plane counts runs, and its settings. */
 export type RunLimitPlace = {
@@ -79,13 +79,6 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
       ? `Nodrail: warning: run limit ${limit.id} isn't counted here: ${COORDINATION_NEEDS_CONNECTION}.`
       : `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
   );
-
-/** The limits counted here per key: whose an earlier nodrail's key leases are. */
-const keyLimitsOf = (document: PolicyDocument): KeyLimitOf[] =>
-  runLimitsOf(document).flatMap((limit) => {
-    const key = countedLocally(limit) ? limitPer(limit)?.key : undefined;
-    return key === undefined ? [] : [{ id: limit.id, key }];
-  });
 
 /** A run named by a session id is never shown, as the control plane doesn't. */
 const shown = (run: string) => (run.startsWith("session:") ? null : run);
@@ -207,8 +200,8 @@ function renew(event: Record<string, unknown>, place: Here) {
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   try {
     if (session)
-      renewLeases(
-        nodrailDirectory(cwd, place.env),
+      renewAcross(
+        leaseStores(cwd, place.env, onMachine(place.document)),
         session,
         place.now,
         keyLimitsOf(place.document),
@@ -257,16 +250,14 @@ function countHere(
   // Refused before counting: nothing is taken.
   if (answers.some((answer) => answer.refusal)) return combined(answers);
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  let result: ReturnType<typeof admitLeases>;
+  let result: ReturnType<typeof admitAcross>;
   try {
-    result = admitLeases(nodrailDirectory(cwd, place.env), {
+    result = admitAcross(leaseStores(cwd, place.env, countsOnMachine(limits)), {
       session: named.session,
       run: named.run,
       now: place.now,
       claims,
-      counted: limits
-        .filter((limit) => !perCall(limit))
-        .map((limit) => limit.id),
+      counted: limits.filter((limit) => !perCall(limit)),
       attempt: place.attemptId,
       agent: nonEmptyText(event.agent_id) ?? undefined,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
@@ -288,63 +279,6 @@ function countHere(
   ]);
 }
 
-/**
- * Gives back what the host says has ended: a dispatch at its outcome, a
- * session's dispatches as its turn ends, and all it holds as it ends.
- * Never blocks: what isn't given back now still runs out on its own.
- */
-function giveBack(
-  event: Record<string, unknown>,
-  env: Environment,
-  keyLimits?: readonly KeyLimitOf[],
-  calls = false,
-) {
-  // Any call's outcome ends its place, when a limit here counts calls.
-  const ended = dispatchEnd(event) ?? (calls ? callEnd(event) : null);
-  const turn = turnEnd(event);
-  const subagent = subagentEnd(event);
-  if (!ended && !turn && !subagent) return null;
-  const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  const release: LeaseRelease = ended
-    ? { session: ended.session, call: ended.call }
-    : turn
-      ? { session: turn, dispatches: event.hook_event_name !== "SessionEnd" }
-      : subagent!;
-  try {
-    releaseLeases(nodrailDirectory(cwd, env), release, keyLimits);
-    return null;
-  } catch (error) {
-    return `Nodrail: a run limit lease couldn't be given back (${(error as Error).message}); it stays counted until it runs out.\n`;
-  }
-}
-
-/**
- * A subagent's stop gives back what its calls hold; what can't be given
- * back is said. Asked before its step is recorded, as a step can't always be.
- */
-export function releaseSubagentCalls(
-  event: Record<string, unknown>,
-  env: Environment,
-) {
-  return subagentEnd(event) ? giveBack(event, env) : null;
-}
-
-/** A dispatch's outcome gives its lease back; what can't be given back is said. */
-export function releaseDispatchOutcome(
-  event: Record<string, unknown>,
-  place: { env: Environment; document?: PolicyDocument },
-) {
-  const calls = !!place.document && countsCallsHere(place.document);
-  return dispatchEnd(event) || (calls && callEnd(event))
-    ? giveBack(
-        event,
-        place.env,
-        place.document && keyLimitsOf(place.document),
-        calls,
-      )
-    : null;
-}
-
 /** Gives back the leases one admission took, once its call is denied after all. */
 export function rollbackDeniedDispatch(
   place: { cwd: string; env: Environment },
@@ -357,8 +291,8 @@ export function rollbackDeniedDispatch(
   )
     return;
   try {
-    const directory = nodrailDirectory(place.cwd, place.env);
-    for (const attempt of attempts) releaseLeases(directory, { attempt });
+    const stores = leaseStores(place.cwd, place.env, "existing");
+    for (const attempt of attempts) releaseAcross(stores, { attempt });
   } catch {
     // Unresolved claims stay counted until the session stops or ends.
   }
@@ -401,7 +335,10 @@ export function runLimitGate(
   const env = place.env ?? process.env;
   const here = limits.filter(countedLocally);
   if (here.length)
-    giveBack(event, env, keyLimitsOf(place.document), here.some(countsCalls));
+    giveBack(event, env, keyLimitsOf(place.document), {
+      calls: here.some(countsCalls),
+      machine: countsOnMachine(here),
+    });
   if (name === "SessionEnd") return {};
   const answers = notCountedHere(event, limits, place.host);
   const attemptId = randomUUID();

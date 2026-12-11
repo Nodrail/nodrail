@@ -430,6 +430,7 @@ const RELEASE_TRIES = 3;
 export type LeaseRelease =
   | { session: string; dispatches?: boolean }
   | { session: string; agent: string }
+  | { run: string }
   | { session: string; call: string }
   | { attempt: string };
 
@@ -438,6 +439,7 @@ function matcher(release: LeaseRelease) {
     const attempt = digest(release.attempt);
     return (lease: Lease) => lease.attempt === attempt;
   }
+  if ("run" in release) return (lease: Lease) => lease.run === release.run;
   const byRef = LEASE_REF.test(release.session);
   const session = byRef ? release.session : sessionRef(release.session);
   const mine = (lease: Lease) =>
