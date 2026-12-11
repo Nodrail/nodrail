@@ -11,52 +11,53 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        cfg: [base, nocov, w2, defender]
-        rep: [1, 2]
+        cfg: [base, w2]
+        rep: [1, 2, 3]
     steps:
+      - name: Start sampler
+        shell: pwsh
+        run: |
+          "boot=$((Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('o')) now=$((Get-Date).ToString('o'))"
+          Get-ScheduledTask | Where-Object { $_.State -eq 'Running' } | Select-Object TaskPath,TaskName | Format-Table -AutoSize | Out-String -Width 200
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Sampler
+        shell: pwsh
+        run: Start-Process pwsh -ArgumentList "-NoProfile","-File","$env:GITHUB_WORKSPACE\.github\ci-exp\sample.ps1","$env:RUNNER_TEMP\samples.txt" -WindowStyle Hidden
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Diagnostics
-        shell: pwsh
-        run: |
-          "cpus=$([Environment]::ProcessorCount) node-parallelism=$(node -p 'require(\"os\").availableParallelism()')"
-          Get-MpComputerStatus | Select-Object AMServiceEnabled,AntivirusEnabled,RealTimeProtectionEnabled,OnAccessProtectionEnabled,BehaviorMonitorEnabled | Format-List
-          (Get-MpPreference).ExclusionPath
-          "TEMP=$env:TEMP RUNNER_TEMP=$env:RUNNER_TEMP WORKSPACE=$env:GITHUB_WORKSPACE"
-          Get-CimInstance Win32_OperatingSystem | Select-Object TotalVisibleMemorySize,FreePhysicalMemory | Format-List
-      - name: Defender exclusion
-        if: matrix.cfg == 'defender'
-        shell: pwsh
-        run: |
-          Add-MpPreference -ExclusionPath $env:TEMP, $env:RUNNER_TEMP, $env:GITHUB_WORKSPACE, "$env:USERPROFILE\AppData\Local"
-          Add-MpPreference -ExclusionProcess "node.exe", "git.exe"
-          Set-MpPreference -DisableRealtimeMonitoring $true
-          Get-MpComputerStatus | Select-Object RealTimeProtectionEnabled | Format-List
       - name: Spawn cost
         shell: bash
         run: |
           time (for i in $(seq 1 40); do node -e 0; done)
           time (for i in $(seq 1 40); do git --version >/dev/null; done)
-          cd packages/cli && time (for i in $(seq 1 10); do node --import tsx src/bin.ts --version >/dev/null; done)
+      - name: SDK tests
+        shell: bash
+        working-directory: packages/sdk
+        run: npx vitest run --coverage --reporter=dot || echo "SDK TESTS FAILED"
       - name: CLI tests
         shell: bash
         working-directory: packages/cli
         run: |
           case "${{ matrix.cfg }}" in
-            nocov) args="";;
             w2) args="--coverage --maxWorkers=2";;
             *) args="--coverage";;
           esac
           start=$(date +%s)
           npx vitest run $args --reporter=default --reporter=json --outputFile=../../vitest.json || echo "TESTS FAILED"
           echo "wall=$(( $(date +%s) - start ))s"
+      - name: Samples
+        if: always()
+        shell: pwsh
+        run: |
+          Get-Content "$env:RUNNER_TEMP\samples.txt"
+          Get-ScheduledTask | Where-Object { $_.State -eq 'Running' } | Select-Object TaskPath,TaskName | Format-Table -AutoSize | Out-String -Width 200
+          Get-WinEvent -LogName Microsoft-Windows-TaskScheduler/Operational -MaxEvents 300 -ErrorAction SilentlyContinue | Where-Object { $_.Id -in 100,102,129,200,201 } | Select-Object TimeCreated,Id,Message | Format-Table -AutoSize -Wrap | Out-String -Width 250
       - name: Summary
         if: always()
         shell: bash
@@ -66,6 +67,6 @@ jobs:
             const t = r.testResults.flatMap(f => f.assertionResults.map(a => ({ n: f.name.split(/[\\/]/).pop() + " > " + a.title, d: a.duration || 0, s: a.status })));
             const d = t.map(x => x.d).sort((a, b) => a - b);
             const q = p => d[Math.floor(p * (d.length - 1))];
-            console.log("cfg=${{ matrix.cfg }} rep=${{ matrix.rep }} tests=" + t.length + " failed=" + t.filter(x => x.s === "failed").length + " p50=" + q(0.5) + " p95=" + q(0.95) + " p99=" + q(0.99) + " max=" + d[d.length - 1] + " sum=" + Math.round(d.reduce((a, b) => a + b, 0) / 1000) + "s");
-            for (const x of t.sort((a, b) => b.d - a.d).slice(0, 12)) console.log(Math.round(x.d) + "ms " + x.s + " " + x.n.slice(0, 150));
+            console.log("tests=" + t.length + " failed=" + t.filter(x => x.s === "failed").length + " p50=" + q(0.5) + " p95=" + q(0.95) + " max=" + d[d.length - 1]);
+            for (const x of t.sort((a, b) => b.d - a.d).slice(0, 10)) console.log(Math.round(x.d) + "ms " + x.s + " " + x.n.slice(0, 150));
           '
