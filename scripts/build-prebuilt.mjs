@@ -62,6 +62,9 @@ execFileSync(
             NEXT_PUBLIC_SHORT_PRODUCT_URLS: "true",
           }
         : {
+            // A --prod build is the public site: without this it builds as
+            // a preview, with every page noindex and an empty sitemap.
+            DEPLOYMENT_ENV: "production",
             APP_HOST: process.env.APP_HOST ?? "",
             NEXT_PUBLIC_GTM_ID: process.env.NEXT_PUBLIC_GTM_ID ?? "",
             NEXT_PUBLIC_TURNSTILE_SITE_KEY:
