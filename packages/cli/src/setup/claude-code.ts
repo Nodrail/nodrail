@@ -166,7 +166,10 @@ export const usesSessionLeases = (effective: string) => {
   return compiled.ok && runLimitsOf(compiled.document).some(countedLocally);
 };
 
-/** Whether it counts dispatches itself: each gives its lease back at its outcome. */
+/**
+ * Whether it counts dispatches or calls itself: each gives its lease back
+ * at its outcome.
+ */
 export const usesDispatchLimits = (effective: string) => {
   const compiled = compilePolicies([
     { name: "effective.yaml", text: effective },
@@ -174,7 +177,9 @@ export const usesDispatchLimits = (effective: string) => {
   return (
     compiled.ok &&
     runLimitsOf(compiled.document).some(
-      (limit) => countedLocally(limit) && limitCount(limit) === "dispatches",
+      (limit) =>
+        countedLocally(limit) &&
+        (limitCount(limit) === "dispatches" || limitCount(limit) === "calls"),
     )
   );
 };

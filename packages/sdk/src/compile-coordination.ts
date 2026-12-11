@@ -19,6 +19,12 @@ import {
   type RunLimit,
 } from "./coordination-rules.ts";
 import { briefFieldProblem } from "./brief-group-field.ts";
+import { callsOf } from "./compile-call-limits.ts";
+import type {
+  Compiling as RuleCompiling,
+  RuleCompiler,
+} from "./compile-runs.ts";
+import { ruleFields } from "./file-fields.ts";
 import { UNREACHABLE_ENGINE_LEVEL } from "./policy-schema.ts";
 import type { KeyDeclarations } from "./keys.ts";
 import { pick, type Place, type Where } from "./positions.ts";
@@ -41,6 +47,13 @@ const runLimitFields = {
   missing: z.enum(runLimitMissing).optional(),
   mode: z.enum(runLimitModes).optional(),
   unreachable: z.enum(unreachableModes).optional(),
+  // With `count: calls` (engine level 12): which calls hold a slot, as a
+  // rule with the same fields matches them.
+  tool: ruleFields.tool,
+  operation: ruleFields.operation,
+  resource: ruleFields.resource,
+  command: ruleFields.command,
+  condition: ruleFields.condition,
 };
 
 const pathLockFields = {
@@ -77,7 +90,7 @@ export type PathLockEntry = Located<
 >;
 
 /** What compiling coordination entries needs from the rest of the compiler. */
-type Compiling = {
+export type Compiling = {
   runLimits: ReadonlyMap<string, RunLimitEntry>;
   pathLocks: ReadonlyMap<string, PathLockEntry>;
   levels: ReadonlyMap<string, number> | undefined;
@@ -89,6 +102,8 @@ type Compiling = {
   briefs: Readonly<Record<string, BriefContract>>;
   /** Declared keys, which a limit's `per: key.<name>` must name. */
   keys: Readonly<KeyDeclarations>;
+  /** The rule compiler, which compiles a calls limit's matcher as a rule's. */
+  rules?: { compiler: RuleCompiler; compiling: RuleCompiling };
 };
 
 type Compiled<T> = { output: T; compiled: CompiledRule };
@@ -154,8 +169,17 @@ function compileRunLimit(
   const problem =
     unreachableProblem(entry, compiling) ?? partitionProblem(entry, compiling);
   if (problem) return fail(...problem);
+  const calls = callsOf(name, entry, compiling);
+  if (calls && "problem" in calls) return fail(...calls.problem);
   const { id, name: shown, compiled } = described(entry, name, compiling.slug);
-  const output = { id, name: shown, max, across, ...optionsOf(entry) };
+  const output = {
+    id,
+    name: shown,
+    max,
+    across,
+    ...optionsOf(entry),
+    ...(calls ? { calls: calls.matches } : {}),
+  };
   const parsed = runLimit.safeParse(output);
   if (!parsed.success)
     return fail([["id"]], "its id is lowercase letters, digits, _ and -.");
@@ -323,7 +347,11 @@ export const coordinationOf = (
       keys?: Readonly<KeyDeclarations>;
     } | null;
   },
-  shared: { collector: Collector; slug: (text: string) => string },
+  shared: {
+    collector: Collector;
+    slug: (text: string) => string;
+    rules?: Compiling["rules"];
+  },
   used: Record<string, { compiled: { id: string } }[]>,
 ) =>
   compileCoordination({

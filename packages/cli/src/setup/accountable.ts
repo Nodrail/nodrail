@@ -260,7 +260,18 @@ function coordinationProblems(
   if (!document) return [];
   const limits = runLimitsOf(document).filter(({ mode }) => mode !== "warn");
   const dispatching = (limit: RunLimit) => limitCount(limit) === "dispatches";
-  if (connected) return unsharedKeyLimits(document, limits);
+  if (connected)
+    return [
+      ...unsharedKeyLimits(document, limits),
+      // Counted only by the hook on this machine, which a connected
+      // project's hook doesn't do: the control plane counts its limits.
+      ...runLimitsOf(document)
+        .filter((limit) => limitCount(limit) === "calls")
+        .map(
+          ({ id }) =>
+            `Run limit ${id} counts calls, which only a hook without a control plane counts; a project connected with decide: cloud can't use it yet.`,
+        ),
+    ];
   return [
     ...limits
       .filter((limit) => !countedLocally(limit))

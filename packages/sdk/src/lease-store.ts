@@ -24,6 +24,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
   ACTIVE_LEASE_SECONDS,
+  CALL_LEASE_SECONDS,
   DISPATCH_LEASE_SECONDS,
   type RunLimitCount,
 } from "./coordination-rules.ts";
@@ -49,6 +50,8 @@ const entryShape = z.object({
   run: z.string().min(1).max(200),
   /** A dispatch's tool call, by digest; none for a session's own lease. */
   call: hex64.optional(),
+  /** Held by a call a limit that counts calls covers (engine level 12). */
+  kind: z.literal("call").optional(),
   /** The admission that took it, by digest, to roll it back. */
   attempt: hex64.optional(),
   started_at: z.iso.datetime(),
@@ -67,8 +70,11 @@ export const fileOf = (directory: string) => join(directory, "leases.json");
 const BUSY = "The run limit leases are busy";
 /** How long a lease holds after its session's last sign of life. */
 const windowOf = (lease: Lease) =>
-  (lease.call === undefined ? ACTIVE_LEASE_SECONDS : DISPATCH_LEASE_SECONDS) *
-  1000;
+  (lease.call === undefined
+    ? ACTIVE_LEASE_SECONDS
+    : lease.kind === "call"
+      ? CALL_LEASE_SECONDS
+      : DISPATCH_LEASE_SECONDS) * 1000;
 
 /** The short ref of a session, as refusals and `nodrail leases list` show it. */
 export const leaseRef = (sessionId: string) =>
@@ -221,7 +227,9 @@ type Admitting = {
 /** What fills one claim's (limit, value) ahead of this call. */
 function standing(leases: Lease[], claim: LeaseClaim, mine: Mine) {
   const value = digest(claim.value);
-  const dispatches = claim.limit.count === "dispatches";
+  // Places held per tool call: a dispatch's, or a counted call's.
+  const dispatches =
+    claim.limit.count === "dispatches" || claim.limit.count === "calls";
   const held = leases
     .filter(
       (lease) =>
@@ -332,7 +340,7 @@ function admitted(stored: Lease[], input: Admitting) {
   const refused = denies.length > 0;
   // Refused for its session (not one dispatch): it holds no place at all.
   const sessionRefused = denies.some(
-    ({ limit }) => limit.count !== "dispatches",
+    ({ limit }) => limit.count !== "dispatches" && limit.count !== "calls",
   );
   const counted = new Set(input.counted);
   const at = now.toISOString();
@@ -366,6 +374,7 @@ function admitted(stored: Lease[], input: Admitting) {
         session: mine.session,
         run: input.run,
         ...(claim.call ? { call: digest(claim.call) } : {}),
+        ...(claim.limit.count === "calls" ? { kind: "call" as const } : {}),
         ...(input.attempt ? { attempt: digest(input.attempt) } : {}),
         started_at: at,
         seen_at: at,

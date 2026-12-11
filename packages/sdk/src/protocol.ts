@@ -37,6 +37,13 @@ export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
 export const GATE_QUERY_FEATURE = "gate.query";
 
 /**
+ * What a control plane lists in `features` when it counts run limits that
+ * count calls (engine level 12) itself. None does yet: `apply` refuses to
+ * publish such a limit to one that doesn't list it.
+ */
+export const LIMIT_CALLS_FEATURE = "limit.calls";
+
+/**
  * How a hand-back is named to the rules: `claude-code subagenthandback`.
  * It delivers the subagent's final report to its caller, as a stop does,
  * and acts on nothing else, so when no rule covers it it goes ahead: a rule

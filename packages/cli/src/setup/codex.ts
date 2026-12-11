@@ -9,6 +9,7 @@ import { evidenceRead } from "./accountable.ts";
 import {
   isObserveHook,
   observeCommand,
+  usesDispatchLimits,
   usesLimits,
   usesRuns,
 } from "./claude-code.ts";
@@ -179,7 +180,10 @@ function hooksFile(
   const step = command(codexStepCommand(root, entry, setup, policy));
   const hooks = {
     PreToolUse: [{ matcher: ".*", hooks: command(hook) }],
-    ...(cloud || usesLimits(policy.effective)
+    // A call's outcome settles budgets and gives a counted call's place back.
+    ...(cloud ||
+    usesLimits(policy.effective) ||
+    usesDispatchLimits(policy.effective)
       ? { PostToolUse: [{ matcher: ".*", hooks: command(hook) }] }
       : {}),
     // A child spawn_agent started, starting and ending each turn: the steps
