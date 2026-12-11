@@ -150,6 +150,7 @@ export async function importSetup(command: Command) {
       into,
       prefer: values.prefer ? PREFER[values.prefer]! : null,
       copy: values.copy === true,
+      watch: values.watch === true,
     },
   );
   const blocked = blockers(root, plan, values);
@@ -164,7 +165,9 @@ export async function importSetup(command: Command) {
     [
       "",
       `Wrote nodrail.yaml and ${into}/. Your host files are as they were.`,
-      "Next: add a policy (nodrail add @nodrail/read-only, or your own rules file), then run nodrail plan.",
+      values.watch
+        ? "Audit mode is on (connect: { decide: local, enforce: watch }): nothing will be blocked by the policy. Next: add a policy (nodrail add @nodrail/read-only, or your own rules file), run nodrail apply, work as usual, then read nodrail runs audit."
+        : "Next: add a policy (nodrail add @nodrail/read-only, or your own rules file), then run nodrail plan.",
     ].join("\n"),
   );
 }
@@ -172,7 +175,9 @@ export async function importSetup(command: Command) {
 /** What stops the import: its own problems, nothing found, --strict, overwrites. */
 function blockers(root: string, plan: ImportPlan, values: Command["values"]) {
   const blocked = [...plan.problems];
-  if (plan.agents.length === 0 && blocked.length === 0)
+  // Audit mode needs only a host to watch: an empty Team sets up its hook.
+  const watchable = values.watch === true && plan.hosts.length > 0;
+  if (plan.agents.length === 0 && blocked.length === 0 && !watchable)
     blocked.push(
       "No agents found to import. Point import at them: nodrail import <folder or glob>, or --agents, --user.",
     );

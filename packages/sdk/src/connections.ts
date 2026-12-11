@@ -61,16 +61,72 @@ const dataPath = z
     "A project path such as ./memory, with no .. or wildcard",
   );
 
+/**
+ * A remote server's address: https only, with no user or password in it (a
+ * secret goes in `headers`, by reference) and no `#` part.
+ */
+const remoteUrl = z
+  .string()
+  .max(2000)
+  .refine(
+    (value) => {
+      try {
+        const url = new URL(value);
+        return (
+          url.protocol === "https:" &&
+          url.username === "" &&
+          url.password === "" &&
+          url.hash === "" &&
+          !value.includes("#")
+        );
+      } catch {
+        return false;
+      }
+    },
+    {
+      message:
+        "An https:// URL, with no user, password or # in it; put a secret in headers",
+    },
+  );
+
+/** Headers the bridge sets itself, so a connection can't. */
+const OWN_HEADERS = new Set([
+  "accept",
+  "connection",
+  "content-length",
+  "content-type",
+  "host",
+  "mcp-protocol-version",
+  "mcp-session-id",
+  "transfer-encoding",
+]);
+
+/** An HTTP header's name, as RFC 9110 spells a token. */
+const headerName = z
+  .string()
+  .regex(/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,128}$/, "An HTTP header's name")
+  .refine((name) => !OWN_HEADERS.has(name.toLowerCase()), {
+    message: "Nodrail sets that header itself",
+  });
+
 export const connectionSpec = z
   .object({
     /** The program that runs the MCP server over stdio. */
-    command: z.string().min(1).max(300),
+    command: z.string().min(1).max(300).optional(),
     /** Its arguments; a `./` path is a project file, locked like the rest. */
     args: z.array(z.string().max(1000)).max(50).default([]),
     /** Its environment: plain values, or secrets by reference. */
     env: z
       .record(envName, z.union([z.string().max(2000), secretRef]))
       .default({}),
+    /** A remote MCP server, over streamable HTTP, in place of `command`. */
+    url: remoteUrl.optional(),
+    /** Headers sent to the remote server: plain values, or secrets by reference. */
+    headers: z
+      .record(headerName, z.union([z.string().max(2000), secretRef]))
+      .default({}),
+    /** A secret sent to the remote server as `Authorization: Bearer <it>`. */
+    bearer: secretRef.optional(),
     /** Every tool an agent may call; any other is refused. */
     operations: z.record(toolName, operationSpec.prefault({})),
     /**
@@ -80,6 +136,37 @@ export const connectionSpec = z
     data: z.array(dataPath).min(1).max(20).optional(),
   })
   .strict()
+  .refine((spec) => (spec.command === undefined) !== (spec.url === undefined), {
+    message: "Say command (a local server) or url (a remote one), not both",
+  })
+  .refine(
+    (spec) =>
+      spec.url === undefined ||
+      (spec.args.length === 0 &&
+        Object.keys(spec.env).length === 0 &&
+        spec.data === undefined),
+    {
+      message:
+        "A remote server (url) runs elsewhere: it takes headers, not args, env or data",
+    },
+  )
+  .refine(
+    (spec) =>
+      spec.url !== undefined ||
+      (Object.keys(spec.headers).length === 0 && spec.bearer === undefined),
+    {
+      message:
+        "headers and bearer are for a remote server (url); a local one takes env",
+    },
+  )
+  .refine(
+    (spec) =>
+      spec.bearer === undefined ||
+      !Object.keys(spec.headers).some(
+        (name) => name.toLowerCase() === "authorization",
+      ),
+    { message: "Say bearer or an Authorization header, not both" },
+  )
   .refine((spec) => Object.keys(spec.operations).length > 0, {
     message: "Declare at least one operation",
   })
@@ -93,6 +180,17 @@ export const connectionSpec = z
     },
   );
 export type ConnectionSpec = z.infer<typeof connectionSpec>;
+
+/**
+ * The engine level a lock with a remote connection asks for, so a nodrail
+ * that can't reach one refuses the lock instead of failing at the call.
+ */
+export const REMOTE_CONNECTION_ENGINE_LEVEL = 9;
+
+/** Whether the connection is a remote server, reached at its URL. */
+export const isRemote = (
+  spec: ConnectionSpec,
+): spec is ConnectionSpec & { url: string } => spec.url !== undefined;
 
 /** A name as Codex gives it in `mcp__<server>__<tool>`: `-` becomes `_`. */
 const hostName = (name: string) => name.replaceAll("-", "_");
@@ -313,6 +411,8 @@ export function connectionCall(
  * flag isn't).
  */
 export function connectionPaths(spec: ConnectionSpec) {
+  // A remote server runs no command here: nothing of the project to lock.
+  if (spec.command === undefined) return [];
   const words = [spec.command, ...spec.args].flatMap((word) => {
     const value = word.startsWith("-")
       ? word.slice(word.indexOf("=") + 1)

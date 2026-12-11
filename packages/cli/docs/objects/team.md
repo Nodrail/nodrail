@@ -92,16 +92,16 @@ Run the tests and report what failed.
 
 ## Fields
 
-| Field                  | Type                       | Default  | Meaning                                                                                                        |
-| ---------------------- | -------------------------- | -------- | -------------------------------------------------------------------------------------------------------------- |
-| `apiVersion`           | `nodrail.com/v1alpha1`     | required | The resource format's version.                                                                                 |
-| `kind`                 | `Team`                     | required | The resource's kind.                                                                                           |
-| `metadata.name`        | lowercase name, at most 63 | required | The Team's name, which the project's `team` names.                                                             |
-| `spec.entry`           | a member's name            | none     | The agent a session starts as. Without one, the session is the person's own (`main`) and may start any member. |
-| `spec.members[]`       | Agent names, 1 to 50       | required | The agents on the team. Each must be an [Agent](agent.md) the resources declare.                               |
-| `spec.handoffs[]`      | list, at most 200          | `[]`     | Who may start whom. Nothing else may be started.                                                               |
-| `spec.handoffs[].from` | a member's name            | required | The agent that starts another.                                                                                 |
-| `spec.handoffs[].to`   | a member's name            | required | The agent it may start.                                                                                        |
+| Field                  | Type                       | Default  | Meaning                                                                                                                                                                                                               |
+| ---------------------- | -------------------------- | -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `apiVersion`           | `nodrail.com/v1alpha1`     | required | The resource format's version.                                                                                                                                                                                        |
+| `kind`                 | `Team`                     | required | The resource's kind.                                                                                                                                                                                                  |
+| `metadata.name`        | lowercase name, at most 63 | required | The Team's name, which the project's `team` names.                                                                                                                                                                    |
+| `spec.entry`           | a member's name            | none     | The agent a session starts as. Without one, the session is the person's own (`main`) and may start any member.                                                                                                        |
+| `spec.members[]`       | Agent names, 0 to 50       | required | The agents on the team. Each must be an [Agent](agent.md) the resources declare. With none (`members: []`), the team is the person's own sessions: `apply` installs the hook and the setup guard, and no agent files. |
+| `spec.handoffs[]`      | list, at most 200          | `[]`     | Who may start whom. Nothing else may be started.                                                                                                                                                                      |
+| `spec.handoffs[].from` | a member's name            | required | The agent that starts another.                                                                                                                                                                                        |
+| `spec.handoffs[].to`   | a member's name            | required | The agent it may start.                                                                                                                                                                                               |
 
 ## How it is enforced
 

@@ -363,6 +363,8 @@ class Discovery {
       this.servers(this.source(join(root, places.mcp), this.roots), name);
       this.host(name);
     }
+    if (places.settings.some((file) => this.kind(join(root, file)) === "file"))
+      this.host(name);
     for (const kept of places.kept)
       if (this.kind(join(root, kept)) === "file") {
         this.found.kept.push({

@@ -1,0 +1,197 @@
+// Audit mode with no server (`connect: { decide: local, enforce: watch }`):
+// brought to a repository that already has host setup, then read back.
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { describe, expect, test } from "vitest";
+import { parse } from "yaml";
+import { projectFolder } from "./support/project-folder.ts";
+import { tools } from "./support/setup-project.ts";
+
+const EXISTING = {
+  ".claude/settings.json": JSON.stringify({
+    hooks: {
+      PreToolUse: [
+        {
+          matcher: "Bash",
+          hooks: [{ type: "command", command: "./scripts/lint-hook.sh" }],
+        },
+      ],
+    },
+  }),
+  ".mcp.json": JSON.stringify({ mcpServers: { docs: { command: "docs" } } }),
+};
+
+function repo(files: Record<string, string> = EXISTING) {
+  const p = projectFolder(files, { PATH: tools() });
+  execFileSync("git", ["init", "-q"], { cwd: p.cwd });
+  return p;
+}
+
+type Repo = ReturnType<typeof repo>;
+
+const hook = (p: Repo, command: string) =>
+  p.runWith(
+    {
+      stdin: JSON.stringify({
+        hook_event_name: "PreToolUse",
+        session_id: "audit-session",
+        tool_use_id: `t-${Math.random()}`,
+        cwd: p.cwd,
+        tool_name: "Bash",
+        tool_input: { command },
+      }),
+      self: ["--eval", ""],
+    },
+    "policy",
+    "hook",
+    join(p.cwd, ".nodrail/effective.yaml"),
+    "--protect-list",
+    join(p.cwd, ".nodrail/protected.txt"),
+    "--connect",
+    join(p.cwd, ".nodrail/connect.json"),
+  );
+
+async function watched() {
+  const p = repo();
+  for (const args of [
+    ["import", "--watch", "--yes"],
+    ["add", "@nodrail/read-only"],
+    ["apply", "--yes"],
+  ]) {
+    const result = await p.run(...args);
+    expect(result.code, `${args.join(" ")}: ${result.out}${result.err}`).toBe(
+      0,
+    );
+  }
+  return p;
+}
+
+describe("audit mode on an existing repository, with no server", () => {
+  test("plan says audit mode is there, with the commands, where host setup is", async () => {
+    const result = await repo().run("plan");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain(
+      "This repository already has Claude Code setup, so audit mode is available with no server: run nodrail import --watch --yes, nodrail add @nodrail/read-only (or your rules file), nodrail apply.",
+    );
+    // Hooks and plugins alone are host setup too.
+    const hooksOnly = await repo({
+      ".claude/settings.json": EXISTING[".claude/settings.json"],
+    }).run("plan");
+    expect(hooksOnly.err).toContain("audit mode is available");
+    const bare = await repo({}).run("plan");
+    expect(bare.err).toBe("nodrail: No nodrail.yaml here.");
+  });
+
+  test("import --watch takes a repository with no agents, and connects it locally in watch mode", async () => {
+    const p = await watched();
+    const manifest = parse(p.read("nodrail.yaml"));
+    expect(manifest.connect).toEqual({ decide: "local", enforce: "watch" });
+    expect(p.read("agents/agents.yaml")).toContain("members: []");
+    expect(JSON.parse(p.read(".nodrail/connect.json"))).toEqual({
+      decide: "local",
+      enforce: "watch",
+    });
+    // The repository's own hook stays, beside Nodrail's.
+    expect(p.read(".claude/settings.json")).toContain("./scripts/lint-hook.sh");
+  });
+
+  test("a call the policy would deny goes ahead, and runs audit and plan count it", async () => {
+    const p = await watched();
+    const push = await hook(p, "git push origin main");
+    expect(push).toMatchObject({ code: 0, out: "" });
+    await hook(p, "git push origin main");
+    const audit = await p.run("runs", "audit", "--json");
+    expect(audit.code).toBe(0);
+    const answer = JSON.parse(audit.out);
+    expect(answer).toMatchObject({ source: "local", since: "7d", total: 2 });
+    expect(answer.groups).toHaveLength(1);
+    expect(answer.groups[0]).toMatchObject({
+      calls: 2,
+      agents: [expect.any(String)],
+      operations: ["shell command.run"],
+    });
+    const text = await p.run("runs", "audit");
+    expect(text.out).toContain("2 calls would have been denied");
+    const plan = await p.run("plan", "--json");
+    expect(JSON.parse(plan.out).audit).toEqual({ since: "7d", would_deny: 2 });
+    expect((await p.run("plan")).out).toContain(
+      "Audit: 2 calls would have been denied in the last 7 days",
+    );
+  });
+
+  test("the setup guard still denies in watch mode", async () => {
+    const p = await watched();
+    const result = await p.runWith(
+      {
+        stdin: JSON.stringify({
+          hook_event_name: "PreToolUse",
+          session_id: "audit-session",
+          tool_use_id: "t-guard",
+          cwd: p.cwd,
+          tool_name: "Write",
+          tool_input: {
+            file_path: join(p.cwd, ".nodrail/connect.json"),
+            content: '{"decide":"local","enforce":"watch"}',
+          },
+        }),
+        self: ["--eval", ""],
+      },
+      "policy",
+      "hook",
+      join(p.cwd, ".nodrail/effective.yaml"),
+      "--protect-list",
+      join(p.cwd, ".nodrail/protected.txt"),
+      "--connect",
+      join(p.cwd, ".nodrail/connect.json"),
+    );
+    expect(result.out).toContain('"permissionDecision":"deny"');
+  });
+
+  test("plan --require-active still fails on a watched project", async () => {
+    const p = await watched();
+    const result = await p.run("plan", "--require-active");
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("watch mode");
+  });
+
+  test("runs audit with nothing recorded says how audit mode is turned on", async () => {
+    const result = await repo({}).run("runs", "audit");
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("connect: { decide: local, enforce: watch }");
+    expect((await repo({}).run("runs", "audit", "--since", "1y")).code).toBe(2);
+    expect((await repo({}).run("runs", "audit", "--agent", "x")).err).toContain(
+      "doesn't take --agent",
+    );
+  });
+});
+
+describe("nodrail connect --local", () => {
+  async function project() {
+    const p = repo();
+    expect((await p.run("import", "--yes", "--watch")).code).toBe(0);
+    expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+    return p;
+  }
+
+  test("--watch and back: writes connect: and locks it", async () => {
+    const p = await project();
+    const on = await p.run("connect", "--local");
+    expect(on.code, on.err).toBe(0);
+    expect(parse(p.read("nodrail.yaml")).connect).toEqual({
+      decide: "local",
+      enforce: "on",
+    });
+    expect(p.read("nodrail.lock.yaml")).toBeTruthy();
+    const watch = await p.run("connect", "--local", "--watch");
+    expect(watch.code, watch.err).toBe(0);
+    expect(watch.out).toContain("audit mode (enforce: watch)");
+    expect(parse(p.read("nodrail.yaml")).connect.enforce).toBe("watch");
+  });
+
+  test("takes no URL, workspace or environment", async () => {
+    const p = await project();
+    const result = await p.run("connect", "--local", "https://nodrail.example");
+    expect(result.code).toBe(2);
+    expect(result.err).toContain("--local connects to no control plane");
+  });
+});

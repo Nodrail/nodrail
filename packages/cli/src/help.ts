@@ -12,6 +12,7 @@ Everything else is preview and may change in a minor release; see docs/objects.
   activity               Events; --q --agent --outcome --kind --range --run
   runs                   Runs; --q --agent --outcome --range --key name=value --job --job-outcome
   runs query [<name>]    Count finished steps by any field or key; --group-by --measure
+  runs audit             What enforcement would have denied while the hook watched; --since 24h|7d|30d
   run <id>               One run and its timeline
   insights               Decision and rule numbers; --days 7|30|90
   rules pull [file]      The rules file (to stdout without a file)
@@ -26,9 +27,11 @@ Project policy (offline, no account; run where nodrail.yaml is)
                          and Copilot into nodrail.yaml; shows what it can't carry (preview)
                          --follow-links: also agent files linked from outside the project
                          --plugin <folder>: a Claude Code plugin's agents, skills and MCP servers
+                         --watch: audit mode, no server: record what the policy would deny
   eject <agent> | --all  Write out an Agent read \`from\` a host file in full (preview)
   example [name] [dir]   Copy an example project, such as support-desk (preview)
-  connect <url>          Connect this project, sign in if needed, then plan
+  connect <url>          Connect this project, sign in if needed, then plan; --watch: audit mode
+  connect --local        No server: the repository's policy decides; --watch: audit mode
   plan [folder]          What \`nodrail apply\` would set up for the team
   apply [folder]         Set up the team on its host, after showing the plan
   destroy [folder]       Remove generated setup and disconnect this machine
@@ -187,4 +190,6 @@ const FLAG_HELP: Record<string, string> = {
   "github-event": "In a job's GitHub workflow, the event's name",
   cases: "A YAML file of contract test cases",
   plugin: "A Claude Code plugin's folder to read; repeat for more",
+  local: "No control plane: the repository's policy decides",
+  watch: "Audit mode: record what the policy would deny, block nothing",
 };

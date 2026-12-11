@@ -111,6 +111,8 @@ export {
   connectionCallsFile,
   connectionsField,
   exposureOf,
+  isRemote,
+  REMOTE_CONNECTION_ENGINE_LEVEL,
   secretRef,
   type AgentConnections,
   type ConnectionCalls,

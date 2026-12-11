@@ -25,6 +25,18 @@ import {
 } from "../src/revision";
 import { fakeGitLfs, GIT_LFS_CONFIG } from "./support/git-lfs.ts";
 
+/**
+ * Puts process.env back as `saved` had it, in place. Never replace
+ * process.env: Node 24 gives a child spawned without `env` the original
+ * environment, not a replaced object, so the test's own git would run
+ * without the PATH or HOME the test set.
+ */
+function restoreEnv(saved: Record<string, string | undefined>) {
+  for (const key of Object.keys(process.env))
+    if (!(key in saved)) delete process.env[key];
+  Object.assign(process.env, saved);
+}
+
 const folders: string[] = [];
 afterEach(() => {
   for (const folder of folders.splice(0))
@@ -110,13 +122,20 @@ describe("a reading can't be steered by what the repository configures", () => {
     const home = scratch("nodrail-home-");
     writeFileSync(join(home, ".gitconfig"), config);
     const saved = { ...process.env };
+    let result: T;
     try {
       process.env.HOME = home;
       process.env.XDG_CONFIG_HOME = join(home, "xdg");
-      return body(home);
-    } finally {
-      process.env = saved;
+      result = body(home);
+    } catch (error) {
+      restoreEnv(saved);
+      throw error;
     }
+    // An async body keeps the home until it has settled.
+    if (result instanceof Promise)
+      return result.finally(() => restoreEnv(saved)) as T;
+    restoreEnv(saved);
+    return result;
   };
 
   test.skipIf(process.platform === "win32")(

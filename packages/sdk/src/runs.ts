@@ -11,6 +11,15 @@ import {
   type Requirement,
 } from "./policies.ts";
 import { runKeyEvent } from "./run-keys.ts";
+import { runWatchedEvent } from "./run-watched.ts";
+import { issueList, mediatedCall } from "./run-mediated.ts";
+export {
+  contractCheck,
+  issueList,
+  mediatedCall,
+  type ContractCheck,
+  type MediatedCall,
+} from "./run-mediated.ts";
 import { lifecycleEvents } from "./run-lifecycle.ts";
 import { isAgentEvent, type AgentEvent } from "./run-lifecycle.ts";
 export {
@@ -46,13 +55,6 @@ const usage = z
   })
   .strict();
 
-/** Issues name a path and a code, never a value. */
-export const issueList = z
-  .array(
-    z.object({ path: z.string().max(400), code: z.string().max(40) }).strict(),
-  )
-  .max(20);
-
 const receiptRecord = z
   .object({
     name: z.string().min(1).max(63),
@@ -74,76 +76,6 @@ const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/);
 const budgetKey = z.string().regex(/^[a-z][a-z0-9-]{0,31}:[\x21-\x7e]{1,200}$/);
 /** Whole minor units; a total that could overflow is never trusted. */
 const amount = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
-
-/**
- * A mediated connection call's input (S03, S06) or result (S04) checked
- * against its declared contract where the call ran. `values` is the
- * reporting projection of a valid value, never the full one; issues name a
- * path and a code. `unsupported`: the result couldn't be read as a value at
- * all (`reason` says how), which is never valid.
- */
-export const contractCheck = z
-  .object({
-    surface: z.enum(["S03", "S04", "S06"]),
-    name: z
-      .string()
-      .regex(/^(?:input|output):[a-z0-9_-]{1,64}\.[a-z0-9_-]{1,128}$/),
-    shape: z.string().min(1).max(63),
-    contract: digest,
-    projection: digest,
-    state: z.enum(["valid", "invalid", "unsupported"]),
-    at: z.literal("local"),
-    issues: issueList,
-    reason: z.enum(["not-json", "content-form"]).nullable(),
-    values: z.record(z.string(), z.unknown()).nullable(),
-  })
-  .strict()
-  .refine((check) => check.state === "valid" || check.values === null, {
-    path: ["values"],
-    message: "Only a valid value has values",
-  });
-export type ContractCheck = z.infer<typeof contractCheck>;
-
-/**
- * A call a connector mediated (runtime-observed): what its input and result
- * checks said, and what happened at the provider. Execution and result
- * validity stay apart: a provider can succeed and return an invalid result.
- * `delivered`: whether the result reached the agent as usable.
- */
-export const mediatedCall = z
-  .object({
-    type: z.literal("connection.call"),
-    /** Stable across retries: the connector's id for this call. */
-    event: z.uuid(),
-    connection: z.string().regex(/^[a-z0-9_-]{1,64}$/),
-    operation: z.string().regex(/^[a-z0-9_-]{1,128}$/),
-    occurred_at: at,
-    producer: z
-      .object({
-        class: z.literal("runtime-observed"),
-        id: z.string().regex(/^connector:[a-z0-9_-]{1,64}$/),
-      })
-      .strict(),
-    input: contractCheck.nullable(),
-    /**
-     * `fingerprint` of the call's arguments: the `input_sha256` the host
-     * hook gave the same call, which joins it to the call's reservation.
-     */
-    input_sha256: digest.optional(),
-    execution: z.enum(["succeeded", "failed", "not-called", "unknown"]),
-    result: contractCheck.nullable(),
-    delivered: z.boolean(),
-  })
-  .strict()
-  .refine(
-    (call) =>
-      call.input?.state !== "invalid" || call.execution === "not-called",
-    {
-      path: ["execution"],
-      message: "An invalid input never reaches the provider",
-    },
-  );
-export type MediatedCall = z.infer<typeof mediatedCall>;
 
 export const runEvent = z.discriminatedUnion("type", [
   z
@@ -249,6 +181,8 @@ export const runEvent = z.discriminatedUnion("type", [
       by: z.enum(["person", "control_plane"]),
     })
     .strict(),
+  /** A call the policy would have denied, which went ahead: see run-watched.ts. */
+  runWatchedEvent,
   /** A declared key's value for the run (`issue` = `ENG-123`): see run-keys.ts. */
   runKeyEvent,
   /** A job's attempt started, how it ended, a limit refused it: see run-lifecycle.ts. */
@@ -366,13 +300,15 @@ function lastWorkBefore(
   const named = new Set(requirement.since);
   for (let index = events.length - 1; index >= 0; index -= 1) {
     const event = events[index];
-    // A budget's bookkeeping, or a call's result, is about a call already
-    // in the run, not new work; stopping a run is no agent's work.
+    // A budget's bookkeeping, a call's result, or what watching would have
+    // denied, is about a call already in the run, not new work; stopping a
+    // run is no agent's work.
     if (
       !event ||
       !isAgentEvent(event) ||
       event.type.startsWith("budget.") ||
-      event.type === "action.result"
+      event.type === "action.result" ||
+      event.type === "run.watched"
     )
       continue;
     if (named.has(event.agent)) return index;

@@ -288,7 +288,7 @@ describe("a connection a package runner fetches", () => {
       connections: [
         {
           name: "memory",
-          spec: { command, args, env: {}, operations: { a: {} } },
+          spec: { command, args, env: {}, headers: {}, operations: { a: {} } },
           files: [],
         },
       ],

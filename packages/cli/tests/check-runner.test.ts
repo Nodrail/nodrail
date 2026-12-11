@@ -58,7 +58,11 @@ beforeAll(() => {
   process.env.XDG_CONFIG_HOME = join(testHome, "xdg");
 });
 afterAll(() => {
-  process.env = savedEnv;
+  // In place: a replaced process.env isn't what Node 24 gives a child
+  // spawned without `env`.
+  for (const key of Object.keys(process.env))
+    if (!(key in savedEnv)) delete process.env[key];
+  Object.assign(process.env, savedEnv);
   rmSync(testHome, { recursive: true, force: true });
 });
 /** Sets the tests' global git config for one test. */

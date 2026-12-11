@@ -79,6 +79,12 @@ export type FoundServer = {
   args: string[];
   /** Each variable by the name it is read from: values are never copied. */
   env: Record<string, { fromEnv: string }>;
+  /** A remote server's https URL, in place of a command. */
+  url: string | null;
+  /** Its headers, each by the variable it is read from, as env is. */
+  headers: Record<string, { fromEnv: string }>;
+  /** Its bearer token, by the variable it is read from. */
+  bearer: { fromEnv: string } | null;
   losses: string[];
 };
 
@@ -170,17 +176,27 @@ function server(
   entry: unknown,
 ): FoundServer {
   const at = `${from}: server ${name}`;
-  const base = { host, from, name, entry, args: [], env: {} };
+  const base = {
+    host,
+    from,
+    name,
+    entry,
+    args: [],
+    env: {},
+    url: null,
+    headers: {},
+    bearer: null,
+  };
   if (!isRecord(entry))
     return { ...base, command: null, losses: [`${at} isn't an object`] };
   const command = text(entry.command);
+  if (command === null && text(entry.url) !== null)
+    return { ...base, command, ...remoteServer(entry, at) };
   if (command === null)
     return {
       ...base,
       command,
-      losses: [
-        `${at} ${text(entry.url) ? "is a remote server" : "has no command"}; a Nodrail connection runs a local command, so it isn't carried`,
-      ],
+      losses: [`${at} has no command or url, so it isn't carried`],
     };
   const losses = serverExtras(entry, at);
   return {
@@ -210,6 +226,80 @@ function envOf(entry: Record<string, unknown>, at: string, losses: string[]) {
   for (const each of Array.isArray(entry.env_vars) ? entry.env_vars : [])
     if (typeof each === "string") env[each] = { fromEnv: each };
   return env;
+}
+
+/** Header names Codex and Claude Code write, by the variable named. */
+const BEARER_REF = /^Bearer \$\{?([A-Za-z_][A-Za-z0-9_]*)\}?$/;
+
+/** A variable's name for a header whose value was written in. */
+const headerVariable = (header: string) =>
+  header.toUpperCase().replace(/[^A-Z0-9_]/g, "_");
+
+/** A remote server's headers and bearer, each by the variable it is read from. */
+function remoteAuth(
+  entry: Record<string, unknown>,
+  at: string,
+  losses: string[],
+) {
+  const headers: Record<string, { fromEnv: string }> = {};
+  let bearer: { fromEnv: string } | null =
+    typeof entry.bearer_token_env_var === "string"
+      ? { fromEnv: entry.bearer_token_env_var }
+      : null;
+  const written = {
+    ...(isRecord(entry.headers) ? entry.headers : {}),
+    ...(isRecord(entry.http_headers) ? entry.http_headers : {}),
+  };
+  for (const [header, value] of Object.entries(written)) {
+    const said = typeof value === "string" ? value : "";
+    const token = BEARER_REF.exec(said);
+    const ref = ENV_REF.exec(said);
+    if (header.toLowerCase() === "authorization" && token)
+      bearer = { fromEnv: token[1]! };
+    else if (ref) headers[header] = { fromEnv: ref[1]! };
+    else {
+      headers[header] = { fromEnv: headerVariable(header) };
+      losses.push(
+        `${at}: header ${header} had a value written in; Nodrail never copies one, and reads it from the environment variable ${headerVariable(header)}`,
+      );
+    }
+  }
+  if (isRecord(entry.env_http_headers))
+    for (const [header, variable] of Object.entries(entry.env_http_headers))
+      if (typeof variable === "string") headers[header] = { fromEnv: variable };
+  return { headers, bearer };
+}
+
+/**
+ * A remote server: its https URL, and each header by the variable it is
+ * read from, a bearer token apart. A value written in is never copied.
+ */
+function remoteServer(entry: Record<string, unknown>, at: string) {
+  const url = text(entry.url)!;
+  const losses: string[] = [];
+  const known = [
+    "url",
+    "type",
+    "headers",
+    "http_headers",
+    "env_http_headers",
+    "bearer_token_env_var",
+    "tools",
+  ];
+  for (const key of Object.keys(entry))
+    if (!known.includes(key))
+      losses.push(`${at}: ${key} has no place in a Nodrail connection`);
+  if (!/^https:\/\//.test(url) || entry.type === "sse")
+    return {
+      url: null,
+      losses: [
+        ...losses,
+        entry.type === "sse"
+          ? `${at} is an SSE server; Nodrail reaches a remote server over streamable HTTP, so it isn't carried`
+          : `${at} is at ${url}; a Nodrail connection reaches only an https:// URL, so it isn't carried`,
+      ],
+    };
+  return { url, ...remoteAuth(entry, at, losses), losses };
 }
 
 /** What a server entry says that a Nodrail connection has no place for. */

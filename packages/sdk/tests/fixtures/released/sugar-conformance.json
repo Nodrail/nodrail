@@ -289,7 +289,7 @@
     "run-spend no run: Budget run-spend needs a run to count USD, and this action has none."
    ]
   },
-  "packages/sdk/docs/runs.md#14": {
+  "packages/sdk/docs/runs.md#15": {
    "document": "2669959094e84e50",
    "digests": [],
    "decisions": [
@@ -423,24 +423,9 @@
     "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
    ]
   },
-  "packages/cli/docs/playbooks.md#16": {
-   "issues": [
-    "gate \"Require QA, checks and review on the candidate\" has override but no earlier definition."
-   ]
-  },
   "packages/cli/docs/playbooks.md#19": {
    "issues": [
-    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
-   ]
-  },
-  "packages/cli/docs/playbooks.md#20": {
-   "issues": [
-    "Source contains multiple documents; please use YAML.parseAllDocuments()"
-   ]
-  },
-  "packages/cli/docs/playbooks.md#21": {
-   "issues": [
-    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+    "gate \"Require QA, checks and review on the candidate\" has override but no earlier definition."
    ]
   },
   "packages/cli/docs/playbooks.md#22": {
@@ -449,9 +434,9 @@
    ]
   },
   "packages/cli/docs/playbooks.md#23": {
-   "document": "4b8c44e640ff02e9",
-   "digests": [],
-   "decisions": []
+   "issues": [
+    "Source contains multiple documents; please use YAML.parseAllDocuments()"
+   ]
   },
   "packages/cli/docs/playbooks.md#24": {
    "issues": [
@@ -464,14 +449,14 @@
    ]
   },
   "packages/cli/docs/playbooks.md#26": {
+   "document": "4b8c44e640ff02e9",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/playbooks.md#27": {
    "issues": [
     "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
    ]
-  },
-  "packages/cli/docs/playbooks.md#27": {
-   "document": "31f2eee4a7faa04d",
-   "digests": [],
-   "decisions": []
   },
   "packages/cli/docs/playbooks.md#28": {
    "issues": [
@@ -484,11 +469,16 @@
    ]
   },
   "packages/cli/docs/playbooks.md#30": {
+   "document": "31f2eee4a7faa04d",
+   "digests": [],
+   "decisions": []
+  },
+  "packages/cli/docs/playbooks.md#31": {
    "issues": [
     "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
    ]
   },
-  "packages/cli/docs/playbooks.md#31": {
+  "packages/cli/docs/playbooks.md#32": {
    "issues": [
     "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
    ]
@@ -503,7 +493,17 @@
     "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
    ]
   },
-  "packages/cli/docs/playbooks.md#35": {
+  "packages/cli/docs/playbooks.md#36": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#37": {
+   "issues": [
+    "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
+   ]
+  },
+  "packages/cli/docs/playbooks.md#38": {
    "issues": [
     "A rules file is a list of list, macro, rule, gate, budget, guard, run_limit and path_lock entries."
    ]

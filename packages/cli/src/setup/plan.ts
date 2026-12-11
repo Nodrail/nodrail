@@ -40,6 +40,7 @@ import type { UsageOwned } from "./claude-usage-settings.ts";
 import { claudeUsageSettings, type UserUsagePlan } from "./user-usage.ts";
 import { managedChecks } from "./managed.ts";
 import { goneDataNotes, pinChecks, telemetryNote } from "./connections.ts";
+import { planProblems } from "./mediated.ts";
 import { connectNotes } from "./connect.ts";
 import { setupFiles } from "./project-files.ts";
 import {
@@ -215,7 +216,7 @@ export function planSetup(input: SetupInput): SetupPlan {
     ...base,
     sources: sources.sources,
     steps: sourceSteps(reviewed.steps, sources.sources, runtime),
-    problems: [sources, host, level5, losses].flatMap((each) => each.problems),
+    problems: planProblems([sources, host, level5, losses], setup, policy),
     notes: [
       ...sources.notes,
       ...notesFor(input, { setup, files }, host.skipped),

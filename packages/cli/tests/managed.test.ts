@@ -185,7 +185,13 @@ describe("Codex requirements", () => {
     connections: [
       {
         name: "handbook",
-        spec: { command: "x", args: [], env: {}, operations: { a: {} } },
+        spec: {
+          command: "x",
+          args: [],
+          env: {},
+          headers: {},
+          operations: { a: {} },
+        },
         files: [],
       },
     ],

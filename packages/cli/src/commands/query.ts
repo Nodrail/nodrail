@@ -25,6 +25,17 @@ import { table } from "../format.ts";
 import { CliError, UsageError } from "../io.ts";
 import { policyHere } from "./policy-here.ts";
 import { runs } from "./read.ts";
+import { AUDIT_USAGE, auditWindow, runsAudit } from "./audit.ts";
+
+/** Flags every command takes, which `runs audit` lets through. */
+const AUDIT_GLOBALS = [
+  "json",
+  "environment",
+  "workspace",
+  "url",
+  "help",
+  "version",
+];
 
 export const QUERY_USAGE =
   "Usage: nodrail runs query [<saved query>] [--group-by <path|key.name>] [--measure <m>]... [--where <path>=<value>]... (repeat a path for more values) [--agent <name>] [--key <name>=<value>]... [--since <24h|7d|30d>] [--list <1-100>] [--source local|cloud] [--json]";
@@ -199,6 +210,14 @@ export function checkRunsArgs({
         throw new UsageError(`--${flag} goes with \`nodrail runs query\`.`);
     return;
   }
+  if (args[0] === "audit") {
+    if (args.length > 1) throw new UsageError(AUDIT_USAGE);
+    for (const [flag, value] of Object.entries(values))
+      if (value !== undefined && !["since", ...AUDIT_GLOBALS].includes(flag))
+        throw new UsageError(`\`nodrail runs audit\` doesn't take --${flag}.`);
+    auditWindow(values.since);
+    return;
+  }
   if (args[0] !== "query" || args.length > 2) throw new UsageError(QUERY_USAGE);
   for (const flag of [
     "q",
@@ -281,7 +300,11 @@ export async function runQuery(command: Command) {
 /** `nodrail runs`: Cloud's runs, or with `query` the step query. */
 export const runsEntry = (listing: string[]) => ({
   run: (command: Command) =>
-    command.args[0] === "query" ? runQuery(command) : runs(command),
+    command.args[0] === "query"
+      ? runQuery(command)
+      : command.args[0] === "audit"
+        ? runsAudit(command)
+        : runs(command),
   options: [...listing, ...QUERY_FLAGS],
   validate: checkRunsArgs,
 });
