@@ -38,15 +38,19 @@ jobs:
         shell: bash
         run: |
           set -x
-          git --version
-          which -a git git-lfs || true
-          git --exec-path
-          ls "$(git --exec-path)" | grep -i lfs || echo "no lfs in exec-path"
-          git config --system --list --show-origin || true
-          git config --global --list --show-origin || true
-          ls -la "$(dirname "$(which git)")" | grep -i lfs || true
-          tmp=$(mktemp -d); cd "$tmp"; git init -q; printf 'x' > f; git -c filter.t.clean='sh -c "command -v git-lfs >&2; cat"' -c filter.t.required=true -c core.attributesfile=/dev/null add f 2>&1 || true
-          printf '* filter=t\n' > .gitattributes; git -c filter.t.clean='sh -c "echo PATH=\$PATH >&2; command -v git-lfs >&2; cat"' add f 2>&1 || true
+          cat /opt/homebrew/etc/gitconfig || true
+          bin=$(mktemp -d); printf '#!/bin/sh\necho FAKE "$@" >&2\nexec tr a-z A-Z\n' > "$bin/git-lfs"; chmod +x "$bin/git-lfs"
+          home=$(mktemp -d); printf '[filter "lfs"]\n\tclean = git-lfs clean -- %%f\n\tsmudge = git-lfs smudge -- %%f\n\trequired = true\n' > "$home/.gitconfig"
+          repo=$(mktemp -d); cd "$repo"
+          export HOME="$home" XDG_CONFIG_HOME="$home/xdg" PATH="$bin:$PATH"
+          command -v git-lfs
+          git init -q; git config user.email t@e; git config user.name t
+          printf '*.dat filter=lfs\n' > .gitattributes; printf 'large content\n' > big.dat
+          git -c 'filter.lfs.clean=sh -c "echo PATH=\$PATH >&2; command -v git-lfs >&2; git-lfs clean -- %f"' add .gitattributes big.dat 2>&1 || true
+          git add .gitattributes big.dat 2>&1; git commit -qm x; git cat-file blob HEAD:big.dat
+          GIT_TRACE=1 git add --renormalize . 2>&1 | head -40 || true
+          git config --show-origin --get-all filter.lfs.process || true
+          git config --show-origin --get-all filter.lfs.clean || true
       - run: pnpm verify:packages
 
   # One stable name for the branch rule, whatever the matrix becomes.
