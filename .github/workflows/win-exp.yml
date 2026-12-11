@@ -39,7 +39,7 @@ jobs:
       - name: SDK tests
         shell: bash
         working-directory: packages/sdk
-        run: npx vitest run --coverage --reporter=dot || echo "SDK TESTS FAILED"
+        run: pnpm exec vitest run --coverage --reporter=dot || echo "SDK TESTS FAILED"
       - name: CLI tests
         shell: bash
         working-directory: packages/cli
@@ -49,7 +49,7 @@ jobs:
             *) args="--coverage";;
           esac
           start=$(date +%s)
-          npx vitest run $args --reporter=default --reporter=json --outputFile=../../vitest.json || echo "TESTS FAILED"
+          pnpm exec vitest run $args --reporter=default --reporter=json --outputFile=../../vitest.json || echo "TESTS FAILED"
           echo "wall=$(( $(date +%s) - start ))s"
       - name: Samples
         if: always()
