@@ -9,15 +9,7 @@
 import { randomUUID } from "node:crypto";
 import { nonEmptyText, type HookResult } from "./actions.ts";
 import { deniesCall } from "./hook-touches.ts";
-import {
-  callEnd,
-  callStart,
-  countsCallsHere,
-  heldBy,
-  holdsSlot,
-  perCall,
-  subagentEnd,
-} from "./call-limits.ts";
+import { callStart, heldBy, holdsSlot, perCall } from "./call-limits.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
   countedLocally,
@@ -29,9 +21,9 @@ import {
   type RunLimit,
 } from "./coordination-rules.ts";
 import type { HostDenial } from "./host-denial.ts";
-import { dispatchEnd, dispatchStart, turnEnd } from "./host-dispatch.ts";
+import { dispatchStart } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
-import { legacyGroup, type KeyLimitOf } from "./lease-carry.ts";
+import { legacyGroup } from "./lease-carry.ts";
 import {
   leaseExpiry,
   type FullLease,
