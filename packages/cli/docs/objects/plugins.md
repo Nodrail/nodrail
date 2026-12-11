@@ -194,5 +194,6 @@ Answer, then record the answer in the ledger.
 
 ## See also
 
+- [`nodrail import --plugin`](../import.md#a-claude-code-plugin): bring a plugin's agents, skills and servers into `nodrail.yaml` instead of keeping it a plugin.
 - [Plugins](../playbooks.md#plugins-preview) and [a plugin from git](../playbooks.md#a-plugin-from-git).
 - Nodrail's own [Claude Code and Codex plugins](https://github.com/Nodrail/agent-plugins) are a different thing: they connect a host to a Nodrail server without a repository setup ([How Nodrail works](../concepts.md#what-nodrail-is-made-of)).

@@ -40,10 +40,13 @@ export type FoundAgent = {
   body: string;
   model: string | null;
   effort: Effort | null;
+  maxTurns: number | null;
   tools: string[] | null;
   disallowedTools: string[] | null;
   /** The skills it preloads, by name (Claude Code only). */
   skills: string[];
+  /** Its tools were renamed for the connections a plugin's servers became. */
+  renamedTools?: boolean;
   /** The fields this host can't say, which are unknown rather than unset. */
   silent: ReadonlySet<Field>;
   losses: string[];
@@ -54,6 +57,7 @@ export type Field =
   | "body"
   | "model"
   | "effort"
+  | "maxTurns"
   | "tools"
   | "disallowedTools"
   | "skills";
@@ -61,8 +65,8 @@ export type Field =
 /** What each host can't express in an agent file: unknown, not different. */
 const SILENT: Record<Runtime, Field[]> = {
   "claude-code": [],
-  codex: ["tools", "disallowedTools", "skills"],
-  copilot: ["effort", "disallowedTools", "skills", "model"],
+  codex: ["tools", "disallowedTools", "skills", "maxTurns"],
+  copilot: ["effort", "disallowedTools", "skills", "model", "maxTurns"],
 };
 
 export type FoundServer = {
@@ -90,6 +94,22 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown) =>
   typeof value === "string" && value.trim() !== "" ? value : null;
 
+/**
+ * Why a field an agent file has isn't carried, where there is more to say
+ * than that the Agent has no place for it.
+ */
+const WHY_NOT: Record<string, string> = {
+  permissionMode:
+    "what an agent may do is your policy's to decide, on every call, so the host's permission mode isn't carried",
+  hooks:
+    "an agent's own hooks aren't carried; put what they check in rules or checks, which the policy hook runs for every agent",
+  mcpServers:
+    "an agent's own MCP servers aren't carried; declare them under connections, with the operations agents may call",
+};
+
+const lossOf = (from: string, key: string) =>
+  `${from}: ${key} has no place in a Nodrail Agent${WHY_NOT[key] ? `: ${WHY_NOT[key]}` : ""}`;
+
 /** An agent file read by the SDK's adapter, as import shows it. */
 function found(
   host: Runtime,
@@ -107,14 +127,13 @@ function found(
     body: read.body,
     model: read.model,
     effort: read.effort,
+    maxTurns: read.maxTurns,
     tools: read.tools,
     disallowedTools: read.disallowedTools,
     skills: read.skills,
     silent: new Set(SILENT[host]),
     losses: [
-      ...read.unknown.map(
-        (key) => `${file.shown}: ${key} has no place in a Nodrail Agent`,
-      ),
+      ...read.unknown.map((key) => lossOf(file.shown, key)),
       ...read.issues,
     ],
   };

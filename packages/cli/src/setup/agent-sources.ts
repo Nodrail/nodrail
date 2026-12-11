@@ -22,6 +22,7 @@ export type SourcePlan = {
     tools: string[] | null;
     disallowedTools: string[] | null;
     effort: string | null;
+    maxTurns: number | null;
   };
 };
 
@@ -33,6 +34,7 @@ const resolvedOf = (agent: SetupAgent): SourcePlan["resolved"] => ({
   tools: agent.tools,
   disallowedTools: agent.disallowedTools,
   effort: agent.effort,
+  maxTurns: agent.maxTurns,
 });
 
 /** Every file nodrail apply wrote, on any host. */
@@ -99,7 +101,7 @@ export function sourceLines(sources: readonly SourcePlan[]) {
       `  ${each.agent} ← ${each.path} (${each.format}) sha256 ${each.sha256}`,
       `    description: ${each.resolved.description ?? "none"}`,
       `    instructions: ${each.resolved.instructions}`,
-      `    model: ${each.resolved.model ?? "host default"}; effort: ${each.resolved.effort ?? "host default"}`,
+      `    model: ${each.resolved.model ?? "host default"}; effort: ${each.resolved.effort ?? "host default"}; maxTurns: ${each.resolved.maxTurns ?? "host default"}`,
       `    tools: ${list(each.resolved.tools)}; disallowedTools: ${list(each.resolved.disallowedTools)}`,
       `    skills: ${each.resolved.skills.join(", ") || "none"}`,
     ]),

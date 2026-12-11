@@ -347,6 +347,7 @@ function agentFile(
   if (agent.disallowedTools)
     front.disallowedTools = agent.disallowedTools.join(", ");
   if (agent.effort) front.effort = agent.effort;
+  if (agent.maxTurns !== null) front.maxTurns = agent.maxTurns;
   // Preloads each skill whole, so the agent has its procedure from the start.
   if (skills.length > 0) front.skills = skills;
   return `---
