@@ -16,6 +16,7 @@ import {
   heldBy,
   holdsSlot,
   perCall,
+  subagentEnd,
 } from "./call-limits.ts";
 import {
   COORDINATION_NEEDS_CONNECTION,
@@ -38,6 +39,7 @@ import {
   renewLeases,
   type FullLease,
   type LeaseClaim,
+  type LeaseRelease,
 } from "./lease-store.ts";
 import { ledgerDirectory, readRun } from "./ledger.ts";
 import {
@@ -266,6 +268,7 @@ function countHere(
         .filter((limit) => !perCall(limit))
         .map((limit) => limit.id),
       attempt: place.attemptId,
+      agent: nonEmptyText(event.agent_id) ?? undefined,
       stopped: stoppedIn(ledgerDirectory(cwd, place.env)),
       keyLimits: keyLimitsOf(place.document),
     });
@@ -299,22 +302,31 @@ function giveBack(
   // Any call's outcome ends its place, when a limit here counts calls.
   const ended = dispatchEnd(event) ?? (calls ? callEnd(event) : null);
   const turn = turnEnd(event);
-  if (!ended && !turn) return null;
+  const subagent = subagentEnd(event);
+  if (!ended && !turn && !subagent) return null;
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  const session = ended?.session ?? turn!;
+  const release: LeaseRelease = ended
+    ? { session: ended.session, call: ended.call }
+    : turn
+      ? { session: turn, dispatches: event.hook_event_name !== "SessionEnd" }
+      : subagent!;
   try {
-    const directory = nodrailDirectory(cwd, env);
-    releaseLeases(
-      directory,
-      ended
-        ? { session, call: ended.call }
-        : { session, dispatches: event.hook_event_name !== "SessionEnd" },
-      keyLimits,
-    );
+    releaseLeases(nodrailDirectory(cwd, env), release, keyLimits);
     return null;
   } catch (error) {
     return `Nodrail: a run limit lease couldn't be given back (${(error as Error).message}); it stays counted until it runs out.\n`;
   }
+}
+
+/**
+ * A subagent's stop gives back what its calls hold; what can't be given
+ * back is said. Asked before its step is recorded, as a step can't always be.
+ */
+export function releaseSubagentCalls(
+  event: Record<string, unknown>,
+  env: Environment,
+) {
+  return subagentEnd(event) ? giveBack(event, env) : null;
 }
 
 /** A dispatch's outcome gives its lease back; what can't be given back is said. */

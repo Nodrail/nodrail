@@ -73,11 +73,13 @@ imports:
   command: { prefix: pnpm test:e2e }
 ```
 
-A third call is denied, naming the session that holds the oldest slot, and retrying works once one ends. A slot is given back at the call's outcome (Claude Code's `PostToolUse` or `PostToolUseFailure`, Codex's and Copilot's `postToolUse`), or when its session's turn ends. A call whose outcome never comes (its process was killed) holds its slot for 10 minutes. On each host:
+A third call is denied, naming the session that holds the oldest slot, and retrying works once one ends. A slot is given back at the call's outcome (Claude Code's `PostToolUse` or `PostToolUseFailure`, Codex's and Copilot's `postToolUse`), or when its session's turn ends. A call whose outcome never comes (its process was killed) holds its slot for 10 minutes from its start: nothing else its session does renews it. A subagent's call is given back by its outcome or its subagent's stop, not by the main agent's turn ending, as a background subagent works on past it. On each host:
 
 - **Claude Code and Copilot:** every outcome gives the slot back.
 - **Codex:** it has no failure event, so a call that fails keeps its slot until its turn ends or for 10 minutes. `plan` says so.
-- **A background call** (`run_in_background: true`) has no outcome the hook sees, so a limit that counts calls blocks it, or warns with `mode: warn`.
+- **A background call** (`run_in_background: true`, or a command a lone `&` sends to the background, `nohup` included) ends before its work does, so a limit that counts calls blocks it, or warns with `mode: warn`.
+
+**It guards against mistakes, not a determined agent.** The agent spells its commands, and the matcher sees only how a command is spelled: a script that runs the suite, a redirection the engine can't take apart, or a shell function hides it from a `command` matcher. Count calls to keep well-meaning agents from overloading a machine; keep what must never run with a deny rule and a sandbox.
 
 ## Fields
 
