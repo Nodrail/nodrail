@@ -24,6 +24,14 @@ export const onMachine = (document: PolicyDocument) =>
   countsOnMachine(runLimitsOf(document).filter(countedLocally));
 
 /**
+ * Whether a turn's end says its calls are over. Not on Codex: a command that
+ * outlives its call's wait runs on past the turn, and past the stop of the
+ * subagent that ran it, with no outcome said. There a counted call's place
+ * ends with its own outcome or its time limit.
+ */
+const turnEndsCalls = (host: string | undefined) => host !== "codex";
+
+/**
  * Gives back what the host says has ended: a dispatch at its outcome, a
  * session's dispatches as its turn ends, and all it holds as it ends.
  * Never blocks: what isn't given back now still runs out on its own.
@@ -35,18 +43,21 @@ export function giveBack(
   {
     calls = false,
     machine = false,
-  }: { calls?: boolean; machine?: boolean | "existing" } = {},
+    host,
+  }: { calls?: boolean; machine?: boolean | "existing"; host?: string } = {},
 ) {
   // Any call's outcome ends its place, when a limit here counts calls.
   const ended = dispatchEnd(event) ?? (calls ? callEnd(event) : null);
   const turn = turnEnd(event);
-  const subagent = subagentEnd(event);
+  const subagent = turnEndsCalls(host) ? subagentEnd(event) : null;
   if (!ended && !turn && !subagent) return null;
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
   const release: LeaseRelease = ended
     ? { session: ended.session, call: ended.call }
     : turn
-      ? { session: turn, dispatches: event.hook_event_name !== "SessionEnd" }
+      ? event.hook_event_name === "SessionEnd"
+        ? { session: turn }
+        : { session: turn, dispatches: true, keepCalls: !turnEndsCalls(host) }
       : subagent!;
   try {
     releaseAcross(leaseStores(cwd, env, machine), release, keyLimits);
@@ -61,12 +72,13 @@ export function giveBack(
  * back is said. Asked before its step is recorded, as a step can't always be.
  */
 export function releaseSubagentCalls(
-  event: Record<string, unknown>,
+  event: Record<string, unknown> | null,
   env: Environment,
+  host?: string,
 ) {
   // No policy here: any store this repository has on the machine.
-  return subagentEnd(event)
-    ? giveBack(event, env, undefined, { machine: "existing" })
+  return event && subagentEnd(event)
+    ? giveBack(event, env, undefined, { machine: "existing", host })
     : null;
 }
 
