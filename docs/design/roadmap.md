@@ -1,5 +1,16 @@
 # Roadmap: audit mode, failure policy, gates on history, admission
 
+**What is built.** M0 to M4 are built and merged, except the parts listed here. Each is also marked "Not built yet" where it is described.
+
+- The control plane doesn't decide a gate on a saved query (feature `gate.query`). Each machine's hook decides it (M3a).
+- The control plane doesn't read evidence about a key, by age or by count (feature `evidence.keyed`), so such a gate can't ask for `externally-verified` (M3b).
+- The control plane doesn't count calls for a run limit (feature `limit.calls`) or answer with `retry_after` (feature `limit.retry_after`). A limit with `count: calls` works only on a hook without a control plane (M4a, M4c).
+- `run.unreachable` records stay on the machine; they aren't sent once the control plane answers again (M2).
+- The control plane doesn't sign its "not stopped, not paused" answers (M2).
+- `nodrail status` doesn't show when the stored token expires (M0.6).
+
+Two performance targets are missed: the hook's time while the control plane can't answer (M2, item 1) and the cost of a run limit (M4, item 4). The measured times are beside each.
+
 This roadmap comes from dogfooding Nodrail on a large multi-agent setup (many agents, a plugin, custom hooks and a run orchestrator), the proposal that came out of it, and an independent review of that proposal, checked against `@nodrail/sdk` 0.16.1 and `@nodrail/cli` 0.13.2. The previous roadmap, now built, is [roadmap-2026-11.md](roadmap-2026-11.md). Every new public field is justified against [declare-anything.md](declare-anything.md).
 
 ## Verdict
@@ -99,18 +110,18 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
 ### M0. Cheap fixes (parallel, one PR each)
 
-| #    | Fix                                                                                                                | Surface         | Files                                                                                                         | Size |
-| ---- | ------------------------------------------------------------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------- | ---- |
-| 0.1  | `nodrail <sub> --help` prints that command's usage                                                                 | none            | `packages/cli/src/cli.ts`, `packages/cli/src/help.ts`                                                         | S    |
-| 0.2  | `cli.md` plan table lists every hook event `apply` installs, per host                                              | docs            | `packages/cli/docs/cli.md`; add a per-host capability matrix to `packages/cli/docs/compatibility.md`          | S    |
-| 0.3  | SDK doc links work from the installed package                                                                      | docs, build     | Rewrite `../../../sdk/docs/…` to absolute site URLs at build, plus a link check in CI over the packed tarball | S    |
-| 0.4  | Document local audit mode where people look for it                                                                 | docs            | `packages/cli/docs/objects/connect.md`, `concepts.md`, `playbooks.md`, getting started                        | S    |
-| 0.5  | Stability tiers: define `stable`, `preview`, `grammar only`; mark each object and command                          | docs            | `packages/cli/docs/objects/README.md`, each object page, `help.ts`                                            | S    |
-| 0.6  | `nodrail login` warns when the stored token has no expiry or holds admin scopes; `nodrail status` shows the expiry | CLI text        | `packages/cli/src/commands/auth.ts`, `status.ts`                                                              | S    |
-| 0.7  | `nodrail contracts test --cases <file>` over the existing `compileContracts({ cases })`                            | one CLI command | `packages/cli/src/commands/contracts.ts`                                                                      | S    |
-| 0.8  | `plan` warns when two declared agent names normalise to the same name                                              | none            | `packages/sdk/src/names.ts`, `packages/sdk/src/project-agents.ts`                                             | S    |
-| 0.9  | Remote MCP connections                                                                                             | see below       |                                                                                                               | M    |
-| 0.10 | Plugin import                                                                                                      | see below       |                                                                                                               | M    |
+| #    | Fix                                                                                                                                                    | Surface         | Files                                                                                                         | Size |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------- | ---- |
+| 0.1  | `nodrail <sub> --help` prints that command's usage                                                                                                     | none            | `packages/cli/src/cli.ts`, `packages/cli/src/help.ts`                                                         | S    |
+| 0.2  | `cli.md` plan table lists every hook event `apply` installs, per host                                                                                  | docs            | `packages/cli/docs/cli.md`; add a per-host capability matrix to `packages/cli/docs/compatibility.md`          | S    |
+| 0.3  | SDK doc links work from the installed package                                                                                                          | docs, build     | Rewrite `../../../sdk/docs/…` to absolute site URLs at build, plus a link check in CI over the packed tarball | S    |
+| 0.4  | Document local audit mode where people look for it                                                                                                     | docs            | `packages/cli/docs/objects/connect.md`, `concepts.md`, `playbooks.md`, getting started                        | S    |
+| 0.5  | Stability tiers: define `stable`, `preview`, `grammar only`; mark each object and command                                                              | docs            | `packages/cli/docs/objects/README.md`, each object page, `help.ts`                                            | S    |
+| 0.6  | `nodrail login` warns when the stored token has no expiry or holds admin scopes; `nodrail status` shows the expiry (not built yet: only `login` warns) | CLI text        | `packages/cli/src/commands/auth.ts`, `status.ts`                                                              | S    |
+| 0.7  | `nodrail contracts test --cases <file>` over the existing `compileContracts({ cases })`                                                                | one CLI command | `packages/cli/src/commands/contracts.ts`                                                                      | S    |
+| 0.8  | `plan` warns when two declared agent names normalise to the same name                                                                                  | none            | `packages/sdk/src/names.ts`, `packages/sdk/src/project-agents.ts`                                             | S    |
+| 0.9  | Remote MCP connections                                                                                                                                 | see below       |                                                                                                               | M    |
+| 0.10 | Plugin import                                                                                                                                          | see below       |                                                                                                               | M    |
 
 **0.9 Remote MCP connections.**
 
@@ -186,15 +197,15 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
 **Surface.**
 
-- Rule file, on `run_limit`, `path_lock`, `budget` with `across:`, and a gate requirement with `authority: externally-verified`: `unreachable: deny | allow` (default `deny`). It extends the Limit, Budget and Gate primitives with a field of the same family as `missing` and `mode`. No field name or value carries a team's meaning.
-- Not configurable: stops and pauses. When the server can't answer, the hook uses the last verified answer for at most a short fixed grace, then blocks.
-- Engine level 9.
+- Rule file, on a shared `run_limit` and a shared `budget`: `unreachable: allow` (without it, the call is denied). Path locks and gate requirements don't take it: they always block. It extends the Limit and Budget primitives with a field of the same family as `missing` and `mode`. No field name or value carries a team's meaning.
+- Not configurable: stops and pauses. When the server can't answer, the hook uses the last verified answer for at most 30 s, then blocks.
+- Engine level 11.
 - Ledger: `run.unreachable` record (which entry went ahead unanswered).
 - Protocol: none. This is client behaviour.
 
 **Files.** `packages/sdk/src/hook-access.ts`, `coordination-rules.ts`, `compile-coordination.ts`, `budgets.ts`, `hook-budget-standing.ts`, `evidence-remote.ts`, `hook-policy-status.ts`; a breaker file beside `capabilities.json` (`packages/sdk/src/capabilities.ts`); `packages/cli/src/commands/status.ts`; the permission-change renderer (`packages/sdk/src/permission-changes.ts`).
 
-**Migration and compatibility.** Default is today's behaviour. A policy using the field asks for engine 9, so older hooks refuse it rather than ignore it.
+**Migration and compatibility.** Default is today's behaviour. A policy using the field asks for engine 11, so older hooks refuse it rather than ignore it.
 
 **Security.**
 
@@ -207,6 +218,18 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 **e2e acceptance** (self-hosted server, two machines or two home folders):
 
 1. A shared run limit with `unreachable: allow` and a shared budget without it. Stop the server. A call under the limit goes ahead; p95 hook overhead over 50 calls is under 150 ms after the first. A call under the budget is denied.
+
+   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.4 to 4.8), p95 over 50 calls after the first. The figures with [#121](https://github.com/Nodrail/nodrail/pull/121) are pending until it merges.
+
+   | Control plane      | Whole hook | With #121 (pending) |
+   | ------------------ | ---------- | ------------------- |
+   | Connection refused | 207 ms     | 163 ms              |
+   | Black hole         | 522 ms     | 472 ms              |
+
+   With the connection refused, that p95 is 71 ms above the median of the same hook with no server (48 ms with #121, pending). A black hole can't reach 150 ms: each call still asks whether the run is stopped, and waits up to 300 ms for the answer. Not asking would let a stopped run go on.
+
+   **Deferred:** this target is left to a later optimisation pass. The #121 figures come from that PR's first version.
+
 2. Stop a run in the console, then cut the network. The run's next call is denied.
 3. Start the server again. The next call asks it within the breaker's time.
 
@@ -214,7 +237,7 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
 **Size.** M.
 
-**Follow-ups (from the review of #108).**
+**Not built yet (follow-ups from the review of #108).**
 
 - Server-signed clear answers: the access reply carries a signed "not stopped, not paused at T" for the run and agent, and the hook keeps that, not its own stamp, so code the agent runs can't forge the grace during an outage. Until then the docs state it.
 - Spool `run.unreachable` records and send them to the control plane once it answers again, so the console shows calls that went ahead uncounted, not only this machine's `nodrail runs audit`.
@@ -235,13 +258,13 @@ Two PRs, either order.
 
 - Rule file: `requires: [{ query: <name>, per: key.<name>, where: { count: { min: 1 } } }]`. `query` names a declared query. `per` binds the query's key filter to the current run's value of that key. `where` tests the query's measures.
 - Authority is fixed at `agent-reported`: the query reads receipts. The docs and `contracts explain` say so.
-- Engine level 9.
-- Protocol: feature `gate.query`. `apply` refuses to publish to a server without it.
+- Engine level 10.
+- Protocol: feature `gate.query`. `apply` refuses to publish to a server without it. **Not built yet:** no server lists it, so each machine's hook decides the gate.
 - Declare-anything: Gate gains one more thing it can require, and that thing is the existing Read primitive. No field name or verdict word is built in.
 
-**Files.** `packages/sdk/src/policy-schema.ts`, `compile-runs.ts`, `step-query.ts` (a bounded, indexed read), `simulator.ts`, `run-hook.ts`; `apps/web/src/server/modules/steps` and `runtime` for the server side; `packages/cli/src/contracts/explain.ts`.
+**Files.** `packages/sdk/src/policy-schema.ts`, `compile-runs.ts`, `step-query.ts` (a bounded, indexed read), `simulator.ts`, `run-hook.ts`; `apps/web/src/server/modules/steps` and `runtime` for the server side (not built yet); `packages/cli/src/contracts/explain.ts`.
 
-**Migration and compatibility.** Additive at engine 9.
+**Migration and compatibility.** Additive at engine 10.
 
 **Security.**
 
@@ -251,7 +274,7 @@ Two PRs, either order.
 
 **Tests.** `policy test --cases` gains a `history:` list of runs. Cases: met, too old, wrong key, wrong verdict, count below the minimum.
 
-**e2e acceptance.** Scratch repo with a key `issue` from the branch. Session 1 on branch `ENG-1`: the reviewer subagent returns `ship`. Session 2, a new run on the same branch: `git push` is allowed. Session 3 on `ENG-2`: denied, and the reason names the query and the key. Repeat connected, with the server answering. Repeat on Codex.
+**e2e acceptance.** Scratch repo with a key `issue` from the branch. Session 1 on branch `ENG-1`: the reviewer subagent returns `ship`. Session 2, a new run on the same branch: `git push` is allowed. Session 3 on `ENG-2`: denied, and the reason names the query and the key. Repeat on Codex. Repeat connected, with the server answering (not built yet).
 
 **Size.** M.
 
@@ -264,12 +287,12 @@ Two PRs, either order.
 - `evidence.<name>.subject: key.<name>` (beside `revision` and `none`): each result is about one value of a declared key.
 - `checks.<name>.subject: none`: run the command without a copy of the work; it receives the run's key values as environment variables.
 - Gate: `requires[].max_age: <window>` on an evidence requirement, and `requires[].subject: key.<name>`.
-- Engine level 9. Protocol feature `evidence.keyed` for the server's evidence status route.
+- Engine level 10. Protocol feature `evidence.keyed` for the server's evidence status route. **Not built yet:** these gates read this machine's evidence only, so they accept `runtime-observed` at most.
 - Declare-anything: Shape, Source, Key and Gate each gain a value in an existing field. The command is a Source. A provider registry is not involved.
 
-**Files.** `packages/sdk/src/evidence.ts`, `run-evidence.ts`, `compile-evidence.ts`, `project-manifest.ts` (`declaredChecks`), `packages/cli/src/mcp/check-tools.ts`, `commands/evidence.ts`, `evidence-submit.ts`; `apps/web/src/server/modules/evidence`.
+**Files.** `packages/sdk/src/evidence.ts`, `run-evidence.ts`, `compile-evidence.ts`, `project-manifest.ts` (`declaredChecks`), `packages/cli/src/mcp/check-tools.ts`, `commands/evidence.ts`, `evidence-submit.ts`; `apps/web/src/server/modules/evidence` (not built yet).
 
-**Migration and compatibility.** Additive at engine 9. The evidence file format gains a subject kind; older readers of the same clone must treat an unknown subject kind as "not about this", which they do by digest mismatch. Verify with a test before shipping.
+**Migration and compatibility.** Additive at engine 10. The evidence file format gains a subject kind; older readers of the same clone must treat an unknown subject kind as "not about this", which they do by digest mismatch. Verify with a test before shipping.
 
 **Security.**
 
@@ -278,7 +301,7 @@ Two PRs, either order.
 - The command runs outside the hook, so a slow or dead system can't block a session. The gate simply stays unmet, and the reason names the check.
 - A check with `subject: none` runs in the live environment with the person's credentials. `plan` shows it as a permission change.
 
-**e2e acceptance.** A stub "approval service" on localhost. The check `approval` queries it for the run's issue. Push is denied with "no approval for ENG-1 newer than 1h; run check approval". The agent calls `nodrail_run_check approval`; the push is allowed. Kill the stub: the check records `missing` and the gate stays shut. Wait past `max_age` (set to 1 minute for the test): shut again. Connected variant: CI submits the same evidence with a verifier, and the gate asks for `externally-verified`.
+**e2e acceptance.** A stub "approval service" on localhost. The check `approval` queries it for the run's issue. Push is denied with "no approval for ENG-1 newer than 1h; run check approval". The agent calls `nodrail_run_check approval`; the push is allowed. Kill the stub: the check records `missing` and the gate stays shut. Wait past `max_age` (set to 1 minute for the test): shut again. Connected variant (not built yet): CI submits the same evidence with a verifier, and the gate asks for `externally-verified`.
 
 **Docs.** `objects/gates.md`, `evidence.md`, `checks.md`, `queries.md`, `keys.md`, `recipes.md` (both recipes from the proposal, generic), `sdk/docs/contracts.md`.
 
@@ -295,7 +318,7 @@ Three PRs in order. Stop after the second if the numbers say so.
 #### M4a. A limit that counts calls
 
 **Surface.** `run_limit.count: calls`, with the rule matcher fields (`tool`, `operation`, `command`, `resource`) saying which calls hold a slot. Held from the call's start to its outcome. `plan` refuses it on a host that reports no outcome for that kind of call, and says which.
-**Engine level** 10. **Protocol** feature `limit.calls`.
+**Engine level** 12. **Protocol** feature `limit.calls`. **Not built yet** on the server: only a hook without a control plane counts calls, and a project connected with `decide: cloud` can't use such a limit.
 **Declare-anything.** The Limit primitive already says "what to count"; this is one more value, and the matcher is the rule's own.
 **Files.** `packages/sdk/src/coordination-rules.ts`, `compile-coordination.ts`, `hook-run-limit.ts`, `lease-store.ts`, `run-lifecycle.ts`; `apps/web/src/server/modules/coordination`.
 **Size.** M.
@@ -309,7 +332,7 @@ Three PRs in order. Stop after the second if the numbers say so.
 
 #### M4c. Bounded wait (only if M4a and M4b show wasteful retries)
 
-**Surface.** `run_limit.wait: <seconds>`, 1 to the cap (10 s to start). When full, the hook polls the lease store outside the run lock until a slot frees or the time ends, then decides inside the lock. At the end it denies with the holder and `retry_after`. Connected: the server's answer carries `retry_after` (feature `limit.retry_after`); the client polls.
+**Surface.** `run_limit.wait: <seconds>`, 1 to the cap (10 s to start). When full, the hook polls the lease store outside the run lock until a slot frees or the time ends, then decides inside the lock. At the end it denies with the holder and `retry_after`. Connected: the server's answer carries `retry_after` (feature `limit.retry_after`); the client polls. **Not built yet:** only a limit this machine counts can wait.
 **Per host.** `plan` refuses a `wait` larger than the host's installed hook limit minus 8 s, and `apply` sets an explicit timeout on the Claude Code and Codex hooks so the number is known rather than assumed.
 **Docs to amend.** `docs/design/roadmap-2026-11.md` and `objects/run-limits.md`: "Nothing waits for a person. A limit may hold a call for a declared number of seconds while another call holds its slot."
 **Size.** M.
@@ -320,8 +343,13 @@ Three PRs in order. Stop after the second if the numbers say so.
 2. Kill a holder's process mid-call. Its lease ends at its time limit, and `nodrail leases list --machine` shows it until then.
 3. With `wait: 10` and a 5 s script: the third proceeds within 10 s with no deny.
 4. No contention: p95 hook time over 200 calls is within 5 ms of the M1 baseline.
+
+   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.3 to 6.2), against the same policy without the limit: p95 is 62 ms more, and 18 ms more with [#121](https://github.com/Nodrail/nodrail/pull/121) (pending until it merges). Against a policy that already keeps a run history, the limit adds 3 ms with #121 (pending).
+
+   **Deferred:** this target is left to a later optimisation pass. The #121 figures come from that PR's first version.
+
 5. Codex: the same limit; a failed call's lease ends by time limit, and `plan` says so in advance.
-6. Connected: the same with `across: environment` on a self-hosted server and two machines.
+6. Connected (not built yet): the same with `across: environment` on a self-hosted server and two machines.
 
 **Docs.** `objects/run-limits.md`, `concepts.md` ("Where state is kept"), `compatibility.md`, `recipes.md` ("a mutex for heavy jobs").
 
@@ -397,7 +425,7 @@ This is the first point at which a process other than Nodrail takes part in a de
 2. **Whether a hook may wait for a slot at all, and the cap.**
    Recommendation: yes, opt-in per limit, capped at 10 s, shipped last (M4c) and only if M4a and M4b show wasteful retries. Amend the two "nothing waits" sentences to "nothing waits for a person".
 3. **What may fail open when the server can't answer.**
-   Recommendation: shared run limits and shared budgets only, per entry. Never stops, pauses or path locks. Stops and pauses use the last verified answer for at most 60 s, then block.
+   Recommendation: shared run limits and shared budgets only, per entry. Never stops, pauses or path locks. Stops and pauses use the last verified answer for at most 60 s, then block. (Built with 30 s.)
 4. **Whether any provider process runs inside the hook before M6.**
    Recommendation: no. Facts arrive as evidence recorded by checks, CI or server verifiers, and gates deny and name the check. This is the main departure from the proposal's M2.
 5. **Telemetry identity (`user.email`).** Stripping it before it leaves needs a local collector, which is a daemon, or a change in the host.

@@ -2,19 +2,31 @@
 // `nodrail-policy hook`, in a scratch git repository, with the ledger where it
 // really goes. A guard denies the repeat and names it; a stopped run denies
 // every call until a person resumes it; watch mode only reports.
-import { readdirSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { basename, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { describeToolCall } from "../src/actions.ts";
 import { runPolicyCommandLine } from "../src/command-line.ts";
 import { compilePolicies } from "../src/compile.ts";
 import { reportedVerdict, type Observed } from "../src/hook-telemetry.ts";
-import { readRun } from "../src/ledger.ts";
+import {
+  MAX_EVENTS,
+  readRun,
+  readWholeRun,
+  record,
+  runFile,
+} from "../src/ledger.ts";
 import { callDigest } from "../src/local-hook.ts";
 import { runEventSpan } from "../src/reporting-spans.ts";
 import { runHook } from "../src/run-hook.ts";
 import type { RunEvent } from "../src/runs.ts";
 import {
+  handOverStop,
   latestStop,
   ledgerStop,
   resumeInLedger,
@@ -449,6 +461,10 @@ function connected(rules: string) {
   return {
     ...at,
     hook,
+    /** The same project from now on enforcing, or only watching. */
+    enforce(mode: "on" | "watch") {
+      connectFolder(at.repo, rules, mode);
+    },
     /** How the control plane answers a guard's stop from now on. */
     answerStops(answer: () => number) {
       state.stopStatus = answer;
@@ -591,6 +607,47 @@ describe("a connected run", { timeout: GIT_TESTS }, () => {
     expect(resumeInLedger(at.ledger, at.run, new Date()).changed).toBe(true);
     expect((await hook("pwd && ls")).answer.permissionDecision).toBe("allow");
     expect(told).toHaveLength(2);
+  });
+
+  test("in audit mode a guard's stop the control plane hasn't taken still holds, and is told again", async () => {
+    const at = connected(STOPPING);
+    const told: { path: string; body: unknown }[] = [];
+    const free = () => ({ run_stopped: null });
+    let down = true;
+    const hook = (command: string) =>
+      at.hook(event(at.repo, "PreToolUse", command), free, told);
+    at.answerStops(() => (down ? 503 : 200));
+    for (let call = 0; call < 3; call += 1) await hook("ls");
+    expect(told).toHaveLength(1);
+    at.enforce("watch");
+    const pending = await hook("pwd && ls");
+    expect(pending.answer.permissionDecision).toBe("deny");
+    expect(pending.answer.permissionDecisionReason).toContain(
+      `run ${at.run} was stopped (guard): guard no-repeats`,
+    );
+    expect(told).toHaveLength(2);
+    down = false;
+    expect((await hook("pwd && ls")).answer.permissionDecision).toBe("deny");
+    expect(told).toHaveLength(3);
+    // The control plane holds it now, and says the run goes on.
+    expect((await hook("pwd && ls")).answer.permissionDecision).toBe("allow");
+    expect(told).toHaveLength(3);
+  });
+
+  test("a guard's stop in a very long run is handed over", () => {
+    const at = place(STOPPING);
+    const stop = {
+      type: "run.stopped",
+      at: "2026-12-12T10:00:00.000Z",
+      by: "guard",
+      guard: "no-repeats",
+      reason: "loops",
+    } as const;
+    record(at.ledger, at.run, stop);
+    const file = runFile(at.ledger, at.run);
+    appendFileSync(file, readFileSync(file, "utf8").repeat(MAX_EVENTS));
+    expect(handOverStop(at.ledger, at.run, new Date())).toBe(true);
+    expect(latestStop(readWholeRun(at.ledger, at.run))).toBeNull();
   });
 
   test("telling the control plane can fail; the hook only warns", async () => {

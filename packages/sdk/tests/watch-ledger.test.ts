@@ -2,18 +2,12 @@
 // A call the policy would deny goes ahead, and the ledger says both what
 // happened (the action, its change, its reservations) and what enforcement
 // would have done (`run.watched`). The setup guard still denies.
-import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { stringify } from "yaml";
 import { readRuns } from "../src/ledger.ts";
-import { cli } from "./run-cli.ts";
-import {
-  hookAnswer,
-  ledgerEvents,
-  scratchRepo,
-} from "./support/hook-answers.ts";
+import { hookAnswer } from "./support/hook-answers.ts";
+import { watchedRepo as repoWith } from "./support/watched-repo.ts";
 
 const RULES = `
 - required_engine_version: 3
@@ -37,44 +31,11 @@ const RULES = `
   otherwise: deny
 `;
 
-const digest = (text: string) =>
-  createHash("sha256").update(text).digest("hex");
-
-/** A repository whose lock pins `connect: { decide: local, enforce }`. */
-function watchedRepo(enforce: "on" | "watch" = "watch", applied = enforce) {
-  const { repo, file } = scratchRepo(RULES, "nodrail-watch-", "main");
-  const manifest = stringify({ connect: { decide: "local", enforce } });
-  writeFileSync(join(repo, "nodrail.yaml"), manifest);
-  writeFileSync(
-    join(repo, "nodrail.lock.yaml"),
-    stringify({
-      manifest: { sha256: digest(manifest) },
-      effective: { sha256: digest(RULES) },
-      workspace: { sha256: "4".repeat(64) },
-    }),
-  );
-  mkdirSync(join(repo, ".nodrail"));
-  const config = join(repo, ".nodrail", "connect.json");
-  writeFileSync(config, JSON.stringify({ decide: "local", enforce: applied }));
-  const call = (tool_name: string, tool_input: object) =>
-    cli(
-      ["hook", file, "--connect", config],
-      JSON.stringify({
-        hook_event_name: "PreToolUse",
-        session_id: "s-1",
-        cwd: repo,
-        transcript_path: "/dev/null",
-        tool_use_id: `toolu_${tool_name}_${JSON.stringify(tool_input).length}_${Math.random().toString(36).slice(2, 8)}`,
-        tool_name,
-        tool_input,
-      }),
-    );
-  return {
-    repo,
-    call,
-    events: () => ledgerEvents(join(repo, ".git", "nodrail", "runs")),
-  };
-}
+/** The repository above in audit mode, or enforcing. */
+const watchedRepo = (
+  enforce: "on" | "watch" = "watch",
+  applied: "on" | "watch" = enforce,
+) => repoWith(RULES, enforce, applied);
 
 describe("audit mode with no server", () => {
   test("a call the rules deny goes ahead, recorded as it happened and as it would have been denied", async () => {
@@ -87,7 +48,7 @@ describe("audit mode with no server", () => {
       tool: "shell",
       operation: "command.run",
       outcome: "deny",
-      rule: expect.stringMatching(/^no-push/),
+      rule: "no-push",
       reason: "rule",
     });
     expect(action).toMatchObject({ type: "action", outcome: "allow" });
@@ -102,7 +63,7 @@ describe("audit mode with no server", () => {
     const watched = r.events().filter((e) => e.type === "run.watched");
     expect(watched).toMatchObject([
       {
-        rule: expect.stringMatching(/^review-before-commit/),
+        rule: "review-before-commit",
         reason: "gate",
         outcome: "deny",
       },
@@ -169,4 +130,34 @@ describe("audit mode with no server", () => {
     expect(types[0]).toMatch(/^run\.[a-z_.]{1,40}$/);
     expect(readRuns(folder)[0]?.events.map((e) => e.type)).toEqual(types);
   });
+});
+
+test("a rule or gate that compiles to several is recorded under the id it was declared with", async () => {
+  const r = repoWith(`
+- required_engine_version: 3
+- list: shared-branches
+  items: [git push origin main, git push origin release]
+- gate: Review first
+  command: { prefix: git commit }
+  requires:
+    - { agent: reviewer, verdict: ship }
+  otherwise: deny
+- rule: Shared branches
+  id: shared
+  command: { list: shared-branches, match: prefix }
+  effect: deny
+`);
+  for (const command of [
+    "git commit",
+    "git commit -m x",
+    "git push origin main",
+    "git push origin release --force",
+  ])
+    await r.call("Bash", { command });
+  expect(r.watched().map(({ reason, rule }) => [reason, rule])).toEqual([
+    ["gate", "review-first"],
+    ["gate", "review-first"],
+    ["rule", "shared"],
+    ["rule", "shared"],
+  ]);
 });

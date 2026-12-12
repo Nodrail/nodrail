@@ -198,13 +198,13 @@ function deniedBy(
   { judged, pausedAgents }: Observed,
   verdict: ReturnType<typeof reportedVerdict>,
 ) {
-  const denial =
-    verdict === "deny" && !pausedAgents
-      ? (judged.denial ?? decisionDenial(judged.decision))
-      : null;
+  const found = pausedAgents
+    ? null
+    : (judged.denial ?? decisionDenial(judged.decision));
   const ruleId =
-    judged.decision?.matchedRuleId ?? (denial && denialRule(denial)) ?? null;
-  return { denial, ruleId };
+    judged.decision?.matchedRuleId ?? (found && denialRule(found)) ?? null;
+  // Only a call that was denied has a denial; a watched one, what would have.
+  return { denial: verdict === "deny" ? found : null, ruleId };
 }
 
 /** A judged call as the control plane records it, or null when it can't be. */

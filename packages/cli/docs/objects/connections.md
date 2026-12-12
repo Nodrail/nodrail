@@ -170,6 +170,8 @@ Refund what support hands you, up to the limit.
 | `agentConnections.<agent>[].connection`                    | a connection's name                      | required                              | In the object form: the connection.                                                                                                                                                                                                 |
 | `agentConnections.<agent>[].operations[]`                  | tool names, 1 to 100                     | required                              | Only these of its operations.                                                                                                                                                                                                       |
 
+**Remote servers: no OAuth.** Nodrail signs in to a remote server with what you declare: static `headers`, or a `bearer` token. It doesn't do MCP's OAuth sign-in, and the host can't do it either, since it only sees the local command that carries the messages. For a server that only takes OAuth, use a personal access token or an API key if it offers one, or run a bridge that signs in as a `command` of your own.
+
 ## How it is enforced
 
 - `plan` starts nothing and reads no secret: it shows each command line or URL and which secret goes where, and whether each is set. `apply`, once you accept, starts each connection once to list its tools and stops before writing anything if a declared operation or its resource argument is missing.

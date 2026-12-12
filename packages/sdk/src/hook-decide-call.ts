@@ -3,6 +3,7 @@
 // the decision, in the run's lock.
 import { allowQuietly } from "./actions.ts";
 import type { HookRun } from "./hook-command.ts";
+import type { HostDenial } from "./host-denial.ts";
 import type { HookPolicy } from "./hook-policy.ts";
 import type { budgetExecution } from "./hook-budget-execution.ts";
 import { withWarning } from "./hook-run-limit.ts";
@@ -26,7 +27,7 @@ import {
 } from "./local-hook.ts";
 import { runPlacement, type Environment } from "./run-key.ts";
 import { judgeInRun, runHook, stepOf } from "./run-hook.ts";
-import { unledgeredStop } from "./run-stop.ts";
+import { unledgeredStop, watchedStop } from "./run-stop.ts";
 
 /** What preparing a call needs from the hook's evaluation. */
 export type CallInput = {
@@ -55,6 +56,7 @@ export async function decideCall(
         | "admission"
         | "dispatchClaims"
         | "unanswered"
+        | "watchedDenial"
       >
     >;
     accessWarning: string | undefined;
@@ -64,33 +66,35 @@ export async function decideCall(
     giveBack: () => void;
   },
 ) {
-  const { run, base, env, connected, watch, execution, runs } = input;
+  const { run, base, env, watch, execution, runs } = input;
   const { caller, accessWarning } = context;
   const coordinated = { document: run.document, connected: !!input.target };
   const integrity = watch ? toolIntegrity(event, base) : null;
+  // The setup guard's refusal already holds, and says more.
+  const { refusal: stopped, placed } = integrity
+    ? {}
+    : stopOf(event, input, caller);
+  // Refused whatever the policy says, in audit mode too: a stopped run, a
+  // paused agent, a connection that isn't this project's or didn't answer.
+  const held = !!(caller.accessRefusal ?? stopped?.accessRefusal);
   const reads =
-    integrity || caller.accessRefusal
+    integrity || held
       ? { evidence: null, history: null }
       : await readersOf(event, input);
-  // Rules that keep no ledger still honour a local `nodrail stop`.
-  const stopped = unledgeredStop(event, env, {
-    ledgered: runs || !!base.controlPlaneStops,
-    refused: !!caller.accessRefusal,
-  });
   const options = {
     ...base,
     ...caller,
     ...stopped,
-    watch: watch && !integrity && !caller.accessRefusal,
+    watch: watch && !integrity && !held,
     ...reads,
   };
-  const prepared = caller.accessRefusal
-    ? options
-    : await execution.prepare(event, options);
+  const prepared = held ? options : await execution.prepare(event, options);
   // Path locks come after the rules: only a change they allow tells the
   // control plane what it touches, or takes a lock. Watched, the rules
-  // deny nothing, so every change that goes ahead is told.
-  const plan = caller.accessRefusal ? null : touchPlan(event, coordinated);
+  // deny nothing, so every change that goes ahead is told; but past a full
+  // run limit its run isn't an active one, so it takes no lock.
+  const plan =
+    held || caller.watchedDenial ? null : touchPlan(event, coordinated);
   const allows = () =>
     watch ? !integrity : wouldAllow(event, prepared, { runs, env });
   const asked = plan !== null && allows();
@@ -102,7 +106,7 @@ export async function decideCall(
       try {
         // runHook gives back what a denied call claimed; past here, the call owns them.
         const result = runs
-          ? runHook(event, options, env)
+          ? runHook(event, options, env, placed)
           : decideToolCall(event, options);
         context.done();
         return result;
@@ -116,13 +120,33 @@ export async function decideCall(
       coordination.held ??
       (plan && !asked && locksAsked(plan) && allows() ? raced : undefined);
     const result = withWarning(
-      decide(locked ? lockedOut(prepared, coordination, locked) : prepared),
+      decide(
+        locked ? lockedOut(prepared, coordination, locked, watch) : prepared,
+      ),
       accessWarning,
     );
-    return watch && !caller.accessRefusal
+    return watch && !held
       ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
       : result;
   };
+}
+
+/**
+ * The run's stop, where its decision in the run's lock doesn't hold it:
+ * rules that keep no ledger still honour a local `nodrail stop`, and so
+ * does a watched call, whose decision there holds nothing back. A ledger
+ * that can't say there is none refuses the call too.
+ */
+function stopOf(
+  event: string,
+  { base, env, watch, runs }: CallInput,
+  { accessRefusal }: { accessRefusal?: string },
+): Partial<ReturnType<typeof watchedStop>> {
+  if (accessRefusal) return {};
+  if (watch) return watchedStop(event, env, base);
+  return runs || base.controlPlaneStops
+    ? {}
+    : { refusal: unledgeredStop(event, env) };
 }
 
 /** What the call's gates read: evidence, and the history saved queries answer from. */
@@ -138,18 +162,34 @@ async function readersOf(event: string, input: CallInput) {
   };
 }
 
-/** A change its path locks refuse: a held lock is named as what denied it. */
+/**
+ * A change its path locks refuse: a held lock is named as what denied it.
+ * Watched, the change goes ahead past it.
+ */
 const lockedOut = (
   prepared: LocalHookOptions,
   coordination: Coordination,
   locked: string,
-): LocalHookOptions => ({
-  ...prepared,
-  accessRefusal: locked,
-  ...(coordination.held && coordination.lock
-    ? { accessDenial: { kind: "path_lock", id: coordination.lock } }
-    : {}),
-});
+  watch: boolean,
+): LocalHookOptions => {
+  const denial: HostDenial | null = coordination.lock
+    ? { kind: "path_lock", id: coordination.lock }
+    : null;
+  if (watch)
+    return {
+      ...prepared,
+      watchedDenial: {
+        reason: "path_lock",
+        refusal: locked,
+        ...(denial ? { denial } : {}),
+      },
+    };
+  return {
+    ...prepared,
+    accessRefusal: locked,
+    ...(coordination.held && denial ? { accessDenial: denial } : {}),
+  };
+};
 
 /** A change the rules first denied, and allow by the time they decide. */
 const raced =

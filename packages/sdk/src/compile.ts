@@ -352,6 +352,7 @@ function compileRule(name: string, rule: RuleEntry, compiling: Compiling) {
         },
         compiled: {
           id: expansion.id,
+          ...(expansion.id === base ? {} : { declared: base }),
           name: expansion.label,
           description: rule.desc ?? null,
           tags: rule.tags ?? [],

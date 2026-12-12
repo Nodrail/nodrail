@@ -72,12 +72,12 @@ export function giveBack(
  * back is said. Asked before its step is recorded, as a step can't always be.
  */
 export function releaseSubagentCalls(
-  event: Record<string, unknown>,
+  event: Record<string, unknown> | null,
   env: Environment,
   host?: string,
 ) {
   // No policy here: any store this repository has on the machine.
-  return subagentEnd(event)
+  return event && subagentEnd(event)
     ? giveBack(event, env, undefined, { machine: "existing", host })
     : null;
 }

@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { compilePolicies } from "./compile.ts";
+import { declaredIds } from "./declared-ids.ts";
 import type { HookConnection } from "./hook-connection.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
 import type { PolicyDocument } from "./policies.ts";
@@ -152,6 +153,7 @@ function readLivePolicy(payload: string, etag: string | null) {
 
 export type HookPolicy = {
   document?: PolicyDocument;
+  declared?: ReadonlyMap<string, string>;
   digest?: string;
   evidence: RemoteConfig | null;
   watch: boolean;
@@ -197,6 +199,7 @@ export async function loadHookPolicy(
   if (!compiled.ok) return blocked("the verified policy can't be compiled");
   return {
     document: compiled.document,
+    declared: declaredIds(compiled),
     digest: pin,
     evidence,
     watch,

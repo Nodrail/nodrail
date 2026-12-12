@@ -30,6 +30,9 @@ the links.
 - [Share reasons and lessons, nothing else](#share-reasons-and-lessons-nothing-else)
 - [A gate backed by evidence](#a-gate-backed-by-evidence)
 - [A gate on your own receipt fields](#a-gate-on-your-own-receipt-fields)
+- [A review gate across runs](#a-review-gate-across-runs)
+- [A gate on a fresh approval](#a-gate-on-a-fresh-approval)
+- [A mutex for heavy jobs](#a-mutex-for-heavy-jobs)
 - [One dispatch per brief field](#one-dispatch-per-brief-field)
 - [Receipts from Codex subagents](#receipts-from-codex-subagents)
 - [Import agents that live behind links](#import-agents-that-live-behind-links)
@@ -337,6 +340,181 @@ A requirement without `verdict` needs engine level 7
 (`required_engine_version: 7`); the lock then asks for it, so an older
 `nodrail` asks to be updated rather than wait for a verdict that never comes.
 See [Contracts in a rule file](../../sdk/docs/contracts.md#contracts-in-a-rule-file).
+
+## A review gate across runs
+
+A gate can ask a saved query, so it reads every run on this machine and not
+only the current one. Here a push waits until the reviewer has said `ship`
+for the branch's ticket in the last week, whichever session asked.
+
+```yaml contracts
+nodrail.yaml:
+  kind: nodrail.project/v1
+  runtimes: [claude-code]
+  resources: ./agents
+  imports: [./policies/team.yaml]
+  keys:
+    ticket:
+      from: ["branch:(?:feat|fix)/([A-Z]+-\\d+)"]
+  shapes:
+    review:
+      properties:
+        verdict: { values: [ship, revise], role: verdict }
+  receipts:
+    review-receipt: { shape: review }
+  queries:
+    shipped:
+      agent: reviewer
+      where: { verdict: ship }
+      since: 7d
+resources:
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: reviewer }
+    spec:
+      description: Reviews the change and says ship or revise.
+      receipt: review-receipt
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Team
+    metadata: { name: crew }
+    spec: { members: [reviewer] }
+policy:
+  - required_engine_version: 10
+  - rule: Push
+    command: { prefix: git push }
+    effect: allow
+  - gate: Shipped before a push
+    command: { prefix: git push }
+    requires:
+      - { query: shipped, per: key.ticket, where: { count: { min: 1 } } }
+    otherwise: deny
+```
+
+The query counts reviews of the ticket, not of the latest change: a `ship`
+from before your last edit still counts. To ask for a review of the work as it
+is now, require `{ agent: reviewer, verdict: ship }` instead, which the next
+change closes again, or require both. A receipt is what the agent reported,
+and only this machine's runs are read: a project connected with
+`decide: cloud` can't use a gate on a query yet. See
+[A gate on a saved query](objects/gates.md#a-gate-on-a-saved-query).
+
+## A gate on a fresh approval
+
+A check asks another system about the run's ticket, and the gate wants an
+answer newer than an hour. `npm run approved` stands for your own script: it
+reads the ticket from `NODRAIL_KEY_TICKET` and exits 0 when it is approved.
+
+```yaml contracts
+nodrail.yaml:
+  kind: nodrail.project/v1
+  runtimes: [claude-code]
+  resources: ./agents
+  imports: [./policies/team.yaml]
+  keys:
+    ticket:
+      from: ["branch:(?:feat|fix)/([A-Z]+-\\d+)"]
+  shapes:
+    approval:
+      properties:
+        exit_code: { type: integer }
+  evidence:
+    approval:
+      shape: approval
+      producers: [{ class: runtime-observed }]
+      subject: key.ticket
+  checks:
+    approval:
+      command: [npm, run, approved]
+      subject: none
+resources:
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: developer }
+    spec:
+      description: Changes the code and pushes it once it is approved.
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Team
+    metadata: { name: crew }
+    spec: { members: [developer] }
+policy:
+  - required_engine_version: 10
+  - rule: Run declared checks
+    tool: checks
+    operation: nodrail_run_check
+    resource: { kind: mcp_tool, match: any }
+    effect: allow
+  - rule: Push
+    command: { prefix: git push }
+    effect: allow
+  - gate: Approved before a push
+    command: { prefix: git push }
+    requires:
+      - evidence: approval
+        authority: runtime-observed
+        subject: key.ticket
+        max_age: 1h
+        where: { exit_code: 0 }
+    otherwise: deny
+```
+
+The agent runs the check with `nodrail_run_check`, which a person enables as
+in [A gate backed by evidence](#a-gate-backed-by-evidence). An approval for
+another ticket, or one older than the hour, doesn't open the gate. The result
+proves what the script saw, so the script is part of what you trust: keep it
+out of the agent's reach with a rule on its path, or call a command the agent
+can't change.
+
+## A mutex for heavy jobs
+
+Two sessions that run the end-to-end suite at once can bring a laptop down.
+A run limit that counts calls lets one run at a time, in every clone of the
+repository on this machine, and holds the next for up to 10 seconds.
+
+```yaml contracts
+nodrail.yaml:
+  kind: nodrail.project/v1
+  runtimes: [claude-code]
+  resources: ./agents
+  imports: [./policies/team.yaml]
+resources:
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Agent
+    metadata: { name: developer }
+    spec:
+      description: Changes the code and runs its suites.
+  - apiVersion: nodrail.com/v1alpha1
+    kind: Team
+    metadata: { name: crew }
+    spec: { members: [developer] }
+policy:
+  - required_engine_version: 12
+  - rule: Run the suites
+    command: { prefix: pnpm test }
+    effect: allow
+  - run_limit: One heavy suite at a time
+    id: heavy
+    max_active_runs: 1
+    count: calls
+    across: machine
+    command: { prefix: "pnpm test:e2e" }
+    wait: 10
+```
+
+It is a small mutex, not a job queue:
+
+- **The wait is short.** Past 10 seconds the call is denied with who holds the
+  slot, and the agent has to retry. Waiting calls have no order.
+- **A slot lasts 10 minutes at most** from the call's start. A longer suite
+  loses it while it still runs, and another can start beside it.
+- **A background call is denied**, since it ends before its work does.
+- **It sees how a command is spelled.** A script that runs the suite under
+  another name isn't counted. Name that script in the limit too.
+- **It is this machine's.** Two machines don't share it, and a project
+  connected with `decide: cloud` can't use it yet.
+
+In [audit mode](objects/connect.md#audit-mode-no-server) the limit holds
+nothing back, and `nodrail runs audit` lists the calls it would have denied.
+See [A limit that counts calls](objects/run-limits.md#a-limit-that-counts-calls).
 
 ## One dispatch per brief field
 

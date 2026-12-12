@@ -9,13 +9,17 @@ const sha256 = (text: string) =>
   createHash("sha256").update(text).digest("hex");
 
 /** Connects `repo`, whose rules are `rules`, and answers where the hook reads it. */
-export function connectFolder(repo: string, rules: string) {
+export function connectFolder(
+  repo: string,
+  rules: string,
+  enforce: "on" | "watch" = "on",
+) {
   const digest = sha256(rules);
   const workspace = "a".repeat(64);
   const destination = {
     url: "https://nodrail.example",
     decide: "cloud",
-    enforce: "on",
+    enforce,
     workspace: "acme",
     environment: "development",
     credential: { fromEnv: "HOST_TOKEN" },
