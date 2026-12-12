@@ -7,16 +7,11 @@
 // for at most 5 minutes per (requirement, subject); a negative one never.
 // Node only.
 import { createHash } from "node:crypto";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { evidenceDirectory } from "./evidence.ts";
+import { replaceFile } from "./replace-file.ts";
 import type { RemoteStatus } from "./run-evidence.ts";
 
 /** Inside the hook's 15 s deadline, with room for the decision. */
@@ -149,7 +144,7 @@ function writeCache(ledger: string, cache: Cache, now: number) {
     mkdirSync(evidenceDirectory(ledger), { recursive: true });
     const temporary = `${cacheFile(ledger)}.${process.pid}.tmp`;
     writeFileSync(temporary, JSON.stringify(kept));
-    renameSync(temporary, cacheFile(ledger));
+    replaceFile(temporary, cacheFile(ledger));
   } catch {
     // A cache that can't be written only costs another request.
   }
