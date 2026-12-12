@@ -26,6 +26,7 @@ import { carryOver, leasesToCarry, type KeyLimitOf } from "./lease-carry.ts";
 import { LOCK_WAIT_MS } from "./ledger.ts";
 import { LockTakenOver } from "./lock-holder.ts";
 import { withProcessLock } from "./local-lock.ts";
+import { retryWhileOpen } from "./replace-file.ts";
 import { sessionRef } from "./session-ref.ts";
 import {
   LEASE_REF,
@@ -86,19 +87,17 @@ const identity = (file: string) => {
  * lock's cap never replaces what the one that took over wrote.
  */
 function write(file: string, leases: Lease[], fence: () => void) {
-  if (!leases.length) {
-    fence();
-    rmSync(file, { force: true });
-    return;
-  }
+  const replace = (step: () => void) =>
+    retryWhileOpen(() => {
+      fence();
+      step();
+    });
+  if (!leases.length) return replace(() => rmSync(file, { force: true }));
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
-    writeFileSync(temporary, JSON.stringify({ leases }), {
-      flag: "wx",
-      mode: 0o600,
-    });
-    fence();
-    renameSync(temporary, file);
+    const text = JSON.stringify({ leases });
+    writeFileSync(temporary, text, { flag: "wx", mode: 0o600 });
+    replace(() => renameSync(temporary, file));
   } finally {
     rmSync(temporary, { force: true });
   }

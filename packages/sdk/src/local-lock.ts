@@ -12,6 +12,7 @@ import {
   ownStart,
   startOf,
 } from "./lock-holder.ts";
+import { openElsewhere } from "./replace-file.ts";
 
 const native = {
   fs,
@@ -68,12 +69,8 @@ function errno(error: unknown) {
  * fails with EPERM, EACCES or EBUSY meanwhile. That is another contender's
  * step in progress, so look again shortly. Elsewhere these are real errors.
  */
-function pending(error: unknown, io: LockIO) {
-  return (
-    (io.platform ?? process.platform) === "win32" &&
-    ["EPERM", "EACCES", "EBUSY"].includes(errno(error) ?? "")
-  );
-}
+const pending = (error: unknown, io: LockIO) =>
+  openElsewhere(error, io.platform);
 
 /** A lock path was mid-deletion elsewhere: nothing was decided or removed. */
 class Pending extends Error {}

@@ -36,8 +36,13 @@ When the effective policy has numeric budgets, `apply` registers the policy hook
 | Host        | Events                                                                      |
 | ----------- | --------------------------------------------------------------------------- |
 | Claude Code | `PostToolUse` and `PostToolUseFailure`, beside `PreToolUse`; never blocking |
-| Codex       | `PostToolUse` (Codex has no failure event: a failed call stays unknown)     |
+| Codex       | `PostToolUse`, which not every call sends (below)                           |
 | Copilot     | `postToolUse`, whose `toolResult.resultType` says success or failure        |
+
+Codex has no failure event, and its `PostToolUse` doesn't say whether the call failed. Seen live on Codex 0.174.0, for shell commands:
+
+- **An outcome is reported**, and the reservation consumed, when the command exits while the agent waits for it, whatever its exit code: non-zero, not found (127) or killed by a signal. So is one that outlives its first wait, if the agent waits for it again until it ends.
+- **None is reported**, and the reservation stays unknown, when the call is rejected at the approval prompt, is interrupted or can't start, or when the command outlives its wait and ends by itself.
 
 A project without numeric budgets gets exactly the files and settings it got before.
 
