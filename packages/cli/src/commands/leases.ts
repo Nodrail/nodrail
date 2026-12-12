@@ -114,7 +114,7 @@ const leasesText = (leases: ReturnType<typeof listLeases>, command: Command) =>
         "",
         "Once a session has ended, `nodrail leases release <session> --confirm-ended` frees its leases.",
       ].join("\n")
-    : `No run limit leases are held ${where(command)}.${command.values.machine ? "" : `\n${SHARED}`}`;
+    : `No run limit leases are held ${where(command)}.`;
 
 async function leases(command: Command) {
   validateLeases(command);
