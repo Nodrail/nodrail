@@ -2,7 +2,8 @@
 // and MCP servers, read as the project's own would be. What a plugin brings
 // that an Agent or a connection has no place for, such as its hooks and
 // commands, is named, never dropped quietly.
-import { join } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { join, resolve } from "node:path";
 import type { FoundSkill } from "./found.ts";
 import type { Runtime } from "../setup/state.ts";
 import { CliError } from "../io.ts";
@@ -10,6 +11,7 @@ import { jsonServers, type FoundAgent, type FoundServer } from "./hosts.ts";
 import {
   realRoot,
   walk,
+  within,
   type Roots,
   type Skipped,
   type SourceFile,
@@ -57,6 +59,71 @@ const PLUGIN_META = new Set([
 ]);
 
 type Manifest = Record<string, unknown>;
+
+/** Where each part is when the manifest doesn't say. */
+const PLACES = [
+  "agents",
+  "skills",
+  "commands",
+  "hooks/hooks.json",
+  ".mcp.json",
+] as const;
+/** The fields that are only said, never a path. */
+const SAID = new Set([
+  "$schema",
+  "name",
+  "version",
+  "description",
+  "author",
+  "homepage",
+  "repository",
+  "license",
+  "keywords",
+]);
+/** The fields that, written out in the manifest, hold commands, not paths. */
+const INLINE = new Set(["hooks", "mcpServers", "lspServers"]);
+
+/**
+ * Every path a manifest can hold, whichever part it is for and also for one
+ * nodrail doesn't know: a string, a list of them, one `source` each
+ * (`commands`), or a group of parts (`experimental`).
+ */
+function manifestPaths(manifest: Manifest): string[] {
+  const strings = (value: unknown): string[] =>
+    typeof value === "string"
+      ? [value]
+      : Array.isArray(value)
+        ? value.filter((each): each is string => typeof each === "string")
+        : [];
+  return Object.entries(manifest).flatMap(([key, value]) => {
+    if (SAID.has(key)) return [];
+    if (typeof value !== "object" || value === null || Array.isArray(value))
+      return strings(value);
+    if (INLINE.has(key)) return [];
+    return Object.values(value).flatMap((each: unknown) =>
+      typeof each === "object" && each !== null && !Array.isArray(each)
+        ? strings((each as { source?: unknown }).source)
+        : strings(each),
+    );
+  });
+}
+
+/**
+ * The paths that lead out of the plugin's folder, as written or by a link:
+ * a manifest could name any file the person can read.
+ */
+function pathsOutside(folder: string, manifest: Manifest) {
+  const real = realRoot(folder);
+  return [...new Set([...manifestPaths(manifest), ...PLACES])].filter(
+    (path) => {
+      const full = resolve(folder, path);
+      return (
+        !within(full, [resolve(folder)]) ||
+        (existsSync(full) && !within(realpathSync(full), [real]))
+      );
+    },
+  );
+}
 
 /** One plugin being read: its folder, manifest, and what isn't carried. */
 type Plugin = {
@@ -141,7 +208,7 @@ function notCarried(d: PluginDiscovery, plugin: Plugin) {
   const hooks = join(plugin.folder, "hooks", "hooks.json");
   if (manifest.hooks !== undefined || d.kind(hooks, roots) === "file")
     losses.push(
-      `${at}: its hooks aren't carried. While the plugin stays installed they keep running beside Nodrail's hook, which still judges every call; put what they check in rules or checks to have Nodrail enforce it`,
+      `${at}: its hooks aren't carried. While the plugin stays installed they keep running beside Nodrail's hook, which judges agents' tool calls, not what another hook runs; put what they check in rules or checks to have Nodrail enforce it`,
     );
 }
 
@@ -229,6 +296,16 @@ export function readPlugin(d: PluginDiscovery, folder: string, given: string) {
     at: `plugin ${name}`,
     losses: [],
   };
+  const outside = pathsOutside(folder, manifest);
+  if (outside.length > 0) {
+    d.found.unreadable.push(
+      ...outside.map(
+        (path) =>
+          `${plugin.at} names ${path}, which is outside the plugin's folder (or a link out of it): nothing of the plugin is read. Put it in the plugin, or point import at it yourself`,
+      ),
+    );
+    return;
+  }
   const before = d.found.agents.length;
   readAgents(d, plugin);
   readSkills(d, plugin);

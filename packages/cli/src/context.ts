@@ -61,6 +61,7 @@ export type Values = {
   strict?: boolean;
   copy?: boolean;
   "follow-links"?: boolean;
+  "allow-skill"?: string[];
   all?: boolean;
   cases?: string;
   event?: string;

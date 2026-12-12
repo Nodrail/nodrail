@@ -252,7 +252,11 @@ class Discovery {
   skill(folder: string, roots: Roots = this.roots) {
     if (!this.once(folder)) return;
     const losses: string[] = [];
-    const files = walk(folder, roots, this.skillSkip).flatMap((path) => {
+    const git: string[] = [];
+    const walked = walk(folder, roots, this.skillSkip, (path) =>
+      git.push(path),
+    );
+    const files = walked.flatMap((path) => {
       const full = join(folder, path);
       const source = skipping(
         () => this.source(full, roots),
@@ -294,6 +298,7 @@ class Discovery {
       real: this.realIn(folder),
       files,
       losses,
+      git,
     });
   }
 

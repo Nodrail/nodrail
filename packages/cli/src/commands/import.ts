@@ -2,12 +2,14 @@ import { createHash } from "node:crypto";
 import {
   lstatSync,
   mkdirSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { SETUP_PLACES } from "@nodrail/sdk/yaml";
+import { visible } from "../api.ts";
 import type { Command } from "../context.ts";
 import { CliError, confirm, UsageError } from "../io.ts";
 import {
@@ -22,6 +24,7 @@ import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import { folderHost } from "../project/host.ts";
 import { readBytes } from "../setup/steps.ts";
 import { discover } from "../import/discover.ts";
+import { PROJECT } from "../import/places.ts";
 import { linkText } from "../import/sources.ts";
 import { importPlan, type ImportPlan } from "../import/plan.ts";
 
@@ -63,13 +66,25 @@ export function checkImportArgs(values: Command["values"]) {
     );
 }
 
-const list = (title: string, lines: string[], mark: string) =>
-  lines.length ? ["", title, ...lines.map((line) => `  ${mark} ${line}`)] : [];
+/**
+ * A line as the terminal shows it: a name read from someone's files can't
+ * start a line of its own, move the cursor or turn the text around.
+ */
+const plain = (line: string) =>
+  visible(line).replace(
+    /[\p{Cf}\p{Zl}\p{Zp}]/gu,
+    (each) => `\\u{${each.codePointAt(0)!.toString(16)}}`,
+  );
 
-/** The first files of a skill, and how many more there are. */
+const list = (title: string, lines: string[], mark: string) =>
+  lines.length
+    ? ["", title, ...lines.map((line) => `  ${mark} ${plain(line)}`)]
+    : [];
+
+/** The first files of a skill, how many more there are, and how to see them. */
 const shortList = (files: string[], most = 10) =>
   files.length > most
-    ? `${files.slice(0, most).join(", ")} and ${files.length - most} more`
+    ? `${files.slice(0, most).join(", ")} and ${files.length - most} more (nodrail import … --dry-run --json lists every file)`
     : files.join(", ");
 
 function importText(plan: ImportPlan, root: string) {
@@ -130,6 +145,15 @@ function importText(plan: ImportPlan, root: string) {
   ].join("\n");
 }
 
+/** The folders in a folder, none when it isn't there. */
+function foldersIn(folder: string) {
+  try {
+    return readdirSync(folder);
+  } catch {
+    return [];
+  }
+}
+
 /** Files import would write over that hold something else. */
 function overwrites(root: string, plan: ImportPlan) {
   return plan.files.flatMap((file) => {
@@ -170,6 +194,8 @@ export async function importSetup(command: Command) {
       prefer: values.prefer ? PREFER[values.prefer]! : null,
       copy: values.copy === true,
       watch: values.watch === true,
+      allowSkills: values["allow-skill"] ?? [],
+      skillFolders: foldersIn(join(root, PROJECT["claude-code"].skills)),
     },
   );
   const blocked = blockers(root, plan, values);

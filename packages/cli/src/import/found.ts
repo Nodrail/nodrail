@@ -13,6 +13,8 @@ export type FoundSkill = {
   files: { path: string; content: Buffer }[];
   /** Files it holds that can't be copied, said whole. */
   losses: string[];
+  /** The `.git` folders and files in it, which import doesn't copy. */
+  git: string[];
   /** It came with a plugin, so it goes when the plugin does. */
   plugin?: true;
 };

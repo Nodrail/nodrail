@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { z } from "zod";
 import { join } from "node:path";
 import {
   canonicalOrigin,
@@ -80,12 +81,13 @@ export async function recordExpiry(
   await writeStored(home, stored);
 }
 
+/** A date and time with its offset, the one form that names one moment. */
+const moment = z.iso.datetime({ offset: true });
+
 /** When a token expires, null for never, undefined when it isn't recorded. */
 export async function savedExpiry(home: string, token: string) {
   const at = (await readStored(home)).expires?.[digestOf(token)];
-  return at === null || (typeof at === "string" && !isNaN(Date.parse(at)))
-    ? at
-    : undefined;
+  return at === null ? null : moment.safeParse(at).data;
 }
 
 export function normalizeUrl(value: string) {

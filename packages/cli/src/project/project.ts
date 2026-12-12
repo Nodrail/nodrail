@@ -172,6 +172,7 @@ export function planProject(input: {
       "The project has no rules yet. Add a module or a rules file.",
     );
   const effective = pending.length === 0 ? compiled : null;
+  const declared = Object.fromEntries(manifestChecks(input.manifest));
   const lock = lockFor({
     resolution,
     manifest: { path: MANIFEST_FILE, text: input.manifest },
@@ -182,8 +183,8 @@ export function planProject(input: {
       ? contentFiles(input.root, resolution.setup, sha256)
       : null,
     contracts,
+    checks: declared,
   });
-  const declared = Object.fromEntries(manifestChecks(input.manifest));
   return {
     resolution,
     catalog,

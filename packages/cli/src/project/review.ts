@@ -9,7 +9,6 @@ import {
   type ModuleUse,
 } from "@nodrail/sdk/yaml";
 import { spawnSync } from "node:child_process";
-import { manifestChecks } from "./check-result.ts";
 import type { ContractsBaseline } from "../contracts/changes.ts";
 import { lineDiff } from "../diff.ts";
 import { parse } from "yaml";
@@ -36,8 +35,10 @@ export type Baseline = {
   text: string;
   source: string;
   remotes?: Record<string, string>;
-  /** The checks nodrail.yaml declared then, when that is known. */
+  /** The `subject: none` checks as last locked, when the lock records any. */
   checks?: Record<string, DeclaredCheck>;
+  /** The lock compared with, when it records none: an older one never does. */
+  noChecks?: string;
 };
 
 const git = (root: string, args: string[]) =>
@@ -56,21 +57,31 @@ export function reviewBaseline(root: string, onDisk: Lock | null): Baseline {
           text: last.lock.baseline,
           source: last.source,
           remotes: committedRemotes(root),
-          checks: Object.fromEntries(manifestChecks(committedManifest(root))),
+          ...checksIn(last.lock, `the last committed ${LOCK_FILE}`),
         }
-      : { text: "", source: last.source, remotes: {}, checks: {} };
+      : { text: "", source: last.source, remotes: {} };
+  const checks = onDisk ? checksIn(onDisk, `${LOCK_FILE} on disk`) : {};
   if (!onDisk?.effective)
-    return { text: "", source: "nothing yet: no policy was in effect" };
+    return {
+      text: "",
+      source: "nothing yet: no policy was in effect",
+      ...checks,
+    };
   return sha256(onDisk.baseline) === onDisk.effective.sha256
     ? {
         text: onDisk.baseline,
         source: `${LOCK_FILE} on disk (not a git repository)`,
+        ...checks,
       }
     : {
         text: "",
         source: `nothing: ${LOCK_FILE} on disk doesn't hold its own review`,
       };
 }
+
+/** The checks a lock records, or that it records none. */
+export const checksIn = ({ checks }: Lock, where: string) =>
+  checks === undefined ? { noChecks: where } : { checks };
 
 /**
  * The lock as last committed, or why there is none to compare with; null
@@ -195,8 +206,7 @@ function reviewed(baseline: Baseline) {
 export const changedSince = (baseline: Baseline, plan: ProjectPlan) =>
   plan.effective !== null &&
   (plan.effective.text !== baseline.text ||
-    (baseline.checks !== undefined &&
-      checkChanges(baseline.checks, plan.checks).length > 0));
+    checkChanges(baseline.checks ?? {}, plan.checks).length > 0);
 
 /** A waiting module's own policy files, as they would be added. */
 function pendingSources(plan: ProjectPlan, use: ModuleUse) {
@@ -227,6 +237,10 @@ function pendingSources(plan: ProjectPlan, use: ModuleUse) {
 export function reviewText(baseline: Baseline, plan: ProjectPlan) {
   const lines: string[] = [];
   const checks = checkChanges(baseline.checks ?? {}, plan.checks);
+  if (checks.length > 0 && baseline.noChecks !== undefined)
+    lines.push(
+      `Checks: nothing to compare with, as ${baseline.noChecks} records none (an older nodrail never does), so each is shown as added.`,
+    );
   if (plan.effective) {
     const before = reviewed(baseline);
     const changes = [

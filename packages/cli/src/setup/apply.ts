@@ -42,7 +42,8 @@ function fingerprint(plan: SetupPlan) {
 const same = (a: SetupPlan, b: SetupPlan) => fingerprint(a) === fingerprint(b);
 
 /** The plan's changes as journal entries, the setup state last. */
-function journalFor(root: string, plan: SetupPlan) {
+function journalFor(place: Place, plan: SetupPlan) {
+  const { root } = place;
   const { entries, contents, change, changeThrough } = journalWriter(root);
   const adopted = readAdopted(root);
   const released: string[] = [];
@@ -79,7 +80,8 @@ function journalFor(root: string, plan: SetupPlan) {
         plan.files.find((file) => file.path === step.path)!.content,
       );
   }
-  keepOriginals(root, shared, change);
+  // Before any write: what it keeps is what is there now.
+  keepOriginals(place, shared);
   if (released.length > 0) letGo(adopted, released, change);
   const state = nextState(plan, readAdopted(root));
   const text = Buffer.from(`${JSON.stringify(state, null, 2)}\n`);
@@ -258,7 +260,7 @@ export function applySetup(
       folder,
       place.root,
       { reviewed, now: planSetup({ ...place, held: true }), same, again },
-      (plan) => journalFor(place.root, plan),
+      (plan) => journalFor(place, plan),
     );
     if (left.length > 0)
       throw new CliError(

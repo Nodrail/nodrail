@@ -112,6 +112,34 @@ describe("a recorded expiry is about one token", () => {
     expect(readSecretFile(file)).not.toContain("2027-01-30");
   });
 
+  test.each([
+    ["no time", "2030-01-01"],
+    ["no offset", "2030-01-01T00:00:00"],
+    ["a month that isn't", "2026-13-45T00:00:00Z"],
+    ["a day that isn't", "2027-02-30T00:00:00Z"],
+    ["another form", "Jan 1 2030 00:00:00 GMT"],
+    ["a control character", "2030-01-01T00:00:00Z\u001b[2K"],
+    ["a number", 5],
+    ["nothing", ""],
+  ])("a record with %s is as none", async (_name, at) => {
+    const p = await applied();
+    await saveToken(p.home, CLOUD, TOKEN);
+    await recordExpiry(p.home, TOKEN, at as string);
+    const { code, out } = await p.run("status");
+    expect(code).toBe(0);
+    expect(out).toContain("isn't recorded here");
+    expect(out).not.toContain("expires 20");
+  });
+
+  test("a date with an offset is one", async () => {
+    const p = await applied();
+    await saveToken(p.home, CLOUD, TOKEN);
+    await recordExpiry(p.home, TOKEN, "2030-01-01T00:00:00.123456+02:00");
+    expect(await savedExpiry(p.home, TOKEN)).toBe(
+      "2030-01-01T00:00:00.123456+02:00",
+    );
+  });
+
   test("a token from NODRAIL_TOKEN is not saved, nor its expiry", async () => {
     const p = await applied();
     const who = fakeIo({

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   fromIntoFolder,
   inPlace,
@@ -8,6 +7,12 @@ import {
   type Write,
 } from "./resources.ts";
 import { PROJECT } from "./places.ts";
+import {
+  carrySkills,
+  chooseSkills,
+  sayContents,
+  shareFolders,
+} from "./skills.ts";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import type { Adopted } from "../setup/adopted.ts";
 import type { FoundSkill, Found } from "./discover.ts";
@@ -74,6 +79,10 @@ export type ImportOptions = {
    * nothing, with no server.
    */
   watch?: boolean;
+  /** Skills the person named, to copy whatever they run by themselves. */
+  allowSkills?: readonly string[];
+  /** The folders in the project's `.claude/skills`, skills or not. */
+  skillFolders?: readonly string[];
 };
 
 const FIELDS: Field[] = [
@@ -159,99 +168,6 @@ function mergeAgents(
   }
   return merged.sort((a, b) => a.agent.name.localeCompare(b.agent.name));
 }
-
-/** The skills agents preload, found by name; the rest stay as they are. */
-function chooseSkills(
-  agents: FoundAgent[],
-  skills: FoundSkill[],
-  plan: ImportPlan,
-) {
-  const byName = new Map<string, FoundSkill>();
-  for (const skill of skills) {
-    const earlier = byName.get(skill.name);
-    if (earlier && !sameFiles(earlier, skill))
-      plan.problems.push(
-        `Two skills are named ${skill.name} and differ: ${earlier.from} and ${skill.from}. Rename one, or point import at only one of them.`,
-      );
-    else if (!earlier) byName.set(skill.name, skill);
-  }
-  const used = new Set<string>();
-  for (const agent of agents)
-    agent.skills = agent.skills.filter((name) => {
-      if (byName.has(name)) {
-        used.add(name);
-        return true;
-      }
-      plan.losses.push(
-        `${agent.from}: skill ${name} wasn't found (point import at it with --skills); ${agent.name} won't preload it`,
-      );
-      return false;
-    });
-  for (const skill of skills)
-    if (used.has(skill.name)) continue;
-    else if (skill.place)
-      plan.kept.push(
-        `${skill.place}: no agent preloads this skill, so it stays as it is; the host keeps offering it and your policy decides who may load it`,
-      );
-    else if (!skill.plugin)
-      plan.losses.push(
-        `${skill.from}: no agent preloads skill ${skill.name}, so it isn't copied`,
-      );
-  return [...used].sort().map((name) => byName.get(name)!);
-}
-
-/** A folder name every system and host takes for a skill. */
-const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
-
-/**
- * A plugin's skills no agent preloads, copied to the project's own: the
- * person is told to uninstall the plugin, which would take them with it.
- */
-function carrySkills(
-  skills: FoundSkill[],
-  preloaded: FoundSkill[],
-  write: Write,
-  plan: ImportPlan,
-) {
-  const done = new Map<string, string>();
-  for (const skill of skills) {
-    const { name, from } = skill;
-    if (!skill.plugin || preloaded.some((each) => each.name === name)) continue;
-    if (!SKILL_NAME.test(name)) {
-      plan.losses.push(
-        `${from}: its name isn't one a project skill can have (letters, digits, - and _), so it isn't copied`,
-      );
-      continue;
-    }
-    // Names that differ only in case are one folder on macOS and Windows.
-    const earlier = done.get(name.toLowerCase());
-    if (earlier !== undefined) {
-      if (earlier !== name)
-        plan.problems.push(
-          `Skills ${earlier} and ${name} would share one folder on macOS and Windows. Rename one, then import again.`,
-        );
-      continue;
-    }
-    done.set(name.toLowerCase(), name);
-    const to = `${PROJECT["claude-code"].skills}/${name}`;
-    plan.losses.push(...skill.losses);
-    for (const file of skill.files)
-      write(`${to}/${file.path}`, file.content, `skill ${name}`);
-    const files = skill.files.map((file) => file.path);
-    plan.projectSkills.push({ name, from, to, files });
-  }
-  if (done.size > 0)
-    plan.notes.push(
-      "The project skills above are copied as they are, without execute permission, and are yours: apply and destroy leave them. Nodrail doesn't check what a skill says to do, so read each one before you commit it; your policy still decides every call it leads to.",
-    );
-}
-
-const sameFiles = (a: FoundSkill, b: FoundSkill) =>
-  JSON.stringify(a.files.map((f) => [f.path, digest(f.content)])) ===
-  JSON.stringify(b.files.map((f) => [f.path, digest(f.content)]));
-
-const digest = (content: Buffer) =>
-  createHash("sha256").update(content).digest("hex");
 
 /** The servers by name: the same one from several files once, else a problem. */
 function uniqueServers(servers: FoundServer[], plan: ImportPlan) {
@@ -417,7 +333,7 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
   const { into } = options;
   const merged = mergeAgents(found.agents, options, plan);
   const agents = merged.map((each) => each.agent);
-  const skills = chooseSkills(agents, found.skills, plan);
+  const skills = chooseSkills(agents, found.skills, options, plan);
   const { connections, entries, whole } = connectionsOf(
     found.servers,
     agents,
@@ -447,7 +363,16 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
           `skill ${skill.name}`,
         );
     }
-  carrySkills(found.skills, skills, write, plan);
+  const carried = carrySkills(found.skills, skills, write, {
+    options,
+    plan,
+  });
+  shareFolders([...skills, ...carried], options.skillFolders ?? [], plan);
+  sayContents(
+    [...skills, ...carried],
+    (skill) => carried.includes(skill) || !inPlace(skill.real, options),
+    plan,
+  );
   writeAgents(merged, { ...options, skills: refs }, write, plan);
   for (const skill of skills)
     plan.skills.push({ name: skill.name, from: skill.from });

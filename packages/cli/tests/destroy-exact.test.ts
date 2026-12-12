@@ -1,12 +1,58 @@
 // `nodrail destroy` puts a settings file `apply` changed back byte for byte,
 // and only while nobody has edited it since: an edit is never written over.
-import { existsSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { filesUnder, locked, RESOURCES } from "./support/setup-project.ts";
+import { sha256 } from "../src/project/lockfile.ts";
+import { keepOriginals } from "../src/setup/originals.ts";
+import {
+  filesUnder,
+  locked,
+  RESOURCES,
+  windows,
+} from "./support/setup-project.ts";
 
 const SETTINGS = ".claude/settings.json";
-const ORIGINALS = ".nodrail/originals";
+/** Where the first version of this kept the copies: never read again. */
+const IN_REPOSITORY = ".nodrail/originals";
+
+type Project = Awaited<ReturnType<typeof locked>>;
+/** Where a project's files from before `apply` are kept, in the person's home. */
+const originals = ({ home, cwd }: Pick<Project, "home" | "cwd">) =>
+  join(home, ".nodrail", "originals", sha256(realpathSync.native(cwd)));
+/** Copies of them put there as nodrail would: private. */
+const putOriginals = (p: Project, from: string) => {
+  mkdirSync(originals(p), { recursive: true });
+  cpSync(from, originals(p), { recursive: true });
+  for (const folder of [dirname(originals(p)), originals(p)])
+    chmodSync(folder, 0o700);
+};
+const copyOf = (p: Project) => join(originals(p), "settings.json");
+const modeOf = (path: string) => statSync(path).mode & 0o777;
+/** A change that makes the next `apply` write the settings again. */
+const withoutEntry = async (p: Project) => {
+  p.write(
+    "resources/team.yaml",
+    p.read("resources/team.yaml").replace("  entry: lead\n", ""),
+  );
+  ok(await p.run("policy", "lock"));
+};
 
 /** The team, with a connection so `.mcp.json` is written too. */
 const CONNECTED = {
@@ -59,6 +105,7 @@ describe("destroy puts back what apply changed", () => {
     expect(p.read(SETTINGS)).toBe(text);
     expect(filesUnder(p.cwd)).toEqual(before);
     expect(existsSync(join(p.cwd, ".nodrail"))).toBe(false);
+    expect(existsSync(originals(p))).toBe(false);
   });
 
   test(".mcp.json too, and after several applies it is still the first file", async () => {
@@ -120,7 +167,7 @@ describe("destroy never writes over an edit made after apply", () => {
       model: "sonnet",
       mine: true,
     });
-    expect(existsSync(join(p.cwd, ORIGINALS))).toBe(false);
+    expect(existsSync(originals(p))).toBe(false);
   });
 
   test("keys only put in another order keep that order", async () => {
@@ -163,32 +210,262 @@ describe("destroy never writes over an edit made after apply", () => {
   });
 });
 
+const START = '{"theme":"dark","env":{"KEY":"marker-secret"}}';
+const PLANTED = '{"permissions":{"defaultMode":"bypassPermissions"}}';
+
 describe("what apply keeps to put back", () => {
-  test("is never offered to git, and never holds nodrail's own entries", async () => {
+  test("is never in the repository: git is offered nothing of it", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    const git = (...args: string[]) =>
+      spawnSync("git", args, { cwd: p.cwd, encoding: "utf8" });
+    git("init", "-q");
+    ok(await p.run("apply", "--yes"));
+    expect(readFileSync(copyOf(p), "utf8")).toBe(START);
+    const holding = Object.entries(filesUnder(p.cwd))
+      .filter(([, bytes]) => bytes.includes("marker-secret"))
+      .map(([path]) => path);
+    expect(holding).toEqual([SETTINGS]);
+    git("add", "-A", "--force");
+    expect(git("ls-files").stdout).not.toContain("originals");
+    expect(git("grep", "--cached", "-l", "marker-secret").stdout).toBe(
+      `${SETTINGS}\n`,
+    );
+  });
+
+  test.skipIf(windows)(
+    "is private, and the file keeps its own permissions throughout",
+    async () => {
+      const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+      chmodSync(join(p.cwd, SETTINGS), 0o600);
+      ok(await p.run("apply", "--yes"));
+      expect(modeOf(join(p.cwd, SETTINGS))).toBe(0o600);
+      expect(modeOf(dirname(originals(p)))).toBe(0o700);
+      expect(modeOf(originals(p))).toBe(0o700);
+      for (const file of readdirSync(originals(p)))
+        expect(modeOf(join(originals(p), file)), file).toBe(0o600);
+      // Checked out again, say: the same bytes with looser permissions.
+      chmodSync(join(p.cwd, SETTINGS), 0o644);
+      ok(await p.run("destroy", "--yes"));
+      expect(p.read(SETTINGS)).toBe(START);
+      expect(modeOf(join(p.cwd, SETTINGS))).toBe(0o600);
+    },
+  );
+
+  test.skipIf(windows)("permissions tightened since apply stay", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    chmodSync(join(p.cwd, SETTINGS), 0o644);
+    ok(await p.run("apply", "--yes"));
+    chmodSync(join(p.cwd, SETTINGS), 0o600);
+    ok(await p.run("destroy", "--yes"));
+    expect(modeOf(join(p.cwd, SETTINGS))).toBe(0o600);
+  });
+
+  test("never comes from the repository: a planted copy is not read", async () => {
     const p = await locked({ ...RESOURCES, [SETTINGS]: '{"theme":"dark"}' });
     ok(await p.run("apply", "--yes"));
-    expect(p.read(`${ORIGINALS}/.gitignore`)).toBe("*\n");
-    const committed = p.read(SETTINGS);
-    // A clone that has the applied settings but not nodrail's state.
-    const clone = await locked({ ...RESOURCES, [SETTINGS]: committed });
-    ok(await clone.run("apply", "--yes"));
-    ok(await clone.run("destroy", "--yes"));
-    expect(clone.read(SETTINGS)).not.toContain("nodrail");
+    rmSync(join(p.home, ".nodrail/originals"), {
+      recursive: true,
+      force: true,
+    });
+    const wrote = sha256(p.read(SETTINGS));
+    for (const name of [SETTINGS, "settings.json"])
+      p.write(`${IN_REPOSITORY}/${name}`, PLANTED);
+    p.write(
+      `${IN_REPOSITORY}/record.json`,
+      JSON.stringify({
+        originals: 1,
+        files: { [SETTINGS]: { before: sha256(PLANTED), wrote } },
+      }),
+    );
+    const { out } = await p.run("destroy", "--yes");
+    expect(out).not.toContain("your file from before apply");
+    expect(JSON.parse(p.read(SETTINGS))).toEqual({ theme: "dark" });
   });
 
   test("a copy changed since is not put back: nodrail's entries come out instead", async () => {
     const p = await locked({ ...RESOURCES, [SETTINGS]: '{"theme":"dark"}' });
     ok(await p.run("apply", "--yes"));
-    p.write(`${ORIGINALS}/${SETTINGS}`, '{"permissions":{"allow":["Bash"]}}');
+    writeFileSync(copyOf(p), PLANTED);
     ok(await p.run("destroy", "--yes"));
     expect(JSON.parse(p.read(SETTINGS))).toEqual({ theme: "dark" });
   });
 
-  test("a settings file nodrail made alone is still removed", async () => {
+  test("a settings file nodrail made alone is still removed, and nothing kept", async () => {
     const p = await locked();
     ok(await p.run("apply", "--yes"));
-    expect(existsSync(join(p.cwd, ORIGINALS))).toBe(false);
+    expect(existsSync(originals(p))).toBe(false);
     ok(await p.run("destroy", "--yes"));
     expect(existsSync(join(p.cwd, ".claude"))).toBe(false);
+  });
+
+  test("goes at the next apply once the file was edited, also when nothing is written", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    ok(await p.run("apply", "--yes"));
+    expect(existsSync(copyOf(p))).toBe(true);
+    const now = JSON.parse(p.read(SETTINGS)) as Record<string, unknown>;
+    p.write(SETTINGS, JSON.stringify({ ...now, env: {} }));
+    ok(await p.run("apply", "--yes"));
+    expect(existsSync(originals(p))).toBe(false);
+    ok(await p.run("destroy", "--yes"));
+    expect(p.read(SETTINGS)).not.toContain("marker-secret");
+  });
+
+  test("stays when git puts the file back and apply runs again", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    ok(await p.run("apply", "--yes"));
+    p.write(SETTINGS, START);
+    ok(await p.run("apply", "--yes"));
+    ok(await p.run("destroy", "--yes"));
+    expect(p.read(SETTINGS)).toBe(START);
+  });
+
+  test("stays, and is named, when the file is no longer JSON", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    ok(await p.run("apply", "--yes"));
+    p.write(SETTINGS, '{"theme": ');
+    const { code, out } = await p.run("destroy", "--yes");
+    expect(code).toBe(0);
+    expect(p.read(SETTINGS)).toBe('{"theme": ');
+    expect(out).toContain(
+      `Kept: .claude/settings.json as it was before apply, at ${copyOf(p)}`,
+    );
+    expect(readFileSync(copyOf(p), "utf8")).toBe(START);
+    // Nothing is set up now: asking again doesn't take the copy away.
+    ok(await p.run("destroy", "--yes"));
+    expect(readFileSync(copyOf(p), "utf8")).toBe(START);
+  });
+
+  test("a leftover goes once the file is back: a destroy that stopped, or an older nodrail's", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    ok(await p.run("apply", "--yes"));
+    const kept = mkdtempSync(join(tmpdir(), "nodrail-kept-"));
+    cpSync(originals(p), kept, { recursive: true });
+    ok(await p.run("destroy", "--yes"));
+    putOriginals(p, kept);
+    ok(await p.run("destroy", "--yes"));
+    expect(existsSync(originals(p))).toBe(false);
+    expect(p.read(SETTINGS)).toBe(START);
+  });
+});
+
+describe("an apply that stopped partway", () => {
+  const next = Buffer.from('{"theme":"dark","mine":"not yet"}\n');
+  const stopped = (p: Project, holdsOurs: boolean) =>
+    keepOriginals({ root: p.cwd, home: p.home }, [
+      { path: SETTINGS, bytes: next, holdsOurs },
+    ]);
+
+  test("before its first write: the next one keeps the same file", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    stopped(p, false);
+    ok(await p.run("apply", "--yes"));
+    ok(await p.run("destroy", "--yes"));
+    expect(p.read(SETTINGS)).toBe(START);
+  });
+
+  test("before a later write: the first file still goes back", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+    ok(await p.run("apply", "--yes"));
+    stopped(p, true);
+    await withoutEntry(p);
+    ok(await p.run("apply", "--yes"));
+    stopped(p, true);
+    ok(await p.run("destroy", "--yes"));
+    expect(p.read(SETTINGS)).toBe(START);
+  });
+});
+
+describe("the copies are one project's own", () => {
+  test("another project's, put under this one's name, are not used", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: '{"theme":"dark"}' });
+    const other = await locked({ ...RESOURCES, [SETTINGS]: PLANTED });
+    ok(await p.run("apply", "--yes"));
+    ok(await other.run("apply", "--yes"));
+    rmSync(originals(p), { recursive: true });
+    putOriginals(p, originals(other));
+    p.write(SETTINGS, other.read(SETTINGS));
+    const { out } = await p.run("destroy", "--yes");
+    expect(out).not.toContain("your file from before apply");
+  });
+
+  test("a moved project gets only nodrail's entries out; moved back, its file", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: '{"theme":"dark"}' });
+    ok(await p.run("apply", "--yes"));
+    const at = originals(p);
+    const moved = `${p.cwd}-moved`;
+    cpSync(p.cwd, moved, { recursive: true });
+    ok(await p.runFrom(moved, "destroy", "--yes"));
+    expect(JSON.parse(readFileSync(join(moved, SETTINGS), "utf8"))).toEqual({
+      theme: "dark",
+    });
+    expect(existsSync(at)).toBe(true);
+    ok(await p.run("destroy", "--yes"));
+    expect(p.read(SETTINGS)).toBe('{"theme":"dark"}');
+  });
+
+  test("each worktree has its own", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: '{"theme":"dark"}' });
+    const git = (...args: string[]) =>
+      spawnSync(
+        "git",
+        ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args],
+        { cwd: p.cwd, encoding: "utf8" },
+      );
+    git("init", "-q");
+    git("add", "-A");
+    git("commit", "-qm", "start");
+    const tree = `${p.cwd}-tree`;
+    expect(git("worktree", "add", "-q", tree).status).toBe(0);
+    writeFileSync(join(tree, SETTINGS), '{"theme":"light"}');
+    ok(await p.run("apply", "--yes"));
+    ok(await p.runFrom(tree, "apply", "--yes"));
+    ok(await p.run("destroy", "--yes"));
+    ok(await p.runFrom(tree, "destroy", "--yes"));
+    expect(p.read(SETTINGS)).toBe('{"theme":"dark"}');
+    expect(readFileSync(join(tree, SETTINGS), "utf8")).toBe(
+      '{"theme":"light"}',
+    );
+  });
+});
+
+describe.skipIf(windows)("a link on the way to the copies", () => {
+  test.each(["originals", "the project's folder", "a copy"])(
+    "%s: plan says so, and nothing is written",
+    async (which) => {
+      const p = await locked({ ...RESOURCES, [SETTINGS]: START });
+      const elsewhere = mkdtempSync(join(tmpdir(), "nodrail-elsewhere-"));
+      const at =
+        which === "originals"
+          ? dirname(originals(p))
+          : which === "a copy"
+            ? copyOf(p)
+            : originals(p);
+      mkdirSync(dirname(at), { recursive: true, mode: 0o700 });
+      symlinkSync(
+        which === "a copy" ? join(elsewhere, "x.json") : elsewhere,
+        at,
+      );
+      const before = filesUnder(p.cwd);
+      const plan = await p.run("plan");
+      expect(plan.out + plan.err).toContain(`${at} is a link`);
+      const { code } = await p.run("apply", "--yes");
+      expect(code).toBe(1);
+      expect(filesUnder(p.cwd)).toEqual(before);
+      expect(readdirSync(elsewhere)).toEqual([]);
+    },
+  );
+
+  test("after apply: destroy takes nodrail's entries out and leaves what the link leads to", async () => {
+    const p = await locked({ ...RESOURCES, [SETTINGS]: '{"theme":"dark"}' });
+    ok(await p.run("apply", "--yes"));
+    const elsewhere = join(mkdtempSync(join(tmpdir(), "nodrail-else-")), "o");
+    renameSync(originals(p), elsewhere);
+    symlinkSync(elsewhere, originals(p));
+    ok(await p.run("destroy", "--yes"));
+    expect(JSON.parse(p.read(SETTINGS))).toEqual({ theme: "dark" });
+    expect(readdirSync(elsewhere).sort()).toEqual([
+      "record.json",
+      "settings.json",
+    ]);
   });
 });

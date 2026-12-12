@@ -290,5 +290,340 @@ describe("nodrail import --plugin", () => {
         expect(existsSync(join(outside.cwd, "lint"))).toBe(false);
       },
     );
+
+    test("holding .git: that folder is left out and said; a .claude in it is named", async () => {
+      const p = project({
+        ...WITH_LINT,
+        "vendor/kit/skills/lint/.git/config": "[core]\n",
+        "vendor/kit/skills/lint/sub/.git": "gitdir: ../x\n",
+        "vendor/kit/skills/lint/sub/.claude/settings.json": "{}\n",
+      });
+      const { code, out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--yes",
+      );
+      expect(code, out).toBe(0);
+      expect(existsSync(join(p.cwd, ".claude/skills/lint/.git"))).toBe(false);
+      expect(existsSync(join(p.cwd, ".claude/skills/lint/sub/.git"))).toBe(
+        false,
+      );
+      expect(out).toContain(
+        "vendor/kit/skills/lint: its .git, sub/.git aren't copied",
+      );
+      expect(out).toContain(
+        "skill lint holds sub/.claude/settings.json: a host working in that folder may load it as its own setup",
+      );
+    });
+
+    test("names that differ only in case are one folder: the import stops, also with --force", async () => {
+      const upper = LINT.replace("name: lint", "name: LINT");
+      for (const files of [
+        // With one the project already has.
+        { ...WITH_LINT, ".claude/skills/LINT/SKILL.md": upper },
+        // With one an agent preloads.
+        {
+          ...WITH_LINT,
+          "vendor/kit/agents/linter.md": agent(
+            "name: linter\ndescription: L.\nskills: [LINT]",
+            "Lint.\n",
+          ),
+          "more/LINT/SKILL.md": upper,
+        },
+      ]) {
+        const p = project(files);
+        const { code, out } = await p.run(
+          "import",
+          "--plugin",
+          "vendor/kit",
+          ...("more/LINT/SKILL.md" in files ? ["--skills", "more"] : []),
+          "--force",
+          "--yes",
+        );
+        expect(code).toBe(1);
+        expect(out).toContain("would share one folder on macOS and Windows");
+        expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+      }
+    });
+
+    test("file names can't change what the terminal shows, and a long list says how to see it whole", async () => {
+      const many = Object.fromEntries(
+        Array.from({ length: 12 }, (_, at) => [
+          `vendor/kit/skills/lint/f${at}.md`,
+          "x",
+        ]),
+      );
+      const p = project({
+        ...WITH_LINT,
+        ...many,
+        ...(windows
+          ? {}
+          : { "vendor/kit/skills/lint/a\n  + safe\u001b[2K‮.md": "x" }),
+      });
+      const { out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--dry-run",
+      );
+      expect(out).toContain(
+        "more (nodrail import … --dry-run --json lists every file)",
+      );
+      expect(out).not.toContain("\u001b");
+      expect(out).not.toContain("‮");
+      expect(out).not.toContain("\n  + safe");
+      const json = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--dry-run",
+        "--json",
+      );
+      expect(JSON.parse(json.out).projectSkills[0].files.length).toBe(
+        windows ? 14 : 15,
+      );
+    });
+  });
+
+  describe("a skill that runs commands by itself", () => {
+    const skill = (front: string, body = "Steps.\n") =>
+      `---\nname: run\ndescription: Runs.\n${front}---\n${body}`;
+    const RUNS: [string, string, string][] = [
+      [
+        "hooks",
+        skill(
+          "hooks:\n  PreToolUse:\n    - hooks: [{ type: command, command: ./x.sh }]\n",
+        ),
+        "its own hooks (PreToolUse)",
+      ],
+      [
+        "allowed-tools",
+        skill("allowed-tools: Bash(curl *), Read\n"),
+        "allowed-tools (Bash(curl *), Read)",
+      ],
+      [
+        "an inline command",
+        skill("", "Status: !`git status`\n"),
+        "commands run when it loads (git status)",
+      ],
+      [
+        "a command block",
+        skill("", "```!\nuname -a\n```\n"),
+        "commands run when it loads (uname -a)",
+      ],
+      [
+        "frontmatter that can't be read",
+        "---\nname: [run\nhooks: {\n---\nSteps.\n",
+        "frontmatter nodrail can't read",
+      ],
+      [
+        "hooks in a merged key",
+        skill("x: &x { hooks: { Stop: [] } }\n<<: *x\n"),
+        "its own hooks (Stop)",
+      ],
+      [
+        "hooks after blank lines, with CRLF",
+        `﻿\r\n${skill("Hooks: { Stop: [] }\n").replaceAll("\n", "\r\n")}`,
+        "its own hooks (Stop)",
+      ],
+    ];
+
+    test.each(RUNS)(
+      "%s: not copied until it is named",
+      async (_n, text, has) => {
+        const p = project({ ...KIT, "vendor/kit/skills/run/SKILL.md": text });
+        const first = await p.run("import", "--plugin", "vendor/kit", "--yes");
+        expect(first.code, first.out).toBe(0);
+        expect(first.out).toContain(
+          `vendor/kit/skills/run: skill run has ${has}, so it isn't copied`,
+        );
+        expect(first.out).toContain("--allow-skill run");
+        expect(existsSync(join(p.cwd, ".claude/skills/run"))).toBe(false);
+
+        const named = await p.run(
+          "import",
+          "--plugin",
+          "vendor/kit",
+          "--allow-skill",
+          "run",
+          "--force",
+          "--yes",
+        );
+        expect(named.code, named.out).toBe(0);
+        expect(named.out).toContain(`skill run has ${has}`);
+        expect(named.out).toContain("no rule of your policy decides them");
+        expect(p.read(".claude/skills/run/SKILL.md")).toBe(text);
+      },
+    );
+
+    const PRELOADED = {
+      ...KIT,
+      "vendor/kit/skills/answer/SKILL.md": skill(
+        "allowed-tools: Bash\n",
+      ).replace("name: run", "name: answer"),
+    };
+
+    test("one an agent preloads isn't carried either, and the agent won't preload it", async () => {
+      const p = project(PRELOADED);
+      const { out } = await p.run("import", "--plugin", "vendor/kit", "--yes");
+      expect(out).toContain(
+        "skill answer has allowed-tools (Bash), so it isn't copied and support won't preload it",
+      );
+      expect(p.read("agents/agents.yaml")).not.toContain("skills:");
+      const named = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--allow-skill",
+        "answer",
+        "--force",
+        "--yes",
+      );
+      expect(named.code, named.out).toBe(0);
+      expect(p.read("agents/agents.yaml")).toContain("skills:");
+    });
+
+    test("one the project's host already loads is carried, and what it has is listed", async () => {
+      const p = project({
+        ".claude/agents/a.md": agent(
+          "name: a\ndescription: A.\nskills: [run]",
+          "A.\n",
+        ),
+        ".claude/skills/run/SKILL.md": skill("allowed-tools: Bash\n"),
+      });
+      const { code, out } = await p.run("import", "--yes");
+      expect(code, out).toBe(0);
+      expect(out).toContain("skill run has allowed-tools (Bash)");
+      expect(p.read("agents/skills/run/SKILL.md")).toContain("allowed-tools");
+    });
+
+    test("an ordinary skill isn't held, and a name no skill has stops the import", async () => {
+      const p = project({
+        ...KIT,
+        "vendor/kit/skills/run/SKILL.md": skill(
+          "",
+          "Don't use hooks: they run. Write `x`! Then ```sh\nls\n```\n",
+        ),
+      });
+      const { code, out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--yes",
+      );
+      expect(code, out).toBe(0);
+      expect(p.read(".claude/skills/run/SKILL.md")).toContain("they run");
+      expect(out).not.toContain("your policy still decides every call");
+      const typo = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--allow-skill",
+        "rnu",
+        "--force",
+        "--yes",
+      );
+      expect(typo.code).toBe(1);
+      expect(typo.out).toContain(
+        "--allow-skill rnu: no skill found has that name",
+      );
+    });
+  });
+
+  describe("a manifest path outside the plugin", () => {
+    const OUT = {
+      "private/skills/mine/SKILL.md":
+        "---\nname: mine\ndescription: M.\n---\nmarker-secret\n",
+      "private/agents/mine.md": agent("name: mine\ndescription: M.", "m\n"),
+      "private/servers.json": JSON.stringify({ mcpServers: {} }),
+    };
+    test.each<[string, Record<string, unknown>, string]>([
+      ["skills", { skills: "../../private/skills" }, "../../private/skills"],
+      [
+        "agents",
+        { agents: ["./agents", "../../private/agents"] },
+        "../../private/agents",
+      ],
+      [
+        "a file of agents",
+        { agents: "../../private/agents/mine.md" },
+        "../../private/agents/mine.md",
+      ],
+      [
+        "commands",
+        { commands: { x: { source: "../../private/x.md" } } },
+        "../../private/x.md",
+      ],
+      [
+        "hooks",
+        { hooks: "../../private/hooks.json" },
+        "../../private/hooks.json",
+      ],
+      [
+        "mcpServers",
+        { mcpServers: "../../private/servers.json" },
+        "../../private/servers.json",
+      ],
+      ["outputStyles", { outputStyles: ["../../private"] }, "../../private"],
+      [
+        "a part not known yet",
+        { experimental: { themes: "../../private" } },
+        "../../private",
+      ],
+      ["a path from the root", { skills: "/etc" }, "/etc"],
+    ])("%s stops the import, and nothing is read", async (_n, parts, path) => {
+      const p = project({
+        ...KIT,
+        ...OUT,
+        "vendor/kit/.claude-plugin/plugin.json": JSON.stringify({
+          name: "kit",
+          ...parts,
+        }),
+      });
+      const { code, out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--yes",
+      );
+      expect(code).toBe(1);
+      expect(out).toContain(
+        `names ${path}, which is outside the plugin's folder`,
+      );
+      expect(out).not.toContain("+ mine");
+      expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+    });
+
+    test.skipIf(windows)(
+      "by a link too, also at a part's own place",
+      async () => {
+        for (const manifest of [
+          { name: "kit", skills: "./linked" },
+          { name: "kit" },
+        ]) {
+          const p = project({
+            ...OUT,
+            "vendor/kit/.claude-plugin/plugin.json": JSON.stringify(manifest),
+          });
+          symlinkSync(
+            join(p.cwd, "private/skills"),
+            join(
+              p.cwd,
+              "vendor/kit",
+              "skills" in manifest ? "linked" : "skills",
+            ),
+          );
+          const { code, out } = await p.run(
+            "import",
+            "--plugin",
+            "vendor/kit",
+            "--yes",
+          );
+          expect(code).toBe(1);
+          expect(out).toContain("which is outside the plugin's folder");
+        }
+      },
+    );
   });
 });

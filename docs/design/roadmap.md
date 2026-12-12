@@ -134,7 +134,7 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
 **0.10 Plugin import.**
 
-- Surface: `nodrail import --plugin <folder>`. It reads a Claude Code plugin's agents, skills and MCP servers into Agent resources, skills and `plugins:`. Hooks inside a plugin are listed under "Can't carry over" with a note that they keep running beside Nodrail's hook.
+- Surface: `nodrail import --plugin <folder>`. It reads a Claude Code plugin's agents, skills and MCP servers into Agent resources, skills and `plugins:`. Hooks inside a plugin are listed under "Can't carry over" with a note that they keep running beside Nodrail's hook. A skill that has hooks, `allowed-tools` or commands of its own is copied only when the person names it with `--allow-skill`.
 - Files: `packages/cli/src/import/discover.ts`, `sources.ts`, `plan.ts`.
 - Out: `permissionMode` and `maxTurns` stay uncarried until an owner decision gives them a place in the Agent resource.
 - e2e: import a scratch plugin with two agents, one skill and one MCP server; `plan` is clean; `apply` then `destroy` restores every file, byte for byte.
