@@ -412,6 +412,8 @@ describe("the copies are one project's own", () => {
         { cwd: p.cwd, encoding: "utf8" },
       );
     git("init", "-q");
+    // Git for Windows would check the locked files out with other line ends.
+    git("config", "core.autocrlf", "false");
     git("add", "-A");
     git("commit", "-qm", "start");
     const tree = `${p.cwd}-tree`;
