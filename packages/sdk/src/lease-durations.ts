@@ -3,7 +3,7 @@
 // and what says whether a limit's `wait` is long enough. Nothing is decided
 // on it: without it, or with one someone changed, the same calls are denied
 // and only the estimate differs. It names the limit, never the call.
-import { readFileSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeWhole } from "./write-whole.ts";
@@ -36,17 +36,21 @@ const fileIn = (directory: string) => join(directory, "durations.json");
 
 /** The recent calls of every limit a store counts, oldest first; none when they can't be read. */
 export function callDurations(directory: string, now: Date): CallDuration[] {
-  const file = fileIn(directory);
+  let handle: number | undefined;
   try {
-    if (statSync(file).size > MAX_BYTES) return [];
+    // Measured and read through one handle: the same file, whatever replaces it.
+    handle = openSync(fileIn(directory), "r");
+    if (fstatSync(handle).size > MAX_BYTES) return [];
     return shape
-      .parse(JSON.parse(readFileSync(file, "utf8")))
+      .parse(JSON.parse(readFileSync(handle, "utf8")))
       .calls.filter(
         ({ at }) => Math.abs(now.getTime() - Date.parse(at)) < KEPT_MS,
       );
   } catch {
     // None yet, or not a file nodrail wrote: the estimate does without it.
     return [];
+  } finally {
+    if (handle !== undefined) closeSync(handle);
   }
 }
 
