@@ -2,9 +2,9 @@
 // No zod and no YAML: the Cloud hook bundles this and must stay small.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { nonEmptyText } from "./text.ts";
 
 export type Environment = Record<string, string | undefined>;
@@ -21,6 +21,11 @@ const GIT_TIMEOUT_MS = 5000;
  * keep the run somewhere else (~/.nodrail) and lose its history.
  */
 export function git(cwd: string, args: string[]) {
+  const result = printed(cwd, args);
+  return result.status === 0 ? result.stdout.trim() : "";
+}
+
+function printed(cwd: string, args: string[]) {
   const result = spawnSync("git", args, {
     cwd,
     encoding: "utf8",
@@ -30,7 +35,53 @@ export function git(cwd: string, args: string[]) {
     throw new Error(
       `git didn't answer within ${GIT_TIMEOUT_MS / 1000} s, so the run's history can't be found.`,
     );
-  return result.status === 0 ? result.stdout.trim() : "";
+  return { status: result.status, stdout: result.stdout ?? "" };
+}
+
+/** Git's folders for a folder, as git prints them, and its HEAD commit. */
+type GitPlace = { common: string; own: string; head: string | null };
+
+const OID = /^[0-9a-f]{40}(?:[0-9a-f]{24})?$/;
+/** Asked once per process: a hook lives for one event and asks many times. */
+const places = new Map<string, GitPlace>();
+
+/**
+ * The shared git folder, the worktree's own and the commit HEAD names, from
+ * one git process; null outside git. Only a folder with a commit is kept: one
+ * that isn't a repository yet, or has no commit, is asked again.
+ */
+export function gitPlace(cwd: string): GitPlace | null {
+  const kept = places.get(cwd);
+  if (kept) return kept;
+  // Before the first commit it fails on HEAD, having printed the folders.
+  const said = printed(cwd, [
+    "rev-parse",
+    "--git-common-dir",
+    "--git-dir",
+    "HEAD",
+  ]).stdout.split("\n");
+  const [common, own, head] = said;
+  if (common && own && head && OID.test(head) && said.length === 4) {
+    const place = { common, own, head };
+    places.set(cwd, place);
+    return place;
+  }
+  // Outside git it prints nothing at all: no need to ask again.
+  if (!common) return null;
+  // No commit yet: git repeats the word it couldn't resolve.
+  if (own && head === "HEAD" && said.length === 4)
+    return { common, own, head: null };
+  // A folder's name git can't print on one line.
+  const ask = (what: string) => git(cwd, ["rev-parse", what]);
+  const shared = ask("--git-common-dir");
+  const commit = ask("HEAD");
+  return shared
+    ? {
+        common: shared,
+        own: ask("--git-dir"),
+        head: OID.test(commit) ? commit : null,
+      }
+    : null;
 }
 
 /**
@@ -40,9 +91,45 @@ export function git(cwd: string, args: string[]) {
  * the hook is given.
  */
 export function nodrailDirectory(cwd: string, env: Environment = process.env) {
-  const common = git(cwd, ["rev-parse", "--git-common-dir"]);
-  if (!common) return join(env.HOME || homedir(), ".nodrail");
-  return join(isAbsolute(common) ? common : resolve(cwd, common), "nodrail");
+  const place = gitPlace(cwd);
+  if (!place) return join(env.HOME || homedir(), ".nodrail");
+  return join(resolve(cwd, place.common), "nodrail");
+}
+
+/**
+ * The first root commit HEAD descends from. Finding it walks the whole
+ * history, so each worktree keeps its HEAD commit's in its git folder: a
+ * commit's roots never change, unless a replace ref (`git replace`) gives a
+ * commit other parents, and then the one kept stands until HEAD moves. A
+ * shallow clone's do, when it is deepened, so nothing is kept for one.
+ */
+function rootCommit(cwd: string, { common, own, head }: GitPlace) {
+  if (!head) return undefined;
+  const whole = !existsSync(join(resolve(cwd, common), "shallow"));
+  const file = join(resolve(cwd, own), "nodrail", "root");
+  const [commit, kept = ""] = whole ? readWords(file) : [];
+  if (commit === head && OID.test(kept)) return kept;
+  const [root] = git(cwd, ["rev-list", "--max-parents=0", head])
+    .split("\n")
+    .filter(Boolean)
+    .sort();
+  if (root && whole)
+    try {
+      // A reader that sees half of it finds the root again.
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, `${head} ${root}`);
+    } catch {
+      // Not kept: found again next time.
+    }
+  return root;
+}
+
+function readWords(file: string) {
+  try {
+    return readFileSync(file, "utf8").split(" ");
+  } catch {
+    return [];
+  }
 }
 
 /**
@@ -58,20 +145,20 @@ export function machineLeaseDirectory(
   cwd: string,
   env: Environment = process.env,
 ) {
-  const common = git(cwd, ["rev-parse", "--git-common-dir"]);
-  if (!common) return null;
-  const [root] = git(cwd, ["rev-list", "--max-parents=0", "HEAD"])
-    .split("\n")
-    .filter(Boolean)
-    .sort();
-  const remote = repositoryName(git(cwd, ["remote", "get-url", "origin"]));
-  const which = root
-    ? `root:${root}`
-    : remote
-      ? `remote:${caseless(remote)}`
-      : `local:${isAbsolute(common) ? common : resolve(cwd, common)}`;
+  const place = gitPlace(cwd);
+  if (!place) return null;
+  const root = rootCommit(cwd, place);
+  const which = root ? `root:${root}` : unrooted(cwd, place.common);
   const name = createHash("sha256").update(which).digest("hex").slice(0, 32);
   return join(machineLeasesRoot(env), name);
+}
+
+/** What names a repository with no commit yet: its origin, else its folder. */
+function unrooted(cwd: string, common: string) {
+  const remote = repositoryName(git(cwd, ["remote", "get-url", "origin"]));
+  return remote
+    ? `remote:${caseless(remote)}`
+    : `local:${resolve(cwd, common)}`;
 }
 
 /** Hosts whose owner and repository names ignore case. */
