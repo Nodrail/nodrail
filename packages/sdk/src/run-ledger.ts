@@ -13,6 +13,7 @@ export {
   ledgerDirectory,
   readRun,
   readRuns,
+  readWholeRun,
   record,
   runFile,
   runKey,
@@ -25,6 +26,7 @@ export {
   machineLeaseDirectory,
   nodrailDirectory,
 } from "./run-key.ts";
+export { visible, visibleLines } from "./terminal-text.ts";
 export { LEASE_REF, releaseLeases } from "./lease-store.ts";
 export { leaseStores, releaseAcross } from "./lease-stores.ts";
 export { listLeases } from "./lease-list.ts";

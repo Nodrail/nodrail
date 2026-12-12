@@ -152,7 +152,7 @@ export type Coordination = {
   refusal?: string;
   /** Another active run holds a lock on a path this call changes. */
   held?: string;
-  /** The lock that is held. */
+  /** The lock that is held, or the first that couldn't be asked for. */
   lock?: string;
 };
 
@@ -163,7 +163,7 @@ export type Coordination = {
  * call that changes no file, or when nothing would be told or asked.
  */
 export type TouchPlan =
-  | { refusal: string }
+  | { refusal: string; lock?: string }
   | {
       event: Record<string, unknown>;
       paths: string[];
@@ -197,7 +197,10 @@ export function touchPlan(
   const matched = locksFor(locks, changed.paths);
   if (!input.connected)
     return matched.length
-      ? { refusal: `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.` }
+      ? {
+          refusal: `Nodrail: ${COORDINATION_NEEDS_CONNECTION}.`,
+          lock: matched[0]!.id,
+        }
       : null;
   return {
     event,
@@ -219,9 +222,10 @@ export async function sendTouches(
   plan: TouchPlan,
   input: { target: TouchTarget; env: Environment },
 ): Promise<Coordination> {
-  if ("refusal" in plan) return { refusal: plan.refusal };
+  if ("refusal" in plan) return plan;
   const { event, ...body } = plan;
-  const fail = () => (body.locks.length ? { refusal: unavailable } : {});
+  const fail = () =>
+    body.locks.length ? { refusal: unavailable, lock: body.locks[0] } : {};
   if (!input.target) return fail();
   const session = text(event.session_id);
   const cwd = text(event.cwd);

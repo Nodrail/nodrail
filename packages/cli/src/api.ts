@@ -7,7 +7,7 @@ import { DEFAULT_CONTROL_PLANE_URL } from "@nodrail/sdk/yaml";
 
 export const DEFAULT_URL = DEFAULT_CONTROL_PLANE_URL;
 
-export { visible, visibleLines } from "./terminal-text.ts";
+export { visible, visibleLines } from "@nodrail/sdk/ledger";
 
 export type Scope =
   | "read"

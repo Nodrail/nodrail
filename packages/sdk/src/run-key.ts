@@ -183,19 +183,32 @@ export function checksDirectory(env: Environment = process.env) {
   return join(env.HOME || homedir(), ".nodrail", "checks");
 }
 
-/** Resolve the run and its on-disk location from a host event. */
+export type Placement = {
+  directory: string;
+  run: string | null;
+  cwd: string;
+  env: Environment;
+};
+
+/**
+ * Resolve the run and its on-disk location from a host event. `placed` is
+ * the same event's placement, found earlier without pinning: git isn't
+ * asked again, and only the pin is left to write.
+ */
 export function runPlacement(
   event: Record<string, unknown>,
   env: Environment,
-  { pin = true } = {},
-) {
+  { pin = true, placed }: { pin?: boolean; placed?: Placement } = {},
+): Placement {
+  if (placed && !pin) return placed;
   const cwd = nonEmptyText(event.cwd) ?? process.cwd();
-  return {
-    directory: ledgerDirectory(cwd, env),
-    run: runKey(cwd, nonEmptyText(event.session_id), env, { pin }),
-    cwd,
-    env,
-  };
+  const directory = placed?.directory ?? ledgerDirectory(cwd, env);
+  const run = runKey(cwd, nonEmptyText(event.session_id), env, {
+    pin,
+    directory,
+    known: placed?.run,
+  });
+  return { directory, run, cwd, env };
 }
 
 /** The run ledger: NODRAIL_LEDGER, else `runs` in the Nodrail directory. */
@@ -205,10 +218,8 @@ export function ledgerDirectory(cwd: string, env: Environment = process.env) {
 }
 
 /** Session pins: inside a moved ledger, else next to the ledger. */
-function sessionsDirectory(cwd: string, env: Environment) {
-  if (env.NODRAIL_LEDGER)
-    return join(resolve(cwd, env.NODRAIL_LEDGER), "sessions");
-  return join(nodrailDirectory(cwd, env), "sessions");
+function sessionsDirectory(ledger: string, env: Environment) {
+  return join(env.NODRAIL_LEDGER ? ledger : dirname(ledger), "sessions");
 }
 
 /**
@@ -290,28 +301,34 @@ function pinned(file: string, key: () => string | null, write: boolean) {
  * The run a call belongs to. NODRAIL_RUN when set; otherwise the key pinned
  * to the session: `<repo>/<branch>` where the session started, or
  * `session:<id>` on the default branch. Null with neither a run nor a session.
+ * `directory` (the ledger's) and `known` (the key, as found for the same
+ * event) spare asking git again.
  */
 export function runKey(
   cwd: string,
   sessionId: string | null,
   env: Environment = process.env,
-  { pin = true } = {},
+  {
+    pin = true,
+    directory,
+    known,
+  }: { pin?: boolean; directory?: string; known?: string | null } = {},
 ): string | null {
   const named = env.NODRAIL_RUN?.trim();
   if (named) return named.slice(0, MAX_KEY);
-  if (!sessionId) return computeKey(cwd, null)?.slice(0, MAX_KEY) ?? null;
-  const directory = sessionsDirectory(cwd, env);
+  const compute = () => known ?? computeKey(cwd, sessionId);
+  if (!sessionId) return compute()?.slice(0, MAX_KEY) ?? null;
+  const sessions = sessionsDirectory(
+    directory ?? ledgerDirectory(cwd, env),
+    env,
+  );
   try {
-    if (pin) mkdirSync(directory, { recursive: true });
+    if (pin) mkdirSync(sessions, { recursive: true });
   } catch {
     // Unpinned, the key is still the right one for this event.
   }
   const name = createHash("sha256").update(sessionId).digest("hex");
-  return pinned(
-    join(directory, name.slice(0, 32)),
-    () => computeKey(cwd, sessionId),
-    pin,
-  );
+  return pinned(join(sessions, name.slice(0, 32)), compute, pin);
 }
 
 /** The branch each folder is on, read once per hook process. */

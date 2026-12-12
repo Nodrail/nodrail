@@ -405,6 +405,18 @@ export function plainWords(line: string): string[] | null {
 }
 
 /**
+ * The plain commands a line chains, each as its words; null when any part
+ * isn't one (a redirect, a substitution, an assignment in front), as then
+ * what the others are can't be told either. For naming what a line runs.
+ */
+export function chainedCommands(line: string): string[][] | null {
+  const parts = splitChain(trimShellSpace(line));
+  if (!parts?.length || parts.length > MAX_CHAIN_PARTS) return null;
+  const commands = parts.map(plainWords);
+  return commands.every((words) => words !== null) ? commands : null;
+}
+
+/**
  * Every word of a line as the shell would hand it to a program, quotes
  * joined (`".git/nod""rail"` is `.git/nodrail`), with chains, pipes,
  * redirects and subshells as breaks between words. Null when the quoting

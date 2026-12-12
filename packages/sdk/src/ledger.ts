@@ -18,6 +18,7 @@ import {
 import { join } from "node:path";
 import { withProcessLock } from "./local-lock.ts";
 import { runEvent, type RunEvent } from "./runs.ts";
+import { writtenRecord } from "./run-watched.ts";
 export { ledgerDirectory, runKey, type Environment } from "./run-key.ts";
 
 /** Past this, a run is too long to decide on; start another with NODRAIL_RUN. */
@@ -66,12 +67,28 @@ function parseLine(text: string, where: string) {
   }
 }
 
+type Line = { run: string; event: RunEvent };
+
+/**
+ * The last file read, as it was then: one call reads its run several times,
+ * and a ledger only grows, so an unchanged file isn't read again.
+ */
+let last: { file: string; stamp: string; items: readonly Line[] } | null = null;
+
+function readFile(file: string): readonly Line[] {
+  const { ino, size, mtimeNs } = statSync(file, { bigint: true });
+  const stamp = `${ino}:${size}:${mtimeNs}`;
+  if (last?.file !== file || last.stamp !== stamp)
+    last = { file, stamp, items: parseFile(file) };
+  return last.items;
+}
+
 /**
  * Every line of a ledger file. A last line with no newline is a write that was
  * cut off, and is left out when it can't be read; any other line that can't
  * be read throws: a history with a hole in it can't be trusted to hold a gate.
  */
-function readFile(file: string) {
+function parseFile(file: string): Line[] {
   const text = readFileSync(file, "utf8");
   const lines = text.split("\n");
   const torn = text.endsWith("\n") ? null : lines.pop();
@@ -89,13 +106,18 @@ function readFile(file: string) {
   return items;
 }
 
-/** Every event of a run, in the order recorded. */
-export function readRun(directory: string, run: string): RunEvent[] {
+/** Every event of a run however long it is: for its stop, never to decide on. */
+export function readWholeRun(directory: string, run: string): RunEvent[] {
   const file = runFile(directory, run);
   if (!existsSync(file)) return [];
-  const events = readFile(file)
+  return readFile(file)
     .filter((item) => item.run === run)
     .map((item) => item.event);
+}
+
+/** Every event of a run, in the order recorded. */
+export function readRun(directory: string, run: string): RunEvent[] {
+  const events = readWholeRun(directory, run);
   if (events.length >= MAX_EVENTS)
     throw new Error(
       `Run "${run}" has ${MAX_EVENTS} events. Start a new run with NODRAIL_RUN.`,
@@ -148,7 +170,8 @@ function repairTail(file: string) {
 export function record(directory: string, run: string, event: RunEvent) {
   mkdirSync(directory, { recursive: true });
   const file = runFile(directory, run);
-  const line = `${JSON.stringify({ run, event: runEvent.parse(event) })}\n`;
+  const written = writtenRecord(event) ?? runEvent.parse(event);
+  const line = `${JSON.stringify({ run, event: written })}\n`;
   repairTail(file);
   appendFileSync(file, line);
 }

@@ -6,6 +6,7 @@ import {
   type Environment,
 } from "./ledger.ts";
 import { pinnedKeys } from "./run-keys.ts";
+import { visible } from "./terminal-text.ts";
 import { isAgentEvent, jobState, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
@@ -35,7 +36,7 @@ const describers: Describers = {
   "action.result": (event) =>
     `${event.agent} call ${event.key} ${event.execution}`,
   "run.watched": (event) =>
-    `${event.agent} ${event.tool} ${event.operation}: would be denied (${event.reason}${event.rule ? ` ${event.rule}` : ""}), went ahead because the hook only watches`,
+    `${event.agent} ${event.tool} ${event.operation}${event.call ? ` [${event.call}]` : ""}: would be denied (${event.reason}${event.rule ? ` ${event.rule}` : ""}), went ahead because the hook only watches`,
   "run.unreachable": (event) =>
     `${event.agent} ${event.tool} ${event.operation}: went ahead while the control plane couldn't answer${event.entries.length ? ` (past ${event.entries.join(", ")})` : ""}`,
   "run.stopped": (event) =>
@@ -149,9 +150,14 @@ export function checkRunsArgs([what = "list", run, ...rest]: string[]) {
 
 export function runsCommand(
   args: string[],
-  out: Out,
+  io: Out,
   env: Environment = process.env,
 ) {
+  // Agents choose file, branch and step names: none reaches a terminal raw.
+  const out: Out = {
+    log: (text) => io.log(visible(text)),
+    error: (text) => io.error(visible(text)),
+  };
   const { what, run } = checkRunsArgs(args);
   const directory = ledgerDirectory(process.cwd(), env);
   if (what === "show" && run) {
