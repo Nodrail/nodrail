@@ -121,8 +121,9 @@ const remove = (manager: EntityManager, table: string, where: string) =>
 /**
  * The scheduled sweep: ends expired sessions and releases their slots,
  * flags idle sessions, removes ended sessions, touches and expired locks a
- * month old, and dispatches whose lease ran out. A session still spending tokens (measured by agent
- * telemetry) is not idle; `spendSince` replaces that test.
+ * month old, and dispatches and calls whose lease ran out. A session still
+ * spending tokens (measured by agent telemetry) is not idle; `spendSince`
+ * replaces that test.
  */
 export async function sweepCoordination(spendSince?: SpendSince) {
   return asMaintenance(async (manager) => {
@@ -142,6 +143,11 @@ export async function sweepCoordination(spendSince?: SpendSince) {
       "active_dispatches",
       "lease_expires_at <= clock_timestamp()",
     );
+    const calls = await remove(
+      manager,
+      "active_calls",
+      "lease_expires_at <= clock_timestamp()",
+    );
     const { slots, leases, windows } = await removeOldSlots(manager);
     return {
       coordination: {
@@ -152,6 +158,7 @@ export async function sweepCoordination(spendSince?: SpendSince) {
         touches,
         locks,
         dispatches,
+        calls,
         slots,
         leases,
         windows,

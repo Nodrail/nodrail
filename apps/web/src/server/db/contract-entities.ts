@@ -248,9 +248,21 @@ const CONTRACT_EVENT_SOURCES = `("authority" = 'reported' AND "verifier_id" IS N
   "contract_events_where",
   `("machine" IS NULL OR "machine" ~ '^[0-9a-f]{32}$') AND ("project" IS NULL OR length("project") BETWEEN 1 AND 200) AND ("host" IS NULL OR "host" ~ '^[a-z][a-z0-9-]{0,39}$') AND ("run" IS NULL OR "run" ~ '^[0-9a-f]{32}$') AND length("agent") <= 200 AND length("step") <= 200 AND ("action_digest" IS NULL OR ${sha256("action_digest")})`,
 )
+@Index(
+  "contract_events_by_key",
+  [
+    "workspaceId",
+    "environmentId",
+    "evidence",
+    "subjectKey",
+    "subjectValueDigest",
+    "seq",
+  ],
+  { where: `"subject_key" IS NOT NULL` },
+)
 @Check(
   "contract_events_subject",
-  `("subject_revision" IS NULL) = ("subject_source" IS NULL) AND ("subject_revision" IS NULL OR "subject_revision" ~ '^([0-9a-f]{40}|[0-9a-f]{64}|sha256:[0-9a-f]{64})$') AND ("subject_source" IS NULL OR "subject_source" IN ('runtime-observed', 'externally-verified'))`,
+  `("subject_revision" IS NULL AND "subject_key" IS NULL) = ("subject_source" IS NULL) AND ("subject_revision" IS NULL OR "subject_key" IS NULL) AND ("subject_key" IS NULL) = ("subject_value_digest" IS NULL) AND ("subject_key" IS NULL OR ("verifier_id" IS NOT NULL AND "subject_key" ~ '^[a-z][a-z0-9_]{0,31}$' AND "subject_value_digest" ~ '^[0-9a-f]{64}$')) AND ("subject_revision" IS NULL OR "subject_revision" ~ '^([0-9a-f]{40}|[0-9a-f]{64}|sha256:[0-9a-f]{64})$') AND ("subject_source" IS NULL OR "subject_source" IN ('runtime-observed', 'externally-verified'))`,
 )
 @Check(
   "contract_events_states",
@@ -320,6 +332,13 @@ export class ContractEvent {
   @OptionalText() step!: string | null;
   @OptionalText() subjectRevision!: string | null;
   @OptionalText() subjectSource!: string | null;
+  /**
+   * Verifier evidence about one value of a declared key, instead of a
+   * revision: the key's name, and the value only as its digest, salted by
+   * workspace.
+   */
+  @OptionalText() subjectKey!: string | null;
+  @OptionalText() subjectValueDigest!: string | null;
 
   // States.
   @Text() capture!: "captured" | "missing" | "unsupported";

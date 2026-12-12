@@ -1,5 +1,5 @@
-import { CONTROL_PLANE_FEATURES } from "@nodrail/sdk/protocol";
 import { liveRulesQuery } from "@/contracts/v1/public-api";
+import { servedFeatures } from "@/server/features";
 import { readLiveVersion } from "@/server/modules/policies/managed";
 import { publicRoute } from "@/server/public-api/route";
 
@@ -19,6 +19,6 @@ export const GET = publicRoute(
       call.environment,
       call.query.workspace_revision,
     )),
-    features: [...CONTROL_PLANE_FEATURES],
+    features: servedFeatures(),
   }),
 );

@@ -248,6 +248,13 @@ export async function applyRetention() {
            WHERE ${olderThan("received_at", RUN_DAYS)}
            LIMIT ${BATCH})`,
       ),
+      // Calls their hooks let by unanswered: a year too.
+      unanswered: await run(
+        `DELETE FROM nodrail.unanswered_calls WHERE id IN (
+           SELECT id FROM nodrail.unanswered_calls
+           WHERE ${olderThan("received_at", RUN_DAYS)}
+           LIMIT ${BATCH})`,
+      ),
       ...(await expireContracts(run)),
       ...(await expireUsage(run)),
       ...(await expireOutcomes(run)),

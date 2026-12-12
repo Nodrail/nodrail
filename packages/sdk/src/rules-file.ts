@@ -59,10 +59,12 @@ export {
  * entry and `requires[].query`), and on evidence about a key or within an
  * age. 11 adds `unreachable: allow` on run limits and shared budgets. 12
  * adds run limits that count calls (`count: calls` and a rule's matcher).
+ * 13 adds what the files in level-13/ say; syntax none of them reads yet is
+ * still refused, whatever level its file asks for.
  * Engines up to 3 refuse a file that asks for 4, so a contract is never
  * read with its checks ignored.
  */
-export const ENGINE_VERSION = 12;
+export const ENGINE_VERSION = 13;
 export { MATCHES_ENGINE_LEVEL } from "./policy-schema.ts";
 
 const MAX_FILE_BYTES = 1024 * 1024;
