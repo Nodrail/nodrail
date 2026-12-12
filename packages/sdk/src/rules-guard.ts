@@ -24,7 +24,7 @@ import { shellPath } from "./shell-path.ts";
 import { setupUnknownWord, unknownFolderWord } from "./unknown-folder.ts";
 import { writesOntoRoot } from "./shell-writes.ts";
 import {
-  git,
+  gitPlace,
   checksDirectory,
   ledgerDirectory,
   nodrailDirectory,
@@ -208,10 +208,9 @@ export function ledgerGuardPath(cwd: string, env: Environment) {
  * change them through `git`, never by naming them.
  */
 function gitFolders(cwd: string) {
-  return ["--git-dir", "--git-common-dir"].flatMap((flag) => {
-    const found = git(cwd, ["rev-parse", flag]);
-    return found ? [canonicalPath(resolve(cwd, found))] : [];
-  });
+  const place = gitPlace(cwd);
+  const found = place ? [place.own, place.common].filter(Boolean) : [];
+  return found.map((folder) => canonicalPath(resolve(cwd, folder)));
 }
 
 /**
