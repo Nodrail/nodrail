@@ -1,6 +1,7 @@
 // `nodrail runs audit`: what enforcement would have denied while the hook
 // only watched (`connect.enforce: watch`), read from this machine's run
-// ledger, grouped by the rule, gate, budget or guard that would have denied;
+// ledger, grouped by the rule, gate, budget, guard, run limit or path lock
+// that would have denied, with which calls they were;
 // and what went ahead while the control plane couldn't answer, grouped by
 // the entries marked `unreachable: allow` it went past.
 import { ledgerDirectory, readRuns } from "@nodrail/sdk/ledger";
@@ -22,13 +23,19 @@ export function auditWindow(since: string | undefined): Window {
 }
 
 export type AuditGroup = {
-  /** The rule, gate, budget or guard id; null when no rule matched. */
+  /** The rule, gate, budget, guard, run limit or path lock id; null when no rule matched. */
   rule: string | null;
   reason: string;
   calls: number;
   agents: string[];
   /** `tool operation`, as the ledger names each call. */
   operations: string[];
+  /**
+   * Which calls, as far as a rule would match them (a program and its
+   * subcommand, a path in the project…), the most repeated first. A call
+   * recorded before they were named is its `tool operation`.
+   */
+  what: { call: string; calls: number }[];
   first: string;
   last: string;
 };
@@ -100,10 +107,15 @@ export function auditOf(runs: Runs, since: Window, now: Date): Audit {
         calls: 0,
         agents: [],
         operations: [],
+        what: [],
         first: event.at,
         last: event.at,
       };
       tally(group, event);
+      const call = event.call ?? `${event.tool} ${event.operation}`;
+      const same = group.what.find((each) => each.call === call);
+      if (same) same.calls += 1;
+      else group.what.push({ call, calls: 1 });
       groups.set(id, group);
     }
   }
@@ -112,9 +124,17 @@ export function auditOf(runs: Runs, since: Window, now: Date): Audit {
     since,
     total,
     runs: active,
-    groups: [...groups.values()].sort(
-      (a, b) => b.calls - a.calls || (a.rule ?? "").localeCompare(b.rule ?? ""),
-    ),
+    groups: [...groups.values()]
+      .map((group) => ({
+        ...group,
+        what: group.what.sort(
+          (a, b) => b.calls - a.calls || a.call.localeCompare(b.call),
+        ),
+      }))
+      .sort(
+        (a, b) =>
+          b.calls - a.calls || (a.rule ?? "").localeCompare(b.rule ?? ""),
+      ),
     unreachable: {
       total: unreachable,
       groups: [...unanswered.values()].sort(
@@ -128,7 +148,7 @@ export function auditOf(runs: Runs, since: Window, now: Date): Audit {
 
 /** One more call in a group: its agent, operation and time. */
 function tally(
-  group: Omit<AuditGroup, "rule" | "reason"> | UnreachableGroup,
+  group: Omit<AuditGroup, "rule" | "reason" | "what"> | UnreachableGroup,
   event: { agent: string; tool: string; operation: string; at: string },
 ) {
   group.calls += 1;
@@ -159,6 +179,31 @@ const list = (items: string[], max = 3) =>
     ? `${items.slice(0, max).join(", ")} +${items.length - max}`
     : items.join(", ");
 
+/** Most calls a group shows in text; `--json` lists every one. */
+const MAX_SHOWN = 10;
+
+/** A group's rows: its first call beside its rule, each other below it. */
+function groupRows(group: AuditGroup) {
+  const more = group.what.length - MAX_SHOWN;
+  const which = [
+    ...group.what
+      .slice(0, MAX_SHOWN)
+      .map(({ call, calls }) => `${call} ×${calls}`),
+    ...(more > 0 ? [`+${more} more: --json lists them all`] : []),
+  ];
+  return which.map((each, index) =>
+    index
+      ? ["", "", "", "", each]
+      : [
+          group.rule ?? "(no rule matched)",
+          group.reason,
+          String(group.calls),
+          list(group.agents),
+          each,
+        ],
+  );
+}
+
 export function auditText(audit: Audit) {
   const { unreachable } = audit;
   // Nothing watched, but calls went ahead unanswered: the hook enforces,
@@ -175,14 +220,8 @@ export function auditText(audit: Audit) {
   if (audit.groups.length)
     lines.push(
       table([
-        ["RULE", "REASON", "CALLS", "AGENTS", "OPERATIONS"],
-        ...audit.groups.map((group) => [
-          group.rule ?? "(no rule matched)",
-          group.reason,
-          String(group.calls),
-          list(group.agents),
-          list(group.operations),
-        ]),
+        ["RULE", "REASON", "CALLS", "AGENTS", "WHICH CALLS"],
+        ...audit.groups.flatMap(groupRows),
       ]),
     );
   else if (audit.runs === 0)

@@ -4,6 +4,10 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, onTestFinished, test, vi } from "vitest";
+import {
+  decisionDestination,
+  decisionFolder,
+} from "../src/decision-destination.ts";
 import { hookCommand } from "../src/hook-command.ts";
 import { stopInLedger } from "../src/run-stop.ts";
 import { readRuns } from "../src/ledger.ts";
@@ -15,6 +19,7 @@ import {
   HOOK_DESTINATION,
   writeHookConnection,
 } from "./support/hook-connection.ts";
+import { queued } from "./support/queue.ts";
 
 // Run limits and path locks at the hook: what a connected hook asks the
 // control plane (digests and ids only) and how it answers the host; and
@@ -527,12 +532,129 @@ describe("a connected hook", () => {
     expect(sent.some(({ path }) => path.endsWith("/access"))).toBe(false);
   });
 
-  test("in watch mode a held lock is reported, never enforced", async () => {
-    const { edit } = setup({
-      mode: "watch",
-      reply: heldBy(null),
+  describe("in watch mode", () => {
+    const bash = (command = "ls", tool_use_id = "b1") => ({
+      hook_event_name: "PreToolUse",
+      tool_use_id,
+      tool_name: "Bash",
+      tool_input: { command },
     });
-    expect((await edit("db/migrations/1.sql")).stdout).toBe("");
+    const watchedIn = (root: string) =>
+      readRuns(join(root, "runs"))
+        .flatMap(({ events }) => events)
+        .filter((event) => event.type === "run.watched");
+    /** Every decision the hook queued for the control plane. */
+    const reported = (root: string) => {
+      const file = join(root, ".nodrail", "connect.json");
+      const { binding } = decisionDestination(file, {
+        HOST_TOKEN: "test-token",
+        NODRAIL_URL: HOOK_DESTINATION.url,
+      });
+      return queued(decisionFolder(root, file, binding)).flatMap((entry) =>
+        entry.type === "decision" ? [entry.item] : [],
+      );
+    };
+    const answered = (fields: object) =>
+      answering("/access", () => accessAnswer(fields));
+
+    test("a held lock is reported and recorded, never enforced", async () => {
+      const { edit, root } = setup({ mode: "watch", reply: heldBy(null) });
+      expect((await edit("db/migrations/1.sql")).stdout).toBe("");
+      expect(watchedIn(root)).toMatchObject([
+        { operation: "file.edit", reason: "path_lock", rule: "migrations" },
+      ]);
+    });
+
+    test("a lock question left unanswered goes ahead, recorded with the lock", async () => {
+      const { edit, root } = setup({
+        mode: "watch",
+        reply: answering("/touches", () => new Response(null, { status: 503 })),
+      });
+      expect((await edit("db/migrations/1.sql")).stdout).toBe("");
+      expect(watchedIn(root)).toMatchObject([
+        { reason: "path_lock", rule: "migrations" },
+      ]);
+    });
+
+    test("a full run limit goes ahead, recorded here and told as would_deny", async () => {
+      const { edit, root } = setup({
+        mode: "watch",
+        extra: RUN_LIMIT,
+        reply: answering("/access", () => fullLimit("project")),
+      });
+      expect((await edit("src/app.ts")).stdout).toBe("");
+      expect(watchedIn(root)).toMatchObject([
+        { operation: "file.edit", reason: "limit", rule: "two-runs" },
+      ]);
+      const [told] = reported(root);
+      expect(told).toMatchObject({
+        verdict: "would_deny",
+        rule: { id: "two-runs" },
+      });
+      expect(told).not.toHaveProperty("denial");
+    });
+
+    test("which call it was stays on this machine: neither its name nor its values are sent", async () => {
+      const { run, root, sent } = setup({ mode: "watch" });
+      const secret = "hunter2-correct-horse";
+      const command = `kubectl delete ${secret}`;
+      expect((await run(bash(command))).stdout).toBe("");
+      expect(watchedIn(root)).toMatchObject([{ call: "kubectl delete" }]);
+      const told = reported(root);
+      expect(told).toMatchObject([{ verdict: "would_deny" }]);
+      const left =
+        JSON.stringify(told) +
+        JSON.stringify(
+          sent.map(({ path, query, body }) => [path, `${query}`, body]),
+        );
+      expect(left).not.toContain("kubectl");
+      expect(left).not.toContain(secret);
+      expect(JSON.stringify(readRuns(join(root, "runs")))).not.toContain(
+        secret,
+      );
+    });
+
+    test("a paused agent is denied, even with a full run limit", async () => {
+      const { edit, root } = setup({
+        mode: "watch",
+        extra: RUN_LIMIT,
+        reply: answering("/access", () =>
+          fullLimit("project", { paused: true }),
+        ),
+      });
+      expect(reason((await edit("src/app.ts")).stdout)).toContain("is paused");
+      expect(watchedIn(root)).toEqual([]);
+    });
+
+    test.each([
+      [
+        "a stopped run",
+        {
+          run_stopped: {
+            at: "2026-01-01T00:00:00.000Z",
+            reason: "wrong branch",
+            by: "person",
+          },
+        },
+        "wrong branch",
+      ],
+      [
+        "another project's credential",
+        { workspace: "elsewhere" },
+        "belongs to a different project or environment",
+      ],
+    ])("%s is denied", async (_name, fields, said) => {
+      const { run } = setup({ mode: "watch", reply: answered(fields) });
+      expect(reason((await run(bash())).stdout)).toContain(said);
+    });
+
+    test("a server that can't answer denies: it can't say the run isn't stopped", async () => {
+      const { run } = setup({
+        mode: "watch",
+        reply: answering("/access", () => new Response(null, { status: 503 })),
+      });
+      expect(reason((await run(bash())).stdout)).toContain("is blocked");
+    });
   });
 });
 

@@ -12,6 +12,8 @@ import { runPlacement, type Environment } from "./run-key.ts";
 import {
   judgeToolCall,
   parseEvent,
+  watchedPast,
+  wentAhead,
   type LocalHookOptions,
 } from "./local-hook.ts";
 import { hasContracts } from "./policies.ts";
@@ -129,10 +131,6 @@ function recordStep(
   }
 }
 
-/** Whether the call goes ahead: allowed, or covered by no rule where those are allowed. */
-const wentAhead = (outcome: string, unmatched: LocalHookOptions["unmatched"]) =>
-  outcome === "allow" || (outcome === "none" && unmatched === "allow");
-
 type Decided = { result: HookResult; wentAhead: boolean };
 
 /** A call judged with a run's history, recording nothing. */
@@ -230,7 +228,8 @@ function decideAndRecord(
   );
   const { result, action, decision } = judged;
   if (!action || !decision) return { result, wentAhead: false };
-  const allowed = wentAhead(decision.outcome, options.unmatched);
+  const past = watchedPast(judged, options);
+  const allowed = !past && wentAhead(decision.outcome, options.unmatched);
   // Watched, a call the policy denies goes ahead anyway: recorded as what
   // happened, so later gates and budgets read the real history.
   const watched = !!options.watch && !allowed;
@@ -244,7 +243,7 @@ function decideAndRecord(
     if (briefed !== pinned) notes += briefed.notes;
     const keys = reportedKeys(briefed.events, options.document);
     recordCall(event, options, place, {
-      call: { key, step, action, decision, ahead, watched },
+      call: { key, step, action, decision, ahead, watched, past },
       tell: (entry) => reported(options, run, entry, { keys }),
     });
   } catch (error) {

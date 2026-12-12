@@ -3,11 +3,14 @@
 // and beside a call that went ahead while the control plane couldn't
 // answer, past entries marked `unreachable: allow`.
 import { z } from "zod";
+import type { HostDenial } from "./host-denial.ts";
 import { runName } from "./policies.ts";
 
 /**
  * Why a watched call would have been denied: a rule said so, a gate needed
- * something, a budget was used up, a loop guard held, or no rule matched.
+ * something, a budget was used up, a loop guard held, no rule matched, a run
+ * limit was full (or couldn't count it), or a path lock was held (or
+ * couldn't be asked for).
  */
 export const watchedReasons = [
   "rule",
@@ -15,13 +18,26 @@ export const watchedReasons = [
   "budget",
   "guard",
   "unmatched",
+  "limit",
+  "path_lock",
 ] as const;
 export type WatchedReason = (typeof watchedReasons)[number];
+
+/** A denial the rules didn't make, which watching lets by and records. */
+export type WatchedDenial = {
+  reason: Extract<WatchedReason, "limit" | "path_lock">;
+  /** What enforcement would have told the agent. */
+  refusal: string;
+  denial?: HostDenial;
+};
+
+/** Most characters a watched call's name keeps. */
+export const MAX_WATCHED_CALL = 300;
 
 /**
  * The call's action is recorded as what happened (allowed, with its change
  * and reservations); this says what enforcement would have done: which
- * rule, gate, budget or guard, and why. A `run.*` type, so an older reader
+ * rule, gate, budget, guard, limit or lock, and why. A `run.*` type, so an older reader
  * reads past it, and a record only: no decision reads it.
  */
 export const runWatchedEvent = z
@@ -39,9 +55,15 @@ export const runWatchedEvent = z
     operation: z.string().min(1).max(128),
     /** What enforcement would have said: `deny`, or `none` (no rule matched). */
     outcome: z.enum(["deny", "none"]),
-    /** The rule, gate, budget or guard id that would have denied it. */
+    /** The rule, gate, budget, guard, run limit or path lock id that would have denied it. */
     rule: z.string().min(1).max(128).nullable(),
     reason: z.enum(watchedReasons),
+    /**
+     * Which call it was, as far as a rule would match it (watched-call.ts):
+     * never an argument's value. Stays on this machine. Missing in older
+     * records, and when the tool and operation say it all.
+     */
+    call: z.string().min(1).max(MAX_WATCHED_CALL).optional(),
   })
   .strict();
 
