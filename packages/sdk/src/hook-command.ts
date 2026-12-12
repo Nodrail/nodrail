@@ -315,21 +315,28 @@ async function finishOutcome(
   sink?.outcome(event);
   // A failed call takes back the touches it told before it ran; a call that
   // ran keeps them.
-  if (!copilot && settings?.decide === "cloud" && token) {
+  if (settings?.decide === "cloud" && token) {
     const target = {
       url: controlPlaneOrigin(settings.url),
       token,
       workspaceRevision: settings.workspace_revision,
       fetch: io.fetch ?? fetch,
     };
-    await settleTouches(event, { target, env });
-    // A dispatch the control plane counted has ended: its place is free.
+    if (!copilot) await settleTouches(event, { target, env });
+    // A dispatch or call the control plane counted has ended: its place is
+    // free.
+    const { document, now } = run;
+    const host = copilot ? "copilot" : (run.values.host ?? "claude-code");
     await endDispatch(event, {
-      document: run.document,
+      document,
+      host,
+      now,
       access: accessChecks(target, settings, run.values.agent, {
-        host: run.values.host,
+        host,
         env,
-        keys: keysOf(run.document),
+        keys: keysOf(document),
+        document,
+        now,
       }),
     });
   }

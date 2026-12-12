@@ -14,12 +14,15 @@ import {
   pinnedRevision,
 } from "@/server/modules/runtime/policy-revision";
 import type { Beat } from "./heartbeat";
+import { callDigest, callLimits, countedHere, holdCalls } from "./calls";
 import { connectedRun, leaseEnd, runRefOf, shownRun } from "./refs";
 
 // One admission for every run limit, by (limit, value): the value of its
 // `per` (a key's, or a dispatch brief field's digest), or none. What it
 // counts is live in the registry: runs and sessions from active_sessions
-// (a run's sessions count once), dispatches from active_dispatches. Within
+// (a run's sessions count once), dispatches from active_dispatches, calls
+// from active_calls. A limit across a machine is counted there, by its
+// hooks, and not here. Within
 // the limit's scope (the enrolled project, or the environment), the first
 // `max` holders by start keep their place; a new one queues on the
 // (limit, value)'s advisory lock, so two can't both take the last place.
@@ -49,7 +52,14 @@ export type RunLimitRefusal = {
 export type Admission = {
   refused: RunLimitRefusal | null;
   warned: RunLimitRefusal | null;
+  /**
+   * The limits that count calls the hook named, each decided here: the hook
+   * takes none it isn't told of for counted.
+   */
+  calls: string[];
 };
+
+const ADMITTED: Admission = { refused: null, warned: null, calls: [] };
 
 /** The policy a host decides with: the one it pinned, or the live one. */
 async function runLimitsFor(
@@ -64,7 +74,7 @@ async function runLimitsFor(
       )
     : await liveRevision(context);
   const policy = revision ? liveRunPolicy(revision.run_policy) : null;
-  return policy?.run_limits ?? [];
+  return countedHere(policy?.run_limits ?? []);
 }
 
 /**
@@ -115,7 +125,8 @@ const sameRun = (row: string) =>
 
 /**
  * The live holders of a (limit, value), oldest first: runs or sessions of
- * the registry, with the value's key when `per` is one, or dispatches. A
+ * the registry, with the value's key when `per` is one, or dispatches, or
+ * calls. A
  * stopped run's are left out: its calls are refused anyway.
  */
 async function holders(
@@ -129,11 +140,16 @@ async function holders(
   const timing = (table: string, seen: string) =>
     `EXTRACT(EPOCH FROM clock_timestamp() - ${seen})::float8 AS idle_seconds,
      EXTRACT(EPOCH FROM ${table}.lease_expires_at - clock_timestamp())::float8 AS expires_in_seconds`;
-  if (count === "dispatches")
+  if (count === "dispatches" || count === "calls") {
+    const [table, call] =
+      count === "calls"
+        ? (["active_calls", "call_digest"] as const)
+        : (["active_dispatches", "call_key"] as const);
     return manager.query(
-      `SELECT d.installation_id || ':' || d.call_key AS unit, r.key AS run_key,
-              d.run_ref, ${timing("d", "s.last_seen_at")}
-       FROM nodrail.active_dispatches d
+      `SELECT d.installation_id || ':' || d.${call} AS unit, r.key AS run_key,
+              d.run_ref,
+              ${timing("d", "COALESCE(s.last_seen_at, d.started_at)")}
+       FROM nodrail.${table} d
        LEFT JOIN nodrail.active_sessions s
          ON s.workspace_id = d.workspace_id
         AND s.installation_id = d.installation_id
@@ -153,6 +169,7 @@ async function holders(
         ...scoped(limit, context),
       ],
     );
+  }
   const key = limitPer(limit)?.key;
   // The call's own session is matched by its session first: in its run as
   // the call names it now, so one whose run key changed keeps its place.
@@ -299,9 +316,11 @@ async function letGo(context: RuntimeContext, beat: Beat) {
   );
 }
 
-/** What a call holds a place by: its dispatch, its run or its session. */
+/** What a call holds a place by: its dispatch, itself, its run or its session. */
 function unitOf(context: RuntimeContext, beat: Beat, count: RunLimitCount) {
   if (count === "dispatches") return `${context.installationId}:${beat.call}`;
+  if (count === "calls")
+    return `${context.installationId}:${callDigest({ call: beat.call!, session: beat.session })}`;
   if (count === "runs") return runRefOf(beat.run);
   return `${context.installationId}:${beat.session}`;
 }
@@ -334,7 +353,8 @@ const ENDS = new Set(["SessionEnd", "PostToolUse", "PostToolUseFailure"]);
 /**
  * Admits a call under every run limit of the host's policy, or names the
  * first one that is full. Limits that count dispatches say nothing of a
- * call that starts none. A full limit with `mode: warn` lets it in, and is
+ * call that starts none, nor limits that count calls of one the hook
+ * doesn't say they match. A full limit with `mode: warn` lets it in, and is
  * named as a warning. Limits are taken in id order, and a busy one fails
  * this check: the hook denies with a reason the agent can retry.
  */
@@ -343,9 +363,11 @@ export async function admitRun(
   beat: Beat,
   pinned: { digest: string | null; workspaceRevision?: string | null },
 ): Promise<Admission> {
-  if (ENDS.has(beat.event ?? "")) return { refused: null, warned: null };
+  if (ENDS.has(beat.event ?? "")) return ADMITTED;
   const limits = await runLimitsFor(context, pinned);
-  if (!limits.length) return { refused: null, warned: null };
+  // Refused before anything is asked: a call that can't say what it matches.
+  const calls = callLimits(beat, limits);
+  if (!limits.length) return ADMITTED;
   // Queueing on a (limit, value) waits briefly; the rest of the request
   // keeps its own lock timeout. A busy lock aborts the transaction, which
   // ends the setting with it.
@@ -353,7 +375,7 @@ export async function admitRun(
     "SELECT current_setting('lock_timeout') AS lock_timeout",
   );
   await context.manager.query("SET LOCAL lock_timeout = '250ms'");
-  const admission = await admitUnder(context, beat, limits);
+  const admission = await admitUnder(context, beat, { limits, calls });
   await context.manager.query("SELECT set_config('lock_timeout', $1, true)", [
     before,
   ]);
@@ -364,26 +386,32 @@ export async function admitRun(
 async function admitUnder(
   context: RuntimeContext,
   beat: Beat,
-  limits: RunLimit[],
+  { limits, calls }: { limits: RunLimit[]; calls: ReadonlySet<string> },
 ): Promise<Admission> {
   const dispatch = startsDispatch(beat);
   const sorted = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
   const warned: RunLimitRefusal[] = [];
   const dispatches: { limit: RunLimit; value: string }[] = [];
+  const held: typeof dispatches = [];
   for (const limit of sorted) {
     const counted = limitCount(limit);
     if (counted === "dispatches" && !dispatch) continue;
+    if (counted === "calls" && !calls.has(limit.id)) continue;
     const { value, full } = await check(context, beat, limit);
     if (full && limit.mode !== "warn") {
-      if (counted !== "dispatches") await letGo(context, beat);
-      return { refused: full, warned: null };
+      if (counted !== "dispatches" && counted !== "calls")
+        await letGo(context, beat);
+      return { refused: full, warned: null, calls: [] };
     }
     if (full) warned.push(full);
     if (value !== null && counted === "dispatches")
       dispatches.push({ limit, value });
+    if (value !== null && counted === "calls")
+      held.push({ limit, value: digest(context, value) });
   }
   await holdDispatches(context, beat, dispatches);
-  return { refused: null, warned: warned[0] ?? null };
+  await holdCalls(context, beat, held);
+  return { refused: null, warned: warned[0] ?? null, calls: [...calls] };
 }
 
 /** Whether the host's policy (pinned, or live) has run limits. */

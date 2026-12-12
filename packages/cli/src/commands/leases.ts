@@ -45,6 +45,13 @@ function leaseDirectory(command: Command) {
     : nodrailDirectory(command.io.cwd, command.io.env);
 }
 
+/**
+ * What to do about a place no machine holds: a control plane's has no lease
+ * here, and only its own session gives it back.
+ */
+const SHARED =
+  "A connected project's limits across the project or environment are counted by its control plane, not here. A call's place there is given back when the call finishes or, except on Codex, its session's turn ends, and runs out 10 minutes after the call started; to free one now, stop its run in the console.";
+
 const where = (command: Command) =>
   command.values.machine
     ? "on this machine for this repository"
@@ -102,7 +109,7 @@ const leasesText = (leases: ReturnType<typeof listLeases>, command: Command) =>
         "",
         "Once a session has ended, `nodrail leases release <session> --confirm-ended` frees its leases.",
       ].join("\n")
-    : `No run limit leases are held ${where(command)}.`;
+    : `No run limit leases are held ${where(command)}.${command.values.machine ? "" : `\n${SHARED}`}`;
 
 async function leases(command: Command) {
   validateLeases(command);
@@ -112,7 +119,7 @@ async function leases(command: Command) {
   command.print({ released }, () =>
     released
       ? `Released ${released} lease(s) of the confirmed-ended session.`
-      : "No leases were held by that session.",
+      : `No leases were held by that session.${command.values.machine ? "" : `\n${SHARED}`}`,
   );
 }
 

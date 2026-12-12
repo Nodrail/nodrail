@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { nonEmptyText } from "./actions.ts";
 import {
+  countedByServer,
   limitCount,
+  type RunLimit,
   runLimitCounts,
   runLimitReason,
   runLimitScope,
@@ -12,7 +14,14 @@ import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
 import { MAIN_AGENT as SESSION_AGENT } from "./runs.ts";
 import { dispatchEnd } from "./host-dispatch.ts";
-import { dispatchValues, pastLimit } from "./hook-run-limit.ts";
+import { dispatchValues, fullOnMachine, pastLimit } from "./hook-run-limit.ts";
+import { combined, type RunLimitAnswer } from "./limit-values.ts";
+import {
+  notCounted,
+  sharedCalls,
+  sharedCallLimits,
+  type SharedCallsSent,
+} from "./shared-calls.ts";
 import { runLimitsOf, type PolicyDocument } from "./policies.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
 import type { HookConnection } from "./hook-connection.ts";
@@ -75,6 +84,8 @@ const accessReply = z.object({
   run_limit: fullLimit.nullable().optional(),
   /** A full run limit with `mode: warn`: the call goes ahead, told so. */
   run_limit_warning: fullLimit.nullable().optional(),
+  /** With `calls`, unless refused: the limits named there it decided. */
+  calls_counted: z.array(z.string()).optional(),
 });
 /**
  * Which host asks, the environment its run key is read from, and whether
@@ -92,6 +103,7 @@ export type AccessHost = {
   reach?: Reach | null;
   /** The hook only watches: a full run limit is said, never refused. */
   watch?: boolean;
+  now?: Date;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -124,7 +136,7 @@ type Place = {
   dispatch?: "1";
   /** "1" on a SessionStart that resumes the session in a new process. */
   resume?: "1";
-};
+} & SharedCallsSent;
 
 export function accessChecks(
   config: RemoteConfig | null | undefined,
@@ -138,10 +150,12 @@ export function accessChecks(
     document,
     reach = null,
     watch = false,
+    now,
   }: AccessHost = {},
 ) {
   return async (
     stdin: string,
+    timeoutMs = ACCESS_TIMEOUT_MS,
   ): Promise<{
     caller?: string;
     accessRefusal?: string;
@@ -157,6 +171,8 @@ export function accessChecks(
      * `unreachable: allow`: present (maybe empty) only then.
      */
     unanswered?: string[];
+    /** The control plane may hold a place for this call's limits. */
+    mayHold?: true;
   }> => {
     if (!config || settings?.decide !== "cloud") return {};
     const event = parseEvent(stdin) ?? {};
@@ -169,12 +185,18 @@ export function accessChecks(
       (event.agent_id ? undefined : (entry ?? SESSION_AGENT));
     const call = callKey(host, event) ?? `${host}:${randomUUID()}`;
     let place: Place;
+    let calls: Asked = { limits: [], answer: {} };
     try {
       place = runOf(event, env, keys);
       if (document) {
         const dispatch = dispatchValues(stdin, { document, host });
         if (dispatch.dispatch)
           place = { ...place, ...dispatch.brief, dispatch: "1" };
+        const at = now ?? new Date();
+        const asked = askedCalls(event, { document, host, env, now: at });
+        calls = asked.calls;
+        // With a session only: without one the control plane counts nothing.
+        if (place.session) place = { ...place, ...asked.sent };
       }
     } catch (error) {
       // The run couldn't be named (git timed out, say): asked without it,
@@ -191,7 +213,49 @@ export function accessChecks(
       place,
       reach,
       watch,
+      calls,
+      timeoutMs,
     });
+  };
+}
+
+/** How long the access check may take, and one that only gives a place back. */
+const ACCESS_TIMEOUT_MS = 3_000;
+const GIVE_BACK_TIMEOUT_MS = 1_000;
+
+/** The limits a call is asked to be counted under, and what the hook says itself. */
+type Asked = { limits: RunLimit[]; answer: RunLimitAnswer };
+
+/**
+ * What the access check says of calls, and the limits it asks for. One this
+ * machine already refuses (a limit across it is full) asks for none, so no
+ * place is taken for a call that won't run.
+ */
+function askedCalls(
+  event: Record<string, unknown>,
+  place: {
+    document: PolicyDocument;
+    host: string;
+    env: Environment;
+    now: Date;
+  },
+): { sent: SharedCallsSent & { event?: string }; calls: Asked } {
+  const { sent, asked, answer } = sharedCalls(event, place);
+  const full = asked.length ? fullOnMachine(event, place) : {};
+  const refused = !!(answer.refusal ?? full.refusal);
+  return {
+    sent: {
+      ...sent,
+      ...(refused ? { calls: "" } : {}),
+      // Its outcome is a sign of life, and counts nothing again.
+      ...(sent.ended === "call"
+        ? { event: String(event.hook_event_name) }
+        : {}),
+    },
+    calls: {
+      limits: refused ? [] : asked,
+      answer: full.refusal ? combined([answer, full]) : answer,
+    },
   };
 }
 
@@ -244,12 +308,16 @@ async function checkAccess(
     place,
     reach,
     watch,
+    calls,
+    timeoutMs,
   }: {
     call: string;
     agent?: string;
     place: Place;
     reach: Reach | null;
     watch: boolean;
+    calls: Asked;
+    timeoutMs: number;
   },
 ) {
   const query = new URLSearchParams({
@@ -273,11 +341,18 @@ async function checkAccess(
             signal,
           },
         ),
-      { timeoutMs: 3_000, timeoutOpens: true },
+      {
+        timeoutMs,
+        // Giving a place back waits too little to say it can't be reached.
+        timeoutOpens: timeoutMs === ACCESS_TIMEOUT_MS,
+      },
     );
   } catch (error) {
-    if (!(error instanceof Unanswered)) return { accessRefusal: unavailable };
-    return unanswered(reach, { agent, run: place.run });
+    // It may have counted the call before its answer was lost.
+    const held = calls.limits.length ? { mayHold: true as const } : {};
+    if (!(error instanceof Unanswered))
+      return { accessRefusal: unavailable, ...held };
+    return { ...unanswered(reach, { agent, run: place.run, calls }), ...held };
   }
   try {
     if (!response.ok)
@@ -287,6 +362,7 @@ async function checkAccess(
       call,
       run: place.run ?? null,
       watch,
+      calls,
     });
     // A full run limit stops neither the run nor its agent; another
     // project's credential says nothing about either.
@@ -295,9 +371,14 @@ async function checkAccess(
         reachRef(place.run, agent),
         !reply.run_stopped && !reply.paused && "caller" in result,
       );
-    return result;
+    return reply.calls_counted?.length
+      ? { ...result, mayHold: true as const }
+      : result;
   } catch {
-    return { accessRefusal: unavailable };
+    return {
+      accessRefusal: unavailable,
+      ...(calls.limits.length ? { mayHold: true as const } : {}),
+    };
   }
 }
 
@@ -309,29 +390,41 @@ async function checkAccess(
  */
 function unanswered(
   reach: Reach | null,
-  { agent, run }: { agent?: string; run?: string },
+  { agent, run, calls }: { agent?: string; run?: string; calls: Asked },
 ) {
   // A call in no run leaves no record of going ahead: it never does.
   if (!reach || !agent || !run) return { accessRefusal: unavailable };
   if (!reach.recentlyClear(reachRef(run, agent)))
     return { accessRefusal: unansweredReasons.unconfirmed };
-  const limits = unansweredRunLimits(reach.document);
+  // What this machine refuses itself, it refuses without an answer too.
+  if (calls.answer.refusal) return refusedHere(calls.answer);
+  const limits = unansweredRunLimits(
+    reach.document,
+    calls.limits.map(({ id }) => id),
+  );
   if (limits.holding)
     return { accessRefusal: unansweredReasons.runLimit(limits.holding) };
   return { caller: agent, unanswered: limits.allowed };
 }
 
-/** What a full run limit that only warns says, as the call goes ahead. */
-const warningOf = (access: AccessReply) =>
-  access.run_limit_warning
-    ? {
-        accessWarning: runLimitReason({
-          ...access.run_limit_warning,
-          mode: "warn",
-          connected: true,
-        }),
-      }
-    : {};
+/** A run limit's refusal the hook makes itself. */
+const refusedHere = ({ refusal, denial }: RunLimitAnswer) => ({
+  accessRefusal: refusal!,
+  ...(denial ? { accessDenial: denial } : {}),
+});
+
+/** What run limits that only warn say, as the call goes ahead. */
+function warningOf(access: AccessReply, here: RunLimitAnswer) {
+  const full = access.run_limit_warning
+    ? runLimitReason({
+        ...access.run_limit_warning,
+        mode: "warn",
+        connected: true,
+      })
+    : undefined;
+  const said = [full, here.warning].filter(Boolean).join("\n");
+  return said ? { accessWarning: said } : {};
+}
 
 /** The run limit the control plane found full for the call, and how it says so. */
 function fullRunLimit({ run_limit: full }: AccessReply) {
@@ -344,16 +437,21 @@ function fullRunLimit({ run_limit: full }: AccessReply) {
 }
 
 /**
- * Why the call is refused, if it is: a full run limit first, then a pause.
- * Watched, a full limit holds nothing back, and a pause, which a person
- * decided, still does.
+ * Why the call is refused, if it is: a full run limit first, then a pause,
+ * then a run limit that can't count it, or is full on this machine (`here`).
+ * Watched, a limit holds nothing back, and a pause, which a person decided,
+ * still does.
  */
-function refusalOf(access: AccessReply, watch: boolean) {
+function refusalOf(access: AccessReply, watch: boolean, here: RunLimitAnswer) {
   const full = fullRunLimit(access);
   if (full && !watch)
     return { accessRefusal: full.refusal, accessDenial: full.denial };
-  if (!access.paused)
-    return full ? { watchedDenial: pastLimit(full.refusal, full.denial) } : {};
+  if (!access.paused) {
+    const refusal = full?.refusal ?? here.refusal;
+    if (!refusal) return {};
+    if (!watch) return refusedHere(here);
+    return { watchedDenial: pastLimit(refusal, full?.denial ?? here.denial) };
+  }
   return {
     pausedAgents: access.paused_agents?.length
       ? access.paused_agents
@@ -366,7 +464,12 @@ function refusalOf(access: AccessReply, watch: boolean) {
 function accessResult(
   access: AccessReply,
   settings: Extract<HookConnection, { decide: "cloud" }>,
-  { call, run, watch }: { call: string; run: string | null; watch: boolean },
+  {
+    call,
+    run,
+    watch,
+    calls,
+  }: { call: string; run: string | null; watch: boolean; calls: Asked },
 ) {
   if (
     access.workspace !== settings.workspace ||
@@ -390,44 +493,61 @@ function accessResult(
       accessRefusal: stopRefusal(run, access.run_stopped),
       accessDenial: stopDenial(access.run_stopped),
     };
+  // Refused for another reason, nothing was counted, and nothing needs be.
+  const here =
+    access.run_limit || access.paused
+      ? calls.answer
+      : combined([
+          calls.answer,
+          notCounted(calls.limits, access.calls_counted),
+        ]);
   return {
     caller: access.agent,
     ...admission,
-    ...warningOf(access),
-    ...refusalOf(access, watch),
+    ...warningOf(access, here),
+    ...refusalOf(access, watch, here),
   };
 }
 
 /**
- * Tells the control plane a dispatch it counted has ended, so its place is
- * free now: at the dispatch's outcome, or, denied here after the control
+ * Tells the control plane a dispatch or call it counted has ended, so its
+ * place is free now: at its outcome, or, denied here after the control
  * plane admitted it, as a call that failed. Only a policy that counts
- * dispatches has any; never blocks the call.
+ * dispatches or calls has any; never blocks the call. A denied call's
+ * place is given back only if it may have one (`held`).
  */
 export async function endDispatch(
   stdin: string,
   input: {
     document: PolicyDocument;
-    access: (stdin: string) => Promise<unknown>;
-    denied?: boolean;
+    access: (stdin: string, timeoutMs?: number) => Promise<unknown>;
+    host: string;
+    now: Date;
+    denied?: { held: boolean };
   },
 ) {
-  if (
-    !runLimitsOf(input.document).some(
-      (limit) => limitCount(limit) === "dispatches",
-    )
-  )
-    return;
+  const dispatches = runLimitsOf(input.document).some(
+    (limit) => limitCount(limit) === "dispatches" && countedByServer(limit),
+  );
+  if (!dispatches && !sharedCallLimits(input.document).length) return;
   const event = parseEvent(stdin) as Record<string, unknown> | null;
   if (!event) return;
   const ended =
     input.denied && event.hook_event_name === "PreToolUse"
       ? { ...event, hook_event_name: "PostToolUseFailure" }
       : event;
-  if (!dispatchEnd(ended)) return;
+  const over =
+    (dispatches && dispatchEnd(ended)) ||
+    (input.denied?.held !== false &&
+      sharedCalls(ended, input).sent.ended === "call");
+  if (!over) return;
   try {
-    await input.access(JSON.stringify(ended));
+    await input.access(
+      JSON.stringify(ended),
+      // A denied call waits for this: only as long as it is worth.
+      input.denied ? GIVE_BACK_TIMEOUT_MS : undefined,
+    );
   } catch {
-    // Not given back now, its place runs out with its session's lease.
+    // Not given back now, its place ends with its turn or its lease.
   }
 }

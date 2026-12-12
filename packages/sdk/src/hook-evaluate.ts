@@ -38,6 +38,7 @@ import { told, type Observed } from "./hook-telemetry.ts";
 import { decideCall } from "./hook-decide-call.ts";
 import { reachOf, type Reach } from "./hook-unreachable.ts";
 import { homedir } from "node:os";
+import { countedByServer } from "./coordination-rules.ts";
 import { parseEvent, type LocalHookOptions } from "./local-hook.ts";
 import type { Environment } from "./run-key.ts";
 import type { Guards } from "./hook-setup.ts";
@@ -166,6 +167,7 @@ export async function evaluateHook(
     ? (item: Observed) => notices.push(item)
     : base.observe;
   const stops = connectedStops(evidence, input.settings);
+  const places: HeldPlaces = { denied: false };
   const prepare = prepareCalls({
     run,
     base: { ...base, observe, ...stops.options },
@@ -178,33 +180,74 @@ export async function evaluateHook(
     target,
     standing,
     reach,
+    places,
   });
+  const giveBack = () =>
+    target
+      ? endDenied(places.held ?? input.event.stdin, {
+          run,
+          access,
+          host: copilot ? "copilot" : base.host,
+          held: places.held !== undefined,
+        })
+      : undefined;
   const finish = (result: HookResult, patch: boolean) =>
     reportPatch(execution.finish(result, patch), notices, base.observe);
-  const decided = await decideForHost(
-    input.event,
-    guards.connections,
-    prepare,
-    finish,
-  );
+  let decided: HookResult;
+  try {
+    decided = await decideForHost(
+      input.event,
+      guards.connections,
+      prepare,
+      finish,
+    );
+  } catch (error) {
+    // Blocked, as it couldn't be decided: it won't run.
+    if (places.held) await giveBack();
+    throw error;
+  }
   await stops.tell((text) => io.writeError(text));
   // Denied after its touches were told: the change won't happen.
   await touches.settle(decided);
-  if (target && !copilot)
-    await endDenied(input.event.stdin, decided, run, access);
+  if ((!copilot || places.held) && (places.denied || deniesCall(decided)))
+    await giveBack();
   return answer(io, decided);
 }
 
-/** Denied after the control plane counted its dispatch: it won't run. */
-async function endDenied(
+/** What a call may hold at the control plane, and whether the policy denied it. */
+type HeldPlaces = {
+  /** The event of a call it may hold a place for, as its access check said. */
+  held?: string;
+  /** Denied by the policy, even when a watched call then goes ahead. */
+  denied: boolean;
+};
+
+/**
+ * Denied after the control plane counted its dispatch or call: it won't
+ * run. Watched, it runs uncounted, as on a machine: what audit mode counts
+ * is what enforcement would.
+ */
+const endDenied = (
   stdin: string,
-  decided: HookResult,
-  run: HookRun,
-  access: ReturnType<typeof accessChecks>,
-) {
-  if (deniesCall(decided))
-    await endDispatch(stdin, { document: run.document, access, denied: true });
-}
+  {
+    run,
+    access,
+    host,
+    held,
+  }: {
+    run: HookRun;
+    access: ReturnType<typeof accessChecks>;
+    host: string;
+    held: boolean;
+  },
+) =>
+  endDispatch(stdin, {
+    document: run.document,
+    access,
+    host,
+    now: run.now,
+    denied: { held },
+  });
 
 /** The access check of each call, which also beats for its session. */
 function hookAccess(
@@ -222,7 +265,8 @@ function hookAccess(
   return accessChecks(evidence, input.settings, run.values.agent, {
     host,
     env: input.env,
-    runLimited: runLimitsOf(run.document).length > 0,
+    runLimited: runLimitsOf(run.document).some(countedByServer),
+    now: run.now,
     keys: keysOf(run.document),
     document: run.document,
     reach: input.reach,
@@ -386,8 +430,9 @@ function prepareCalls(input: {
   /** Where telemetry budgets are asked about; undefined when watched. */
   standing: StandingTarget | null | undefined;
   reach: Reach | null;
+  places: HeldPlaces;
 }): PrepareTool {
-  const { run, base, env, access } = input;
+  const { run, base, env, access, places } = input;
   const limited = runLimitPlace(
     run,
     base,
@@ -408,11 +453,15 @@ function prepareCalls(input: {
       );
     };
     try {
-      const { accessWarning, ...caller } = await callerOf(
-        event,
-        await access(event),
-        { limited, run, standing: input.standing, env, reach: input.reach },
-      );
+      const { mayHold, ...checked } = await access(event);
+      if (mayHold) places.held = event;
+      const { accessWarning, ...caller } = await callerOf(event, checked, {
+        limited,
+        run,
+        standing: input.standing,
+        env,
+        reach: input.reach,
+      });
       claims = (caller as { dispatchClaims?: string[] }).dispatchClaims;
       return await decideCall(event, input, {
         caller,
@@ -421,6 +470,9 @@ function prepareCalls(input: {
           decided = true;
         },
         giveBack,
+        denied: () => {
+          places.denied = true;
+        },
       });
     } catch (error) {
       giveBack();

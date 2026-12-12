@@ -2,6 +2,7 @@ import "server-only";
 import {
   ACTIVE_LEASE_SECONDS,
   DISPATCH_LEASE_SECONDS,
+  type CallsEnded,
   type HeartbeatEvent,
 } from "@/contracts/v1/coordination";
 import type { RuntimeContext } from "@/server/db/context";
@@ -24,6 +25,12 @@ export type Beat = {
   dispatch?: boolean;
   /** A SessionStart that resumes the session in a new process. */
   resume?: boolean;
+  /** The ids of the limits that count calls this one matches; none: []. */
+  calls?: string[];
+  /** The subagent the event is of, hashed; none for the main agent. */
+  subagent?: string;
+  /** What the event ends of the calls its session holds. */
+  ended?: CallsEnded;
 };
 
 /**
