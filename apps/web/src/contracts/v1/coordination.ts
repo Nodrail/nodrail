@@ -61,6 +61,25 @@ export const sessionRef = z.string().regex(/^[0-9a-f]{32}$/);
 export const pathDigest = z.string().regex(/^[0-9a-f]{64}$/);
 const ruleKey = z.string().regex(/^[a-z0-9][a-z0-9_-]{0,62}$/);
 
+/**
+ * The access check's `calls`: the ids of the run limits that count calls
+ * this one matches, comma-separated; empty when it matches none. Never what
+ * the call runs.
+ */
+export const matchedCalls = z
+  .string()
+  .max(1_300)
+  .transform((text) => (text === "" ? [] : text.split(",")))
+  .pipe(z.array(ruleKey).max(20));
+/** A subagent as Nodrail names it: the host's id for it, hashed. */
+export const subagentRef = sessionRef;
+/**
+ * The access check's `ended`: what its event ends of the calls its session
+ * holds places for, as the hook's host adapter says.
+ */
+export const callsEnded = z.enum(["call", "turn", "subagent", "session"]);
+export type CallsEnded = z.infer<typeof callsEnded>;
+
 /** `POST /api/v1/runtime/touches`: the paths a call changes, as digests. */
 export const touchesBody = z
   .object({

@@ -9,9 +9,12 @@ import {
   runtimeAgent,
 } from "@/contracts/v1/runtime";
 import {
+  callsEnded,
   heartbeatEvents,
+  matchedCalls,
   runKeyText,
   sessionRef,
+  subagentRef,
 } from "@/contracts/v1/coordination";
 import { AppError, parseInput, type RuntimeContext } from "@/server/db/context";
 import { coordinateRun } from "@/server/modules/coordination";
@@ -146,21 +149,23 @@ function readPlace(query: URLSearchParams) {
         z.literal("1").optional(),
         query.get("dispatch") ?? undefined,
       ) === "1",
+    /** `calls=<id>,<id>`: the limits that count calls this one matches. */
+    calls: parseInput(
+      matchedCalls.optional(),
+      query.get("calls") ?? undefined,
+    ),
+    subagent: parseInput(
+      subagentRef.optional(),
+      query.get("subagent") ?? undefined,
+    ),
+    ended: parseInput(callsEnded.optional(), query.get("ended") ?? undefined),
   };
 }
 
 /** What the answer says of the call's run: its stop, and its run limit. */
 async function runAnswer(
   context: RuntimeContext,
-  {
-    run,
-    session,
-    event,
-    keys: sent,
-    brief,
-    dispatch,
-    resume,
-  }: ReturnType<typeof readPlace>,
+  { run, session, keys: sent, ...beat }: ReturnType<typeof readPlace>,
   pinned: {
     call: string | undefined;
     digest: string | null;
@@ -176,7 +181,7 @@ async function runAnswer(
   const coordinated = await coordinateRun(
     context,
     run && session
-      ? { run, session, event, call, keys, brief, dispatch, resume }
+      ? { ...beat, run, session, call, keys }
       : null,
     { ...admission, refused: admission.refused || !!stopped },
   );

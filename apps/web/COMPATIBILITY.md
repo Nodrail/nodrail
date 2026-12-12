@@ -57,8 +57,9 @@ The `SharedLimitsAndSignedAnswers` migration adds `active_calls`,
 `unanswered_calls` and `workspace_signing_keys`, and columns for evidence
 about a key to `contract_events`, `evidence_bindings` and
 `evidence_requirements`. It only adds, so it runs while the server before it
-is still serving, and that server reads and writes as it did afterwards. This
-server makes no decision from any of it, and lists no new feature.
+is still serving, and that server reads and writes as it did afterwards. Of
+it, this server decides only [limits that count calls](#run-limits-that-count-calls),
+from `active_calls`.
 
 - **Run the migration before deploying this server.** Its retention and its
   coordination sweep read the new tables, and fail without them.
@@ -220,6 +221,34 @@ sessions | dispatches` says what it counts, implied by `per` when left
   are carried into it once, then deleted. A hook from before this revision
   can't see the new store: update every hook of a clone together. `nodrail dispatch` is now
   `nodrail leases list | release <ref> --confirm-ended`.
+
+## Run limits that count calls
+
+This server lists the feature `limit.calls`: it counts `count: calls` across
+a project or an environment, and takes a policy with a limit
+`across: machine`, which the hook counts. It needs no migration beyond
+`SharedLimitsAndSignedAnswers`. It still refuses `wait`.
+
+- The access check reads three more parameters. `calls` is the ids of the
+  limits a call matches, comma-separated and empty for none; `subagent` is
+  `sha256(<the host's id>)[0:32]`; `ended` is what an event ends of its
+  session's calls: `call`, `turn`, `subagent` or `session`. Nothing names
+  what the call runs.
+- It answers `calls_counted`, the limits named that it decided, unless one
+  is full (`run_limit`).
+- Each place is a row of `active_calls`, unique by installation, call and
+  limit, taken under the same lock as every limit's. It is held until its
+  hook says it ended, its session ends, or 10 minutes have passed.
+- **An older hook with this server:** one below engine level 12 refuses the
+  policy. One that knows the level but not `calls` is refused at each tool
+  call (`INVALID_INPUT`, told to update), as its silence could hide a call
+  the limit matches. Update the hooks before publishing such a limit.
+- **This hook with an older server:** `apply` and `rules push` refuse to
+  publish the limit to a server that doesn't list `limit.calls`. If the
+  server is rolled back under a published one, it ignores `calls` and
+  answers no `calls_counted`, so the hook denies each call the limit matches.
+- **To roll back the server,** publish a policy without such limits first.
+  The rows left run out within 10 minutes.
 
 ## The step query
 

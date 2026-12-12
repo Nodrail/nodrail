@@ -1,11 +1,12 @@
 import "server-only";
 import { AppError, type RuntimeContext } from "@/server/db/context";
 import { admitRun, limitsRuns } from "./admission";
+import { endCalls } from "./calls";
 import { endDispatches, heartbeat, type Beat } from "./heartbeat";
 
 /**
  * The access check's part in coordination: what ended gives back its
- * dispatches' places, then the call's admission under the policy's run
+ * dispatches' and calls' places, then the call's admission under the policy's run
  * limits, then the session's heartbeat. Only a run let in is
  * recorded as active: a refused run (a full run limit, or a paused agent,
  * which is denied anyway and so takes no slot) does no work, so it is
@@ -32,8 +33,9 @@ export async function coordinateRun(
   }
   // Whatever this call's answer, what has ended gives its place back.
   await endDispatches(context, beat);
+  await endCalls(context, beat);
   const admitted = pinned.refused
-    ? { refused: null, warned: null }
+    ? { refused: null, warned: null, calls: [] }
     : await admitRun(context, beat, pinned);
   const run_limit = admitted.refused;
   if (beat.event === "SessionEnd" || (!pinned.refused && !run_limit))
@@ -42,5 +44,8 @@ export async function coordinateRun(
   return {
     run_limit,
     ...(admitted.warned ? { run_limit_warning: admitted.warned } : {}),
+    ...(beat.calls && !pinned.refused && !run_limit
+      ? { calls_counted: admitted.calls }
+      : {}),
   };
 }
