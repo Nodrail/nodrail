@@ -76,6 +76,8 @@ export type PolicyIssue = {
 };
 export type CompiledRule = {
   id: string;
+  /** The id its entry has, when it compiled to several under others. */
+  declared?: string;
   name: string;
   description: string | null;
   tags: string[];

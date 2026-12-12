@@ -10,8 +10,8 @@ const escapeControls = (text: string, keep: ReadonlySet<string>) =>
   ).join("");
 
 /**
- * Text from the server as plain characters. Agents choose resource ids and
- * members choose names, so a control character in them could move the cursor
+ * Text from the server or a run ledger as plain characters. Agents choose
+ * resource, file and branch names and members choose names, so a control character in them could move the cursor
  * or rewrite what a terminal or a prompt shows before someone decides.
  */
 export const visible = (text: string) => escapeControls(text, new Set());

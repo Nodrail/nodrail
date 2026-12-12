@@ -47,7 +47,9 @@ export async function sessionHeartbeat(
   const { accessRefusal, accessWarning } = await access(session.stdin);
   const local = limited ? runLimitGate(session.stdin, limited) : {};
   if (!session.start) return allowQuietly;
-  const said = accessRefusal ?? local.refusal ?? accessWarning ?? local.warning;
+  // Watched, a full limit denies none of its calls, so none is announced.
+  const full = limited?.watch ? undefined : local.refusal;
+  const said = accessRefusal ?? full ?? accessWarning ?? local.warning;
   if (!said) return (await standing()) ?? allowQuietly;
   return {
     stdout: JSON.stringify({

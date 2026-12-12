@@ -106,7 +106,7 @@ The export is one ordinary rules file. Check it like any other with `nodrail pol
 
 ## Bring Nodrail to an existing repository
 
-A repository that already has Claude Code, Codex or Copilot setup (agents, hooks, plugins, MCP servers) can run Nodrail in audit mode first. Audit mode needs no server and blocks nothing. `nodrail plan` in such a repository, before there is a `nodrail.yaml`, says so and prints these commands:
+A repository that already has Claude Code, Codex or Copilot setup (agents, hooks, plugins, MCP servers) can run Nodrail in audit mode first. Audit mode needs no server, and the policy blocks nothing in it ([what still blocks](objects/connect.md#what-still-blocks-in-audit-mode)). `nodrail plan` in such a repository, before there is a `nodrail.yaml`, says so and prints these commands:
 
 ```sh
 nodrail import --watch --yes     # nodrail.yaml from your agents, with connect: { decide: local, enforce: watch }
@@ -117,11 +117,13 @@ nodrail apply                    # installs the hook beside your own hooks
 Then work as usual. Your own hooks stay, and Nodrail's hook runs beside them. When the policy would deny a call, the call goes ahead and the hook records it. The ledger keeps the call as it happened: a write counts as a change, and the budgets it used stay used. Then read what would have been blocked:
 
 ```sh
-nodrail runs audit               # by rule: calls, agents, operations; --since 24h|7d|30d, --json
+nodrail runs audit               # by rule, which calls and how often; --since 24h|7d|30d, --json
 nodrail plan                     # "Audit: N calls would have been denied in the last 7 days"
 ```
 
-Tune the policy until the audit shows only calls you mean to block. Then switch to enforcement and apply again:
+The audit names each call as far as a rule would match it, such as `git push ×12` or `src/app.ts ×3`, so you can write the rules your agents need. It lists what the policy said when each call was made: changing the policy doesn't re-judge past calls, so their count stays until they leave the window. After a change, lock and apply, work for a while, then read only the new calls with `--since 24h`.
+
+When the new calls it lists are only ones you mean to block, switch to enforcement and apply again:
 
 ```sh
 nodrail connect --local          # enforce: on, and the lock records it
@@ -663,9 +665,9 @@ the run limits and shared budgets it needs are marked `unreachable: allow`
 (see [When the control plane can't answer](objects/connect.md#when-the-control-plane-cant-answer)). When the
 policy can't be fetched, the hook uses a verified cached copy whose digest
 matches the lock. A missing cache, a mismatched live policy or a rejected credential
-blocks a tool call in enforcement mode. With a verified watch configuration,
-the hook records the evaluation failure locally under
-`~/.nodrail/watch-audit/` and lets the host handle ordinary calls. The setup
+blocks a tool call, in watch mode too: without an answer the hook can't tell
+whether the run is stopped. Watch mode also records the failure locally under
+`~/.nodrail/watch-audit/`. The setup
 guard still protects hook-owned files in watch mode. If the connection
 configuration cannot be verified against the repository lock, the hook
 refuses the call. Use `nodrail status` to read the result of the most recent

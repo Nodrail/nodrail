@@ -49,6 +49,8 @@ export type HookRun = {
     evidence?: string;
   };
   document: PolicyDocument;
+  /** The declared id of each rule and gate compiled under another. */
+  declared?: ReadonlyMap<string, string>;
   policyDigest?: string | null;
   now: Date;
   paths: string[];
@@ -67,6 +69,7 @@ export type HookIo = {
 
 type RepositoryPolicy = {
   document: PolicyDocument;
+  declared?: ReadonlyMap<string, string>;
   policyDigest: string | null;
 };
 type LoadRepositoryPolicy = () => Promise<RepositoryPolicy | null>;
@@ -270,6 +273,7 @@ async function effectivePolicy(
   if (connected?.document)
     return {
       document: connected.document,
+      declared: connected.declared,
       policyDigest: connected.digest ?? null,
     };
   try {

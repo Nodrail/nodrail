@@ -18,7 +18,9 @@ import { guardFinding } from "./loop-guard.ts";
 import { stopReason } from "./run-stop.ts";
 import type { Step } from "./run-steps.ts";
 import type { RunEvent } from "./runs.ts";
-import type { WatchedReason } from "./run-watched.ts";
+import type { WatchedDenial, WatchedReason } from "./run-watched.ts";
+import { denialRule } from "./host-denial.ts";
+import { watchedCall } from "./watched-call.ts";
 
 type Event = Record<string, unknown>;
 type Decision = NonNullable<ReturnType<typeof judgeToolCall>["decision"]>;
@@ -80,6 +82,8 @@ export function actionEntry(
     ahead: boolean;
     /** The policy would have denied it, and it went ahead because the hook only watches. */
     watched?: boolean;
+    /** The run limit, contract or path lock it went past, if that came first. */
+    past?: WatchedDenial | null;
   },
 ): Extract<RunEvent, { type: "action" }> {
   const { key, step, action, decision, ahead, watched } = call;
@@ -121,12 +125,23 @@ const WATCHED_REASON: Record<Decision["reason"], WatchedReason> = {
 
 /**
  * What enforcement would have done with a watched call that went ahead: the
- * rule, gate, budget or guard that would have denied it, and why.
+ * rule, gate, budget, guard, limit or lock that would have denied it, under
+ * the id the person declared, why, and which call it was.
  */
 export function watchedEntry(
   action: Extract<RunEvent, { type: "action" }>,
   decision: Decision,
+  {
+    past,
+    call,
+    declared,
+  }: {
+    past?: WatchedDenial | null;
+    call?: string | null;
+    declared?: LocalHookOptions["declared"];
+  } = {},
 ): Extract<RunEvent, { type: "run.watched" }> {
+  const id = decision.matchedRuleId;
   return {
     type: "run.watched",
     step: action.step,
@@ -135,9 +150,18 @@ export function watchedEntry(
     ...(action.key ? { key: action.key } : {}),
     tool: action.tool,
     operation: action.operation,
-    outcome: decision.outcome === "none" ? "none" : "deny",
-    rule: decision.matchedRuleId ?? null,
-    reason: WATCHED_REASON[decision.reason],
+    ...(past
+      ? {
+          outcome: "deny",
+          rule: (past.denial && denialRule(past.denial)) ?? null,
+          reason: past.reason,
+        }
+      : {
+          outcome: decision.outcome === "none" ? "none" : "deny",
+          rule: id && (declared?.get(id) ?? id),
+          reason: WATCHED_REASON[decision.reason],
+        }),
+    ...(call ? { call } : {}),
   };
 }
 
@@ -216,7 +240,7 @@ export function resultEntry(
 export function recordCall(
   event: Event,
   options: LocalHookOptions,
-  { directory, run }: { directory: string; run: string },
+  { directory, run, cwd }: { directory: string; run: string; cwd: string },
   {
     call,
     tell,
@@ -228,7 +252,16 @@ export function recordCall(
   const entry = actionEntry(event, options, call);
   // Before its action, so a reader that meets the action knows already.
   // Never told: it is this machine's audit, not the run's history.
-  if (call.watched) record(directory, run, watchedEntry(entry, call.decision));
+  if (call.watched)
+    record(
+      directory,
+      run,
+      watchedEntry(entry, call.decision, {
+        past: call.past,
+        call: watchedCall(call.action, cwd),
+        declared: options.declared,
+      }),
+    );
   if (call.ahead && options.unanswered)
     record(directory, run, unreachableEntry(entry, options.unanswered));
   record(directory, run, entry);
