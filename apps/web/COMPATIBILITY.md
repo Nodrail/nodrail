@@ -51,6 +51,20 @@ group steps by revision or show what a job read. A reported span's
 `nodrail.agent.revision` is sent to any server; an older one drops it. Run
 the `InputsAndRevisions` migration before upgrading the server.
 
+## Engine level 13 and the tables it builds on
+
+The `SharedLimitsAndSignedAnswers` migration adds `active_calls`,
+`unanswered_calls` and `workspace_signing_keys`, and columns for evidence
+about a key to `contract_events`, `evidence_bindings` and
+`evidence_requirements`. It only adds, so it runs while the server before it
+is still serving, and that server reads and writes as it did afterwards. This
+server makes no decision from any of it, and lists no new feature.
+
+An engine below level 13 refuses a rule file or a lock that asks for it, and
+its hook then blocks every call: update the CLI and the hook on each machine
+before locking a policy that uses the level. Reverting the migration removes
+evidence about a key, and the pins that read it, with the columns.
+
 ## Evidence pinned to a local producer
 
 A project that declares `checks:` in nodrail.yaml locks a policy with a
