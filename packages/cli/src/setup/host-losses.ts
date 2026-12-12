@@ -81,9 +81,10 @@ export function uncountedDispatches(
 }
 
 /**
- * Codex has no PostToolUseFailure: a call a limit counts that fails keeps
- * its place until its turn ends or its lease runs out (10 minutes). Said
- * in advance, never found out.
+ * Codex reports how a command exited, whatever the code, but nothing for a
+ * call that was rejected, interrupted or couldn't start, or a command still
+ * running when its turn ends (seen live on 0.174.0): its place is held until
+ * its lease runs out (10 minutes). Said in advance, never found out.
  */
 export function codexCallNotes(document: PolicyDocument | null) {
   if (!document) return [];
@@ -91,6 +92,6 @@ export function codexCallNotes(document: PolicyDocument | null) {
     .filter((limit) => limitCount(limit) === "calls")
     .map(
       ({ id }) =>
-        `Run limit ${id} counts calls, and Codex doesn't report a failed call: one that fails keeps its place until its turn ends or for 10 minutes.`,
+        `Run limit ${id} counts calls. On Codex, a call that is rejected, interrupted or can't start, or a command still running when its turn ends, keeps its place for 10 minutes from its start, unless the agent waits for the command to finish.`,
     );
 }
