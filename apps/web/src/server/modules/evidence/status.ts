@@ -16,7 +16,8 @@ import {
 } from "@/server/db/context";
 import type { RuntimeContext } from "@/server/db/runtime-context";
 import { requirePolicyOwnership } from "@/server/modules/runtime/policy-revision";
-import { evidenceShortfall } from "./shortfall";
+import { keyValueDigest } from "./key-subject";
+import { evidenceShortfall, type EvidenceSubject } from "./shortfall";
 
 /**
  * `GET /api/v1/evidence/status`: whether `externally-verified`
@@ -25,10 +26,15 @@ import { evidenceShortfall } from "./shortfall";
  * gate and index; a caller can name nothing else, so the answer can't be
  * used to probe values the projection withholds. An unpublished revision
  * or an unknown requirement is `NOT_FOUND`, which the hook reads as unmet.
+ *
+ * A requirement with a key, an age or a count answers only a hook that says
+ * it asks about one (`feature`), and says so back: an older hook, or one
+ * asking about another requirement, is never told it is met by less.
  */
 
 const pinnedRow = z.object({
   environment_id: z.string(),
+  project_id: z.string(),
   evidence: z.string(),
   authority: z.enum([
     "agent-reported",
@@ -38,7 +44,9 @@ const pinnedRow = z.object({
   where: z.array(compiledCondition),
   contract_digest: z.string(),
   verifiers: z.array(z.string()),
-  by_history: z.boolean(),
+  subject_key: z.string().nullable(),
+  max_age_seconds: z.number().nullable(),
+  min_count: z.number().nullable(),
 });
 
 /**
@@ -85,10 +93,9 @@ async function pinnedStatus(
   const pins = parseRows(
     pinnedRow,
     await scope.manager.query(
-      `SELECT r.environment_id, r.evidence, r.authority, r."where",
-              b.contract_digest, b.verifiers,
-              (r.subject_key IS NOT NULL OR r.max_age_seconds IS NOT NULL
-               OR r.min_count IS NOT NULL) AS by_history
+      `SELECT r.environment_id, r.project_id, r.evidence, r.authority,
+              r."where", r.subject_key, r.max_age_seconds, r.min_count,
+              b.contract_digest, b.verifiers
        FROM nodrail.evidence_requirements r
        JOIN nodrail.evidence_bindings b
          ON b.workspace_id = r.workspace_id
@@ -116,14 +123,11 @@ async function pinnedStatus(
     ),
   );
   const [pin] = pins;
-  // A key, an age or a count isn't read here yet, and the latest evidence
-  // about a revision would answer for less than the requirement asks. Not
-  // found is what a hook reads as unmet.
-  if (!pin || pins.some((each) => each.by_history))
-    throw new AppError("NOT_FOUND");
+  if (!pin) throw new AppError("NOT_FOUND");
+  const subject = subjectAsked(scope.workspaceId, pins, query);
   // One revision digest is one content; it may be published to several
   // environments, and evidence submitted to any of them counts.
-  return evidenceShortfall(
+  const status = await evidenceShortfall(
     scope,
     [...new Set(pins.map((p) => p.environment_id))],
     {
@@ -133,7 +137,47 @@ async function pinnedStatus(
       contractDigest: pin.contract_digest,
       verifiers: pin.verifiers,
       projectScoped: projectId !== null,
+      maxAgeSeconds: pin.max_age_seconds,
+      count: pin.min_count,
     },
-    query.subject,
+    subject,
   );
+  return query.feature ? { ...status, feature: query.feature } : status;
+}
+
+/**
+ * What the question is about, when it asks for what the requirement reads;
+ * refused otherwise, so a hook that doesn't read keys, ages and counts, or a
+ * requirement that changed, is never answered for less than it asks.
+ */
+function subjectAsked(
+  workspaceId: string,
+  pins: z.infer<typeof pinnedRow>[],
+  { feature, subject, key_value: value }: EvidenceStatusQuery,
+): EvidenceSubject {
+  if ((subject === undefined) === (value === undefined))
+    throw new AppError("INVALID_INPUT");
+  const [pin] = pins;
+  const key = pin!.subject_key;
+  const byHistory =
+    key !== null || pin!.max_age_seconds !== null || pin!.min_count !== null;
+  const projects = new Set(pins.map((each) => each.project_id));
+  if (
+    byHistory !== (feature !== undefined) ||
+    (key === null) !== (value === undefined) ||
+    // A key's value is one project's: the same lock in two says nothing of whose.
+    (key !== null && projects.size > 1)
+  )
+    throw new AppError("NOT_FOUND");
+  return key !== null
+    ? {
+        key,
+        digest: keyValueDigest({
+          workspaceId,
+          projectId: pin!.project_id,
+          key,
+          value: value!,
+        }),
+      }
+    : { revision: subject! };
 }

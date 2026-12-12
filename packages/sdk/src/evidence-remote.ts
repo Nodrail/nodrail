@@ -4,13 +4,15 @@
 // condition sent from here, so nothing here can probe unreported fields.
 // Offline, unpublished, a token without `read`, a timeout or an error all
 // leave the requirement unmet with the reason. A positive answer is cached
-// for at most 5 minutes per (requirement, subject); a negative one never.
+// for at most 5 minutes per (requirement, subject); a negative one never,
+// and neither one read by key, age or count: it can stop being true sooner.
 // Node only.
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { evidenceDirectory } from "./evidence.ts";
+import { EVIDENCE_KEYED_FEATURE } from "./evidence-feature.ts";
 import { replaceFile } from "./replace-file.ts";
 import type { RemoteStatus } from "./run-evidence.ts";
 
@@ -28,7 +30,18 @@ export type RemoteConfig = {
   timeoutMs?: number;
 };
 
-export type RemoteAsk = { gate: string; index: number; subject: string };
+/**
+ * One requirement to ask about. `subject` is the work's revision, or with
+ * `value` this run's value of the key it reads. `history`: the requirement
+ * reads a key, an age or a count, which the server must say it judged.
+ */
+export type RemoteAsk = {
+  gate: string;
+  index: number;
+} & (
+  | { subject: string; value?: undefined; history?: boolean }
+  | { subject?: undefined; value: string; history: true }
+);
 
 /**
  * Cloud's `EvidenceStatusDto`, mirrored from Cloud's evidence contract:
@@ -46,6 +59,8 @@ const status = z.object({
     })
     .nullable(),
   received_at: z.string().max(64).nullable(),
+  /** What the server judged beyond the latest about a revision. */
+  feature: z.string().max(64).optional(),
 });
 
 const unmet = (reason: string): RemoteStatus => ({
@@ -71,6 +86,27 @@ function safeUrl(url: string) {
   }
 }
 
+/** What Cloud answered, or why it counts as none. */
+async function answerOf(
+  response: Response,
+  ask: RemoteAsk,
+): Promise<RemoteStatus> {
+  if (response.status === 401 || response.status === 403)
+    return unmet("unauthorized");
+  if (response.status === 404) return unmet("unpublished");
+  // A server from before evidence.keyed refuses the question.
+  if (ask.history && (response.status === 400 || response.status === 422))
+    return unmet("unsupported");
+  if (!response.ok) return unmet("error");
+  const parsed = status.safeParse(await response.json());
+  if (!parsed.success) return unmet("error");
+  const { feature, ...answer } = parsed.data;
+  // One that answers without reading the key, age or count said nothing.
+  return ask.history && feature !== EVIDENCE_KEYED_FEATURE
+    ? unmet("unsupported")
+    : answer;
+}
+
 /** Asks Cloud about one requirement; never throws. */
 export async function fetchEvidenceStatus(
   config: RemoteConfig,
@@ -81,7 +117,10 @@ export async function fetchEvidenceStatus(
     workspace_revision: config.workspaceRevision,
     gate: ask.gate,
     requirement: String(ask.index),
-    subject: ask.subject,
+    ...(ask.history ? { feature: EVIDENCE_KEYED_FEATURE } : {}),
+    ...(ask.value === undefined
+      ? { subject: ask.subject }
+      : { key_value: ask.value }),
   });
   const base = config.url.replace(/\/$/, "");
   try {
@@ -93,12 +132,7 @@ export async function fetchEvidenceStatus(
         redirect: "error",
       },
     );
-    if (response.status === 401 || response.status === 403)
-      return unmet("unauthorized");
-    if (response.status === 404) return unmet("unpublished");
-    if (!response.ok) return unmet("error");
-    const parsed = status.safeParse(await response.json());
-    return parsed.success ? parsed.data : unmet("error");
+    return await answerOf(response, ask);
   } catch {
     return unmet("offline");
   }
@@ -166,7 +200,7 @@ export async function remoteStatuses(
   const missing: RemoteAsk[] = [];
   const scope = cacheScope(config);
   for (const ask of asks) {
-    const hit = cache[cacheKey(scope, ask)];
+    const hit = ask.history ? undefined : cache[cacheKey(scope, ask)];
     if (hit?.status.met && now - hit.at < POSITIVE_CACHE_MS)
       found.set(`${ask.gate}#${ask.index}`, hit.status);
     else missing.push(ask);
@@ -178,7 +212,7 @@ export async function remoteStatuses(
   missing.forEach((ask, index) => {
     const answer = answers[index]!;
     found.set(`${ask.gate}#${ask.index}`, answer);
-    if (answer.met) {
+    if (answer.met && !ask.history) {
       cache[cacheKey(scope, ask)] = { at: now, status: answer };
       changed = true;
     }

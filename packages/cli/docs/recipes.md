@@ -462,7 +462,9 @@ in [A gate backed by evidence](#a-gate-backed-by-evidence). An approval for
 another ticket, or one older than the hour, doesn't open the gate. The result
 proves what the script saw, so the script is part of what you trust: keep it
 out of the agent's reach with a rule on its path, or call a command the agent
-can't change.
+can't change. For an approval the agent's machine can't produce, have CI send it
+and require `authority: externally-verified` (engine level 13): see
+[Evidence about a key](evidence.md#evidence-about-a-key).
 
 ## A mutex for heavy jobs
 
