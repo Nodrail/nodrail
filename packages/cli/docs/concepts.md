@@ -90,9 +90,11 @@ Every object has a page in [Objects](objects/README.md), with its fields, exampl
 
 ### Audit mode
 
-`connect: { decide: local, enforce: watch }` runs the loop without blocking anything and without a server. The hook decides each call as it would in enforcement mode. When the policy would deny a call, the hook lets it go ahead and records two entries in the run ledger: what happened, which is the call with its real `change` and the budgets it used, and a `run.watched` entry saying what enforcement would have done and why (`rule`, `gate`, `budget`, `guard` or `unmatched`). `nodrail runs audit` groups those entries by rule. `nodrail plan` on a watched project prints how many calls would have been denied in the last 7 days. Three things still hold in audit mode:
+`connect: { decide: local, enforce: watch }` runs the loop without a server, and the policy blocks nothing. The hook decides each call as it would in enforcement mode. When the policy would deny a call, the hook lets it go ahead and records two entries in the run ledger: what happened, which is the call with its real `change` and the budgets it used, and a `run.watched` entry saying what enforcement would have done and why (`rule`, `gate`, `budget`, `guard`, `limit`, `path_lock` or `unmatched`). A full run limit is one of them: the call goes ahead at once, without the limit's `wait`. `nodrail runs audit` groups those entries by rule and names the calls. `nodrail plan` on a watched project prints how many calls would have been denied in the last 7 days. These still hold in audit mode, because they aren't the policy's to decide:
 
-- The setup guard still denies an agent's edit to the hook's own files.
+- A stopped run and a paused agent are still denied. So is a call when the hook can't tell whether its run is stopped: a connected server that doesn't answer, or a run ledger that can't be read.
+- The setup guard still denies an agent's edit to the hook's own files and to the data of your connections.
+- A connection that doesn't match the lock, or a credential of another project, still denies every call.
 - The lock pins the mode, so an agent can't switch a project to watch.
 - `plan --require-active` fails, because the policy isn't enforced.
 

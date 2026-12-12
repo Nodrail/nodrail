@@ -129,7 +129,7 @@ Validate the pack you chose with `nodrail-policy validate read-only.yaml` or `no
 
 ### Try it in audit mode first
 
-In a project set up with `nodrail plan` and `nodrail apply`, audit mode lets every ordinary call go ahead while you see what the agents do, with no server or account:
+In a project set up with `nodrail plan` and `nodrail apply`, audit mode lets every call the policy would deny go ahead while you see what the agents do, with no server or account:
 
 ```yaml nodrail.yaml
 kind: nodrail.project/v1
@@ -140,7 +140,7 @@ connect:
   enforce: watch
 ```
 
-Lock and apply, work as usual, then run `nodrail runs audit` to see what the policy would have denied, grouped by rule. Switch to `enforce: on` when the policy fits. See [Audit mode](../../cli/docs/objects/connect.md#audit-mode-no-server).
+Lock and apply, work as usual, then run `nodrail runs audit` to see which calls the policy would have denied, grouped by rule. Switch to `enforce: on` when the policy fits. See [Audit mode](../../cli/docs/objects/connect.md#audit-mode-no-server).
 
 ## Gate commands in scripts
 

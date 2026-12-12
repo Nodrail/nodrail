@@ -422,11 +422,12 @@ In audit mode (`connect: { decide: local, enforce: watch }` in `nodrail.yaml`), 
   "operation": "command.run",
   "outcome": "deny",
   "rule": "no-push-args",
-  "reason": "rule"
+  "reason": "rule",
+  "call": "git push"
 }
 ```
 
-`reason` is `rule`, `gate`, `budget`, `guard` or `unmatched` (no rule matched). `rule` is the id that would have denied the call, or null. `nodrail runs audit` groups these entries. They are records and decide no call. Readers from before `run.watched` skip it, as they skip every `run.*` type they don't know.
+`reason` is `rule`, `gate`, `budget`, `guard`, `limit` (a run limit was full, or couldn't count the call), `path_lock` (held by another run, or it couldn't be asked for) or `unmatched` (no rule matched). `rule` is the id that would have denied the call, or null. `call` says which call it was, as far as a rule would match it: a command's program and subcommand, a file's path in the project, a subagent or skill, a web address's host. It never holds an argument's value, it is never sent to a control plane, and it is missing when `tool` and `operation` say it all, and in older records. `nodrail runs audit` groups these entries. They are records and decide no call. Readers from before `run.watched` skip it, as they skip every `run.*` type they don't know.
 
 ### Calls that went ahead unanswered
 
