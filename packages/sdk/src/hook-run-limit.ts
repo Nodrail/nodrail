@@ -252,8 +252,9 @@ function countHere(
   let wait: LimitWait | null;
   let at = place.now;
   let stores: LeaseStore[];
-  const ledger = ledgerDirectory(cwd, place.env);
+  let ledger: string;
   try {
+    ledger = ledgerDirectory(cwd, place.env);
     stores = leaseStores(cwd, place.env, countsOnMachine(limits));
     const base = {
       session: named.session,

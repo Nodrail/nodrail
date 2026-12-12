@@ -24,7 +24,7 @@ const shape = z.object({
     z.object({
       limit: z.string().min(1).max(63),
       /** How long the call held its slot: from its start to its outcome. */
-      ms: z.number().nonnegative(),
+      ms: z.number().nonnegative().max(KEPT_MS),
       /** When it ended. */
       at: z.iso.datetime(),
     }),
@@ -41,7 +41,9 @@ export function callDurations(directory: string, now: Date): CallDuration[] {
     if (statSync(file).size > MAX_BYTES) return [];
     return shape
       .parse(JSON.parse(readFileSync(file, "utf8")))
-      .calls.filter(({ at }) => now.getTime() - Date.parse(at) < KEPT_MS);
+      .calls.filter(
+        ({ at }) => Math.abs(now.getTime() - Date.parse(at)) < KEPT_MS,
+      );
   } catch {
     // None yet, or not a file nodrail wrote: the estimate does without it.
     return [];
@@ -61,8 +63,8 @@ export function keepDurations(
   const at = now.toISOString();
   const took = ended.flatMap(({ limit, started_at }) => {
     const ms = now.getTime() - Date.parse(started_at);
-    // Negative: the clock went back.
-    return ms >= 0 ? [{ limit, ms, at }] : [];
+    // Out of range: the clock moved meanwhile.
+    return ms >= 0 && ms <= KEPT_MS ? [{ limit, ms, at }] : [];
   });
   if (!took.length) return;
   const counted = new Map<string, number>();

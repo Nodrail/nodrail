@@ -46,7 +46,8 @@ export function waitFor(
 /**
  * What the last admission may still wait for the store's lock past the
  * wait itself. The whole gate fits in at most MAX_WAIT_SECONDS plus this and
- * the moment recording the wait may take (record-wait.ts), well inside the tightest host's hook limit with the run lock's wait
+ * the half second recording the wait may take (record-wait.ts), well inside
+ * the tightest host's hook limit with the run lock's wait
  * (coordination-rules.ts).
  */
 export const WAIT_MARGIN_MS = 1000;

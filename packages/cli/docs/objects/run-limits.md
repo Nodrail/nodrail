@@ -101,7 +101,7 @@ A limit that counts calls or dispatches keeps how long its last 20 calls took, f
 
 With fewer than 3 calls to go by, or a holder that has run longer than all of them, the refusal says it doesn't know: `This call waited 5 s for a slot. Retry after 5 s or more: too few recent calls say when a slot frees.`
 
-The times are in `durations.json`, beside the limit's leases: each names the limit, its length and when it ended, and goes after 30 days. Only an outcome adds one, so a killed call, or a failed one on Codex, adds none. Nothing is decided on this file: if it is missing or changed, the same calls are denied.
+The times are in `durations.json`, beside the limit's leases: each names the limit, its length and when it ended, and goes after 30 days. Only an outcome adds one, so a killed call, or a failed one on Codex, adds none, and one that outlives its 10-minute lease may add none. Nothing is decided on this file: if it is missing or changed, the same calls are denied.
 
 ### Is the wait long enough?
 

@@ -40,6 +40,9 @@ const rules = (wait = "  wait: 1\n") => `- required_engine_version: 12
   command: { prefix: ./heavy.sh }
 ${wait}`;
 
+const ago = (minutes: number) =>
+  new Date(Date.now() - minutes * 60_000).toISOString();
+
 /** A repository, its policy, and the hook's events in it. */
 function project(text = rules()) {
   const { repo } = scratchRepo(text, "nodrail-waits-", "main");
@@ -292,6 +295,14 @@ describe("how long calls under a limit take", () => {
   test.each([
     ["broken", "{"],
     ["another shape", JSON.stringify({ calls: [{ limit: 1 }] })],
+    [
+      "beyond belief",
+      JSON.stringify({ calls: [{ limit: "heavy", ms: 1e300, at: ago(0) }] }),
+    ],
+    [
+      "from far ahead",
+      JSON.stringify({ calls: [{ limit: "heavy", ms: 1, at: ago(-1e6) }] }),
+    ],
     ["far too large", `{"calls":[]}${" ".repeat(300_000)}`],
   ])("a file that is %s counts for nothing, and is replaced", (_, text) => {
     const p = project();
