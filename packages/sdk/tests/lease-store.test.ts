@@ -36,6 +36,12 @@ import { sessionRef } from "../src/session-ref.ts";
 // (limit, value), held by a session or one of its dispatches, under one
 // expiry and renewal policy.
 
+// Hooks of their own, side by side.
+const leases = fileURLToPath(new URL("../src/lease-store.ts", import.meta.url));
+// Resolved here: the scratch folder has no node_modules of its own.
+const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
+const run = promisify(execFile);
+
 function folder() {
   const root = realpathSync.native(
     mkdtempSync(join(tmpdir(), "nodrail-leases-")),
@@ -393,12 +399,6 @@ describe("dispatch leases", () => {
 });
 
 describe("renewal", () => {
-  const leases = fileURLToPath(
-    new URL("../src/lease-store.ts", import.meta.url),
-  );
-  // Resolved here: the scratch folder has no node_modules of its own.
-  const tsx = pathToFileURL(createRequire(import.meta.url).resolve("tsx")).href;
-  const run = promisify(execFile);
   const start = Date.parse("2026-01-01T00:00:00Z");
   const seconds = (count: number) => new Date(start + count * 1000);
 
@@ -466,6 +466,66 @@ console.log(renewLeases(directory, "s1", new Date(Number(now))));
     expect(readFileSync(file, "utf8")).toBe(before);
   }, 60_000);
 });
+
+test("hooks that write the store while others read it lose no lease, and fail none", async () => {
+  const root = folder();
+  const file = join(root, "leases.json");
+  const done = join(root, "done");
+  const script = join(root, "hook.mts");
+  // A reader keeps the file open most of the time: on Windows the store
+  // can't be replaced meanwhile.
+  writeFileSync(
+    script,
+    `import { closeSync, existsSync, openSync, readFileSync } from "node:fs";
+import { admitLeases, releaseLeases } from ${JSON.stringify(pathToFileURL(leases).href)};
+const [root, file, done, name] = process.argv.slice(2);
+const pause = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+if (name.startsWith("reader")) {
+  while (!existsSync(done)) {
+    let fd;
+    try {
+      fd = openSync(file, "r");
+    } catch {
+      continue;
+    }
+    pause(3);
+    const text = readFileSync(fd, "utf8");
+    closeSync(fd);
+    JSON.parse(text);
+    pause(1);
+  }
+} else {
+  const limit = { id: "shared", max: 6, count: "sessions" };
+  const admit = () => admitLeases(root, {
+    session: name, run: name, now: new Date(), counted: ["shared"],
+    claims: [{ limit, value: "all" }],
+  });
+  for (let turn = 0; turn < 10; turn++) {
+    if (admit().full.length) throw new Error("refused under the limit");
+    if (releaseLeases(root, { session: name }) !== 1) throw new Error("lease lost");
+  }
+  if (admit().full.length) throw new Error("refused under the limit");
+}
+`,
+  );
+  const start = (name: string) =>
+    run(process.execPath, ["--import", tsx, script, root, file, done, name]);
+  const names = Array.from({ length: 6 }, (_, index) => `writer-${index}`);
+  const readers = Promise.all(["reader-a", "reader-b"].map(start));
+  const wrote = await Promise.allSettled(names.map(start));
+  writeFileSync(done, "");
+  await readers;
+  expect(
+    wrote.flatMap((each) =>
+      each.status === "rejected" ? [String(each.reason)] : [],
+    ),
+  ).toEqual([]);
+  const held = JSON.parse(readFileSync(file, "utf8")) as {
+    leases: { run: string }[];
+  };
+  expect(held.leases.map((lease) => lease.run).sort()).toEqual(names);
+  expect(readdirSync(root).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+}, 60_000);
 
 describe("leases an earlier nodrail kept", () => {
   const legacyRoot = () => {

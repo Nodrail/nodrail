@@ -163,10 +163,11 @@ export function codexSetup(input: {
  * with numeric budgets the same hook on PostToolUse to settle them, and
  * with gates, budgets or receipt contracts the same hook on SubagentStart,
  * UserPromptSubmit and SubagentStop to record the run's steps and turns.
- * Codex has no PostToolUseFailure: a failed call's reservation stays
- * unknown, and counted, until the person reconciles it, and a `failures`
- * loop guard never trips there (its PostToolUse doesn't say a call
- * failed), so a guards-only policy needs no PostToolUse hook.
+ * Codex has no PostToolUseFailure. A command that exits non-zero sends
+ * PostToolUse, which doesn't say it failed, so a `failures` loop guard never
+ * trips there and a guards-only policy needs no PostToolUse hook. A call
+ * rejected, interrupted or never started sends nothing: its reservation
+ * stays unknown, and counted, until the person reconciles it.
  */
 function hooksFile(
   root: string,
