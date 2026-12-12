@@ -195,7 +195,24 @@ test(
           max_age_seconds: 3600,
         });
         revertMigrationsThrough(ownerUrl, NAME);
-        expect(await shape()).toEqual(before);
+        // The old check is back for every new row, without a scan of the
+        // table under the lock `down` holds; the next `up` replaces it.
+        expect(await shape()).toEqual(
+          before.map((row: { what: string }) =>
+            row.what.startsWith("contract_events_subject true ")
+              ? {
+                  ...row,
+                  what: `${row.what.replace(" true ", " false ")} NOT VALID`,
+                }
+              : row,
+          ),
+        );
+        await expect(
+          insert(seed, "contract_events", {
+            ...event("bad"),
+            subject_source: null,
+          }),
+        ).rejects.toThrow(/contract_events_subject/);
         expect(await ids()).toEqual(both);
         await owner.runMigrations();
         expect(await shape()).toEqual(after);

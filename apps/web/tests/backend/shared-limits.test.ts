@@ -4,6 +4,7 @@
 // and no column takes a command, an argument or a key's value.
 import { randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, test } from "vitest";
+import { describeToolCall } from "@nodrail/sdk/actions";
 import { readWorkspace, withWorkspace } from "@/server/db/context";
 import { sweepCoordination } from "@/server/maintenance/coordination";
 import { applyRetention } from "@/server/maintenance/retention";
@@ -54,6 +55,7 @@ const key = (w: TestWorkspace, row: Row = {}) => ({
   workspace_id: w.id,
   public_key: "A".repeat(43),
   secret_sealed: `v2:${hex(8)}:${"b".repeat(80)}`,
+  activated_at: new Date(),
   ...row,
 });
 
@@ -175,6 +177,10 @@ describe("least privilege", () => {
     ).toEqual([{ public_key: "A".repeat(43), retired_at: null }]);
     for (const sql of [
       "SELECT secret_sealed FROM nodrail.workspace_signing_keys",
+      "SELECT value_digest FROM nodrail.active_calls",
+      "SELECT call_digest FROM nodrail.active_calls",
+      "SELECT * FROM nodrail.active_calls",
+      "UPDATE nodrail.active_calls SET lease_expires_at = now()",
       "SELECT subject_value_digest FROM nodrail.contract_events",
       "DELETE FROM nodrail.active_calls",
       "DELETE FROM nodrail.unanswered_calls",
@@ -187,10 +193,29 @@ describe("least privilege", () => {
       a,
       "SELECT subject_key FROM nodrail.contract_events",
     );
+    expect(
+      await asPerson(
+        viewer,
+        a,
+        "SELECT limit_id, lease_expires_at > started_at AS held FROM nodrail.active_calls",
+      ),
+    ).toEqual([{ limit_id: "heavy", held: true }]);
+  });
+
+  test("the application holds a call's place longer, never past a day", async () => {
+    const extend = (hours: number) =>
+      asApp(
+        a,
+        `UPDATE nodrail.active_calls
+         SET lease_expires_at = started_at + interval '${hours} hours'`,
+      );
+    await extend(24);
+    await expect(extend(25)).rejects.toThrow(/active_calls_times/);
   });
 
   test.each([
-    "UPDATE nodrail.active_calls SET lease_expires_at = now() + interval '1 day'",
+    "UPDATE nodrail.active_calls SET started_at = now()",
+    "UPDATE nodrail.active_calls SET value_digest = value_digest",
     "UPDATE nodrail.unanswered_calls SET entries = '[]'",
     "DELETE FROM nodrail.unanswered_calls",
     "UPDATE nodrail.workspace_signing_keys SET public_key = public_key",
@@ -226,6 +251,7 @@ describe("what a row may say", () => {
       { subagent_ref: "reviewer" },
       { run_ref: "feat/a" },
       { lease_expires_at: new Date(0) },
+      { lease_expires_at: new Date(Date.now() + 25 * 3_600_000) },
     ])
       await refused("active_calls", call(a, mine, row));
     const once = call(a, mine);
@@ -237,6 +263,10 @@ describe("what a row may say", () => {
     for (const row of [
       { tool: "git push origin" },
       { operation: "rm -rf /tmp/x" },
+      { tool: "" },
+      { tool: "./deploy.sh" },
+      { operation: "--token=abc" },
+      { operation: "https://example.test/x" },
       { entries: JSON.stringify(["git push origin"]) },
       { entries: JSON.stringify([["heavy"]]) },
       { entries: JSON.stringify([7]) },
@@ -249,6 +279,31 @@ describe("what a row may say", () => {
       "unanswered_calls",
       unanswered(a, mine, { entries: "[]" }),
     );
+  });
+
+  test("every name a host gives a call fits, a server's own included", async () => {
+    const named = [
+      describeToolCall("Bash", { command: "git push origin main" }),
+      describeToolCall("Bash", { command: "a && b | c" }),
+      describeToolCall("Write", { file_path: "a.ts", content: "" }, "/work"),
+      describeToolCall("WebFetch", { url: "https://example.test/?token=x" }),
+      describeToolCall("TodoWrite", {}),
+      describeToolCall("Some Tool/v2", {}),
+      describeToolCall("mcp__GitHub.com__create pull.request", {}),
+      describeToolCall(`mcp__${"s".repeat(90)}__${"t".repeat(200)}`, {}),
+      describeToolCall("spawn_agent", {}, null, "codex"),
+      describeToolCall("multi_agent_v1send_input", {}, null, "codex"),
+      describeToolCall("collaborationwait_agent", {}, null, "codex"),
+    ];
+    for (const action of named) {
+      expect(action).not.toBeNull();
+      const { tool, operation } = action!;
+      await insert(
+        admin,
+        "unanswered_calls",
+        unanswered(a, mine, { tool, operation }),
+      );
+    }
   });
 
   test("a workspace signs with one key, and a retired key has no private half", async () => {
@@ -267,6 +322,68 @@ describe("what a row may say", () => {
        SET retired_at = clock_timestamp(), secret_sealed = NULL`,
     );
     await insert(admin, "workspace_signing_keys", key(w));
+  });
+
+  test("a new key is published before it signs, and two never sign at once", async () => {
+    const w = await createWorkspace();
+    const [old, next] = ["O".repeat(43), "N".repeat(43)];
+    const keys = () =>
+      asPerson(
+        w.owner,
+        w,
+        `SELECT public_key, activated_at IS NOT NULL AS active,
+                retired_at IS NOT NULL AS retired
+         FROM nodrail.workspace_signing_keys ORDER BY created_at`,
+      );
+    const retire = `UPDATE nodrail.workspace_signing_keys
+      SET retired_at = clock_timestamp(), secret_sealed = NULL
+      WHERE public_key = '${old}'`;
+    const activate = `UPDATE nodrail.workspace_signing_keys
+      SET activated_at = clock_timestamp() WHERE public_key = '${next}'`;
+    await withWorkspace(w.owner, w.id, async ({ manager }) => {
+      await insert(
+        manager,
+        "workspace_signing_keys",
+        key(w, { public_key: old }),
+      );
+      await insert(
+        manager,
+        "workspace_signing_keys",
+        key(w, { public_key: next, activated_at: null }),
+      );
+    });
+    // Both can be pinned while only the old one signs.
+    expect(await keys()).toEqual([
+      { public_key: old, active: true, retired: false },
+      { public_key: next, active: false, retired: false },
+    ]);
+    await refused("workspace_signing_keys", key(w, { activated_at: null }));
+    // The unique index on the key that signs, as the application reads it.
+    await expect(asApp(w, activate)).rejects.toMatchObject({
+      code: "ALREADY_EXISTS",
+    });
+
+    await withWorkspace(w.owner, w.id, async ({ manager }) => {
+      await manager.query(retire);
+      await manager.query(activate);
+    });
+    expect(await keys()).toEqual([
+      { public_key: old, active: true, retired: true },
+      { public_key: next, active: true, retired: false },
+    ]);
+    expect(
+      await asApp(
+        w,
+        `SELECT public_key FROM nodrail.workspace_signing_keys
+         WHERE secret_sealed IS NOT NULL`,
+      ),
+    ).toEqual([{ public_key: next }]);
+    // And the next rotation can begin.
+    await insert(
+      admin,
+      "workspace_signing_keys",
+      key(w, { activated_at: null }),
+    );
   });
 });
 

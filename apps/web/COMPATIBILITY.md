@@ -60,10 +60,22 @@ about a key to `contract_events`, `evidence_bindings` and
 is still serving, and that server reads and writes as it did afterwards. This
 server makes no decision from any of it, and lists no new feature.
 
+- **Run the migration before deploying this server.** Its retention and its
+  coordination sweep read the new tables, and fail without them.
+- **To roll back, redeploy the server before it and leave the schema.** It
+  works on the new schema as it did on its own.
+- **Reverting the migration needs a maintenance window.** It runs in one
+  transaction, which locks `contract_events`, the evidence tables and, at
+  the end, `installations` and `workspaces` until it commits. It removes
+  evidence about a key and the pins that read it, and leaves the older check
+  on `contract_events` `NOT VALID`: it holds for every new row, and running
+  the migration again replaces it.
+- A requirement published with a key, an age or a count is answered as not
+  found, so its gate stays closed: this server doesn't read them yet.
+
 An engine below level 13 refuses a rule file or a lock that asks for it, and
 its hook then blocks every call: update the CLI and the hook on each machine
-before locking a policy that uses the level. Reverting the migration removes
-evidence about a key, and the pins that read it, with the columns.
+before locking a policy that uses the level.
 
 ## Evidence pinned to a local producer
 

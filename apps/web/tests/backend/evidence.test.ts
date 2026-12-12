@@ -507,6 +507,41 @@ inEachMode(() => {
       ).rejects.toMatchObject({ code: "NOT_FOUND" });
     });
 
+    test.each([
+      ["a key", "subject_key = 'issue'"],
+      ["an age", "max_age_seconds = 3600"],
+      ["a count", "min_count = 2"],
+    ])(
+      "a requirement with %s isn't met by what is read today",
+      async (_, set) => {
+        const { w: asked } = await trusted();
+        const run = newRun(asked);
+        await submit(run);
+        const subject = cleanRevision(run.sha);
+        const token = await issueToken(
+          asked,
+          await createAgent(asked, "history-host"),
+        );
+        const viaHost = () =>
+          withRuntime(token, "evidence:read", (context) =>
+            runtimeEvidenceStatus(context, {
+              workspace_revision: REVISION,
+              gate: "merge",
+              requirement: "0",
+              subject,
+            }),
+          );
+        expect(await status(asked, { subject })).toMatchObject({ met: true });
+        expect(await viaHost()).toMatchObject({ met: true });
+        await admin.query(
+          `UPDATE nodrail.evidence_requirements SET ${set} WHERE workspace_id = $1`,
+          [asked.id],
+        );
+        for (const ask of [() => status(asked, { subject }), viaHost])
+          await expect(ask()).rejects.toMatchObject({ code: "NOT_FOUND" });
+      },
+    );
+
     test("a credential without evidence:read is refused", async () => {
       const token = await issueToken(
         w,

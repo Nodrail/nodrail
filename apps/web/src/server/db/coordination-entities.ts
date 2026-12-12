@@ -143,8 +143,9 @@ export class ActiveDispatch {
 /**
  * One tool call a run limit counts (`count: calls`): held from its access
  * check until its outcome, its agent's turn or session ends, its run is
- * stopped, or its lease runs out, which nothing renews. The hook matched the
- * call; what it ran is never here, only digests and the limit's id.
+ * stopped, or its lease runs out, at most a day after it started whoever
+ * extends it. The hook matched the call; what it ran is never here, only
+ * digests and the limit's id. People don't read the digests.
  */
 @Entity({ schema, name: "active_calls" })
 @Unique("active_calls_once", [
@@ -176,7 +177,10 @@ export class ActiveDispatch {
   `"value_digest" ~ '^[0-9a-f]{64}$' AND "call_digest" ~ '^[0-9a-f]{64}$'`,
 )
 @Check("active_calls_limit", `"limit_id" ~ '^[a-z0-9][a-z0-9_-]{0,62}$'`)
-@Check("active_calls_times", `"lease_expires_at" > "started_at"`)
+@Check(
+  "active_calls_times",
+  `"lease_expires_at" > "started_at" AND "lease_expires_at" <= "started_at" + interval '24 hours'`,
+)
 export class ActiveCall {
   @Id() id!: string;
   @Uuid() workspaceId!: string;
@@ -188,7 +192,10 @@ export class ActiveCall {
   @Text() limitId!: string;
   /** sha256 of the value it is counted under, salted by workspace. */
   @Text() valueDigest!: string;
-  /** sha256 of the host's id for the call, the same at its outcome. */
+  /**
+   * sha256 of the host, its session and its id for the call, the same at
+   * its outcome: a host's id for a call is only its own within a session.
+   */
   @Text() callDigest!: string;
   @Text() sessionRef!: string;
   /** The subagent that made it, hashed; null for the main agent, whose turn end gives back only its own. */

@@ -16,7 +16,9 @@ import { Installation } from "./entities";
  * marked `unreachable: allow`, as the installation's hook told it once it
  * could. The machine's own claim and a record only: nothing that decides,
  * counts or authorizes reads it. It names the tool, the operation and the
- * entries' ids, never a command or an argument.
+ * entries' ids, never a command or an argument. Both names are a rule's
+ * (`ruleKey` in @nodrail/sdk tags any other), which keeps a line of shell
+ * out; that a single word is a name, only the hook that sends it can say.
  */
 @Entity({ schema, name: "unanswered_calls" })
 @Unique("unanswered_calls_once", [
@@ -25,13 +27,14 @@ import { Installation } from "./entities";
   "eventDigest",
 ])
 @Index("unanswered_calls_by_run", ["workspaceId", "environmentId", "runRef"])
+@Index("unanswered_calls_by_receipt", ["receivedAt"])
 @Check(
   "unanswered_calls_refs",
   `"run_ref" ~ '^[0-9a-f]{32}$' AND "event_digest" ~ '^[0-9a-f]{64}$'`,
 )
 @Check(
   "unanswered_calls_call",
-  `"tool" ~ '^[^[:space:]]{1,64}$' AND "operation" ~ '^[^[:space:]]{1,128}$'`,
+  `"tool" ~ '^[a-z0-9_-]{1,64}$' AND "operation" ~ '^[a-z0-9_.-]{1,128}$'`,
 )
 @Check(
   "unanswered_calls_entries",
