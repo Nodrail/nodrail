@@ -121,7 +121,9 @@ test("a store another hook wrote between two tries is never replaced", () => {
   on("win32");
   const { root, store } = held();
   const theirs = JSON.stringify({ leases: [] });
-  vi.mocked(renameSync).mockImplementationOnce(() => {
+  let tries = 0;
+  vi.mocked(renameSync).mockImplementation((from, to) => {
+    if (!onStore(to) || (tries += 1) > 1) return real.renameSync(from, to);
     // It took over the lock meanwhile, then closed the file.
     writeFileSync(join(root, STORE), theirs);
     throw Object.assign(new Error("EPERM: held open"), { code: "EPERM" });
