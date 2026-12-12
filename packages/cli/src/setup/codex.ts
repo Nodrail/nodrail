@@ -162,8 +162,7 @@ export function codexSetup(input: {
  * `.codex/hooks.json`: the policy hook, the observation at session start,
  * with numeric budgets the same hook on PostToolUse to settle them, and
  * with gates, budgets or receipt contracts the same hook on SubagentStart,
- * UserPromptSubmit and SubagentStop to record the run's steps and turns,
- * and with a run limit held per call on Stop to give places back.
+ * UserPromptSubmit and SubagentStop to record the run's steps and turns.
  * Codex has no PostToolUseFailure: a failed call's reservation stays
  * unknown, and counted, until the person reconciles it, and a `failures`
  * loop guard never trips there (its PostToolUse doesn't say a call
@@ -196,11 +195,6 @@ function hooksFile(
           UserPromptSubmit: [{ hooks: step }],
           SubagentStop: [{ hooks: step }],
         }
-      : {}),
-    // The root's turn ending gives back the place of a call that failed:
-    // Codex reports no outcome for it.
-    ...(usesDispatchLimits(policy.effective)
-      ? { Stop: [{ hooks: step }] }
       : {}),
     // Codex asks the person to trust it once, in /hooks.
     ...(setup.observe.sessionStart
@@ -362,12 +356,11 @@ export async function codexHooks(
   }
 }
 
-/** The events `.codex/hooks.json` runs the step command on, as Codex lists them. */
+/** The events `.codex/hooks.json` records steps on, as Codex lists them. */
 const STEP_EVENTS = {
   SubagentStart: "subagentStart",
   UserPromptSubmit: "userPromptSubmit",
   SubagentStop: "subagentStop",
-  Stop: "stop",
 };
 
 /**
@@ -422,14 +415,10 @@ export function hookActivation(
           listed(step.eventName, step.command)?.trustStatus !== "trusted",
       )
       .map((step) => step.eventName);
-    // Stop records no step: without it a failed call keeps its place longer.
-    const missed = waiting.every((event) => event === STEP_EVENTS.Stop)
-      ? "a failed call that a run limit counts keeps its place after its turn ends"
-      : "steps go unrecorded and a gate that waits for a receipt stays shut";
     if (waiting.length > 0)
       return {
         state: "inactive",
-        detail: `Codex runs nodrail's policy hook here, so tool calls are judged, but not its ${namesOf(waiting)} ${waiting.length === 1 ? "hook" : "hooks"}: ${missed}. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
+        detail: `Codex runs nodrail's policy hook here, so tool calls are judged, but not its ${namesOf(waiting)} ${waiting.length === 1 ? "hook" : "hooks"}: steps go unrecorded and a gate that waits for a receipt stays shut. Open codex here, run /hooks and trust ${waiting.length === 1 ? "it" : "them"}`,
       };
     return { state: "verified", detail: "Codex runs nodrail's hook here" };
   }

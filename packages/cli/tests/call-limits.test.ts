@@ -1,7 +1,7 @@
 // Run limits that count calls (engine level 12) in the CLI: counted by the
 // hook on this machine, so apply installs the outcome and turn hooks that
 // give a call's place back, a connected project can't use one yet, Codex
-// is said to keep a failed call's place, and no control plane is given one
+// is said to keep the place of some calls, and no control plane is given one
 // it doesn't count.
 import { describe, expect, test } from "vitest";
 import { COORDINATION_NEEDS_CONNECTION } from "@nodrail/sdk";
@@ -10,9 +10,8 @@ import {
   effectiveDocument,
 } from "../src/setup/accountable.ts";
 import { unservedFeature } from "../src/setup/connect-features.ts";
-import { hookActivation } from "../src/setup/codex.ts";
 import { codexCallNotes } from "../src/setup/host-losses.ts";
-import { fileOf, locked, planFor, RESOURCES } from "./support/setup-project.ts";
+import { locked, RESOURCES } from "./support/setup-project.ts";
 
 const HEAVY = `- required_engine_version: 12
 - rule: Run commands
@@ -51,34 +50,6 @@ describe("a run limit that counts calls", () => {
     expect(p.read("nodrail.lock.yaml")).toMatch(/engine: 12\b/);
   });
 
-  test("on Codex, a failed call's place is given back when its turn ends", async () => {
-    const p = await locked({
-      ...RESOURCES,
-      "nodrail.yaml": RESOURCES["nodrail.yaml"]!.replace(
-        "runtime: claude-code",
-        "runtime: codex",
-      ),
-      "policies/base.yaml": HEAVY,
-    });
-    const { hooks } = JSON.parse(
-      fileOf(planFor(p, "codex"), ".codex/hooks.json"),
-    ) as { hooks: Record<string, { hooks: { command: string }[] }[]> };
-    const stop = hooks.Stop?.[0]?.hooks[0]?.command;
-    expect(stop).toContain("policy hook ");
-    // Codex reads no tool-call deny on Stop.
-    expect(stop).not.toContain("printf");
-    const call = { eventName: "preToolUse", command: "call" };
-    const untrusted = hookActivation(
-      [{ ...call, source: "project", trustStatus: "trusted" }],
-      "call",
-      [{ eventName: "stop", command: stop! }],
-    );
-    expect(untrusted.state).toBe("inactive");
-    expect(untrusted.detail).toContain(
-      "not its stop hook: a failed call that a run limit counts keeps its place after its turn ends",
-    );
-  });
-
   test("a connected project can't use one yet; on this machine it is no problem", () => {
     const problems = (connected?: "cloud" | "local") =>
       accountablePlan({
@@ -94,9 +65,9 @@ describe("a run limit that counts calls", () => {
     ]);
   });
 
-  test("Codex is said to keep a failed call's place", () => {
+  test("Codex is said to keep the place of a call whose end it doesn't report", () => {
     expect(codexCallNotes(effectiveDocument(HEAVY))).toEqual([
-      "Run limit heavy counts calls, and Codex doesn't report a failed call: one that fails keeps its place until its turn ends or for 10 minutes.",
+      "Run limit heavy counts calls. On Codex, a call that is rejected, interrupted or can't start, or a command still running when its turn ends, keeps its place for 10 minutes from its start, unless the agent waits for the command to finish.",
     ]);
   });
 

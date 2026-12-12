@@ -317,6 +317,7 @@ export function runLimitGate(
     giveBack(event, env, keyLimitsOf(place.document), {
       calls: here.some(countsCalls),
       machine: countsOnMachine(here),
+      host: place.host,
     });
   if (name === "SessionEnd") return {};
   const answers = notCountedHere(event, limits, place.host);

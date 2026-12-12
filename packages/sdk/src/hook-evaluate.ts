@@ -256,7 +256,11 @@ async function recordHookStep(
   base: LocalHookOptions,
   context: Parameters<typeof stepRecorded>[2],
 ) {
-  const ended = releaseSubagentCalls(parseEvent(step) ?? {}, context.env);
+  const ended = releaseSubagentCalls(
+    parseEvent(step) ?? {},
+    context.env,
+    base.host,
+  );
   const result = await stepRecorded(step, base, context);
   return ended ? { ...result, stderr: `${result.stderr}${ended}` } : result;
 }
