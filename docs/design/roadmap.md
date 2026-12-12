@@ -1,6 +1,6 @@
 # Roadmap: audit mode, failure policy, gates on history, admission
 
-**What is built.** M0 to M4 are released, except the parts listed here. Each is also marked "Not built yet" where it is described.
+**What is built.** M0 to M4 are built and merged, except the parts listed here. Each is also marked "Not built yet" where it is described.
 
 - The control plane doesn't decide a gate on a saved query (feature `gate.query`). Each machine's hook decides it (M3a).
 - The control plane doesn't read evidence about a key, by age or by count (feature `evidence.keyed`), so such a gate can't ask for `externally-verified` (M3b).
@@ -8,6 +8,8 @@
 - `run.unreachable` records stay on the machine; they aren't sent once the control plane answers again (M2).
 - The control plane doesn't sign its "not stopped, not paused" answers (M2).
 - `nodrail status` doesn't show when the stored token expires (M0.6).
+
+Two performance targets are missed: the hook's time while the control plane can't answer (M2, item 1) and the cost of a run limit (M4, item 4). The measured times are beside each.
 
 This roadmap comes from dogfooding Nodrail on a large multi-agent setup (many agents, a plugin, custom hooks and a run orchestrator), the proposal that came out of it, and an independent review of that proposal, checked against `@nodrail/sdk` 0.16.1 and `@nodrail/cli` 0.13.2. The previous roadmap, now built, is [roadmap-2026-11.md](roadmap-2026-11.md). Every new public field is justified against [declare-anything.md](declare-anything.md).
 
@@ -216,6 +218,16 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 **e2e acceptance** (self-hosted server, two machines or two home folders):
 
 1. A shared run limit with `unreachable: allow` and a shared budget without it. Stop the server. A call under the limit goes ahead; p95 hook overhead over 50 calls is under 150 ms after the first. A call under the budget is denied.
+
+   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.4 to 4.8), p95 over 50 calls after the first. The figures with [#121](https://github.com/Nodrail/nodrail/pull/121) are pending until it merges.
+
+   | Control plane      | Whole hook | With #121 (pending) |
+   | ------------------ | ---------- | ------------------- |
+   | Connection refused | 207 ms     | 163 ms              |
+   | Black hole         | 522 ms     | 472 ms              |
+
+   With the connection refused, that p95 is 71 ms above the median of the same hook with no server (48 ms with #121, pending). A black hole can't reach 150 ms: each call still asks whether the run is stopped, and waits up to 300 ms for the answer. Not asking would let a stopped run go on.
+
 2. Stop a run in the console, then cut the network. The run's next call is denied.
 3. Start the server again. The next call asks it within the breaker's time.
 
@@ -329,6 +341,9 @@ Three PRs in order. Stop after the second if the numbers say so.
 2. Kill a holder's process mid-call. Its lease ends at its time limit, and `nodrail leases list --machine` shows it until then.
 3. With `wait: 10` and a 5 s script: the third proceeds within 10 s with no deny.
 4. No contention: p95 hook time over 200 calls is within 5 ms of the M1 baseline.
+
+   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.3 to 6.2), against the same policy without the limit: p95 is 62 ms more, and 18 ms more with [#121](https://github.com/Nodrail/nodrail/pull/121) (pending until it merges). Against a policy that already keeps a run history, the limit adds 3 ms with #121 (pending).
+
 5. Codex: the same limit; a failed call's lease ends by time limit, and `plan` says so in advance.
 6. Connected (not built yet): the same with `across: environment` on a self-hosted server and two machines.
 
