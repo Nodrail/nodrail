@@ -89,13 +89,18 @@ function readFile(file: string) {
   return items;
 }
 
-/** Every event of a run, in the order recorded. */
-export function readRun(directory: string, run: string): RunEvent[] {
+/** Every event of a run however long it is: for its stop, never to decide on. */
+export function readWholeRun(directory: string, run: string): RunEvent[] {
   const file = runFile(directory, run);
   if (!existsSync(file)) return [];
-  const events = readFile(file)
+  return readFile(file)
     .filter((item) => item.run === run)
     .map((item) => item.event);
+}
+
+/** Every event of a run, in the order recorded. */
+export function readRun(directory: string, run: string): RunEvent[] {
+  const events = readWholeRun(directory, run);
   if (events.length >= MAX_EVENTS)
     throw new Error(
       `Run "${run}" has ${MAX_EVENTS} events. Start a new run with NODRAIL_RUN.`,

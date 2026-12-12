@@ -8,6 +8,7 @@ import { nonEmptyText } from "./actions.ts";
 import {
   ledgerDirectory,
   readRun,
+  readWholeRun,
   record,
   runFile,
   runKey,
@@ -85,7 +86,8 @@ export function ledgerStop(
   if (!existsSync(directory)) return null;
   const run = runKey(cwd, nonEmptyText(event.session_id), env, { pin: false });
   if (!run || !existsSync(runFile(directory, run))) return null;
-  const stop = latestStop(readRun(directory, run));
+  // A run too long to decide on still says whether it is stopped.
+  const stop = latestStop(readWholeRun(directory, run));
   return stop ? { run, stop } : null;
 }
 

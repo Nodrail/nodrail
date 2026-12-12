@@ -1,9 +1,9 @@
 // Audit mode and what isn't a rule: a full run limit and a held path lock
 // block nothing, at once, and are recorded; a person's stop still holds.
-import { writeFileSync } from "node:fs";
+import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { readRuns, runFile } from "../src/ledger.ts";
+import { MAX_EVENTS, readRuns, record, runFile } from "../src/ledger.ts";
 import { stopInLedger } from "../src/run-stop.ts";
 import { hookAnswer } from "./support/hook-answers.ts";
 import { watchedRepo } from "./support/watched-repo.ts";
@@ -203,6 +203,23 @@ describe("what still holds in audit mode", () => {
     expect(decision(answer)).toBe("deny");
     expect(answer.stdout).toContain("Wrong branch");
     expect(r.watched()).toEqual([]);
+  });
+
+  test("a run too long to decide on isn't denied for its length, and its stop still holds", async () => {
+    const r = watchedRepo(HEAVY);
+    await r.call("Bash", { command: "ls" });
+    const run = runOf(r);
+    const file = runFile(r.ledger, run);
+    appendFileSync(file, readFileSync(file, "utf8").repeat(MAX_EVENTS));
+    expect(decision(await r.call("Bash", { command: "ls" }))).toBe("allow");
+    const event = {
+      type: "run.stopped",
+      at: new Date().toISOString(),
+      by: "person",
+      reason: "Wrong branch",
+    } as const;
+    record(r.ledger, run, event);
+    expect(decision(await r.call("Bash", { command: "ls" }))).toBe("deny");
   });
 
   test("a run whose ledger can't say whether it is stopped is denied", async () => {
