@@ -27,7 +27,7 @@ export const onMachine = (document: PolicyDocument) =>
  * Whether a turn's end says its calls are over. Not on Codex: a command that
  * outlives its call's wait runs on past the turn, and past the stop of the
  * subagent that ran it, with no outcome said. There a counted call's place
- * ends with its own outcome, its session's end or its time limit.
+ * ends with its own outcome or its time limit.
  */
 const turnEndsCalls = (host: string | undefined) => host !== "codex";
 

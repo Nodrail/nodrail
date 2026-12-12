@@ -540,6 +540,8 @@ nodrail leases release 3f9a0c2e7b41 --confirm-ended   # the short session ref a 
 | `leases list`                              | Lists each lease: its session ref, whether a session, a dispatch or a call holds it, limit, start, last sign of life and expiry. `--machine`: this machine's leases for the repository (limits `across: machine`) |
 | `leases release <session> --confirm-ended` | Releases every lease of that session, named by its short ref or its full host session id; `--machine` in this machine's store                                                                                     |
 
+A release frees everything that session holds, including the slot of a command still running, so check first that none is. It works while the session is still open too, such as to free the slot of a call rejected on Codex.
+
 ## Querying steps
 
 `nodrail runs query` counts finished steps: filtered by agent, any field of a step's record, a declared key and a window; grouped by a field path or `key.<name>`; measured by `count`, `first_pass`, `gate_fail_rate`, `sum(<path>)` and `per_merged(<path>)` (see [`query_steps`](mcp.md#querying-steps) for what each measure answers). It reads this machine's run ledger, so it needs no login, unless `--source cloud` asks the control plane (`GET /api/v1/runs/steps`, with the same parameters).
