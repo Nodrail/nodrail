@@ -1,7 +1,11 @@
 import { launcher } from "./launcher.ts";
 import { randomUUID } from "node:crypto";
 import { realpathSync } from "node:fs";
-import { isRemote, pluginCalls } from "@nodrail/sdk/yaml";
+import {
+  isRemote,
+  pluginCalls,
+  usesHostRunConnection,
+} from "@nodrail/sdk/yaml";
 import { remoteHeaders, remoteTools } from "../connectors/mcp-http.ts";
 import type {
   ConnectionSpec,
@@ -22,6 +26,7 @@ import { commandForDisplay } from "../format.ts";
 import { askServer } from "./json-lines.ts";
 import type { DesiredFile } from "./team-files.ts";
 import { mediatedContracts } from "./mediated.ts";
+import { remoteEntry, unstarted } from "./host-run.ts";
 import { basename, join, resolve } from "node:path";
 
 /**
@@ -256,6 +261,7 @@ export function secretChecks(
  */
 export function connectionLine({ name, spec }: SetupConnection) {
   if (spec.url !== undefined) {
+    const operations = Object.keys(spec.operations).join(", ");
     const headers = [
       ...(spec.bearer
         ? [`a bearer token (secret ${secretName(spec.bearer)})`]
@@ -266,7 +272,10 @@ export function connectionLine({ name, spec }: SetupConnection) {
           : key,
       ),
     ];
-    return `${name}: calls the remote server ${spec.url}, the only URL it reaches${headers.length > 0 ? `; sends ${headers.join(", ")}` : ""}. Operations: ${Object.keys(spec.operations).join(", ")}`;
+    const sends = headers.length > 0 ? `; sends ${headers.join(", ")}` : "";
+    return usesHostRunConnection(spec)
+      ? `${name}: the host itself connects to the remote server ${spec.url} and signs in${sends}. Operations: ${operations}`
+      : `${name}: calls the remote server ${spec.url}, the only URL it reaches${sends}. Operations: ${operations}`;
   }
   const command = commandForDisplay([spec.command!, ...spec.args]);
   const env = Object.entries(spec.env).map(([key, value]) =>
@@ -280,69 +289,6 @@ export function connectionLine({ name, spec }: SetupConnection) {
     ? `; keeps ${spec.data.join(", ")}, which agents reach only through it`
     : "";
   return `${name}: runs ${command}${env.length > 0 ? `; with ${env.join(", ")}` : ""}${data}`;
-}
-
-/** Programs that fetch the package they run, and how each pins a version. */
-const RUNNERS: Record<string, { pinned: RegExp; example: string }> = {
-  npx: {
-    pinned: /^(?:@[^/@]+\/)?[^@]+@\d+\.\d+\.\d+(?:-[\w.]+)?$/,
-    example: "<package>@1.2.3",
-  },
-  bunx: {
-    pinned: /^(?:@[^/@]+\/)?[^@]+@\d+\.\d+\.\d+(?:-[\w.]+)?$/,
-    example: "<package>@1.2.3",
-  },
-  uvx: { pinned: /^[^=]+==\d+(?:\.\d+)*$/, example: "<package>==1.2.3" },
-};
-
-/**
- * The package a connection fetches each time it starts, when its command
- * is a package runner: the first argument that isn't a flag. `--from`,
- * `--package` and `-p` name it too.
- */
-function fetchedPackage(spec: ConnectionSpec) {
-  if (spec.command === undefined) return null;
-  const runner = RUNNERS[basename(spec.command)];
-  if (!runner) return null;
-  const args = spec.args;
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]!;
-    if (["--from", "--package", "-p"].includes(arg))
-      return { runner, name: args[index + 1] ?? "" };
-    const joined = /^--(?:from|package)=(.+)$/.exec(arg);
-    if (joined) return { runner, name: joined[1]! };
-    if (!arg.startsWith("-")) return { runner, name: arg };
-  }
-  return { runner, name: "" };
-}
-
-/**
- * Whether each connection a package runner fetches names an exact version.
- * One that doesn't may run another release at each start, unreviewed: plan
- * says so (`?`), which doesn't stop apply.
- */
-export function pinChecks(setup: Pick<ProjectSetup, "connections">) {
-  return setup.connections.flatMap(({ name, spec }) => {
-    const fetched = fetchedPackage(spec);
-    if (!fetched) return [];
-    const check = `connection ${name}`;
-    return fetched.runner.pinned.test(fetched.name)
-      ? [
-          {
-            name: check,
-            ok: true,
-            detail: `runs ${fetched.name}, an exact version`,
-          },
-        ]
-      : [
-          {
-            name: check,
-            ok: true,
-            unverified: true,
-            detail: `runs ${fetched.name || "a package"} with no exact version, so each start may fetch another release. Name one, as ${fetched.runner.example}`,
-          },
-        ];
-  });
 }
 
 /**
@@ -374,7 +320,9 @@ export function startChecks(input: {
 }): Promise<ConnectionCheck[]> {
   return Promise.all(
     input.setup.connections.map(({ name, spec }) =>
-      healthCheck({ root: input.root, name, spec, env: input.env }),
+      usesHostRunConnection(spec)
+        ? Promise.resolve(unstarted(name))
+        : healthCheck({ root: input.root, name, spec, env: input.env }),
     ),
   );
 }
@@ -402,7 +350,16 @@ export async function healthCheck(input: {
   try {
     tools = await listTools(input);
   } catch (error) {
-    return check(false, `didn't start: ${(error as Error).message}`);
+    const why = (error as Error).message;
+    // Nothing was sent to sign in with, and the server asked for it.
+    const signIn =
+      isRemote(spec) &&
+      why.includes("HTTP 401") &&
+      !spec.bearer &&
+      Object.keys(spec.headers).length === 0
+        ? ". It wants a sign-in: add a bearer or a header, or, if it uses OAuth, sign_in: host"
+        : "";
+    return check(false, `didn't start: ${why}${signIn}`);
   }
   const missing: string[] = [];
   for (const [operation, { resource }] of Object.entries(spec.operations)) {
@@ -462,7 +419,8 @@ function listTools(input: {
 /**
  * Each connection as an MCP server entry nodrail starts, by the connections
  * file's full path; a fromEnv secret is passed by name, as the host expands
- * it, never written. `shape` adds the host's own fields.
+ * it, never written. `shape` adds the host's own fields. One the host signs
+ * in to is the host's own remote entry instead: its URL, and its headers.
  */
 export function mcpServerEntries(
   root: string,
@@ -472,6 +430,7 @@ export function mcpServerEntries(
   const file = join(realpathSync(root), CONNECTIONS_FILE);
   return Object.fromEntries(
     connections.map(({ name, spec }) => {
+      if (usesHostRunConnection(spec)) return [name, remoteEntry(spec)];
       const names = envNames(spec);
       const env = Object.fromEntries(
         names.map((each) => [each, `\${${each}}`]),

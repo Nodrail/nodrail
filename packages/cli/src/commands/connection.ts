@@ -8,7 +8,11 @@ import type { StdioOptions } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
-import { connectionsField, isRemote } from "@nodrail/sdk/yaml";
+import {
+  connectionsField,
+  isRemote,
+  usesHostRunConnection,
+} from "@nodrail/sdk/yaml";
 import { z } from "zod";
 import type { Env } from "../config.ts";
 import type { CompiledContracts } from "../contracts/engine.ts";
@@ -45,6 +49,8 @@ export function readConnection(path: string, name: string) {
   if (!parsed.success) throw new Error(`${path} isn't a connections file`);
   const spec = parsed.data.connections[name];
   if (!spec) throw new Error(`${path} has no connection ${name}`);
+  if (usesHostRunConnection(spec))
+    throw new Error("the host connects to it itself (sign_in: host)");
   const declared = parsed.data.contracts?.[name];
   return {
     spec,

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { inputParams, ruleKey, type ToolInput } from "./actions.ts";
 import type { ActionDescriptor } from "./protocol.ts";
+import { redact } from "./redact.ts";
 
 /**
  * Tool connections: MCP servers the setup declares, which the host starts
@@ -61,32 +62,46 @@ const dataPath = z
     "A project path such as ./memory, with no .. or wildcard",
   );
 
+const parsedUrl = (value: string) => {
+  try {
+    return new URL(value);
+  } catch {
+    return null;
+  }
+};
+
+/** This machine's own names, where a host may use plain http. */
+const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+const isHttps = (value: string) => parsedUrl(value)?.protocol === "https:";
+const isLoopback = (value: string) => {
+  const url = parsedUrl(value);
+  return url?.protocol === "http:" && LOOPBACK.has(url.hostname);
+};
+
+const URL_RULE =
+  "An https:// URL, with no user, password or # in it; put a secret in headers";
+
 /**
- * A remote server's address: https only, with no user or password in it (a
- * secret goes in `headers`, by reference) and no `#` part.
+ * A remote server's address, with no user or password in it (a secret goes
+ * in `headers`, by reference) and no `#` part. https only, or plain http on
+ * this machine when the host connects (checked with `sign_in` below).
  */
 const remoteUrl = z
   .string()
   .max(2000)
   .refine(
     (value) => {
-      try {
-        const url = new URL(value);
-        return (
-          url.protocol === "https:" &&
-          url.username === "" &&
-          url.password === "" &&
-          url.hash === "" &&
-          !value.includes("#")
-        );
-      } catch {
-        return false;
-      }
+      const url = parsedUrl(value);
+      return (
+        url !== null &&
+        (isHttps(value) || isLoopback(value)) &&
+        url.username === "" &&
+        url.password === "" &&
+        !value.includes("#")
+      );
     },
-    {
-      message:
-        "An https:// URL, with no user, password or # in it; put a secret in headers",
-    },
+    { message: URL_RULE },
   );
 
 /** Headers the bridge sets itself, so a connection can't. */
@@ -109,6 +124,44 @@ const headerName = z
     message: "Nodrail sets that header itself",
   });
 
+/**
+ * Why the host can't be given this connection to run, or null. Its own file
+ * then holds the URL and the headers as they are written here, so neither
+ * may hold a secret, nor a `${NAME}` the host would replace with a value
+ * nobody reviewed. No message repeats a value.
+ */
+function hostRunProblem(spec: {
+  url?: string | undefined;
+  headers: Record<string, string | SecretRef>;
+  bearer?: SecretRef | undefined;
+}): string | null {
+  if (spec.url === undefined)
+    return "sign_in is only for a remote server (url)";
+  if (
+    spec.bearer !== undefined ||
+    Object.keys(spec.headers).some((name) => /^authorization$/i.test(name))
+  )
+    return "With sign_in: host, the host signs in: take out bearer and any Authorization header";
+  if (spec.url.includes("${"))
+    return "With sign_in: host, the host would expand ${…} in the URL: write the address whole";
+  if (/\s/.test(spec.url)) return "The URL has a space or a line break in it";
+  if (redact(spec.url) !== spec.url)
+    return "Part of the URL looks like a secret, and the host's file would hold it: send it as a header, by fromEnv";
+  for (const [name, value] of Object.entries(spec.headers)) {
+    if (typeof value !== "string") {
+      if (!("fromEnv" in value))
+        return `Header ${name}: the host reads a secret only from a variable: use fromEnv`;
+      continue;
+    }
+    if (/[\r\n]/.test(value)) return `Header ${name}: a value is one line`;
+    if (value.includes("${"))
+      return `Header ${name}: the host would expand \${…} in it: use fromEnv`;
+    if (redact(`${name}: ${value}`) !== `${name}: ${value}`)
+      return `Header ${name}: its value looks like a secret, and the host's file would hold it: use fromEnv`;
+  }
+  return null;
+}
+
 export const connectionSpec = z
   .object({
     /** The program that runs the MCP server over stdio. */
@@ -127,6 +180,11 @@ export const connectionSpec = z
       .default({}),
     /** A secret sent to the remote server as `Authorization: Bearer <it>`. */
     bearer: secretRef.optional(),
+    /**
+     * Who signs in to the remote server. `host`: the host connects to the
+     * URL itself and does the sign-in (OAuth), which Nodrail never sees.
+     */
+    sign_in: z.literal("host").optional(),
     /** Every tool an agent may call; any other is refused. */
     operations: z.record(toolName, operationSpec.prefault({})),
     /**
@@ -167,6 +225,16 @@ export const connectionSpec = z
       ),
     { message: "Say bearer or an Authorization header, not both" },
   )
+  .superRefine((spec, context) => {
+    const problem =
+      spec.sign_in === undefined
+        ? spec.url !== undefined && !isHttps(spec.url)
+          ? URL_RULE
+          : null
+        : hostRunProblem(spec);
+    if (problem !== null)
+      context.addIssue({ code: "custom", message: problem });
+  })
   .refine((spec) => Object.keys(spec.operations).length > 0, {
     message: "Declare at least one operation",
   })
