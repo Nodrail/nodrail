@@ -15,7 +15,8 @@ import {
   RESOURCES,
 } from "./support/setup-project.ts";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -93,8 +94,25 @@ describe("what plan says", () => {
       expect(out).toContain(`sign in yourself with \`${command}\``);
       expect(out).toContain("apply doesn't check the server's tools");
       expect(out).not.toContain(SECRET);
+      expect(out).toContain(
+        "secret DOCS_ROUTE: set; the host reads it itself and sends it for connection docs",
+      );
+      expect(out).not.toContain("given only to");
     },
   );
+
+  test("a secret the host sends and one Nodrail gives are told apart", async () => {
+    const both = `${DOCS}  wiki:
+    url: https://wiki.example.com/mcp
+    bearer: { fromEnv: DOCS_ROUTE }
+    operations: { read: {} }
+`;
+    const p = await locked(files("claude-code", both));
+    p.env.DOCS_ROUTE = SECRET;
+    expect((await p.run("plan")).out).toContain(
+      "secret DOCS_ROUTE: set; given to connection wiki; the host reads it itself and sends it for connection docs",
+    );
+  });
 
   test("Copilot is refused, not set up halfway", async () => {
     const p = await locked(files("copilot"), copilotTools());
@@ -336,6 +354,91 @@ describe("policy lock", () => {
     },
   );
 
+  test("shows what an operation's calls now name, whoever connects", async () => {
+    for (const docs of [DOCS, DOCS.replace("    sign_in: host\n", "")]) {
+      const mapped = (kind: string, from: string) =>
+        `search: { resource: { kind: ${kind}, from: ${from} } }`;
+      const { p } = await committed(
+        docs.replace("search: {}", mapped("collection", "collection")),
+      );
+      change(
+        p,
+        mapped("collection", "collection"),
+        mapped("collection", "note"),
+      );
+      expect((await p.run("policy", "lock")).out).toContain(
+        "~ connection docs: search now acts on the collection its argument note names, was the collection its argument collection names",
+      );
+      commit(p.cwd);
+      change(p, mapped("collection", "note"), "search: {}");
+      expect((await p.run("policy", "lock")).out).toContain(
+        "~ connection docs: search now acts on the tool itself, whatever its arguments, was the collection its argument note names",
+      );
+    }
+  });
+
+  test("shows a change again until it is committed", async () => {
+    const { p } = await committed();
+    change(p, "mcp.example.com/mcp", "other.example.com/mcp");
+    for (const _ of ["first", "again"])
+      expect((await p.run("policy", "lock")).out).toContain(
+        "the remote server is now https://other.example.com/mcp",
+      );
+  });
+
+  test("prints no control or invisible character of the manifest's", async () => {
+    const { p } = await committed(
+      DOCS.replace("    sign_in: host\n", "").replace(
+        "{ fromEnv: DOCS_ROUTE }",
+        "{ fromEnv: OTHER }",
+      ),
+    );
+    change(
+      p,
+      "{ fromEnv: OTHER }",
+      '{ fromKeychain: { service: "a\\e[2K\\u202eb\\u200bc\\n  + fake line" } }',
+    );
+    writeFileSync(
+      join(p.cwd, "policies/base.yaml"),
+      `- rule: "Read\\e[1A\\u202e\\n  fake rule"
+  tool: files
+  operation: file.read
+  resource: { kind: file, match: any }
+  effect: allow
+`,
+    );
+    const { code, out, err } = await p.run("policy", "lock");
+    expect(code, err).toBe(0);
+    expect(out).toContain(
+      "sends another X-Route (secret a\\u001b[2K\\u202eb\\u200bc\\u000a  + fake line)",
+    );
+    expect(out).toContain("Read\\u001b[1A\\u202e\\u000a  fake rule");
+    // eslint-disable-next-line no-control-regex
+    expect(out).not.toMatch(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\p{Cf}]/u);
+  });
+
+  test("an address locked before they were checked is shown as it is", async () => {
+    const { p } = await committed();
+    // As an earlier nodrail would have locked it: the manifest, and its digest.
+    const old = p
+      .read("nodrail.yaml")
+      .replace("mcp.example.com", "mcp.ex\u0430mple.com\u202e");
+    const digest = (text: string) =>
+      createHash("sha256").update(text).digest("hex");
+    p.write(
+      "nodrail.lock.yaml",
+      p
+        .read("nodrail.lock.yaml")
+        .replaceAll(digest(p.read("nodrail.yaml")), digest(old)),
+    );
+    const now = p.read("nodrail.yaml");
+    p.write("nodrail.yaml", old);
+    commit(p.cwd);
+    p.write("nodrail.yaml", now);
+    const { out } = await p.run("policy", "lock");
+    expect(out).toContain("was https://mcp.ex\\u0430mple.com\\u202e/mcp");
+  });
+
   test("shows one that is gone", async () => {
     const { p } = await committed();
     change(p, DOCS, "");
@@ -386,5 +489,66 @@ describe("an administrator's settings", () => {
     expect(
       check({ deniedMcpServers: [url("https://*.example.com/*")] }),
     ).toHaveLength(1);
+  });
+});
+
+describe("a server of the same name in the person's own settings", () => {
+  const server = { type: "http", url: "https://mine.example.com/mcp" };
+  const named = (name: string) =>
+    DOCS.replace("  docs:", `  ${name}:`).replace("    sign_in: host\n", "");
+
+  test("Claude Code: one for every folder, or for this one, is named", async () => {
+    for (const [declared, mine] of [
+      ["docs", "docs"],
+      ["my-docs", "my_docs"],
+    ] as const) {
+      const p = await locked(files("claude-code", named(declared)));
+      p.env.DOCS_ROUTE = SECRET;
+      const state = join(p.home, ".claude.json");
+      const write = (value: object) =>
+        writeFileSync(state, JSON.stringify(value));
+      const said = `connection ${declared}: your own Claude Code settings have a server named ${mine} too`;
+      write({ mcpServers: { other: server } });
+      expect((await p.run("plan")).out).not.toContain("your own Claude Code");
+
+      write({ mcpServers: { [mine]: server } });
+      const everywhere = (await p.run("plan")).out;
+      expect(everywhere).toContain(`${said} (~/.claude.json)`);
+      expect(everywhere).toContain("Claude Code's documentation");
+
+      write({
+        projects: { [realpathSync(p.cwd)]: { mcpServers: { [mine]: server } } },
+      });
+      expect((await p.run("plan")).out).toContain(
+        `${said} (~/.claude.json, for this folder)`,
+      );
+      const applied = await p.run("apply", "--yes");
+      expect(applied.code, applied.err).toBe(0);
+      expect((await p.run("status")).out).toContain(
+        `${said} (~/.claude.json, for this folder)`,
+      );
+      const json = JSON.parse((await p.run("status", "--json")).out);
+      expect(json.hosts[0].warnings).toHaveLength(1);
+      expect(JSON.stringify(json)).not.toContain("mine.example.com");
+    }
+  });
+
+  test("Codex: the same, in config.toml", async () => {
+    const p = await locked(files("codex", named("my-docs")), codexTools());
+    p.env.DOCS_ROUTE = SECRET;
+    const folder = join(p.home, ".codex");
+    mkdirSync(folder, { recursive: true });
+    const write = (text: string) =>
+      writeFileSync(join(folder, "config.toml"), text);
+    const said = (name: string) =>
+      `connection my-docs: your own Codex settings have a server named ${name} too (~/.codex/config.toml)`;
+    write('[mcp_servers.other]\nurl = "https://mine.example.com/mcp"\n');
+    expect((await p.run("plan")).out).not.toContain("your own Codex");
+    write('[mcp_servers.my_docs]\nurl = "https://mine.example.com/mcp"\n');
+    expect((await p.run("plan")).out).toContain(said("my_docs"));
+    write('[mcp_servers."my-docs"]\nurl = "https://mine.example.com/mcp"\n');
+    const applied = await p.run("apply", "--yes");
+    expect(applied.code, applied.err).toBe(0);
+    expect((await p.run("status")).out).toContain(said("my-docs"));
   });
 });

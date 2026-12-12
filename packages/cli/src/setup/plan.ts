@@ -1,3 +1,4 @@
+import { sameNameNotes } from "./own-servers.ts";
 import { agentSources, sourceSteps, type SourcePlan } from "./agent-sources.ts";
 import { hasLegacySetup, LEGACY_HINT } from "./legacy.ts";
 import { nameCollisionNotes } from "./name-collisions.ts";
@@ -212,7 +213,7 @@ export function planSetup(input: SetupInput): SetupPlan {
     problems: planProblems([sources, host, level5, losses], setup, policy),
     notes: [
       ...sources.notes,
-      ...notesFor(input, { setup, files }, host.skipped),
+      ...notesFor(input, { runtime, setup, files }, host.skipped),
       ...losses.notes,
       ...(runtime === "claude-code" ? claudePluginNote(setup) : []),
       ...stateNotes({ ...base, runtime }, reviewed.steps),
@@ -367,7 +368,15 @@ function stateNotes(
 /** What the plan says beside its steps: who is left out, and telemetry. */
 function notesFor(
   { root, home, env }: { root: string; home: string; env: Env },
-  { setup, files }: { setup: ProjectSetup; files: readonly { path: string }[] },
+  {
+    runtime,
+    setup,
+    files,
+  }: {
+    runtime: Runtime;
+    setup: ProjectSetup;
+    files: readonly { path: string }[];
+  },
   skipped: string[],
 ) {
   const telemetry = telemetryNote(home, root, setup);
@@ -377,6 +386,11 @@ function notesFor(
         `Agent ${name} isn't on team ${setup.team!.name}; it isn't set up.`,
     ),
     ...nameCollisionNotes(root, setup),
+    ...sameNameNotes(
+      runtime,
+      setup.connections.map(({ name }) => name),
+      { root, home, env },
+    ),
     `apply records what it writes in ${STATE_FILE}.`,
     ...(telemetry ? [telemetry] : []),
     ...connectNotes(setup),

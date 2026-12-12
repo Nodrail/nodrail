@@ -1,7 +1,12 @@
 import { z } from "zod";
 import { inputParams, ruleKey, type ToolInput } from "./actions.ts";
 import type { ActionDescriptor } from "./protocol.ts";
-import { redact } from "./redact.ts";
+import {
+  hostRunProblem,
+  isHttps,
+  remoteUrl,
+  URL_RULE,
+} from "./remote-address.ts";
 
 /**
  * Tool connections: MCP servers the setup declares, which the host starts
@@ -62,48 +67,6 @@ const dataPath = z
     "A project path such as ./memory, with no .. or wildcard",
   );
 
-const parsedUrl = (value: string) => {
-  try {
-    return new URL(value);
-  } catch {
-    return null;
-  }
-};
-
-/** This machine's own names, where a host may use plain http. */
-const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-const isHttps = (value: string) => parsedUrl(value)?.protocol === "https:";
-const isLoopback = (value: string) => {
-  const url = parsedUrl(value);
-  return url?.protocol === "http:" && LOOPBACK.has(url.hostname);
-};
-
-const URL_RULE =
-  "An https:// URL, with no user, password or # in it; put a secret in headers";
-
-/**
- * A remote server's address, with no user or password in it (a secret goes
- * in `headers`, by reference) and no `#` part. https only, or plain http on
- * this machine when the host connects (checked with `sign_in` below).
- */
-const remoteUrl = z
-  .string()
-  .max(2000)
-  .refine(
-    (value) => {
-      const url = parsedUrl(value);
-      return (
-        url !== null &&
-        (isHttps(value) || isLoopback(value)) &&
-        url.username === "" &&
-        url.password === "" &&
-        !value.includes("#")
-      );
-    },
-    { message: URL_RULE },
-  );
-
 /** Headers the bridge sets itself, so a connection can't. */
 const OWN_HEADERS = new Set([
   "accept",
@@ -123,44 +86,6 @@ const headerName = z
   .refine((name) => !OWN_HEADERS.has(name.toLowerCase()), {
     message: "Nodrail sets that header itself",
   });
-
-/**
- * Why the host can't be given this connection to run, or null. Its own file
- * then holds the URL and the headers as they are written here, so neither
- * may hold a secret, nor a `${NAME}` the host would replace with a value
- * nobody reviewed. No message repeats a value.
- */
-function hostRunProblem(spec: {
-  url?: string | undefined;
-  headers: Record<string, string | SecretRef>;
-  bearer?: SecretRef | undefined;
-}): string | null {
-  if (spec.url === undefined)
-    return "sign_in is only for a remote server (url)";
-  if (
-    spec.bearer !== undefined ||
-    Object.keys(spec.headers).some((name) => /^authorization$/i.test(name))
-  )
-    return "With sign_in: host, the host signs in: take out bearer and any Authorization header";
-  if (spec.url.includes("${"))
-    return "With sign_in: host, the host would expand ${…} in the URL: write the address whole";
-  if (/\s/.test(spec.url)) return "The URL has a space or a line break in it";
-  if (redact(spec.url) !== spec.url)
-    return "Part of the URL looks like a secret, and the host's file would hold it: send it as a header, by fromEnv";
-  for (const [name, value] of Object.entries(spec.headers)) {
-    if (typeof value !== "string") {
-      if (!("fromEnv" in value))
-        return `Header ${name}: the host reads a secret only from a variable: use fromEnv`;
-      continue;
-    }
-    if (/[\r\n]/.test(value)) return `Header ${name}: a value is one line`;
-    if (value.includes("${"))
-      return `Header ${name}: the host would expand \${…} in it: use fromEnv`;
-    if (redact(`${name}: ${value}`) !== `${name}: ${value}`)
-      return `Header ${name}: its value looks like a secret, and the host's file would hold it: use fromEnv`;
-  }
-  return null;
-}
 
 export const connectionSpec = z
   .object({

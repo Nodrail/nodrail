@@ -224,12 +224,17 @@ export function secretChecks(
   setup: Pick<ProjectSetup, "connections" | "telemetry">,
   env: Env,
 ): ConnectionCheck[] {
-  const users = new Map<string, { ref: SecretRef; names: string[] }>();
-  const add = (value: string | SecretRef, receiver: string) => {
+  type User = { ref: SecretRef; given: string[]; host: string[] };
+  const users = new Map<string, User>();
+  const add = (
+    value: string | SecretRef,
+    receiver: string,
+    by: "given" | "host" = "given",
+  ) => {
     if (typeof value === "string") return;
     const key = secretName(value);
-    const entry = users.get(key) ?? { ref: value, names: [] };
-    entry.names.push(receiver);
+    const entry = users.get(key) ?? { ref: value, given: [], host: [] };
+    entry[by].push(receiver);
     users.set(key, entry);
   };
   for (const { name, spec } of setup.connections)
@@ -238,20 +243,31 @@ export function secretChecks(
       ...Object.values(spec.headers),
       ...(spec.bearer ? [spec.bearer] : []),
     ])
-      add(value, `connection ${name}`);
+      add(
+        value,
+        `connection ${name}`,
+        usesHostRunConnection(spec) ? "host" : "given",
+      );
   for (const value of Object.values(setup.telemetry?.traces?.headers ?? {}))
     add(value, "the telemetry sender");
   if (setup.telemetry?.traces?.bearer)
     add(setup.telemetry.traces.bearer, "the telemetry sender");
-  return [...users].map(([key, { ref, names }]) => {
-    const who = names.join(", ");
-    return hasSecret(ref, env)
-      ? { name: `secret ${key}`, ok: true, detail: `set; given only to ${who}` }
-      : {
-          name: `secret ${key}`,
-          ok: false,
-          detail: `missing; ${who} needs it`,
-        };
+  return [...users].map(([key, { ref, given, host }]) => {
+    const name = `secret ${key}`;
+    if (!hasSecret(ref, env)) {
+      const who = [...given, ...host].join(", ");
+      return { name, ok: false, detail: `missing; ${who} needs it` };
+    }
+    // Nodrail can't say who else gets one the host reads for itself.
+    const only = host.length > 0 ? "" : "only ";
+    const detail = [
+      "set",
+      ...(given.length > 0 ? [`given ${only}to ${given.join(", ")}`] : []),
+      ...(host.length > 0
+        ? [`the host reads it itself and sends it for ${host.join(", ")}`]
+        : []),
+    ].join("; ");
+    return { name, ok: true, detail };
   });
 }
 

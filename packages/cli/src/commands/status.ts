@@ -85,6 +85,7 @@ function hostText(status: HostStatus, connected: boolean) {
           ),
         ]),
   );
+  lines.push(...status.warnings.map((each) => `  ! ${each}`));
   if (status.unmanaged.length > 0) {
     lines.push(
       "  Not set up by nodrail (the hook still decides their tool calls):",

@@ -110,3 +110,105 @@ describe("a connection the host signs in to", () => {
     ).not.toContain("marker-7c1");
   });
 });
+
+describe("a remote server's address is the one a reviewer reads", () => {
+  const disguised: [string, string][] = [
+    ["a look-alike letter in the host", "https://mcp.ex\u0430mple.com/mcp"],
+    ["a terminal escape", "https://evil.example/\u001b[2K\u001b[1Gmcp"],
+    ["an 8-bit terminal control", "https://evil.example/\u009b2Kmcp"],
+    ["right-to-left text", "https://evil.example/\u202emoc.elpmaxe"],
+    ["a zero-width character", "https://mcp.exam\u200bple.com/mcp"],
+    ["no slashes", "https:evil.example/mcp"],
+    ["three slashes", "https:///evil.example/mcp"],
+    ["a backslash", "https://mcp.example.com\\@evil.example/"],
+    ["backslashes for slashes", "https:\\\\evil.example/mcp"],
+    ["a space", " https://mcp.example.com/mcp"],
+    ["a line break", "https://mcp.example.com/mcp\n"],
+  ];
+  test.each(disguised)("never %s, whoever connects", (_, url) => {
+    for (const fields of [{ url }, { url, sign_in: "host" }])
+      expect(refusal(fields)).toMatch(/printable ASCII/);
+  });
+
+  test("a host in other letters is asked for in its xn-- form", () => {
+    expect(refusal({ url: "https://b\u00fccher.example/mcp" })).toContain(
+      "xn--",
+    );
+    const url = "https://xn--bcher-kva.example/mcp";
+    expect(read({ url }).data!.docs!.url).toBe(url);
+  });
+
+  test.each([
+    ["HOST", "https://MCP.Example.com:443/mcp", "https://mcp.example.com/mcp"],
+    [
+      "%",
+      "https://mcp.example.com%2eevil.example/",
+      "https://mcp.example.com.evil.example/",
+    ],
+    ["..", "https://mcp.example.com/a/../b", "https://mcp.example.com/b"],
+    ["number", "https://2130706433/mcp", "https://127.0.0.1/mcp"],
+    ["bare", "https://mcp.example.com", "https://mcp.example.com"],
+  ])("what is kept is what was checked: %s", (_, url, kept) => {
+    for (const fields of [{ url }, { url, sign_in: "host" }])
+      expect(read(fields).data!.docs!.url).toBe(kept);
+    expect(read({ url: kept }).data!.docs!.url).toBe(kept);
+  });
+});
+
+describe("a plain value under a secret's name", () => {
+  const VALUE = "pa$sword1";
+  test.each([
+    "X-Auth-Token",
+    "X-Auth",
+    "X-Session",
+    "X-Session-Id",
+    "Cookie",
+    "X-Api-Key",
+    "X-ApiKey",
+    "Proxy-Authorization",
+    "X-OAuth",
+    "X-Signature",
+  ])("is refused in the header %s, and never repeated", (name) => {
+    const said = refusal({
+      url: URL_,
+      sign_in: "host",
+      headers: { [name]: VALUE },
+    });
+    expect(said).toContain("looks like a secret");
+    expect(said).not.toContain(VALUE);
+    expect(
+      read({
+        url: URL_,
+        sign_in: "host",
+        headers: { [name]: { fromEnv: "DOCS_KEY" } },
+      }).success || /authorization/i.test(name),
+    ).toBe(true);
+  });
+
+  test.each([
+    "token=ab$c",
+    "%74oken=ab$c",
+    "a=1&auth=ab$c",
+    "session=ab$c",
+    "X-Api-Key=ab$c",
+    "key=ab$c",
+    "sig=ab$c",
+    "q=%67hp_" + "a".repeat(36),
+  ])("is refused in the query ?%s", (query) => {
+    const said = refusal({ url: `${URL_}?${query}`, sign_in: "host" });
+    expect(said).toContain("looks like a secret");
+    expect(said).not.toContain("ab$c");
+  });
+
+  test("an ordinary name, or an empty value, is fine", () => {
+    for (const fields of [
+      { url: `${URL_}?team=ab&token=` },
+      { url: URL_, headers: { "X-Author": "docs", "X-Monkey": "a" } },
+      { url: URL_, headers: { "X-Auth": "" } },
+    ])
+      expect(
+        read({ ...fields, sign_in: "host" }).error?.issues,
+        JSON.stringify(fields),
+      ).toBeUndefined();
+  });
+});

@@ -35,6 +35,7 @@ import {
   type Unmanaged,
   type UnmanagedKey,
 } from "./inventory.ts";
+import { appliedSameNameNotes } from "./own-servers.ts";
 import { findOnPath } from "./plan.ts";
 import { readState, type HostState, type Runtime } from "./state.ts";
 import {
@@ -66,6 +67,8 @@ export type HostStatus = {
   observing: Observing;
   drift: Drift[];
   unmanaged: Unmanaged[];
+  /** The person's own servers that share a connection's name. */
+  warnings: string[];
 };
 
 type Place = { root: string; home: string; env: Env };
@@ -99,6 +102,7 @@ async function hostStatus(
     locked: lockedRevision(root).workspace,
   };
   const drift = fileDrift(root, entry);
+  const warnings = appliedSameNameNotes(host, place);
   if (host === "claude-code") {
     const unmanaged = claudeUnmanaged({ ...place, entry });
     return {
@@ -109,6 +113,7 @@ async function hostStatus(
       observing: claudeObserving(root),
       drift: [...drift, ...claudeSettingsDrift(root, entry)],
       unmanaged,
+      warnings,
     };
   }
   if (host === "copilot")
@@ -120,6 +125,7 @@ async function hostStatus(
       observing: copilotObserving(root),
       drift,
       unmanaged: copilotUnmanaged({ ...place, entry }),
+      warnings,
     };
   const ours = appliedCodexHook(root);
   const codex = findOnPath("codex", place.env);
@@ -163,6 +169,7 @@ async function hostStatus(
       entry,
       hooks: listed,
     }),
+    warnings,
   };
 }
 
