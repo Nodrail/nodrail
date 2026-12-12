@@ -28,6 +28,18 @@ ${fields}`);
   return compiled.document;
 };
 
+/** One slot, for one command's calls. */
+function oneHeavy() {
+  const one = compile(`- required_engine_version: 12
+- run_limit: One heavy suite
+  id: heavy
+  max_active_runs: 1
+  count: calls
+  command: { prefix: ./heavy.sh }`);
+  if (!one.ok) throw new Error(JSON.stringify(one.issues));
+  return one.document;
+}
+
 function clone() {
   const root = realpathSync.native(
     mkdtempSync(join(tmpdir(), "nodrail-calls-")),
@@ -229,6 +241,37 @@ describe("a limit that counts calls at the hook", () => {
     ).toBeUndefined();
   });
 
+  test("on Codex a call's place ends with its session or after 10 minutes, never with a turn", () => {
+    const cwd = clone();
+    const here = (minutes: number) => ({
+      ...place(cwd, minutes),
+      document: oneHeavy(),
+      host: "codex",
+    });
+    const asks = (session: string, minutes: number) =>
+      runLimitGate(
+        event(cwd, {
+          session_id: session,
+          tool_use_id: `${session}${minutes}`,
+        }),
+        here(minutes),
+      ).refusal;
+    const tell = (name: string) =>
+      runLimitGate(
+        JSON.stringify({ hook_event_name: name, session_id: "a", cwd }),
+        here(1),
+      );
+    expect(asks("a", 0)).toBeUndefined();
+    for (const name of ["Stop", "UserPromptSubmit"]) {
+      tell(name);
+      expect(asks("b", 2), name).toContain("1 of 1");
+    }
+    tell("SessionEnd");
+    expect(asks("b", 3)).toBeUndefined();
+    expect(asks("c", 12)).toContain("1 of 1");
+    expect(asks("c", 14)).toBeUndefined();
+  });
+
   test("the turn that made a call ends its place", () => {
     const cwd = clone();
     const document = place(cwd).document;
@@ -309,14 +352,7 @@ describe("a limit that counts calls at the hook", () => {
 
   test("the main agent's turn end keeps a subagent's call; the subagent's stop gives it back", () => {
     const cwd = clone();
-    const one = compile(`- required_engine_version: 12
-- run_limit: One heavy suite
-  id: heavy
-  max_active_runs: 1
-  count: calls
-  command: { prefix: ./heavy.sh }`);
-    if (!one.ok) throw new Error(JSON.stringify(one.issues));
-    const here = { ...place(cwd), document: one.document };
+    const here = { ...place(cwd), document: oneHeavy() };
     const sub = (agent: string, id: string) =>
       runLimitGate(
         event(cwd, { session_id: "a", agent_id: agent, tool_use_id: id }),

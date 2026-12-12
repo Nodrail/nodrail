@@ -198,6 +198,69 @@ const steps = (ledger: string) =>
     String(event.type).startsWith("step."),
   );
 
+const ONE_HEAVY = `
+- required_engine_version: 12
+- rule: Heavy
+  command: { prefix: ./heavy.sh }
+  effect: allow
+- run_limit: One heavy at a time
+  id: one-heavy
+  max_active_runs: 1
+  count: calls
+  command: { prefix: ./heavy.sh }
+`;
+
+describe("a run limit that counts calls on Codex", () => {
+  /** Two sessions in one clone, each asking for the one slot. */
+  function two() {
+    const { repo, file } = scratch(ONE_HEAVY);
+    const s = session(repo, file);
+    const heavy = (who: string, id: string, fields: object = {}) =>
+      s.send("spawn-agent-post-tool-use", {
+        hook_event_name: "PreToolUse",
+        session_id: who,
+        tool_name: "Bash",
+        tool_use_id: id,
+        tool_input: { command: "./heavy.sh" },
+        tool_response: undefined,
+        ...fields,
+      });
+    const refused = async (id: string) =>
+      (await heavy("b", id)).stdout.includes("1 of 1 calls are active");
+    return { s, heavy, refused };
+  }
+
+  // A command that outlives its call's wait sends no PostToolUse, and runs
+  // on past its turn: seen live on Codex 0.174.0.
+  test("a command still running when its turn ends, and at the next prompt, keeps its slot", async () => {
+    const { s, heavy, refused } = two();
+    expect((await heavy("a", "a1")).stdout).not.toContain("deny");
+    const root = {
+      session_id: "a",
+      agent_id: undefined,
+      agent_type: undefined,
+    };
+    await s.send("stop", root);
+    expect(await refused("b1")).toBe(true);
+    await s.send("user-prompt-submit", root);
+    expect(await refused("b2")).toBe(true);
+    // The agent waited for it: its outcome, with the first call's own id.
+    await heavy("a", "a1", {
+      hook_event_name: "PostToolUse",
+      tool_response: "done",
+    });
+    expect(await refused("b3")).toBe(false);
+  });
+
+  test("a subagent's stop keeps the slot of a command it left running", async () => {
+    const { s, heavy, refused } = two();
+    const child = { session_id: "a", agent_id: "r1", agent_type: "reviewer" };
+    expect((await heavy("a", "a1", child)).stdout).not.toContain("deny");
+    await s.send("subagent-stop", child);
+    expect(await refused("b1")).toBe(true);
+  });
+});
+
 /** A gated run with a reviewer and a QA child to spawn. */
 function gated(rules = RULES) {
   const { repo, file, ledger } = scratch(rules);
