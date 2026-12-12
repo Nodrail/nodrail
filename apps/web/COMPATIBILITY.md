@@ -58,7 +58,7 @@ The `SharedLimitsAndSignedAnswers` migration adds `active_calls`,
 about a key to `contract_events`, `evidence_bindings` and
 `evidence_requirements`. It only adds, so it runs while the server before it
 is still serving, and that server reads and writes as it did afterwards. This
-server makes no decision from any of it, and lists no new feature.
+server makes no decision from any of it.
 
 - **Run the migration before deploying this server.** Its retention and its
   coordination sweep read the new tables, and fail without them.
@@ -76,6 +76,29 @@ server makes no decision from any of it, and lists no new feature.
 An engine below level 13 refuses a rule file or a lock that asks for it, and
 its hook then blocks every call: update the CLI and the hook on each machine
 before locking a policy that uses the level.
+
+## Gates on a saved query in a connected project
+
+This server lists `gate.query` and answers
+`GET /api/v1/runtime/queries/status` for a host's own credential
+(`policy:read`): the count one requirement of the pinned policy reads, over
+the steps the hosts of that project sent in that environment. It needs no
+migration. In a project connected with `decide: cloud`, that count decides
+the gate, and the hook's own run ledger no longer does.
+
+| Hook                  | Server               | A gate on a saved query                                                                                                          |
+| --------------------- | -------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| This revision         | This revision        | The server counts. Without its answer the gate holds, and the deny says why.                                                     |
+| This revision         | Without `gate.query` | `apply`, `rules push` and the MCP `publish_rules` tool refuse to publish the policy. If it is already published, the gate holds. |
+| `@nodrail/sdk` 0.17.0 | This revision        | The hook still decides it from its own clone's ledger, so it sees only that machine's runs. Update the CLI and the hook.         |
+
+- **Update every machine's hook before you publish such a gate.** An older
+  CLI publishes it to this server, since the server lists the feature.
+- **The key must be `share: cloud`.** The CLI from this revision refuses to
+  publish a gate whose query reads a key or a receipt field that stays on
+  each machine: the server never has it, so the gate could never be met.
+- **To roll back the server,** take such gates out of the policy first. The
+  server before this one doesn't count them, so the hook holds them.
 
 ## Evidence pinned to a local producer
 
@@ -252,7 +275,9 @@ agents' account, checked for shape, not as an audit.
 A server from this revision answers `GET /api/v1/runtime/capabilities`
 (under the scopes that record a step) with the request features it reads
 beyond what every server since `@nodrail/sdk` 0.12.0 reads:
-`{ "features": ["run.keys", "receipt.checked", "decision.recorded"] }`. A connected hook's
+`{ "features": ["run.keys", "receipt.checked", "decision.recorded", "gate.query"] }`.
+`gate.query` says what the server counts, not how it reads a request: see
+"Gates on a saved query in a connected project" above. A connected hook's
 decision sender asks once an hour, keeps the answer beside its queue in
 Nodrail's own folder (`capabilities.json`), and sends each decision and
 step in that form. A server without the route answers 404, and is taken to

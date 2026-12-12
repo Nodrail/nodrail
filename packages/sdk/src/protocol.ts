@@ -36,8 +36,9 @@ export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
  */
 
 /**
- * Decides gates on saved queries (engine level 10), for the hosts it
- * decides for. Without it a host's own hook decides them locally.
+ * Counts the saved queries a connected project's gates require (engine
+ * level 10). A hook that finds it missing holds such a gate: its own
+ * ledger never stands in for the count.
  */
 export const GATE_QUERY_FEATURE = "gate.query";
 
