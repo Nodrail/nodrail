@@ -16,7 +16,7 @@ import {
 } from "@/server/db/context";
 import type { RuntimeContext } from "@/server/db/runtime-context";
 import { requirePolicyOwnership } from "@/server/modules/runtime/policy-revision";
-import { evidenceShortfall } from "@/server/modules/runs/requirements";
+import { evidenceShortfall } from "./shortfall";
 
 /**
  * `GET /api/v1/evidence/status`: whether `externally-verified`
