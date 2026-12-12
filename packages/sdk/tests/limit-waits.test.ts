@@ -344,6 +344,20 @@ describe("retry-after", () => {
     );
   });
 
+  test("a limit across this machine learns from its own store", async () => {
+    const p = project(rules("  across: machine\n"));
+    for (const id of ["a1", "a2", "a3"]) {
+      p.start("a", id);
+      await new Promise((done) => setTimeout(done, 1100));
+      p.send("PostToolUse", "a", id);
+    }
+    expect(callDurations(p.store, new Date())).toEqual([]);
+    p.start("a", "a4");
+    expect(p.start("b", "b1").refusal).toMatch(
+      /Retry after about [12] s, an estimate from how long the last 3 calls/,
+    );
+  });
+
   test("with too little history, nothing is claimed", () => {
     const p = project();
     p.start("a", "a1");
