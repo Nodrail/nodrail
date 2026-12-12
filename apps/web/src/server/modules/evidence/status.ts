@@ -16,7 +16,7 @@ import {
 } from "@/server/db/context";
 import type { RuntimeContext } from "@/server/db/runtime-context";
 import { requirePolicyOwnership } from "@/server/modules/runtime/policy-revision";
-import { evidenceShortfall } from "@/server/modules/runs/requirements";
+import { evidenceShortfall } from "./shortfall";
 
 /**
  * `GET /api/v1/evidence/status`: whether `externally-verified`
@@ -38,6 +38,7 @@ const pinnedRow = z.object({
   where: z.array(compiledCondition),
   contract_digest: z.string(),
   verifiers: z.array(z.string()),
+  by_history: z.boolean(),
 });
 
 /**
@@ -85,7 +86,9 @@ async function pinnedStatus(
     pinnedRow,
     await scope.manager.query(
       `SELECT r.environment_id, r.evidence, r.authority, r."where",
-              b.contract_digest, b.verifiers
+              b.contract_digest, b.verifiers,
+              (r.subject_key IS NOT NULL OR r.max_age_seconds IS NOT NULL
+               OR r.min_count IS NOT NULL) AS by_history
        FROM nodrail.evidence_requirements r
        JOIN nodrail.evidence_bindings b
          ON b.workspace_id = r.workspace_id
@@ -113,7 +116,11 @@ async function pinnedStatus(
     ),
   );
   const [pin] = pins;
-  if (!pin) throw new AppError("NOT_FOUND");
+  // A key, an age or a count isn't read here yet, and the latest evidence
+  // about a revision would answer for less than the requirement asks. Not
+  // found is what a hook reads as unmet.
+  if (!pin || pins.some((each) => each.by_history))
+    throw new AppError("NOT_FOUND");
   // One revision digest is one content; it may be published to several
   // environments, and evidence submitted to any of them counts.
   return evidenceShortfall(

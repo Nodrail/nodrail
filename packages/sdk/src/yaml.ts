@@ -10,6 +10,13 @@ export { unreachableAllowed, usesUnreachable } from "./unreachable-entries.ts";
 export { UNREACHABLE_ENGINE_LEVEL } from "./policy-schema.ts";
 export { CALLS_ENGINE_LEVEL, usesCallLimits } from "./coordination-rules.ts";
 export {
+  SHARED_ENGINE_LEVEL,
+  usesHostRunConnection,
+  usesLevel13,
+  usesSharedWait,
+  usesVerifiedHistory,
+} from "./level-13/index.ts";
+export {
   permissionChanges,
   type PermissionChange,
   type PermissionImpact,

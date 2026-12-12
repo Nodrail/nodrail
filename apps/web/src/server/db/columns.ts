@@ -34,6 +34,13 @@ export const OptionalTime = () =>
 export const OptionalSeq = () => Column({ type: "bigint", nullable: true });
 export const CreatedAt = () => Time({ default: () => "now()" });
 export const Clock = () => Time({ default: () => "clock_timestamp()" });
+/** The database's own clock: the application may not set it, by grant. */
+export const DatabaseClock = () =>
+  Time({
+    default: () => "clock_timestamp()",
+    insert: false,
+    update: false,
+  });
 export const Json = (fallback: string) =>
   Column({ type: "jsonb", default: () => `'${fallback}'` });
 
