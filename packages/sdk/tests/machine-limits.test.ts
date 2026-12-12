@@ -17,6 +17,7 @@ import { join } from "node:path";
 import { describe, expect, onTestFinished, test } from "vitest";
 import { runLimitGate } from "../src/hook-run-limit.ts";
 import { leaseStores, releaseAcross } from "../src/lease-stores.ts";
+import { gitPlace, machineLeaseDirectory } from "../src/run-key.ts";
 import { compilePolicies } from "../src/yaml.ts";
 
 // Run limits across this machine (engine level 12): every clone of one
@@ -187,6 +188,88 @@ describe("which repository a clone counts in", () => {
     const result = spawnSync("git", args, { cwd, encoding: "utf8" });
     if (result.status !== 0) throw new Error(result.stderr);
   };
+
+  const commit = (cwd: string, message: string) =>
+    sh(
+      cwd,
+      "-c",
+      "user.name=t",
+      "-c",
+      "user.email=t@t",
+      "commit",
+      "--quiet",
+      "--allow-empty",
+      "-m",
+      message,
+    );
+  const rootOf = (cwd: string) => join(cwd, ".git", "nodrail", "root");
+
+  test("a clone keeps its HEAD's root, never a shallow clone's, and finds a kept one that can't be read again", () => {
+    const home = folder();
+    const seed = join(home, "seed");
+    mkdirSync(seed);
+    sh(seed, "init", "--quiet");
+    commit(seed, "root");
+    commit(seed, "next");
+    sh(home, "clone", "--quiet", seed, "whole");
+    sh(home, "clone", "--quiet", "--depth", "1", `file://${seed}`, "shallow");
+    const [whole, shallow] = [join(home, "whole"), join(home, "shallow")];
+    const name = machineLeaseDirectory(whole, { HOME: home });
+    const kept = readFileSync(rootOf(whole), "utf8");
+    expect(kept.split(" ")[0]).toBe(gitPlace(whole)!.head);
+    // Half written, or of an earlier HEAD: found again.
+    for (const other of [
+      kept.slice(0, 50),
+      `${"0".repeat(40)} ${"1".repeat(40)}`,
+    ]) {
+      writeFileSync(rootOf(whole), other);
+      expect(machineLeaseDirectory(whole, { HOME: home })).toBe(name);
+      expect(readFileSync(rootOf(whole), "utf8")).toBe(kept);
+    }
+    expect(machineLeaseDirectory(seed, { HOME: home })).toBe(name);
+    machineLeaseDirectory(shallow, { HOME: home });
+    expect(existsSync(rootOf(shallow))).toBe(false);
+  });
+
+  test("a call under the limit starts one git process once the root is kept", () => {
+    const home = folder();
+    const repository = join(home, "app");
+    mkdirSync(repository);
+    sh(repository, "init", "--quiet");
+    commit(repository, "root");
+    const file = join(home, "ask.mjs");
+    const source = (name: string) =>
+      JSON.stringify(new URL(`../src/${name}`, import.meta.url).href);
+    // A process of its own, as a hook is: what it asks git, traced by git.
+    writeFileSync(
+      file,
+      `import { machineLeaseDirectory, nodrailDirectory } from ${source("run-key.ts")};
+import { withLedger } from ${source("rules-guard.ts")};
+const cwd = process.argv[2];
+for (let n = 0; n < 3; n += 1) {
+  withLedger({ root: cwd, paths: [], roots: [] }, [cwd], process.env);
+  nodrailDirectory(cwd);
+  machineLeaseDirectory(cwd);
+}
+`,
+    );
+    const asks = (name: string, cwd = repository) => {
+      const trace = join(home, name);
+      const ran = spawnSync(process.execPath, ["--import", "tsx", file, cwd], {
+        cwd: fileURLToPath(new URL("..", import.meta.url)),
+        encoding: "utf8",
+        env: { ...process.env, HOME: home, GIT_TRACE2_EVENT: trace },
+      });
+      expect(ran.status, ran.stderr).toBe(0);
+      return readFileSync(trace, "utf8")
+        .split("\n")
+        .filter((line) => line.includes('"event":"start"')).length;
+    };
+    expect(asks("first")).toBe(2);
+    expect(asks("second")).toBe(1);
+    // Outside git, once per use: a folder may become a repository meanwhile.
+    expect(asks("outside", folder())).toBe(12);
+  }, 30_000);
 
   test("its first root commit names it, so no remote setting moves its slots", () => {
     const home = folder();
