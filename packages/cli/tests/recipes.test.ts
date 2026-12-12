@@ -274,7 +274,10 @@ function receiptFor(recipe: Recipe, need: Record<string, any>) {
 }
 
 /** The step a saved query counts, as a requirement on its agent. */
-const queryNeed = ({ agent, where }: Record<string, any>) => ({
+const queryNeed = ({
+  agent,
+  where,
+}: Record<string, any>): Record<string, any> => ({
   agent,
   verdict: where.verdict,
 });
