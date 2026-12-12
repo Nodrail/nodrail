@@ -6,10 +6,12 @@
 import {
   callDurations,
   leaseStores,
+  MAX_WAITS,
   median,
   readRuns,
   type CallDuration,
 } from "@nodrail/sdk/ledger";
+import { visible } from "./api.ts";
 import { table } from "./format.ts";
 
 /** The most seconds a limit may hold a call (`wait`, run-limits.md). */
@@ -79,6 +81,18 @@ export function waitsOf(
   });
   return { total: events.length, limits };
 }
+
+/** The runs that keep no more waits, so the counts may miss later ones. */
+export const fullRunNotes = (runs: Runs) =>
+  runs
+    .filter(
+      ({ events }) =>
+        events.filter(({ type }) => type === "run.waited").length >= MAX_WAITS,
+    )
+    .map(
+      ({ run }) =>
+        `Run ${visible(run)} has ${MAX_WAITS} waits, the most a run keeps: any later ones aren't counted.`,
+    );
 
 /** How long the calls under this clone's limits took, in every store it counts in. */
 export const durationsIn = (

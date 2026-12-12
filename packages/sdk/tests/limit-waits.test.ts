@@ -289,7 +289,7 @@ describe("reading run.waited", () => {
     expect(() => readRun(directory, "r")).toThrow("Start a new run");
   });
 
-  test("a run keeps a bounded number of them, and says so past it", () => {
+  test("a run keeps a bounded number of them, and the hook says nothing past it", () => {
     const p = project();
     p.start("a", "a1");
     p.start("b", "b1");
@@ -301,7 +301,7 @@ describe("reading run.waited", () => {
     );
     const { refusal, denial } = p.start("b", "b2");
     expect(denial).toMatchObject({ id: "heavy" });
-    expect(refusal).toContain("this wait wasn't recorded");
+    expect(refusal).not.toContain("recorded");
     expect(p.waits()).toHaveLength(MAX_WAITS);
   });
 

@@ -5,7 +5,12 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { ledgerDirectory, record } from "@nodrail/sdk/ledger";
+import {
+  ledgerDirectory,
+  MAX_WAITS,
+  record,
+  runFile,
+} from "@nodrail/sdk/ledger";
 import { admitLeases, releaseLeases } from "../../sdk/src/lease-store.ts";
 import { projectFolder } from "./support/project-folder.ts";
 
@@ -126,6 +131,28 @@ test("leases list still lists the leases when the run ledger can't be read", asy
     waits: { since: "7d", total: 0, limits: [] },
     notes: [expect.stringContaining("The waits for a slot can't be read:")],
   });
+});
+
+test("a run that keeps no more waits is noted, as later ones are missing", async () => {
+  const p = folder();
+  const line = (run: string) =>
+    `${JSON.stringify({ run, event: waited("denied", 10) })}\n`;
+  const directory = ledgerDirectory(p.cwd, {});
+  mkdirSync(directory, { recursive: true });
+  const write = (run: string, count: number) =>
+    writeFileSync(runFile(directory, run), line(run).repeat(count));
+  write("feat/full", MAX_WAITS);
+  write("feat/almost", MAX_WAITS - 1);
+  const note =
+    "Run feat/full has 1000 waits, the most a run keeps: any later ones aren't counted.";
+  for (const args of [
+    ["runs", "audit"],
+    ["leases", "list"],
+  ]) {
+    expect((await p.run(...args)).out).toContain(note);
+    const json = await p.run(...args, "--json");
+    expect(JSON.parse(json.out)).toMatchObject({ notes: [note] });
+  }
 });
 
 test("a wait shorter than the longest is said to be one that can grow", async () => {

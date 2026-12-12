@@ -113,7 +113,7 @@ heavy  4       1       3       7.5 s         10 s          4 min, at most 5 min 
 heavy: 3 of 4 waits ended in a denial, 2 after 10 s, the longest a call may wait.
 ```
 
-Calls that take minutes outlast any wait, so a call that meets one is usually denied and has to come back. The waits are this clone's: a limit `across: machine` also holds calls in other clones, which record theirs in their own ledger. Audit mode holds no call, so it records no wait.
+Calls that take minutes outlast any wait, so a call that meets one is usually denied and has to come back. Once a run has 1,000 waits it records no more, and both commands note that later ones are missing. The waits are this clone's: a limit `across: machine` also holds calls in other clones, which record theirs in their own ledger. Audit mode holds no call, so it records no wait.
 
 ## A limit across this machine
 
