@@ -314,6 +314,11 @@ describe("asking the control plane", () => {
     expect(down.asked).toHaveLength(1);
     expect(down.outcome).toBe("deny");
     expect(down.said).toContain("Cloud couldn't be reached");
+    // Sending it again can't help: what there is may already be enough.
+    expect(down.said).toContain(
+      "a person checks the connection: nodrail status",
+    );
+    expect(down.said).not.toContain("evidence submit");
     expect(existsSync(join(first.ledger, "evidence/remote-cache.json"))).toBe(
       false,
     );

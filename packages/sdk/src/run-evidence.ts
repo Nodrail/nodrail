@@ -248,6 +248,9 @@ export function evidenceRemedy(
   return `run nodrail evidence run ${need.evidence} -- <its command>`;
 }
 
+/** The control plane said nothing about the evidence: sending it again can't help. */
+const NO_ANSWER = new Set(["offline", "error", "unauthorized"]);
+
 /** What to do about an externally-verified requirement, by Cloud's answer. */
 function verifiedRemedy(
   need: EvidenceNeed,
@@ -257,6 +260,8 @@ function verifiedRemedy(
   if (reason === "unpublished") return "a person publishes it: nodrail apply";
   if (reason === "unsupported")
     return "a person upgrades the control plane, then runs nodrail apply";
+  if (reason === undefined || NO_ANSWER.has(reason))
+    return "a person checks the connection: nodrail status";
   const about = subject.kind === "key" ? ` --for ${subject.value}` : "";
   return `CI submits it: nodrail evidence submit ${need.evidence}${about} --result <file> --workspace <id> -e <environment>`;
 }
