@@ -1,5 +1,48 @@
 # Changelog
 
+## 0.15.0
+
+### Minor Changes
+
+- b2c7aa2: Engine level 13. A rule file or a lock that asks for it is refused by an earlier engine, and by that engine's hook, which then blocks every call. The level adds no syntax by itself: what it is for is refused until the change that reads it.
+
+  `@nodrail/sdk/protocol` names the features a control plane may list for shared limits, verified evidence about a key, unanswered calls and signed answers (`evidence.keyed`, `limit.retry_after`, `run.unanswered`, `access.signed`). No control plane lists one yet, and `apply`, `rules push` and the MCP `publish_rules` tool refuse to publish a policy that needs one to a server that doesn't.
+
+- f327ace: Waits for a run limit's slot are recorded, and a refusal's retry-after is an honest estimate.
+
+  - A call that waited under a limit's `wait` is recorded in the run ledger as `run.waited`: the limits that held it, how long it waited and whether it was `admitted` or `denied`. It never has the command, an argument or a key's value, and it decides nothing. Earlier releases skip it, and a field or an outcome a later release adds doesn't stop the ledger from being read. A run keeps 1,000 of them at most, and they don't count toward its 20,000 events.
+  - A full limit that counts calls or dispatches now says when a slot probably frees, estimated from how long the last calls under it took: `retry after about 4 min, an estimate from how long 12 recent calls under this limit took`. For a limit that counts calls, it is never later than the end of the holder's lease. It used to repeat the limit's `wait`. With fewer than 3 calls that ran as long as the holder has, it says it doesn't know. Limits without `wait` get the estimate too.
+  - The times are kept in `durations.json` beside the limit's leases: the limit, how long and when, at most 20 for each limit. No call is let in or denied on them, and the file is read safely whatever is in its place.
+  - `nodrail runs audit` and `nodrail leases list` show, by limit, how many calls waited, how it ended, the typical and longest wait, and how long its calls take. `--json` has them as `waits`; `leases list --json` also has `notes`. Both note the ledger files they couldn't read, and a run that keeps no more waits.
+
+### Patch Changes
+
+- 51c4c73: `nodrail plan`'s audit-mode hint prints the command that works in this project: with `--runtime <host>` when `nodrail.yaml` sets up more than one host.
+- b555c74: Audit mode (`enforce: watch`) no longer blocks or waits on a full run limit, and says which calls it would have denied.
+
+  - A call past a full run limit goes ahead at once and is recorded as `run.watched` with the new reason `limit` and the limit's id. A change a path lock would refuse, which already went ahead, is now recorded with the reason `path_lock`. `nodrail runs audit` and `nodrail plan` count both.
+  - `nodrail runs audit` names the calls, with counts: a command's program and subcommand, a file's path in the project, a subagent or skill, a web address's host. `--json` has them as `what`. Of a command, only its first word and a known program's subcommand are kept, and the name never leaves the machine.
+  - A run stopped with `nodrail stop` is now denied in audit mode without a server too. It went ahead before. So is a call whose run ledger can't be read, as it can't say the run isn't stopped.
+  - So is a connected run that a loop guard stopped, while the control plane hasn't taken the stop yet.
+  - A subagent started without the brief its contract asks for, and a connection call off its input contract, went ahead unrecorded. Both are now recorded with the reason `contract`.
+  - `nodrail runs audit` names a rule or gate by the id you declared, and counts it once. A gate on a command prefix was listed under the compiler's own id too, such as `review-first-args`.
+  - A call that goes unrecorded, as in a run of 20,000 events, is said on stderr.
+
+  `nodrail stop` and `nodrail resume` work on a run of 20,000 events or more. `nodrail policy runs` shows control characters in file, branch and step names as plain text.
+
+  `run.watched` has three new reasons and a new optional field, `call`; records without it still list. From this version on, a reason or a field that a later version adds to `run.watched` or `run.unreachable` doesn't stop the ledger from being read. Builds of 0.17.0 (`@nodrail/sdk`) and 0.14.0 (`@nodrail/cli`) from before this change can't read the new records; earlier releases skip them.
+
+- e010ca8: On Codex, a run limit with `count: calls` no longer frees the slot of a command that is still running. Codex lets a command outlive its turn, and the session's next prompt, or the subagent's stop, gave the slot back while it ran, so another session got in. There a slot now ends only with the call's own outcome or 10 minutes from its start. Codex reports no outcome for a call that is rejected, interrupted or can't start, so that call holds its slot for the 10 minutes; `nodrail leases release <session> --confirm-ended` frees it sooner, with everything else that session holds. `plan` and the docs now say so. Before, they said a failed call's slot was freed when its turn ended.
+- 61f12ff: A tool call under a run limit costs less. The hook asks git once for the repository's folders and its HEAD commit, not once per use (a call under a limit `across: machine` started 11 git processes, now 1), and keeps the root commit that names the repository in `.git/nodrail/root`, found again only when HEAD moves: finding it walks the whole history, 0.2 s in a repository of 100,000 commits.
+- 8369ff3: On Windows, hooks running side by side no longer fail when one replaces a file another has open. The run limit store, the saved policy and its last check, saved evidence, stored credentials, the setup record and the telemetry status are tried again for a moment. A run limit store that can't be written still refuses the call, and no slot is lost or freed.
+- Updated dependencies [b555c74]
+- Updated dependencies [e010ca8]
+- Updated dependencies [b2c7aa2]
+- Updated dependencies [f327ace]
+- Updated dependencies [61f12ff]
+- Updated dependencies [8369ff3]
+  - @nodrail/sdk@0.18.0
+
 ## 0.14.0
 
 ### Minor Changes
