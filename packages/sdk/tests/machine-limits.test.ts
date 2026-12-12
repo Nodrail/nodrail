@@ -231,6 +231,26 @@ describe("which repository a clone counts in", () => {
     expect(existsSync(rootOf(shallow))).toBe(false);
   });
 
+  test.skipIf(process.platform === "win32")(
+    "a clone under a folder with a newline in its name shares its store from any subfolder",
+    () => {
+      const home = folder();
+      const seed = join(home, "seed");
+      mkdirSync(seed);
+      sh(seed, "init", "--quiet");
+      commit(seed, "root");
+      const odd = join(home, "new\nline");
+      mkdirSync(odd);
+      sh(odd, "clone", "--quiet", seed, "app");
+      const app = join(odd, "app");
+      const inner = join(app, "src", "deep");
+      mkdirSync(inner, { recursive: true });
+      const name = machineLeaseDirectory(seed, { HOME: home });
+      expect(machineLeaseDirectory(app, { HOME: home })).toBe(name);
+      expect(machineLeaseDirectory(inner, { HOME: home })).toBe(name);
+    },
+  );
+
   test("a call under the limit starts one git process once the root is kept", () => {
     const home = folder();
     const repository = join(home, "app");

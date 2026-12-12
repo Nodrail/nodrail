@@ -72,13 +72,16 @@ export function gitPlace(cwd: string): GitPlace | null {
   if (own && head === "HEAD" && said.length === 4)
     return { common, own, head: null };
   // A folder's name git can't print on one line.
-  const shared = git(cwd, ["rev-parse", "--git-common-dir"]);
-  if (!shared) return null;
-  return {
-    common: shared,
-    own: git(cwd, ["rev-parse", "--git-dir"]),
-    head: null,
-  };
+  const ask = (what: string) => git(cwd, ["rev-parse", what]);
+  const shared = ask("--git-common-dir");
+  const commit = ask("HEAD");
+  return shared
+    ? {
+        common: shared,
+        own: ask("--git-dir"),
+        head: OID.test(commit) ? commit : null,
+      }
+    : null;
 }
 
 /**
@@ -96,8 +99,9 @@ export function nodrailDirectory(cwd: string, env: Environment = process.env) {
 /**
  * The first root commit HEAD descends from. Finding it walks the whole
  * history, so each worktree keeps its HEAD commit's in its git folder: a
- * commit's roots never change. A shallow clone's do, when it is deepened,
- * so nothing is kept for one.
+ * commit's roots never change, unless a replace ref (`git replace`) gives a
+ * commit other parents, and then the one kept stands until HEAD moves. A
+ * shallow clone's do, when it is deepened, so nothing is kept for one.
  */
 function rootCommit(cwd: string, { common, own, head }: GitPlace) {
   if (!head) return undefined;
