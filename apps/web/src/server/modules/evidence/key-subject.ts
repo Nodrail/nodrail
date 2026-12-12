@@ -9,7 +9,7 @@ import {
 import { liveRunPolicy } from "@/server/modules/runs/history";
 import { EvidenceError } from "./errors";
 import type { ActionsClaims } from "./oidc";
-import type { Scope } from "./ingest";
+import type { Scope } from "./token-verifiers";
 
 /**
  * Evidence about one value of a declared key. The value is kept and looked
