@@ -23,6 +23,7 @@ import {
   releaseHeldLock,
 } from "./local-lock.ts";
 import { openRegular } from "./regular-file.ts";
+import { replaceFile } from "./replace-file.ts";
 import { secretValue } from "./secret-refs.ts";
 import { telemetryFile } from "./telemetry-schema.ts";
 import { keyAttributes, type KeyValues } from "./keys.ts";
@@ -396,7 +397,7 @@ export function writeStatus(
       flag: "wx",
       mode: 0o600,
     });
-    renameSync(temporary, file);
+    replaceFile(temporary, file);
   } finally {
     rmSync(temporary, { force: true });
   }

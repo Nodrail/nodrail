@@ -15,6 +15,9 @@ import {
   UNREACHABLE_ENGINE_LEVEL,
   CALLS_ENGINE_LEVEL,
   usesCallLimits,
+  SHARED_ENGINE_LEVEL,
+  usesHostRunConnection,
+  usesLevel13,
   usesGeneralForm,
   usesUnreachable,
   type Catalog,
@@ -188,8 +191,9 @@ function checksFor(checks: Record<string, CheckConfig>): Pick<Lock, "checks"> {
  * effective policy uses level 6 syntax (document version 5), or 7 once it
  * has a requirement with only `where` or a receipt with no verdict role,
  * 9 once a connection is a remote server, 10 once a gate reads a saved
- * query, 11 once a run limit or budget says `unreachable: allow`, and 12
- * once a run limit counts calls. A project that uses none of it keeps its
+ * query, 11 once a run limit or budget says `unreachable: allow`, 12 once
+ * a run limit counts calls, and 13 once the policy or a connection uses
+ * what that level adds. A project that uses none of it keeps its
  * lock byte for byte.
  */
 function engineFor(effective: string | null, resolution: ProjectResolution) {
@@ -197,12 +201,15 @@ function engineFor(effective: string | null, resolution: ProjectResolution) {
     ? compilePolicies([{ name: "effective.yaml", text: effective }])
     : null;
   const document = compiled?.ok ? compiled.document : null;
+  const { connections } = resolution.setup;
+  if (connections.some((each) => usesHostRunConnection(each.spec)))
+    return SHARED_ENGINE_LEVEL;
   // The newest syntax first: a lock asks for the highest level it uses.
   const newest = document
     ? NEWER_LEVELS.find(([uses]) => uses(document))
     : undefined;
   if (newest) return newest[1];
-  if (resolution.setup.connections.some((each) => isRemote(each.spec)))
+  if (connections.some((each) => isRemote(each.spec)))
     return REMOTE_CONNECTION_ENGINE_LEVEL;
   if (!compiled) return ACCOUNTABLE_ENGINE_LEVEL;
   if (document && usesGeneralForm(document)) return GENERAL_ENGINE_LEVEL;
@@ -218,6 +225,7 @@ type CompiledDocument = Extract<
 
 /** Policy syntax newer than a remote connection's level, newest first. */
 const NEWER_LEVELS: [(document: CompiledDocument) => boolean, number][] = [
+  [usesLevel13, SHARED_ENGINE_LEVEL],
   [usesCallLimits, CALLS_ENGINE_LEVEL],
   [usesUnreachable, UNREACHABLE_ENGINE_LEVEL],
   [readsQueries, QUERY_ENGINE_LEVEL],

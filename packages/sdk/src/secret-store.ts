@@ -20,6 +20,7 @@ import {
 } from "node:fs";
 import { basename, dirname, win32 } from "node:path";
 import { withProcessLock } from "./local-lock.ts";
+import { retryWhileOpen } from "./replace-file.ts";
 
 type SecretStoreIO = {
   platform?: NodeJS.Platform;
@@ -164,10 +165,7 @@ function replaceSecret(
   io: StoreIO,
   file: string,
   text: string,
-  {
-    timeout,
-    commit = (replace) => replace(),
-  }: { timeout: number; commit?: Commit },
+  { timeout, commit = retryWhileOpen }: { timeout: number; commit?: Commit },
 ) {
   const contents = io.windows
     ? JSON.stringify({
@@ -203,9 +201,11 @@ function writeSecret(io: StoreIO, file: string, text: string, commit?: Commit) {
       const guarded = () => {
         if (io.windows)
           io.lock(`${file}.secret-lock`, (lock) => {
-            // Stalled past the lock's cap: another writer's secret stays.
-            lock.fence();
-            replace();
+            retryWhileOpen(() => {
+              // Stalled past the lock's cap: another writer's secret stays.
+              lock.fence();
+              replace();
+            });
           });
         else replace();
       };

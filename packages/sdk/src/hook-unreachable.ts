@@ -20,17 +20,12 @@
 // These are local files: code the agent runs, outside the hook's sight, can
 // rewrite them during an outage (docs/security-model.md).
 import { createHash, randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { withProcessLock } from "./local-lock.ts";
 import type { PolicyDocument } from "./policies.ts";
+import { replaceFile } from "./replace-file.ts";
 import { usesUnreachable } from "./unreachable-entries.ts";
 
 /** How long one request that couldn't connect keeps the breaker open. */
@@ -112,31 +107,9 @@ function write(file: string, value: Stored) {
   const temporary = `${file}.${randomUUID()}`;
   writeFileSync(temporary, JSON.stringify(value), { mode: 0o600 });
   try {
-    replace(temporary, file);
+    replaceFile(temporary, file);
   } finally {
     rmSync(temporary, { force: true });
-  }
-}
-
-/**
- * Moves `temporary` over `file`. On Windows that fails while another hook
- * has the file open to read it, for a moment: it is tried again then.
- */
-function replace(temporary: string, file: string, tries = 40) {
-  for (let left = tries; ; left -= 1) {
-    try {
-      renameSync(temporary, file);
-      return;
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (
-        left <= 1 ||
-        process.platform !== "win32" ||
-        !["EPERM", "EACCES", "EBUSY"].includes(code)
-      )
-        throw error;
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
-    }
   }
 }
 

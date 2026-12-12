@@ -4,11 +4,11 @@ import {
   mkdirSync,
   readFileSync,
   realpathSync,
-  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
+import { replaceFile } from "./replace-file.ts";
 
 const settingsFile = ".claude/settings.json";
 const inputs = [
@@ -139,7 +139,7 @@ function writePrivateRecord(file: string, value: string) {
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, value, { mode: 0o600, flag: "wx" });
-    renameSync(temporary, file);
+    replaceFile(temporary, file);
   } finally {
     rmSync(temporary, { force: true });
   }
