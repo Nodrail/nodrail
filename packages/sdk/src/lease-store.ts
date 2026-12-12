@@ -11,22 +11,16 @@
 // another value, a run stopped (`nodrail stop`). Changed under one lock and
 // written whole (temporary file, then rename), so a reader never sees half
 // a store; values and session ids are kept only as digests.
-import { randomUUID } from "node:crypto";
-import {
-  mkdirSync,
-  readFileSync,
-  renameSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { z } from "zod";
 import { type RunLimitCount } from "./coordination-rules.ts";
 import { carryOver, leasesToCarry, type KeyLimitOf } from "./lease-carry.ts";
+import { keepDurations } from "./lease-durations.ts";
 import { LOCK_WAIT_MS } from "./ledger.ts";
 import { LockTakenOver } from "./lock-holder.ts";
 import { withProcessLock } from "./local-lock.ts";
 import { sessionRef } from "./session-ref.ts";
+import { writeWhole } from "./write-whole.ts";
 import {
   LEASE_REF,
   digest,
@@ -91,26 +85,21 @@ function write(file: string, leases: Lease[], fence: () => void) {
     rmSync(file, { force: true });
     return;
   }
-  const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
-  try {
-    writeFileSync(temporary, JSON.stringify({ leases }), {
-      flag: "wx",
-      mode: 0o600,
-    });
-    fence();
-    renameSync(temporary, file);
-  } finally {
-    rmSync(temporary, { force: true });
-  }
+  writeWhole(file, JSON.stringify({ leases }), fence);
 }
 
 /**
  * Changes the store under its lock: `change` returns the leases to keep, or
- * null for none changed. What an earlier nodrail kept is carried in first.
+ * null for none changed, and those whose call ended, whose time is kept.
+ * What an earlier nodrail kept is carried in first.
  */
 function changing<T>(
   directory: string,
-  change: (leases: Lease[]) => { leases: Lease[] | null; result: T },
+  change: (leases: Lease[]) => {
+    leases: Lease[] | null;
+    result: T;
+    ended?: Lease[];
+  },
   keyLimits?: readonly KeyLimitOf[],
   lockWait = LOCK_WAIT_MS,
 ) {
@@ -134,9 +123,10 @@ function changing<T>(
           })
         : [];
       const stored = [...read(file), ...carried];
-      const { leases, result } = change(stored);
+      const { leases, result, ended } = change(stored);
       if (leases) write(file, leases, fence);
       else if (carried.length) write(file, stored, fence);
+      if (ended?.length) keepDurations(directory, ended, new Date());
       return result;
     },
     undefined,
@@ -495,6 +485,8 @@ export function releaseLeases(
           return {
             leases: kept.length === leases.length ? null : kept,
             result: leases.length - kept.length,
+            // Only an outcome says how long a call took.
+            ...("call" in release ? { ended: leases.filter(drop) } : {}),
           };
         },
         keyLimits,

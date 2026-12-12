@@ -39,6 +39,8 @@ const describers: Describers = {
     `${event.agent} ${event.tool} ${event.operation}${event.call ? ` [${event.call}]` : ""}: would be denied (${event.reason}${event.rule ? ` ${event.rule}` : ""}), went ahead because the hook only watches`,
   "run.unreachable": (event) =>
     `${event.agent} ${event.tool} ${event.operation}: went ahead while the control plane couldn't answer${event.entries.length ? ` (past ${event.entries.join(", ")})` : ""}`,
+  "run.waited": (event) =>
+    `${event.agent} waited ${Math.round(event.waited_ms / 100) / 10} s for run limit ${event.limits.join(", ")}: ${event.outcome}`,
   "run.stopped": (event) =>
     `run stopped by ${event.guard ? `guard ${event.guard}` : "a person"}: ${event.reason}`,
   "run.resumed": (event) =>

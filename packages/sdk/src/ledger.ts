@@ -180,10 +180,15 @@ export function record(directory: string, run: string, event: RunEvent) {
  * Runs `work` while no other hook works on this run, so reading the history,
  * deciding and recording are one step. Throws when the run stays busy.
  */
-export function withRunLock<T>(directory: string, run: string, work: () => T) {
+export function withRunLock<T>(
+  directory: string,
+  run: string,
+  work: () => T,
+  wait = LOCK_WAIT_MS,
+) {
   mkdirSync(directory, { recursive: true });
   return withProcessLock(`${runFile(directory, run)}.lock`, work, undefined, {
-    wait: LOCK_WAIT_MS,
+    wait,
     busy: `Run "${run}" is busy`,
   });
 }
