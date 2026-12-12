@@ -335,7 +335,7 @@ describe("why evidence falls short", { timeout: GIT_TESTS }, () => {
     ["invalid", "is invalid"],
     ["where_unmet", "doesn't meet the where conditions"],
     ["error", "Cloud couldn't confirm ci-tests"],
-    ["unpublished", "isn't published"],
+    ["unpublished", "can't read this requirement"],
     ["unauthorized", "read scope"],
     ["offline", "couldn't be reached"],
     ["something-new", "Cloud couldn't confirm ci-tests"],
