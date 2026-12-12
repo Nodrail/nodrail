@@ -228,6 +228,8 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
    With the connection refused, that p95 is 71 ms above the median of the same hook with no server (48 ms with #121, pending). A black hole can't reach 150 ms: each call still asks whether the run is stopped, and waits up to 300 ms for the answer. Not asking would let a stopped run go on.
 
+   **Deferred:** this target is left to a later optimisation pass. The #121 figures come from that PR's first version.
+
 2. Stop a run in the console, then cut the network. The run's next call is denied.
 3. Start the server again. The next call asks it within the breaker's time.
 
@@ -343,6 +345,8 @@ Three PRs in order. Stop after the second if the numbers say so.
 4. No contention: p95 hook time over 200 calls is within 5 ms of the M1 baseline.
 
    **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.3 to 6.2), against the same policy without the limit: p95 is 62 ms more, and 18 ms more with [#121](https://github.com/Nodrail/nodrail/pull/121) (pending until it merges). Against a policy that already keeps a run history, the limit adds 3 ms with #121 (pending).
+
+   **Deferred:** this target is left to a later optimisation pass. The #121 figures come from that PR's first version.
 
 5. Codex: the same limit; a failed call's lease ends by time limit, and `plan` says so in advance.
 6. Connected (not built yet): the same with `across: environment` on a self-hosted server and two machines.
