@@ -101,6 +101,19 @@ const scoped = (limit: RunLimit, context: RuntimeContext) => [
 ];
 
 /**
+ * The run a session or dispatch row is in, by what names a run: its
+ * installation and key (`runs.key_ref` is `run_ref`). Never by `run_id`:
+ * only a heartbeat that found the run fills that in, so a session whose one
+ * call came before its run was recorded has none, and a stop would never
+ * reach its place.
+ */
+const sameRun = (row: string) =>
+  `r.workspace_id = ${row}.workspace_id
+   AND r.environment_id = ${row}.environment_id
+   AND r.installation_id = ${row}.installation_id
+   AND r.key_ref = ${row}.run_ref`;
+
+/**
  * The live holders of a (limit, value), oldest first: runs or sessions of
  * the registry, with the value's key when `per` is one, or dispatches. A
  * stopped run's are left out: its calls are refused anyway.
@@ -125,8 +138,7 @@ async function holders(
          ON s.workspace_id = d.workspace_id
         AND s.installation_id = d.installation_id
         AND s.session_ref = d.session_ref
-       LEFT JOIN nodrail.runs r
-         ON r.workspace_id = d.workspace_id AND r.id = d.run_id
+       LEFT JOIN nodrail.runs r ON ${sameRun("d")}
        WHERE d.workspace_id = $1 AND d.environment_id = $2
          AND d.limit_id = $3 AND d.value_digest = $4
          AND d.lease_expires_at > clock_timestamp()
@@ -156,8 +168,7 @@ async function holders(
             min(EXTRACT(EPOCH FROM clock_timestamp() - s.last_seen_at))::float8 AS idle_seconds,
             max(EXTRACT(EPOCH FROM s.lease_expires_at - clock_timestamp()))::float8 AS expires_in_seconds
      FROM nodrail.active_sessions s
-     LEFT JOIN nodrail.runs r
-       ON r.workspace_id = s.workspace_id AND r.id = s.run_id
+     LEFT JOIN nodrail.runs r ON ${sameRun("s")}
      WHERE s.workspace_id = $1 AND s.environment_id = $2
        AND s.ended_at IS NULL AND s.lease_expires_at > clock_timestamp()
        AND (NOT $3::boolean OR s.project_id IS NOT DISTINCT FROM $4::uuid)

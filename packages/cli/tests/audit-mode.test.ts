@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
 import { projectFolder } from "./support/project-folder.ts";
-import { tools } from "./support/setup-project.ts";
+import { locked, RESOURCES, tools } from "./support/setup-project.ts";
 
 const EXISTING = {
   ".claude/settings.json": JSON.stringify({
@@ -81,6 +81,39 @@ describe("audit mode on an existing repository, with no server", () => {
     const bare = await repo({}).run("plan");
     expect(bare.err).toBe("nodrail: No nodrail.yaml here.");
   });
+
+  test.each([
+    { hosts: "runtime: claude-code", asked: [], flag: "" },
+    {
+      hosts: "runtimes: [claude-code, codex]",
+      asked: ["--runtime", "claude-code"],
+      flag: " --runtime claude-code",
+    },
+  ])(
+    "plan's hint is a command that works with $hosts",
+    async ({ hosts, asked, flag }) => {
+      const p = await locked({
+        ...RESOURCES,
+        "nodrail.yaml": RESOURCES["nodrail.yaml"].replace(
+          "runtime: claude-code",
+          hosts,
+        ),
+      });
+      const { notes } = JSON.parse(
+        (await p.run("plan", "--json", ...asked)).out,
+      );
+      const hint = /Audit mode is available: nodrail (.+) records what/.exec(
+        notes.join("\n"),
+      )?.[1];
+      expect(hint).toBe(`connect --local --watch${flag}`);
+      const connected = await p.run(...hint!.split(" "));
+      expect(connected.code, connected.err).toBe(0);
+      expect(parse(p.read("nodrail.yaml")).connect).toEqual({
+        decide: "local",
+        enforce: "watch",
+      });
+    },
+  );
 
   test("import --watch takes a repository with no agents, and connects it locally in watch mode", async () => {
     const p = await watched();
