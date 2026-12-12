@@ -3,13 +3,19 @@
 import { randomUUID } from "node:crypto";
 import { renameSync, rmSync, writeFileSync } from "node:fs";
 
-/** Writes `text` to `file`; `before` runs last, and stops it by throwing. */
-export function writeWhole(file: string, text: string, before?: () => void) {
+/**
+ * Writes `text` to `file`. `replace` runs the rename: once, unless the
+ * caller checks something before it or tries it again (replace-file.ts).
+ */
+export function writeWhole(
+  file: string,
+  text: string,
+  replace = (rename: () => void) => rename(),
+) {
   const temporary = `${file}.${process.pid}.${randomUUID()}.tmp`;
   try {
     writeFileSync(temporary, text, { flag: "wx", mode: 0o600 });
-    before?.();
-    renameSync(temporary, file);
+    replace(() => renameSync(temporary, file));
   } finally {
     rmSync(temporary, { force: true });
   }

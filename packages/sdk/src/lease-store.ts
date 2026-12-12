@@ -19,6 +19,7 @@ import { keepDurations } from "./lease-durations.ts";
 import { LOCK_WAIT_MS } from "./ledger.ts";
 import { LockTakenOver } from "./lock-holder.ts";
 import { withProcessLock } from "./local-lock.ts";
+import { retryWhileOpen } from "./replace-file.ts";
 import { sessionRef } from "./session-ref.ts";
 import { writeWhole } from "./write-whole.ts";
 import {
@@ -80,12 +81,13 @@ const identity = (file: string) => {
  * lock's cap never replaces what the one that took over wrote.
  */
 function write(file: string, leases: Lease[], fence: () => void) {
-  if (!leases.length) {
-    fence();
-    rmSync(file, { force: true });
-    return;
-  }
-  writeWhole(file, JSON.stringify({ leases }), fence);
+  const replace = (step: () => void) =>
+    retryWhileOpen(() => {
+      fence();
+      step();
+    });
+  if (!leases.length) return replace(() => rmSync(file, { force: true }));
+  writeWhole(file, JSON.stringify({ leases }), replace);
 }
 
 /**

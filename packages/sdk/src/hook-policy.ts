@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { z } from "zod";
@@ -11,6 +11,7 @@ import type { PolicyDocument } from "./policies.ts";
 import { controlPlaneOrigin, hookCredential } from "./hook-credential.ts";
 import { policyRefusal } from "./hook-policy-error.ts";
 import { breakerHolds, unansweredBy } from "./hook-unreachable.ts";
+import { replaceFile } from "./replace-file.ts";
 import { spoolFolder } from "./telemetry.ts";
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/);
@@ -72,7 +73,7 @@ async function saveCache(file: string, cache: Cached) {
       mode: 0o600,
       flag: "wx",
     });
-    await rename(temporary, file);
+    replaceFile(temporary, file);
   } catch {
     await rm(temporary, { force: true }).catch(() => {});
     // The verified response still decides this call.

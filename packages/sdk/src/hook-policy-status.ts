@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { replaceFile } from "./replace-file.ts";
 
 export const POLICY_CHECK_FILE = "last-check.json";
 
@@ -26,7 +27,7 @@ export async function recordPolicyCheck(
       }),
       { mode: 0o600, flag: "wx" },
     );
-    await rename(temporary, file);
+    replaceFile(temporary, file);
   } catch {
     await rm(temporary, { force: true }).catch(() => {});
   }

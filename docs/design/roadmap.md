@@ -83,7 +83,7 @@ On providers: the proposal wants a locked command or HTTP provider called from t
 **The mechanism.** Three constraints the proposal doesn't state:
 
 1. The wait must happen outside the run lock, and the decision must be retaken inside it. Otherwise one waiting call stalls every other hook event of its run. `decideCall` already has this prepare-then-decide split (`packages/sdk/src/hook-decide-call.ts`).
-2. The proposal's example slot covers commands (`jest`, `vitest`). Today's limits count runs, sessions and dispatches, not calls. "Run limits become the default admit provider" hides a new count. A call-scoped lease is taken at `PreToolUse` and given back at `PostToolUse` or `PostToolUseFailure`. Codex has no failure event (`packages/cli/docs/budgets.md`), and background shell calls have no end event at all, so there the lease ends only by its time limit. This must be stated per host, and a limit that can't be counted on a host must be refused by `plan`, as limits are today.
+2. The proposal's example slot covers commands (`jest`, `vitest`). Today's limits count runs, sessions and dispatches, not calls. "Run limits become the default admit provider" hides a new count. A call-scoped lease is taken at `PreToolUse` and given back at `PostToolUse` or `PostToolUseFailure`. Codex has no failure event and reports nothing for some calls (`packages/cli/docs/budgets.md`), and background shell calls have no end event at all, so there the lease ends only by its time limit. This must be stated per host, and a limit that can't be counted on a host must be refused by `plan`, as limits are today.
 3. In connected mode the server must not hold the request open. It answers with `retry_after`, and the client polls inside its own bound.
 
 **Daemon.** Not needed. A lease store per machine is the existing store (`packages/sdk/src/lease-store.ts`) in `~/.nodrail/` instead of `.git/nodrail/`. The setup guard already protects that folder. Environment scope stays with the server, where it is today.
@@ -219,14 +219,14 @@ Order: M0 in parallel with everything. M1 → M2 → M3 → M4 are independent e
 
 1. A shared run limit with `unreachable: allow` and a shared budget without it. Stop the server. A call under the limit goes ahead; p95 hook overhead over 50 calls is under 150 ms after the first. A call under the budget is denied.
 
-   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.4 to 4.8), p95 over 50 calls after the first. The figures with [#121](https://github.com/Nodrail/nodrail/pull/121) are pending until it merges.
+   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.4 to 4.8), p95 over 50 calls after the first. The second column is with [#121](https://github.com/Nodrail/nodrail/pull/121), merged since.
 
-   | Control plane      | Whole hook | With #121 (pending) |
-   | ------------------ | ---------- | ------------------- |
-   | Connection refused | 207 ms     | 163 ms              |
-   | Black hole         | 522 ms     | 472 ms              |
+   | Control plane      | Whole hook | With #121 |
+   | ------------------ | ---------- | --------- |
+   | Connection refused | 207 ms     | 163 ms    |
+   | Black hole         | 522 ms     | 472 ms    |
 
-   With the connection refused, that p95 is 71 ms above the median of the same hook with no server (48 ms with #121, pending). A black hole can't reach 150 ms: each call still asks whether the run is stopped, and waits up to 300 ms for the answer. Not asking would let a stopped run go on.
+   With the connection refused, that p95 is 71 ms above the median of the same hook with no server (48 ms with #121). A black hole can't reach 150 ms: each call still asks whether the run is stopped, and waits up to 300 ms for the answer. Not asking would let a stopped run go on.
 
    **Deferred:** this target is left to a later optimisation pass. The #121 figures come from that PR's first version.
 
@@ -344,11 +344,11 @@ Three PRs in order. Stop after the second if the numbers say so.
 3. With `wait: 10` and a 5 s script: the third proceeds within 10 s with no deny.
 4. No contention: p95 hook time over 200 calls is within 5 ms of the M1 baseline.
 
-   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.3 to 6.2), against the same policy without the limit: p95 is 62 ms more, and 18 ms more with [#121](https://github.com/Nodrail/nodrail/pull/121) (pending until it merges). Against a policy that already keeps a run history, the limit adds 3 ms with #121 (pending).
+   **Measured: missed.** The installed Claude Code hook, driven with its events, on a laptop in use (load 3.3 to 6.2), against the same policy without the limit: p95 is 62 ms more, and 18 ms more with [#121](https://github.com/Nodrail/nodrail/pull/121), merged since. Against a policy that already keeps a run history, the limit adds 3 ms with #121.
 
    **Deferred:** this target is left to a later optimisation pass. The #121 figures come from that PR's first version.
 
-5. Codex: the same limit; a failed call's lease ends by time limit, and `plan` says so in advance.
+5. Codex: the same limit; the lease of a call Codex reports no outcome for ends by time limit, and `plan` says so in advance.
 6. Connected (not built yet): the same with `across: environment` on a self-hosted server and two machines.
 
 **Docs.** `objects/run-limits.md`, `concepts.md` ("Where state is kept"), `compatibility.md`, `recipes.md` ("a mutex for heavy jobs").
