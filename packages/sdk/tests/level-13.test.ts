@@ -52,7 +52,15 @@ async function hook(
   { sdk = SDK, url }: { sdk?: string; url?: string } = {},
 ) {
   const root = mkdtempSync(join(tmpdir(), "nodrail-level-13-"));
-  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  // The hook's detached sender may still be finishing: Windows waits for it.
+  cleanup.push(() =>
+    rmSync(root, {
+      recursive: true,
+      force: true,
+      maxRetries: 20,
+      retryDelay: 100,
+    }),
+  );
   const rules = join(root, "rules.yaml");
   writeFileSync(rules, policy);
   const connect = url ? writeHookConnection(root, policy, "on") : null;
@@ -67,7 +75,8 @@ async function hook(
       rules,
     ],
     {
-      cwd: root,
+      // Not the folder removed after the test, which its sender would hold.
+      cwd: tmpdir(),
       env: {
         PATH: process.env.PATH,
         HOME: root,
