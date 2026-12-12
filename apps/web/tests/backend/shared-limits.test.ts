@@ -259,7 +259,7 @@ describe("what a row may say", () => {
     await refused("workspace_signing_keys", key(w, { secret_sealed: null }));
     await refused(
       "workspace_signing_keys",
-      key(w, { secret_sealed: "-----BEGIN PRIVATE KEY-----" }),
+      key(w, { secret_sealed: "an unsealed key" }),
     );
     await asApp(
       w,
