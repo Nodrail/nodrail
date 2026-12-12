@@ -121,9 +121,9 @@ async function secure(run: (sql: string) => Promise<unknown>) {
       FOR ALL TO nodrail_maintenance USING (true) WITH CHECK (true)`);
   }
   // A call's place is taken, held longer or given back. Its check bounds how
-  // long, as it does a place given back and taken again.
+  // long from `started_at`, which only the database's clock sets.
   await run(
-    "GRANT SELECT, INSERT, UPDATE (lease_expires_at), DELETE ON nodrail.active_calls TO nodrail_app",
+    "GRANT SELECT, INSERT (id, workspace_id, environment_id, installation_id, agent_id, project_id, limit_id, value_digest, call_digest, session_ref, subagent_ref, run_ref, run_id, lease_expires_at), UPDATE (lease_expires_at), DELETE ON nodrail.active_calls TO nodrail_app",
   );
   // Not the digests, of a value or a call, which can be guessed at.
   await run(
@@ -132,8 +132,11 @@ async function secure(run: (sql: string) => Promise<unknown>) {
   await run(
     "GRANT SELECT (id, lease_expires_at), DELETE ON nodrail.active_calls TO nodrail_maintenance",
   );
-  // A record is kept as it came, until retention removes it.
-  await run("GRANT SELECT, INSERT ON nodrail.unanswered_calls TO nodrail_app");
+  // A record is kept as it came, until retention removes it, by the time the
+  // database's clock gave it in `received_at`.
+  await run(
+    "GRANT SELECT, INSERT (id, workspace_id, environment_id, installation_id, agent_id, project_id, run_ref, run_id, event_digest, tool, operation, entries, occurred_at) ON nodrail.unanswered_calls TO nodrail_app",
+  );
   await run("GRANT SELECT ON nodrail.unanswered_calls TO nodrail_member_read");
   await run(
     "GRANT SELECT (id, received_at), DELETE ON nodrail.unanswered_calls TO nodrail_maintenance",

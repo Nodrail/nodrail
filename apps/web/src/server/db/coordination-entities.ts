@@ -1,6 +1,7 @@
 import { Check, Entity, Index, Unique, type Relation } from "typeorm";
 import {
   Clock,
+  DatabaseClock,
   Fk,
   Id,
   Int,
@@ -202,7 +203,7 @@ export class ActiveCall {
   @OptionalText() subagentRef!: string | null;
   @Text() runRef!: string;
   @OptionalUuid() runId!: string | null;
-  @Clock() startedAt!: Date;
+  @DatabaseClock() startedAt!: Date;
   @Time() leaseExpiresAt!: Date;
   @Fk(() => Installation, {
     workspace_id: "workspaceId",

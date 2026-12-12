@@ -1,6 +1,6 @@
 import { Check, Column, Entity, Index, Unique, type Relation } from "typeorm";
 import {
-  Clock,
+  DatabaseClock,
   Fk,
   Id,
   OptionalUuid,
@@ -60,7 +60,7 @@ export class UnansweredCall {
   @Column({ type: "jsonb", default: () => "'[]'" }) entries!: string[];
   /** When it happened, by the machine's clock. */
   @Time() occurredAt!: Date;
-  @Clock() receivedAt!: Date;
+  @DatabaseClock() receivedAt!: Date;
   @Fk(() => Installation, {
     workspace_id: "workspaceId",
     installation_id: "id",

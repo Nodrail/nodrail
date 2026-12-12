@@ -7,6 +7,8 @@ import { beforeAll, describe, expect, test } from "vitest";
 import { describeToolCall } from "@nodrail/sdk/actions";
 import { readWorkspace, withWorkspace } from "@/server/db/context";
 import { sweepCoordination } from "@/server/maintenance/coordination";
+import { ActiveCall } from "@/server/db/coordination-entities";
+import { UnansweredCall } from "@/server/db/unanswered-entities";
 import { applyRetention } from "@/server/maintenance/retention";
 import {
   addMember,
@@ -223,6 +225,71 @@ describe("least privilege", () => {
     "UPDATE nodrail.contract_events SET subject_key = NULL",
   ])("the application can't: %s", async (sql) => {
     await expect(asApp(a, sql)).rejects.toThrow(/permission denied/);
+  });
+
+  test("the application can't date a call or a record: the database does", async () => {
+    const later = new Date(Date.now() + 365 * 86_400_000);
+    const asApplication = (table: string, row: Row) =>
+      withWorkspace(a.owner, a.id, ({ manager }) =>
+        insert(manager, table, row),
+      );
+    for (const [table, row] of [
+      [
+        "active_calls",
+        call(a, mine, {
+          started_at: later,
+          lease_expires_at: new Date(later.getTime() + 600_000),
+        }),
+      ],
+      ["unanswered_calls", unanswered(a, mine, { received_at: later })],
+    ] as const)
+      await expect(asApplication(table, row), table).rejects.toThrow(
+        /permission denied/,
+      );
+    await expect(
+      asApplication("active_calls", call(a, mine, { lease_expires_at: later })),
+    ).rejects.toThrow(/active_calls_times/);
+
+    // The entities leave both columns out, so they still insert.
+    const w = await createWorkspace();
+    const agent = await createAgent(w, "entity");
+    const ids = {
+      workspaceId: w.id,
+      environmentId: w.environmentId,
+      installationId: agent.installationId,
+      agentId: agent.id,
+      runRef: hex(32),
+    };
+    await withWorkspace(w.owner, w.id, async ({ manager }) => {
+      await manager.insert(ActiveCall, {
+        ...ids,
+        limitId: "heavy",
+        valueDigest: hex(64),
+        callDigest: hex(64),
+        sessionRef: hex(32),
+        leaseExpiresAt: new Date(Date.now() + 600_000),
+      });
+      await manager.insert(UnansweredCall, {
+        ...ids,
+        eventDigest: hex(64),
+        tool: "shell",
+        operation: "command.run",
+        entries: [],
+        occurredAt: new Date(),
+      });
+    });
+    for (const [table, column] of [
+      ["active_calls", "started_at"],
+      ["unanswered_calls", "received_at"],
+    ])
+      expect(
+        await asApp(
+          w,
+          `SELECT ${column} BETWEEN now() - interval '1 minute' AND clock_timestamp() AS now
+           FROM nodrail.${table}`,
+        ),
+        table,
+      ).toEqual([{ now: true }]);
   });
 
   test("no other role reaches the private key", async () => {
