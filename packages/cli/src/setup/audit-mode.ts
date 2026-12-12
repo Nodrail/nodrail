@@ -51,6 +51,13 @@ export const auditLine = ({ would_deny: total }: NonNullable<PlanAudit>) =>
   `Audit: ${total} call${total === 1 ? "" : "s"} would have been denied in the last 7 days; nodrail runs audit lists them by rule.`;
 
 /**
+ * The command that turns audit mode on here, as it runs: with `--runtime`
+ * when nodrail.yaml sets up more than one host, since connect asks which.
+ */
+const watchCommand = (plan: SetupPlan) =>
+  `nodrail connect --local --watch${plan.runtimes.length > 1 ? ` --runtime ${plan.runtime}` : ""}`;
+
+/**
  * Audit mode in the plan: on a watched project, the calls the policy would
  * have denied in the last 7 days (see auditLine); on one with no `connect:`
  * never applied here, a note with the command that turns audit mode on.
@@ -72,7 +79,7 @@ export function auditNotes(
     return {
       audit: null,
       notes: [
-        "Audit mode is available: nodrail connect --local --watch records what this policy would deny and blocks nothing, with no server.",
+        `Audit mode is available: ${watchCommand(plan)} records what this policy would deny and blocks nothing, with no server.`,
       ],
     };
   return { audit: null, notes: [] };

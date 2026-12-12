@@ -86,6 +86,8 @@ export type Check = {
 
 export type SetupPlan = {
   runtime: Runtime;
+  /** Every host nodrail.yaml sets up: with more than one, commands need `--runtime`. */
+  runtimes: readonly Runtime[];
   /** The Agents read from host files, each resolved and pinned by digest. */
   sources: SourcePlan[];
   team: string;
@@ -174,6 +176,7 @@ export function planSetup(input: SetupInput): SetupPlan {
     throw new CliError(`${MANIFEST_FILE} has no Team to start.`);
   const base = {
     runtime,
+    runtimes: setup.runtimes,
     team: setup.team.name,
     entry: setup.team.entry,
     start: setup.start,

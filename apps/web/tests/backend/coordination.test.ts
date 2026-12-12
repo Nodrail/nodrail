@@ -1051,6 +1051,33 @@ describe("max_active_runs per: key.issue", () => {
     expect((await onIssue(token, b, "ENG-3")).json.run_limit).toBeNull();
   });
 
+  test("a run stopped after its session's only heartbeat lets go of its value", async () => {
+    // The session's one call is checked before its run is recorded: the
+    // heartbeat finds no run row, so the session carries no run id.
+    const { w, token } = await perIssue();
+    const a = { run: "feat/early", session: session() };
+    const b = { run: "feat/later", session: session() };
+    await onIssue(token, a, "ENG-6");
+    await dispatch(token, "dev", { key: a.run });
+    expect(
+      await admin.query(
+        `SELECT run_id FROM nodrail.active_sessions
+         WHERE workspace_id = $1 AND run_ref = $2`,
+        [w.id, ref(a.run)],
+      ),
+    ).toEqual([{ run_id: null }]);
+    expect((await onIssue(token, b, "ENG-6")).json.run_limit).toMatchObject({
+      holder: { run: a.run },
+    });
+    await admin.query(
+      `UPDATE nodrail.runs SET stopped_at = now(), stop_reason = 'duplicate',
+         stopped_by = $2
+       WHERE workspace_id = $1 AND key = $3`,
+      [w.id, w.owner.userId, a.run],
+    );
+    expect((await onIssue(token, b, "ENG-6")).json.run_limit).toBeNull();
+  });
+
   test("other values and runs with no value aren't limited", async () => {
     const { w, token } = await perIssue();
     await onIssue(token, { run: "feat/a", session: session() }, "ENG-4");
