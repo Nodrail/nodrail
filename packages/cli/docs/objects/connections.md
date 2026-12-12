@@ -175,7 +175,10 @@ Refund what support hands you, up to the limit.
 
 Nodrail does no OAuth. When it runs the connection, it signs in with what you declare: static `headers`, or a `bearer` token. For a server that takes only OAuth, let the host run it:
 
-```yaml
+```yaml nodrail.yaml
+kind: nodrail.project/v1
+imports:
+  - "@nodrail/read-only"
 connections:
   tracker:
     url: https://mcp.tracker.example.com/mcp
