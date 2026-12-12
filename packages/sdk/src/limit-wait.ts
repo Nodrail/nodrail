@@ -131,10 +131,14 @@ export function fullAnswer(
 ) {
   const seconds = (ms: number) => Math.max(0, ms / 1000);
   const per = limitPer(of);
+  const expires = seconds(leaseExpiry(holder) - now.getTime());
   const retry = retryAfter(
     took.filter((call) => call.limit === limit.id).map(({ ms }) => ms / 1000),
     seconds(now.getTime() - Date.parse(holder.started_at)),
   );
+  // A call's lease is never renewed, so its slot frees then at the latest.
+  const lapses =
+    retry !== null && holder.kind === "call" && expires < retry.seconds;
   return said(
     of,
     runLimitReason({
@@ -143,12 +147,18 @@ export function fullAnswer(
       active,
       ...(per ? { value } : {}),
       ...(waited === null ? {} : { waited_seconds: waited }),
-      ...(retry ? { retry_after: retry } : {}),
+      ...(retry
+        ? {
+            retry_after: lapses
+              ? { ...retry, seconds: Math.ceil(expires), lease: true }
+              : retry,
+          }
+        : {}),
       holder: {
         run: shown(holder.run),
         session: holder.session.slice(0, 12),
         idle_seconds: seconds(now.getTime() - Date.parse(holder.seen_at)),
-        expires_in_seconds: seconds(leaseExpiry(holder) - now.getTime()),
+        expires_in_seconds: expires,
       },
     }),
     active,

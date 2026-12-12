@@ -333,10 +333,11 @@ export type FullRunLimit = {
   /** With `wait`: how long the call waited for a slot before it was denied. */
   waited_seconds?: number;
   /**
-   * When a slot probably frees, estimated from how long the last `calls`
-   * under the limit took. None with too few of them to say.
+   * When a slot probably frees, estimated from how long `calls` recent calls
+   * under the limit took; `lease` when the holder's lease runs out sooner,
+   * and it is that. None with too few of them to say.
    */
-  retry_after?: { seconds: number; calls: number };
+  retry_after?: { seconds: number; calls: number; lease?: boolean };
 };
 
 const ago = (seconds: number) =>
@@ -402,17 +403,21 @@ function holderReason(limit: FullRunLimit) {
   return { oldest, free: `${stop} or end its session; ${lapse}${ended}` };
 }
 
-/** How long the call waited, and when to retry: an estimate, or said to be unknown. */
-function retryReason({ waited_seconds, retry_after }: FullRunLimit) {
+/**
+ * How long the call waited, and when to retry: an estimate, or said to be
+ * unknown. Nothing for a limit that only warns, as its call goes ahead.
+ */
+function retryReason({ mode, waited_seconds, retry_after }: FullRunLimit) {
+  if (mode === "warn") return "";
   const waited =
     waited_seconds === undefined
       ? ""
       : ` This call waited ${waited_seconds} s for a slot`;
   if (retry_after) {
-    const { seconds, calls } = retry_after;
+    const { seconds, calls, lease } = retry_after;
     const about =
       seconds < 120 ? `${seconds} s` : `${Math.round(seconds / 60)} min`;
-    return `${waited ? `${waited}; retry` : " Retry"} after about ${about}, an estimate from how long the last ${calls} calls under this limit took.`;
+    return `${waited ? `${waited}; retry` : " Retry"} after about ${about}, an estimate from how long ${calls} recent calls under this limit took${lease ? ", and at most until the holder's lease runs out" : ""}.`;
   }
   return waited
     ? `${waited}. Retry after ${waited_seconds} s or more: too few recent calls say when a slot frees.`

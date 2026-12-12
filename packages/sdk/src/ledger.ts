@@ -115,9 +115,15 @@ export function readWholeRun(directory: string, run: string): RunEvent[] {
     .map((item) => item.event);
 }
 
-/** Every event of a run, in the order recorded. */
+/**
+ * Every event of a run a decision may read, in the order recorded. A wait
+ * for a slot is none (run-waited.ts), so it doesn't count toward the most
+ * events a run may have; record-wait.ts bounds how many are kept.
+ */
 export function readRun(directory: string, run: string): RunEvent[] {
-  const events = readWholeRun(directory, run);
+  const events = readWholeRun(directory, run).filter(
+    ({ type }) => type !== "run.waited",
+  );
   if (events.length >= MAX_EVENTS)
     throw new Error(
       `Run "${run}" has ${MAX_EVENTS} events. Start a new run with NODRAIL_RUN.`,

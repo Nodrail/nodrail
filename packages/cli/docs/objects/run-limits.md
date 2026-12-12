@@ -97,15 +97,15 @@ With `wait: <seconds>` (1 to 10, engine level 12), a call that finds the limit f
 
 ### When to retry
 
-A limit that counts calls or dispatches keeps how long its last 20 calls took, from each one's start to its outcome. When it is full, the refusal estimates when a slot frees from them: `This call waited 5 s for a slot; retry after about 4 min, an estimate from how long the last 12 calls under this limit took.` The estimate is the median of the calls that ran longer than the oldest holder has so far, less the time it has already run. A limit without `wait` gives it too.
+A limit that counts calls or dispatches keeps how long its last 20 calls took, from each one's start to its outcome. When it is full, the refusal estimates when a slot frees from them: `This call waited 5 s for a slot; retry after about 4 min, an estimate from how long 12 recent calls under this limit took.` The estimate is the median of the calls that ran longer than the oldest holder has so far, less the time it has already run; the number is how many those are. For a limit that counts calls it is never later than the end of the holder's lease. A limit without `wait` gives it too, and one that only warns doesn't, as its call goes ahead.
 
-With fewer than 3 calls to go by, or a holder that has run longer than all of them, the refusal says it doesn't know: `This call waited 5 s for a slot. Retry after 5 s or more: too few recent calls say when a slot frees.`
+With fewer than 3 calls that ran that long, the refusal says it doesn't know: `This call waited 5 s for a slot. Retry after 5 s or more: too few recent calls say when a slot frees.`
 
 The times are in `durations.json`, beside the limit's leases: each names the limit, its length and when it ended, and goes after 30 days. Only an outcome adds one, so a killed call, or a failed one on Codex, adds none, and one that outlives its 10-minute lease may add none. Nothing is decided on this file: if it is missing or changed, the same calls are denied.
 
 ### Is the wait long enough?
 
-Each call that waited is recorded in the run ledger as [`run.waited`](../../../sdk/docs/runs.md#calls-that-waited-for-a-slot): which limit held it, how long it waited, and whether it was `admitted` or `denied`. `nodrail runs audit` and `nodrail leases list` sum them up by limit, beside how long its calls take:
+Each call that waited is recorded in the run ledger as [`run.waited`](../../../sdk/docs/runs.md#calls-that-waited-for-a-slot), up to 1,000 for a run: which limit held it, how long it waited, and whether it was `admitted` or `denied`. `nodrail runs audit` and `nodrail leases list` sum them up by limit, beside how long its calls take:
 
 ```text
 LIMIT  WAITED  GOT IN  DENIED  TYPICAL WAIT  LONGEST WAIT  ITS CALLS TAKE

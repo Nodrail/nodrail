@@ -1,7 +1,7 @@
 // `nodrail-policy runs`: what the local ledger recorded, for people to read.
 import {
   ledgerDirectory,
-  readRun,
+  readWholeRun,
   readRuns,
   type Environment,
 } from "./ledger.ts";
@@ -163,7 +163,7 @@ export function runsCommand(
   const { what, run } = checkRunsArgs(args);
   const directory = ledgerDirectory(process.cwd(), env);
   if (what === "show" && run) {
-    const events = readRun(directory, run);
+    const events = readWholeRun(directory, run);
     if (!events.length) {
       out.error(`No run called "${run}" in ${directory}.`);
       return 1;

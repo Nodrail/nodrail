@@ -1,7 +1,7 @@
 // Records a call's wait for a run limit's slot in its run's ledger, as
 // `run.waited` (run-waited.ts).
 import { resolveHookCaller } from "./hook-caller.ts";
-import { record, withRunLock } from "./ledger.ts";
+import { readWholeRun, record, withRunLock } from "./ledger.ts";
 import { callKey } from "./run-calls.ts";
 import type { LimitWait } from "./run-waited.ts";
 import { MAIN_AGENT } from "./runs.ts";
@@ -12,6 +12,12 @@ import type { RunLimitAnswer } from "./limit-values.ts";
  * the decision's own lock wait already count against the host's hook limit.
  */
 const RECORD_WAIT_MS = 500;
+
+/**
+ * Most waits a run keeps. They don't count toward its most events, so
+ * without this nothing would bound its file.
+ */
+export const MAX_WAITS = 1000;
 
 /**
  * Records a call's wait, if it waited; what kept it from being recorded, or
@@ -30,7 +36,12 @@ export function recordWait(
     withRunLock(
       ledger,
       run,
-      () =>
+      () => {
+        const waits = readWholeRun(ledger, run).filter(
+          ({ type }) => type === "run.waited",
+        );
+        if (waits.length >= MAX_WAITS)
+          throw new Error(`run "${run}" has ${MAX_WAITS} of them`);
         record(ledger, run, {
           type: "run.waited",
           step: step?.id ?? null,
@@ -38,7 +49,8 @@ export function recordWait(
           at: at.toISOString(),
           ...(key ? { key } : {}),
           ...wait,
-        }),
+        });
+      },
       RECORD_WAIT_MS,
     );
     return null;

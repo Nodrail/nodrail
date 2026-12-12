@@ -3,9 +3,9 @@
 // and what says whether a limit's `wait` is long enough. Nothing is decided
 // on it: without it, or with one someone changed, the same calls are denied
 // and only the estimate differs. It names the limit, never the call.
-import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { readSmall } from "./read-small.ts";
 import { writeWhole } from "./write-whole.ts";
 
 /** How many of a limit's last calls are kept, and for how long. */
@@ -36,21 +36,17 @@ const fileIn = (directory: string) => join(directory, "durations.json");
 
 /** The recent calls of every limit a store counts, oldest first; none when they can't be read. */
 export function callDurations(directory: string, now: Date): CallDuration[] {
-  let handle: number | undefined;
   try {
-    // Measured and read through one handle: the same file, whatever replaces it.
-    handle = openSync(fileIn(directory), "r");
-    if (fstatSync(handle).size > MAX_BYTES) return [];
+    const text = readSmall(fileIn(directory), MAX_BYTES);
+    if (text === null) return [];
     return shape
-      .parse(JSON.parse(readFileSync(handle, "utf8")))
+      .parse(JSON.parse(text))
       .calls.filter(
         ({ at }) => Math.abs(now.getTime() - Date.parse(at)) < KEPT_MS,
       );
   } catch {
     // None yet, or not a file nodrail wrote: the estimate does without it.
     return [];
-  } finally {
-    if (handle !== undefined) closeSync(handle);
   }
 }
 
@@ -100,13 +96,12 @@ export function median(numbers: readonly number[]) {
 /**
  * When a slot probably frees, in seconds: the median of the recent calls
  * that ran longer than its holder has, less what it has already run. An
- * estimate, from how many calls; null with too few, or when the holder has
- * run longer than every one of them, as they then say nothing of it.
+ * estimate, from how many calls; null when too few ran that long, as the
+ * others say nothing of it.
  */
 export function retryAfter(seconds: readonly number[], held: number) {
-  if (seconds.length < ENOUGH) return null;
-  const typical = median(seconds.filter((each) => each > held));
-  return typical === null
+  const longer = seconds.filter((each) => each > held);
+  return longer.length < ENOUGH
     ? null
-    : { seconds: Math.ceil(typical - held), calls: seconds.length };
+    : { seconds: Math.ceil(median(longer)! - held), calls: longer.length };
 }

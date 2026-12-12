@@ -1,21 +1,31 @@
 // What a run limit's wait leaves behind: a `run.waited` record, which no
 // decision reads, and how long the calls under a limit took, which the
 // refusal's retry-after is estimated from.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
   mkdtempSync,
   readFileSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, test } from "vitest";
+import { describe, expect, onTestFinished, test } from "vitest";
 import { runLimitGate } from "../src/hook-run-limit.ts";
 import { releaseDispatchOutcome } from "../src/lease-give-back.ts";
 import { callDurations, retryAfter } from "../src/lease-durations.ts";
-import { ledgerDirectory, readRun, record, runFile } from "../src/ledger.ts";
+import {
+  ledgerDirectory,
+  MAX_EVENTS,
+  readRun,
+  readWholeRun,
+  record,
+  runFile,
+} from "../src/ledger.ts";
+import { MAX_WAITS } from "../src/record-wait.ts";
 import { isAgentEvent, type RunEvent } from "../src/runs.ts";
 import { compilePolicies } from "../src/yaml.ts";
 import { readRun as releasedReadRun } from "./fixtures/released/ledger-0.16.1.ts";
@@ -178,6 +188,40 @@ describe("run.waited", () => {
   });
 });
 
+test("recording waits half a second at most for a run another hook holds", async () => {
+  const p = project();
+  p.start("a", "a1");
+  const directory = ledgerDirectory(p.repo, p.env);
+  const held = join(p.repo, "held");
+  const holder = spawn(
+    process.execPath,
+    [
+      "--import",
+      "tsx",
+      "--input-type=module",
+      "--eval",
+      `import { writeFileSync } from "node:fs";
+import { withRunLock } from ${JSON.stringify(new URL("../src/ledger.ts", import.meta.url).href)};
+withRunLock(${JSON.stringify(directory)}, "session:b", () => {
+  writeFileSync(${JSON.stringify(held)}, "");
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 12_000);
+});`,
+    ],
+    { cwd: join(import.meta.dirname, ".."), stdio: "ignore" },
+  );
+  onTestFinished(() => void holder.kill("SIGKILL"));
+  while (!existsSync(held)) await new Promise((done) => setTimeout(done, 25));
+  const began = Date.now();
+  const { refusal, denial } = p.start("b", "b1");
+  const took = Date.now() - began;
+  expect(denial).toMatchObject({ id: "heavy" });
+  expect(refusal).toContain("this wait wasn't recorded");
+  expect(refusal).toContain("is busy");
+  // The limit's own second, then the half second, with room to spare.
+  expect(took).toBeGreaterThanOrEqual(1500);
+  expect(took).toBeLessThan(3500);
+}, 30_000);
+
 const at = "2026-12-12T10:00:00.000Z";
 const WAITED: Extract<RunEvent, { type: "run.waited" }> = {
   type: "run.waited",
@@ -208,7 +252,7 @@ describe("reading run.waited", () => {
     const directory = ledger();
     record(directory, "r", started);
     record(directory, "r", WAITED);
-    expect(readRun(directory, "r")).toEqual([started, WAITED]);
+    expect(readWholeRun(directory, "r")).toEqual([started, WAITED]);
     expect(releasedReadRun(directory, "r")).toEqual([started]);
   });
 
@@ -218,14 +262,47 @@ describe("reading run.waited", () => {
     expect(() => record(directory, "r", later)).toThrow();
     append(directory, later);
     append(directory, { ...WAITED, wait: 600 });
-    expect(readRun(directory, "r")).toMatchObject([
+    expect(readWholeRun(directory, "r")).toMatchObject([
       { outcome: "handed_over" },
       { wait: 600 },
     ]);
   });
 
-  test("it is no agent's work, so no gate or budget reads it", () => {
+  test("it is no agent's work, and no decision reads it", () => {
     expect(isAgentEvent(WAITED)).toBe(false);
+    const directory = ledger();
+    record(directory, "r", started);
+    record(directory, "r", WAITED);
+    expect(readRun(directory, "r")).toEqual([started]);
+  });
+
+  test("waits never bring a run nearer its most events", () => {
+    const directory = ledger();
+    const line = (event: object) => `${JSON.stringify({ run: "r", event })}\n`;
+    const file = runFile(directory, "r");
+    writeFileSync(
+      file,
+      line(started).repeat(MAX_EVENTS - 1) + line(WAITED).repeat(5),
+    );
+    expect(readRun(directory, "r")).toHaveLength(MAX_EVENTS - 1);
+    appendFileSync(file, line(started));
+    expect(() => readRun(directory, "r")).toThrow("Start a new run");
+  });
+
+  test("a run keeps a bounded number of them, and says so past it", () => {
+    const p = project();
+    p.start("a", "a1");
+    p.start("b", "b1");
+    const directory = ledgerDirectory(p.repo, p.env);
+    const run = "session:b";
+    appendFileSync(
+      runFile(directory, run),
+      `${JSON.stringify({ run, event: WAITED })}\n`.repeat(MAX_WAITS - 1),
+    );
+    const { refusal, denial } = p.start("b", "b2");
+    expect(denial).toMatchObject({ id: "heavy" });
+    expect(refusal).toContain("this wait wasn't recorded");
+    expect(p.waits()).toHaveLength(MAX_WAITS);
   });
 
   test("runs show says it in words", async () => {
@@ -314,6 +391,44 @@ describe("how long calls under a limit take", () => {
     expect(durations(p)).toHaveLength(1);
   });
 
+  // Neither has an end to read to; Windows has neither.
+  test.skipIf(process.platform === "win32").each([
+    ["a pipe", (file: string) => void execFileSync("mkfifo", [file])],
+    ["a device", (file: string) => symlinkSync("/dev/zero", file)],
+  ])(
+    "%s in its place is never read, so nothing waits on it",
+    (_, make) => {
+      const p = project(rules(""));
+      p.start("a", "a1");
+      const file = join(p.store, "durations.json");
+      rmSync(file, { force: true });
+      make(file);
+      // In a process of its own: a read that never ends blocks its thread.
+      const read = execFileSync(
+        process.execPath,
+        [
+          "--import",
+          "tsx",
+          "--input-type=module",
+          "--eval",
+          `import { callDurations } from ${JSON.stringify(new URL("../src/lease-durations.ts", import.meta.url).href)};
+console.log(JSON.stringify(callDurations(${JSON.stringify(p.store)}, new Date())));`,
+        ],
+        {
+          cwd: join(import.meta.dirname, ".."),
+          encoding: "utf8",
+          timeout: 8000,
+          killSignal: "SIGKILL",
+        },
+      );
+      expect(JSON.parse(read)).toEqual([]);
+      expect(p.start("b", "b1").denial).toMatchObject({ id: "heavy" });
+      expect(p.send("PostToolUse", "a", "a1")).toBeNull();
+      expect(durations(p)).toHaveLength(1);
+    },
+    20_000,
+  );
+
   test("a forged history frees no slot", () => {
     const p = project();
     p.start("a", "a1");
@@ -326,8 +441,11 @@ describe("retry-after", () => {
   test("is the median of the recent calls that ran longer, less what the holder has run", () => {
     expect(retryAfter([30, 60, 90], 0)).toEqual({ seconds: 60, calls: 3 });
     expect(retryAfter([30, 60, 90], 10)).toEqual({ seconds: 50, calls: 3 });
-    // Past 60 s, only the 90 s call says anything of this one.
-    expect(retryAfter([30, 60, 90], 70)).toEqual({ seconds: 20, calls: 3 });
+    // Past 70 s, only the calls that ran longer say anything of this one.
+    expect(retryAfter([30, 60, 80, 90, 100], 70)).toEqual({
+      seconds: 20,
+      calls: 3,
+    });
     expect(retryAfter([30, 60, 90, 120], 0)).toEqual({ seconds: 75, calls: 4 });
   });
 
@@ -335,6 +453,8 @@ describe("retry-after", () => {
     expect(retryAfter([], 0)).toBeNull();
     expect(retryAfter([30, 60], 0)).toBeNull();
     expect(retryAfter([30, 60, 90], 90)).toBeNull();
+    // Enough calls, but too few that ran as long as this one has.
+    expect(retryAfter([1, 1, 1, 1, 80, 90], 70)).toBeNull();
   });
 
   test("a denied call is told it, as an estimate", () => {
@@ -342,17 +462,38 @@ describe("retry-after", () => {
     p.start("a", "a1");
     p.took(40, 45, 50);
     expect(p.start("b", "b1").refusal).toMatch(
-      /This call waited 1 s for a slot; retry after about 4[34] s, an estimate from how long the last 3 calls under this limit took\./,
+      /This call waited 1 s for a slot; retry after about 4[34] s, an estimate from how long 3 recent calls under this limit took\./,
     );
   });
 
   test("a limit that doesn't wait tells it too", () => {
     const p = project(rules(""));
     p.start("a", "a1");
-    p.took(600, 600, 600);
+    p.took(300, 300, 300);
     expect(p.start("b", "b1").refusal).toContain(
-      "Retry after about 10 min, an estimate from how long the last 3 calls under this limit took.",
+      "Retry after about 5 min, an estimate from how long 3 recent calls under this limit took.",
     );
+  });
+
+  test("is never later than the end of the holder's lease", () => {
+    const p = project(rules(""));
+    p.start("a", "a1");
+    p.took(1500, 1500, 1500);
+    const { refusal } = p.start("b", "b1");
+    expect(refusal).toContain(
+      "Retry after about 10 min, an estimate from how long 3 recent calls under this limit took, and at most until the holder's lease runs out.",
+    );
+    expect(refusal).toContain("its lease runs out 10 min from now");
+  });
+
+  test("a limit that only warns tells no one to retry", () => {
+    const p = project(rules("  mode: warn\n"));
+    p.start("a", "a1");
+    p.took(60, 60, 60);
+    const { refusal, warning } = p.start("b", "b1");
+    expect(refusal).toBeUndefined();
+    expect(warning).toContain("This call goes ahead: the limit only warns.");
+    expect(warning).not.toMatch(/retry/i);
   });
 
   test("a limit across this machine learns from its own store", async () => {
@@ -365,7 +506,7 @@ describe("retry-after", () => {
     expect(callDurations(p.store, new Date())).toEqual([]);
     p.start("a", "a4");
     expect(p.start("b", "b1").refusal).toMatch(
-      /Retry after about [12] s, an estimate from how long the last 3 calls/,
+      /Retry after about [12] s, an estimate from how long 3 recent calls/,
     );
   });
 

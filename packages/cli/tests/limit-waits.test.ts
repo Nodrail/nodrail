@@ -112,6 +112,22 @@ describe("the waits of a run limit", () => {
   });
 });
 
+test("leases list still lists the leases when the run ledger can't be read", async () => {
+  const p = folder();
+  // A file where the ledger's folder would be.
+  writeFileSync(join(p.store, "runs"), "");
+  const { code, out } = await p.run("leases", "list");
+  expect(code).toBe(0);
+  expect(out).toContain("No run limit leases are held in this clone.");
+  expect(out).toContain("The waits for a slot can't be read:");
+  const json = await p.run("leases", "list", "--json");
+  expect(JSON.parse(json.out)).toMatchObject({
+    leases: [],
+    waits: { since: "7d", total: 0, limits: [] },
+    notes: [expect.stringContaining("The waits for a slot can't be read:")],
+  });
+});
+
 test("a wait shorter than the longest is said to be one that can grow", async () => {
   const p = folder();
   p.waits(waited("denied", 2, 2));

@@ -50,12 +50,23 @@ const where = (command: Command) =>
     ? "on this machine for this repository"
     : "in this clone";
 
-/** The last 7 days' waits in this clone, whatever store counted them. */
+/**
+ * The last 7 days' waits in this clone, whatever store counted them. One
+ * that can't be read is noted: the leases are still listed, as people come
+ * here to free one.
+ */
 function waitsHere({ io: { cwd, env } }: Command, now: Date) {
   const notes: string[] = [];
-  const runs = readRuns(ledgerDirectory(cwd, env), (file, why) =>
-    notes.push(`Skipped ${file}: ${why}`),
-  );
+  let runs: ReturnType<typeof readRuns> = [];
+  try {
+    runs = readRuns(ledgerDirectory(cwd, env), (file, why) =>
+      notes.push(`Skipped ${file}: ${why}`),
+    );
+  } catch (error) {
+    notes.push(
+      `The waits for a slot can't be read: ${(error as Error).message}`,
+    );
+  }
   return {
     ...waitsOf(runs, windowStart("7d", now), durationsIn(cwd, env, now)),
     notes,
