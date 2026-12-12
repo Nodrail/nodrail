@@ -435,6 +435,8 @@ In a connected project whose policy marks run limits or shared budgets `unreacha
 
 `entries` are the run limits and budgets the call went past uncounted. It is empty when the call needed none, and only its run's stop and pause went unconfirmed within the 30-second grace. `nodrail runs audit` groups these entries, and `nodrail status` shows the last one. They are records and decide no call; older readers skip them.
 
+Once the control plane answers again, the hook's decision sender tells it these calls, so the run's page lists them. It sends the run's hash, and for each call a digest, `tool`, `operation`, `entries` and `at`: never the agent, the step, the host's id for the call, a command, an argument, a path or a key's value. They wait in the same queue as decisions, so telling them holds no call up and changes no answer, and the first call at least 30 seconds after the last failed send sends them. Sent twice, a call is kept once. A control plane that doesn't list `run.unanswered` is sent none, and the ledger keeps them all the same.
+
 ### Testing gates
 
 A cases file can carry the history a case runs in, so gates and budgets are tested in CI like rules. `run` lists what happened, in order:

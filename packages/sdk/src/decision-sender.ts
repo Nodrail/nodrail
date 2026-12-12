@@ -4,7 +4,7 @@
 // in or refused, so a failure retries it whole, with the same keys: the
 // control plane answers a retried key with the same row. Each item goes in
 // the form the control plane reads, as it says itself (capabilities.ts).
-import { REDACTED_RESOURCE } from "./protocol.ts";
+import { REDACTED_RESOURCE, RUN_UNANSWERED_FEATURE } from "./protocol.ts";
 import { readHookConnection } from "./hook-connection.ts";
 import { hookCredential } from "./hook-credential.ts";
 import { readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -31,6 +31,7 @@ import {
   writeStatus,
   type Counts,
 } from "./telemetry.ts";
+import { sendUnanswered } from "./unanswered-report.ts";
 
 /** What one request carries at most: the control plane's limits, with room. */
 const MAX_ITEMS = 100;
@@ -71,7 +72,12 @@ type Server = {
  * at most once a send.
  */
 async function renewed(server: Server, code: string) {
-  if (code !== "INVALID_INPUT" || !server.renew) return false;
+  return code === "INVALID_INPUT" && askedAgain(server);
+}
+
+/** Asks the server afresh, at most once a send: whether its answer changed. */
+async function askedAgain(server: Server) {
+  if (!server.renew) return false;
   const { renew } = server;
   server.renew = null;
   const before = [...server.features].sort().join();
@@ -302,6 +308,16 @@ async function sendOutcome(sender: Sender, path: string, body: object) {
   }
 }
 
+/**
+ * Whether the control plane takes calls that went ahead unanswered. One
+ * that doesn't is asked afresh first: an outage is also when a server is
+ * upgraded, and the kept answer may be from before.
+ */
+async function takesUnanswered(server: Server) {
+  const listed = () => server.features.has(RUN_UNANSWERED_FEATURE);
+  return listed() || ((await askedAgain(server)) && listed());
+}
+
 function readIds(folder: string): Record<string, string> {
   try {
     const kept = JSON.parse(readFileSync(join(folder, IDS), "utf8")) as unknown;
@@ -336,6 +352,17 @@ async function sendBatch(sender: Sender, path: string) {
   await sendOutcomes(
     tally,
     entries.filter((entry): entry is QueuedOutcome => entry.type === "outcome"),
+  );
+  await sendUnanswered(
+    entries.flatMap((entry) =>
+      entry.type === "unanswered" ? [entry.item] : [],
+    ),
+    {
+      takes: () => takesUnanswered(tally.server),
+      send: (body) => post(tally, "/runs/unanswered", body),
+      counts: tally.counts,
+      limits: { items: MAX_ITEMS, bytes: MAX_BODY },
+    },
   );
   const observation = entries
     .filter((entry) => entry.type === "inventory")

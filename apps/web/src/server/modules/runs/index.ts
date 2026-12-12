@@ -10,6 +10,7 @@ import type {
 } from "@/contracts/v1/runs";
 import { parseRows, type WorkspaceContext } from "@/server/db/context";
 import { runExchanges } from "@/server/modules/contracts/read";
+import { runUnansweredCalls } from "@/server/modules/reporting/unanswered";
 import { getRunSummary } from "./summary";
 
 /** A timeline longer than this shows its latest entries. */
@@ -204,5 +205,9 @@ export async function getRun(
       ? { ...entry, action: { ...entry.action, exchanges: found } }
       : { ...entry, step: { ...entry.step, exchanges: found } };
   });
-  return { ...summary, timeline };
+  return {
+    ...summary,
+    timeline,
+    unanswered: await runUnansweredCalls(context, runId),
+  };
 }
