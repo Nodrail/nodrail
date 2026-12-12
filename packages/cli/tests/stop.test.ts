@@ -2,12 +2,24 @@
 // ledger, every call in it is then denied by the hook until it is resumed,
 // and a connected folder's runs are left to the control plane.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { spoolFolder } from "@nodrail/sdk/command-line";
-import { latestStop, readRun, record } from "@nodrail/sdk/ledger";
+import {
+  MAX_EVENTS,
+  latestStop,
+  readRun,
+  record,
+  runFile,
+} from "@nodrail/sdk/ledger";
 import { fakeIo } from "./support/fake-io.ts";
 
 const GIT_TESTS = 30_000;
@@ -23,6 +35,23 @@ function repository(branch = "feature/stop") {
 }
 
 describe("nodrail stop and resume", { timeout: GIT_TESTS }, () => {
+  test("a run too long to decide on can still be stopped and resumed", async () => {
+    const at = repository();
+    record(at.ledger, at.run, {
+      type: "step.started",
+      step: "s",
+      agent: "dev",
+      at: "2026-12-12T10:00:00.000Z",
+    });
+    const file = runFile(at.ledger, at.run);
+    appendFileSync(file, readFileSync(file, "utf8").repeat(MAX_EVENTS));
+    for (const args of [["stop", "--reason", "it loops"], ["resume"]]) {
+      const io = fakeIo({ cwd: at.cwd });
+      expect(await io.run(...args), io.stderr()).toBe(0);
+      expect(io.stdout()).toMatch(/^(Stopped|Resumed) run /);
+    }
+  });
+
   test("stops the folder's run with a reason, once; resume lets it go on", async () => {
     const at = repository();
     const first = fakeIo({ cwd: at.cwd });

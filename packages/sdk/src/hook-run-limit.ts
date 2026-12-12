@@ -33,7 +33,7 @@ import {
   renewAcross,
   peekAcross,
 } from "./lease-stores.ts";
-import { ledgerDirectory, readRun } from "./ledger.ts";
+import { ledgerDirectory, readWholeRun } from "./ledger.ts";
 import {
   cannot,
   combined,
@@ -46,6 +46,7 @@ import { parseEvent } from "./local-hook.ts";
 import { keysOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
+import type { WatchedDenial } from "./run-watched.ts";
 
 export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
 export { fullAnswer } from "./limit-wait.ts";
@@ -62,6 +63,8 @@ export type RunLimitPlace = {
   host?: string;
   env?: Environment;
   now?: Date;
+  /** The hook only watches: a full limit holds no call back, so none waits. */
+  watch?: boolean;
 };
 
 const SIGNS_OF_LIFE = new Set<unknown>([
@@ -81,7 +84,7 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
 /** Whether a run was stopped in this repository's ledger (`nodrail stop`). */
 export const stoppedIn = (ledger: string) => (run: string) => {
   try {
-    return latestStop(readRun(ledger, run)) !== null;
+    return latestStop(readWholeRun(ledger, run)) !== null;
   } catch {
     return false;
   }
@@ -89,6 +92,7 @@ export const stoppedIn = (ledger: string) => (run: string) => {
 
 type Here = Required<Pick<RunLimitPlace, "document" | "env" | "now">> & {
   host?: string;
+  watch?: boolean;
   attemptId: string;
 };
 
@@ -239,7 +243,8 @@ function countHere(
           admitAcross(stores, { ...base, now, lockWait }),
         peek: (now) => peekAcross(stores, { ...base, now }),
       },
-      limits,
+      // Without its limits' waits, a refusal is answered at once.
+      place.watch ? [] : limits,
       place.now,
     ));
   } catch (error) {
@@ -328,6 +333,7 @@ export function runLimitGate(
         env,
         now: place.now ?? new Date(),
         host: place.host,
+        watch: place.watch,
         attemptId,
       }),
     );
@@ -348,30 +354,51 @@ export function runLimitGate(
 export const runLimitPlace = (
   run: { document: PolicyDocument; now: Date },
   options: { host?: string; keyHost?: string },
-  connected: boolean,
+  { connected, watch }: { connected: boolean; watch: boolean },
   env: Environment,
 ): RunLimitPlace => ({
   document: run.document,
   connected,
+  watch,
   host: options.keyHost ?? options.host,
   env,
   now: run.now,
 });
 
+/** A run limit's refusal that a watched call goes ahead past. */
+export const pastLimit = (
+  refusal: string,
+  denial?: HostDenial,
+): WatchedDenial => ({
+  reason: "limit",
+  refusal,
+  ...(denial ? { denial } : {}),
+});
+
 /**
  * The access check's answer with the run limits' own: their refusal, as
- * what denies the call, or their warning next to the access check's.
+ * what denies the call (or, watched, what it goes ahead past), or their
+ * warning next to the access check's. A refused call holds no slot either
+ * way, so what audit mode counts is what enforcement would.
  */
 export function withRunLimits<
   T extends {
     accessRefusal?: string;
     accessDenial?: HostDenial;
     accessWarning?: string;
+    watchedDenial?: WatchedDenial;
   },
->(access: T, gate: RunLimitAnswer): T {
+>(access: T, gate: RunLimitAnswer, watch = false): T {
   const claims = gate.dispatchClaims
     ? { dispatchClaims: gate.dispatchClaims }
     : {};
+  if (gate.refusal && watch)
+    return {
+      ...access,
+      ...claims,
+      watchedDenial:
+        access.watchedDenial ?? pastLimit(gate.refusal, gate.denial),
+    };
   if (gate.refusal)
     return {
       ...access,

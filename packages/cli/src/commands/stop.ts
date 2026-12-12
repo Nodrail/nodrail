@@ -12,7 +12,7 @@ import {
 import {
   ledgerDirectory,
   pendingGuardStop,
-  readRun,
+  readWholeRun,
   runFile,
   runKey,
   stopInLedger,
@@ -102,7 +102,7 @@ function pendingHere(directory: string, run: string | null) {
   return (
     !!run &&
     existsSync(runFile(directory, run)) &&
-    !!pendingGuardStop(readRun(directory, run))
+    !!pendingGuardStop(readWholeRun(directory, run))
   );
 }
 

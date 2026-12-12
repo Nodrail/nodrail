@@ -72,6 +72,7 @@ export function hookOptions(
     : null;
   return {
     document,
+    declared: run.declared,
     now,
     protect: [...protectedPaths(paths), ...(guards.setup?.paths ?? [])],
     ...guards,
@@ -135,7 +136,7 @@ export async function evaluateHook(
   const reach = reachFor(run, io, input.settings, connected);
   const access = hookAccess(
     run,
-    { ...input, reach },
+    { ...input, reach, watch },
     evidence,
     copilot ? "copilot" : base.host,
   );
@@ -148,6 +149,7 @@ export async function evaluateHook(
     connected: !!evidence,
     standing,
     target,
+    watch,
   });
   const touches = touchSettling(input.event, { target, env });
   // The turn is over: a call that told its touches and never ran takes them back.
@@ -212,6 +214,7 @@ function hookAccess(
     settings: HookConnection | null;
     guards: Guards;
     reach: Reach | null;
+    watch: boolean;
   },
   evidence: HookPolicy["evidence"] | undefined,
   host: string,
@@ -223,6 +226,7 @@ function hookAccess(
     keys: keysOf(run.document),
     document: run.document,
     reach: input.reach,
+    watch: input.watch,
   });
 }
 
@@ -236,14 +240,22 @@ async function beforeCalls(
   run: HookRun,
   event: HostEvent,
   base: LocalHookOptions,
-  context: Parameters<typeof recordHookStep>[2] & { target: TouchTarget },
+  context: Parameters<typeof recordHookStep>[2] & {
+    target: TouchTarget;
+    watch: boolean;
+  },
 ) {
   const standing = event.copilot ? undefined : context.standing;
   const told = () =>
     sessionStanding(event.stdin, run, { standing, env: context.env });
   // A session's heartbeat, never a decision: it keeps its place (or lease).
   const session = sessionEvent(event);
-  const limited = runLimitPlace(run, base, !!context.target, context.env);
+  const limited = runLimitPlace(
+    run,
+    base,
+    { connected: !!context.target, watch: context.watch },
+    context.env,
+  );
   if (session) return sessionHeartbeat(session, context.access, told, limited);
   const started = await told();
   if (started || !event.step) return started;
@@ -308,7 +320,8 @@ function reportPatch(
  * The call's refusal before the rules, in order: a stopped run, a full run
  * limit or a paused agent (the access check); a run limit with no control
  * plane to count runs; then a used-up telemetry budget. None of them is
- * one a rule can lift.
+ * one a rule can lift. Watched, a run limit refuses nothing: the call goes
+ * ahead past it, and telemetry budgets aren't asked.
  */
 async function callerOf(
   event: string,
@@ -322,7 +335,11 @@ async function callerOf(
   },
 ) {
   if (access.accessRefusal) return access;
-  const checked = withRunLimits(access, runLimitGate(event, context.limited));
+  const checked = withRunLimits(
+    access,
+    runLimitGate(event, context.limited),
+    context.limited.watch,
+  );
   if (checked.accessRefusal) return checked;
   let unanswered: string[] | undefined;
   const budget =
@@ -371,7 +388,12 @@ function prepareCalls(input: {
   reach: Reach | null;
 }): PrepareTool {
   const { run, base, env, access } = input;
-  const limited = runLimitPlace(run, base, !!input.target, env);
+  const limited = runLimitPlace(
+    run,
+    base,
+    { connected: !!input.target, watch: input.watch },
+    env,
+  );
   return async (event) => {
     // Dispatch leases are taken before the rules: until the call is
     // decided, an exception gives them back, so none leaks a slot.

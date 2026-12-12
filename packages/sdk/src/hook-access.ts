@@ -12,7 +12,7 @@ import { callKey } from "./decision-report.ts";
 import { callerCandidate } from "./hook-caller.ts";
 import { MAIN_AGENT as SESSION_AGENT } from "./runs.ts";
 import { dispatchEnd } from "./host-dispatch.ts";
-import { dispatchValues } from "./hook-run-limit.ts";
+import { dispatchValues, pastLimit } from "./hook-run-limit.ts";
 import { runLimitsOf, type PolicyDocument } from "./policies.ts";
 import type { RemoteConfig } from "./evidence-remote.ts";
 import type { HookConnection } from "./hook-connection.ts";
@@ -23,6 +23,7 @@ import { currentKeys } from "./hook-keys.ts";
 import { sharedKeys, type KeyDeclarations } from "./keys.ts";
 import { sessionRef } from "./session-ref.ts";
 import { stopRefusal } from "./run-stop.ts";
+import type { WatchedDenial } from "./run-watched.ts";
 import { stopDenial, type HostDenial } from "./host-denial.ts";
 import {
   ask,
@@ -89,6 +90,8 @@ export type AccessHost = {
   document?: PolicyDocument;
   /** With entries marked `unreachable: allow`: what goes ahead unanswered. */
   reach?: Reach | null;
+  /** The hook only watches: a full run limit is said, never refused. */
+  watch?: boolean;
 };
 type AccessReply = z.infer<typeof accessReply>;
 
@@ -134,6 +137,7 @@ export function accessChecks(
     keys = {},
     document,
     reach = null,
+    watch = false,
   }: AccessHost = {},
 ) {
   return async (
@@ -144,6 +148,8 @@ export function accessChecks(
     accessDenial?: HostDenial;
     /** A run limit that only warns is full: said, never refused. */
     accessWarning?: string;
+    /** Watched: the full run limit the call goes ahead past. */
+    watchedDenial?: WatchedDenial;
     pausedAgents?: string[];
     admission?: { id: string; call: string };
     /**
@@ -179,7 +185,13 @@ export function accessChecks(
     }
     // A run is counted by its session: without one it can't take a slot.
     if (runLimited && !place.session) return { accessRefusal: unplaced };
-    return checkAccess(config, settings, { call, agent, place, reach });
+    return checkAccess(config, settings, {
+      call,
+      agent,
+      place,
+      reach,
+      watch,
+    });
   };
 }
 
@@ -231,7 +243,14 @@ async function checkAccess(
     agent,
     place,
     reach,
-  }: { call: string; agent?: string; place: Place; reach: Reach | null },
+    watch,
+  }: {
+    call: string;
+    agent?: string;
+    place: Place;
+    reach: Reach | null;
+    watch: boolean;
+  },
 ) {
   const query = new URLSearchParams({
     call,
@@ -267,6 +286,7 @@ async function checkAccess(
     const result = accessResult(reply, settings, {
       call,
       run: place.run ?? null,
+      watch,
     });
     // A full run limit stops neither the run nor its agent; another
     // project's credential says nothing about either.
@@ -313,16 +333,27 @@ const warningOf = (access: AccessReply) =>
       }
     : {};
 
-/** Why the call is refused, if it is: a full run limit first, then a pause. */
-function refusalOf(access: AccessReply) {
-  if (access.run_limit) {
-    const { id, active, max } = access.run_limit;
-    return {
-      accessRefusal: runLimitReason({ ...access.run_limit, connected: true }),
-      accessDenial: { kind: "run_limit", id, active, max } as HostDenial,
-    };
-  }
-  if (!access.paused) return {};
+/** The run limit the control plane found full for the call, and how it says so. */
+function fullRunLimit({ run_limit: full }: AccessReply) {
+  if (!full) return null;
+  const { id, active, max } = full;
+  return {
+    refusal: runLimitReason({ ...full, connected: true }),
+    denial: { kind: "run_limit", id, active, max } as HostDenial,
+  };
+}
+
+/**
+ * Why the call is refused, if it is: a full run limit first, then a pause.
+ * Watched, a full limit holds nothing back, and a pause, which a person
+ * decided, still does.
+ */
+function refusalOf(access: AccessReply, watch: boolean) {
+  const full = fullRunLimit(access);
+  if (full && !watch)
+    return { accessRefusal: full.refusal, accessDenial: full.denial };
+  if (!access.paused)
+    return full ? { watchedDenial: pastLimit(full.refusal, full.denial) } : {};
   return {
     pausedAgents: access.paused_agents?.length
       ? access.paused_agents
@@ -335,7 +366,7 @@ function refusalOf(access: AccessReply) {
 function accessResult(
   access: AccessReply,
   settings: Extract<HookConnection, { decide: "cloud" }>,
-  { call, run }: { call: string; run: string | null },
+  { call, run, watch }: { call: string; run: string | null; watch: boolean },
 ) {
   if (
     access.workspace !== settings.workspace ||
@@ -363,7 +394,7 @@ function accessResult(
     caller: access.agent,
     ...admission,
     ...warningOf(access),
-    ...refusalOf(access),
+    ...refusalOf(access, watch),
   };
 }
 

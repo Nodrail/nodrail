@@ -228,9 +228,9 @@ async function applied(heading: string, recipe: Recipe, runtime: string) {
     {
       ...filesOf(heading, recipe),
       ".gitignore": ".claude/\n.codex/\n.nodrail/\n.mcp.json\n",
-      // What the evidence recipe's `npm test` runs: a passing suite.
+      // What the evidence recipes' checks run: a passing suite, an approval.
       "package.json": JSON.stringify({
-        scripts: { test: "node --version" },
+        scripts: { test: "node --version", approved: "node --version" },
       }),
     },
     env,
@@ -273,6 +273,15 @@ function receiptFor(recipe: Recipe, need: Record<string, any>) {
   return `Done.\n\n\`\`\`nodrail-receipt\n${stringify(value)}\`\`\`\n`;
 }
 
+/** The step a saved query counts, as a requirement on its agent. */
+const queryNeed = ({
+  agent,
+  where,
+}: Record<string, any>): Record<string, any> => ({
+  agent,
+  verdict: where.verdict,
+});
+
 const gated = recipes.filter(([, recipe]) =>
   recipe.policy?.some((entry) => "gate" in entry),
 );
@@ -281,6 +290,8 @@ test("the gated recipes are the ones the page shows", () => {
   expect(gated.map(([heading]) => heading)).toEqual([
     "A gate backed by evidence",
     "A gate on your own receipt fields",
+    "A review gate across runs",
+    "A gate on a fresh approval",
     "Receipts from Codex subagents",
   ]);
 });
@@ -322,7 +333,11 @@ test.each(gated)(
       const command = gate.command.prefix as string;
       const before = await decide(command);
       expect(before.decision, `${command} before: ${before.why}`).toBe("deny");
-      for (const need of gate.requires as Record<string, any>[]) {
+      for (const asked of gate.requires as Record<string, any>[]) {
+        // A saved query counts the steps of its agent that say what it asks.
+        const need = asked.query
+          ? queryNeed(recipe["nodrail.yaml"].queries![asked.query]!)
+          : asked;
         if (need.evidence) {
           const server = await serverFor(["--allow-checks"], p.env, {
             cwd: p.cwd,
