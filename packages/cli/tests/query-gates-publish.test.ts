@@ -1,6 +1,7 @@
-// A gate on a saved query (engine level 10) is decided by each machine's
-// hook from its own run ledger. A control plane that doesn't list
-// gate.query is never given one to decide for the hosts it serves.
+// A gate on a saved query (engine level 10) is counted by the control plane
+// in a connected project (feature gate.query). One that doesn't list it is
+// never given such a gate, and neither is any when the query reads a key or
+// a field that stays on each machine.
 import { describe, expect, test } from "vitest";
 import { queriesSource } from "../src/contracts/sources.ts";
 import { unservedFeature } from "../src/setup/connect-features.ts";
@@ -8,7 +9,7 @@ import { unservedFeature } from "../src/setup/connect-features.ts";
 const GATED = `- required_engine_version: 10
 - contracts:
     keys:
-      issue: { from: [env:NODRAIL_ISSUE] }
+      issue: { from: [env:NODRAIL_ISSUE], share: cloud }
 - queries:
     shipped: { agent: reviewer, where: { verdict: ship }, since: 7d }
 - rule: Push
@@ -40,6 +41,48 @@ describe("publishing a gate on a saved query", () => {
       await unservedFeature(GATED, async () => ({
         features: ["gate.query"],
       })),
+    ).toBeNull();
+  });
+
+  const lists = async () => ({ features: ["gate.query"] });
+
+  test("is refused when its key stays on each machine, naming the key", async () => {
+    const said = await unservedFeature(GATED.replace(", share: cloud", ""), lists);
+    expect(said).toContain("Gate Shipped reads query shipped by key issue");
+    expect(said).toContain("share: cloud");
+  });
+
+  test("is refused when the query filters on a key that stays", async () => {
+    const said = await unservedFeature(
+      GATED.replace(
+        "issue: { from: [env:NODRAIL_ISSUE], share: cloud }",
+        "issue: { from: [env:NODRAIL_ISSUE], share: cloud }\n      team: { from: [env:TEAM] }",
+      ).replace("since: 7d", "since: 7d, keys: { team: core }"),
+      lists,
+    );
+    expect(said).toContain("by key team");
+  });
+
+  const withField = (field: string) =>
+    GATED.replace(
+      "- queries:",
+      `    shapes:
+      review: { properties: { verdict: { values: [ship, hold], role: verdict }, area: ${field} } }
+    receipts: { reviewer: { shape: review } }
+- queries:`,
+    ).replace("verdict: ship", "value.area: api");
+
+  test("is refused when it filters on a field that stays, naming it", async () => {
+    const said = await unservedFeature(
+      withField("{ type: string, max: 50 }"),
+      lists,
+    );
+    expect(said).toContain("by value.area");
+    expect(
+      await unservedFeature(
+        withField("{ type: string, max: 50, share: cloud }"),
+        lists,
+      ),
     ).toBeNull();
   });
 

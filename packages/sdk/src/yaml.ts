@@ -180,8 +180,16 @@ export { isWrittenPlace } from "./project-setup-paths.ts";
 export { readsHistory } from "./evidence-pins.ts";
 export { QUERY_ENGINE_LEVEL } from "./query-entry.ts";
 export {
+  bindQuery,
   boundQuery,
+  countedAnswer,
   describeQueryNeed,
+  fetchedHistory,
+  queriesRead,
   readsQueries,
+  uncountedReasons,
+  type HistoryReader,
   type QueryNeed,
+  type Uncounted,
 } from "./query-requirement.ts";
+export { unsharedQueryReads } from "./query-shares.ts";
