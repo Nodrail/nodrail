@@ -1,5 +1,7 @@
 import {
+  checkChanges,
   compilePolicies,
+  type DeclaredCheck,
   isRemote,
   permissionChanges,
   renderPermissionChanges,
@@ -7,6 +9,7 @@ import {
   type ModuleUse,
 } from "@nodrail/sdk/yaml";
 import { spawnSync } from "node:child_process";
+import { manifestChecks } from "./check-result.ts";
 import type { ContractsBaseline } from "../contracts/changes.ts";
 import { lineDiff } from "../diff.ts";
 import { parse } from "yaml";
@@ -33,6 +36,8 @@ export type Baseline = {
   text: string;
   source: string;
   remotes?: Record<string, string>;
+  /** The checks nodrail.yaml declared then, when that is known. */
+  checks?: Record<string, DeclaredCheck>;
 };
 
 const git = (root: string, args: string[]) =>
@@ -51,8 +56,9 @@ export function reviewBaseline(root: string, onDisk: Lock | null): Baseline {
           text: last.lock.baseline,
           source: last.source,
           remotes: committedRemotes(root),
+          checks: Object.fromEntries(manifestChecks(committedManifest(root))),
         }
-      : { text: "", source: last.source, remotes: {} };
+      : { text: "", source: last.source, remotes: {}, checks: {} };
   if (!onDisk?.effective)
     return { text: "", source: "nothing yet: no policy was in effect" };
   return sha256(onDisk.baseline) === onDisk.effective.sha256
@@ -107,14 +113,19 @@ export function contractsReview(
     : { baseline: null, source: "nothing yet: no lock" };
 }
 
+/** nodrail.yaml as last committed, or null. */
+function committedManifest(root: string) {
+  const committed = git(root, ["show", `HEAD:./${MANIFEST_FILE}`]);
+  return committed.status === 0 ? committed.stdout : null;
+}
+
 /** The remote servers the last committed nodrail.yaml declared, by connection. */
 function committedRemotes(root: string): Record<string, string> {
-  const committed = git(root, ["show", `HEAD:./${MANIFEST_FILE}`]);
-  if (committed.status !== 0) return {};
+  const committed = committedManifest(root);
+  if (committed === null) return {};
   let connections: unknown;
   try {
-    connections = (parse(committed.stdout) as { connections?: unknown })
-      ?.connections;
+    connections = (parse(committed) as { connections?: unknown })?.connections;
   } catch {
     return {};
   }
@@ -180,6 +191,13 @@ function reviewed(baseline: Baseline) {
   return result.ok ? result.document : null;
 }
 
+/** Whether the project differs from what was last reviewed. */
+export const changedSince = (baseline: Baseline, plan: ProjectPlan) =>
+  plan.effective !== null &&
+  (plan.effective.text !== baseline.text ||
+    (baseline.checks !== undefined &&
+      checkChanges(baseline.checks, plan.checks).length > 0));
+
 /** A waiting module's own policy files, as they would be added. */
 function pendingSources(plan: ProjectPlan, use: ModuleUse) {
   const rules = plan.resolution.inputs.filter(
@@ -208,9 +226,13 @@ function pendingSources(plan: ProjectPlan, use: ModuleUse) {
  */
 export function reviewText(baseline: Baseline, plan: ProjectPlan) {
   const lines: string[] = [];
+  const checks = checkChanges(baseline.checks ?? {}, plan.checks);
   if (plan.effective) {
     const before = reviewed(baseline);
-    const changes = permissionChanges(before, plan.effective.document);
+    const changes = [
+      ...permissionChanges(before, plan.effective.document),
+      ...checks,
+    ];
     lines.push(
       `Permissions, compared with ${baseline.source}:`,
       ...indent(renderPermissionChanges(changes)),
@@ -226,6 +248,11 @@ export function reviewText(baseline: Baseline, plan: ProjectPlan) {
       lines.push("Effective policy:", ...diff.map((line) => `  ${line}`));
   } else {
     lines.push("Permissions: pending until every module has its values.");
+    if (checks.length > 0)
+      lines.push(
+        `Checks, compared with ${baseline.source}:`,
+        ...indent(renderPermissionChanges(checks)),
+      );
   }
   const remotes = remoteChanges(baseline, plan);
   if (remotes.length > 0)

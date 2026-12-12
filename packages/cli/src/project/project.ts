@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { manifestChecks } from "./check-result.ts";
 import { join } from "node:path";
 import { keysOf, type PolicyDocument } from "@nodrail/sdk";
 import {
@@ -182,7 +183,17 @@ export function planProject(input: {
       : null,
     contracts,
   });
-  return { resolution, catalog, effective, pending, lock, contracts };
+  const declared = Object.fromEntries(manifestChecks(input.manifest));
+  return {
+    resolution,
+    catalog,
+    effective,
+    pending,
+    lock,
+    contracts,
+    /** The checks this manifest declares, for the permission review. */
+    checks: declared,
+  };
 }
 
 export type ProjectPlan = ReturnType<typeof planProject>;

@@ -332,6 +332,7 @@ nodrail destroy ./project --yes
 `destroy` takes out what `apply` set up, for every host it set up here, or only the one `--runtime` names. It shows each file and what happens to it, asks, and then makes exactly those changes, as the project's only writer, like `apply`. It reads `.nodrail/setup-state.json`, not `nodrail.yaml`, so it works even when the setup no longer reads.
 
 - **Removed:** the files nodrail wrote that still hold what it wrote, and nodrail's entries in `.claude/settings.json` and `.mcp.json`: the agent it set, its hook, its servers, marketplaces and plugins. A settings file left with nothing is removed, and so is a folder left empty.
+- **Put back as they were:** a `.claude/settings.json` or `.mcp.json` you already had, byte for byte (formatting, key order, line endings), while it still holds exactly what `apply` last wrote. If you edited it since, `destroy` never writes over your edit: it takes out only nodrail's entries and keeps every value of yours, but the JSON is written out again with two-space indentation. `apply` keeps the first copy in `.nodrail/originals/`, a folder with its own `.gitignore`, as these files can hold secrets; so in another clone, or a project set up before nodrail kept copies, only the entries come out.
 - **Kept:** your own entries and files; any file you edited since nodrail wrote it (marked `!`, and yours from then on); `nodrail.yaml`, `nodrail.lock.yaml` and the files they name; what `nodrail import` recorded in `.nodrail/adopted.json` and `.nodrail/adopted/`, so `apply` can take those files over again (remove both to keep them yours; one you delete after `destroy` isn't put back); each connection's data, which `destroy` names. A file the other host still needs stays for it.
 - **Yours to do:** a plugin you installed with `codex plugin add` is installed for every folder, so `destroy` names the `codex plugin remove` to run and doesn't run it.
 
@@ -353,6 +354,8 @@ For each host `apply` set up here, `status` shows:
 - **The policy hook**: `verified` (Codex says it runs it), `configured` or `inactive`, as `plan` reports it.
 - **What changed since apply**: a file nodrail wrote that was edited (`~`) or removed (`-`), and nodrail's entries in Claude Code's settings that are gone or switched off (`!`).
 - **What nodrail doesn't manage**: agents, skills, MCP servers, plugins and hooks the host also loads, in this folder or for you in every folder. The hook still decides their tool calls; they just aren't part of the reviewed setup.
+
+When you are logged in to the Nodrail this project uses, it also says when your token expires (in `--json`, under `login`: the `url`, `expiry` as `known`, `never` or `unknown`, and `expires_at`). `nodrail login` and `nodrail whoami` save that date in `~/.nodrail/cli.json` when the server gives it, so `status` asks no server; for a token neither has read yet, or one in `NODRAIL_TOKEN`, it says to run `nodrail whoami`. It never prints any part of the token, and an expired one doesn't change the exit code.
 
 It also says whether the session-start observation is on, and when it last recorded (stale after 24 hours); see [Observation](playbooks.md#observation-preview).
 

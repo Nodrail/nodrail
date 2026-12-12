@@ -19,6 +19,7 @@ import {
   readAdopted,
 } from "../setup/adopted.ts";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
+import { folderHost } from "../project/host.ts";
 import { readBytes } from "../setup/steps.ts";
 import { discover } from "../import/discover.ts";
 import { linkText } from "../import/sources.ts";
@@ -65,12 +66,21 @@ export function checkImportArgs(values: Command["values"]) {
 const list = (title: string, lines: string[], mark: string) =>
   lines.length ? ["", title, ...lines.map((line) => `  ${mark} ${line}`)] : [];
 
+/** The first files of a skill, and how many more there are. */
+const shortList = (files: string[], most = 10) =>
+  files.length > most
+    ? `${files.slice(0, most).join(", ")} and ${files.length - most} more`
+    : files.join(", ");
+
 function importText(plan: ImportPlan, root: string) {
   const width = Math.max(
     0,
-    ...[...plan.agents, ...plan.skills, ...plan.connections].map(
-      (each) => each.name.length,
-    ),
+    ...[
+      ...plan.agents,
+      ...plan.skills,
+      ...plan.projectSkills,
+      ...plan.connections,
+    ].map((each) => each.name.length),
   );
   const row = (name: string, from: string) =>
     `${name.padEnd(width)}  from ${from}`;
@@ -89,6 +99,15 @@ function importText(plan: ImportPlan, root: string) {
       plan.skills.map((each) => row(each.name, each.from)),
       "+",
     ),
+    ...(plan.projectSkills.length > 0
+      ? list(
+          `Project skills (${plan.projectSkills.length})`,
+          plan.projectSkills.map(({ name, from, to, files }) =>
+            row(name, `${from}, to ${to}: ${shortList(files)}`),
+          ),
+          "+",
+        )
+      : []),
     ...list(
       `Connections (${plan.connections.length})`,
       plan.connections.map((each) => row(each.name, each.from)),
@@ -189,6 +208,18 @@ function blockers(root: string, plan: ImportPlan, values: Command["values"]) {
     blocked.push(
       `--strict: ${plan.skipped.length} file${plan.skipped.length === 1 ? " was" : "s were"} skipped (above). Point import at the agent files alone.`,
     );
+  // Copied into the host's own folder, which may be a link to anywhere.
+  const host = folderHost(root);
+  blocked.push(
+    ...plan.projectSkills.flatMap(({ to, files }) => {
+      const linked = files
+        .map((file) => `${to}/${file}`)
+        .find((path) => host.real(path) !== path);
+      return linked === undefined
+        ? []
+        : [`${linked} goes through a link, so the skill isn't copied there.`];
+    }),
+  );
   const taken = overwrites(root, plan);
   if (taken.length > 0 && !values.force)
     blocked.push(

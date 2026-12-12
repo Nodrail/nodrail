@@ -446,10 +446,11 @@ export function discover(input: ImportSources): Found {
   const discovery = new Discovery(input);
   for (const host of ORDER) discovery.project(host);
   if (input.user) discovery.user();
+  // A plugin first: what it brings is the plugin's, also when pointed at.
+  for (const path of input.plugins ?? []) discovery.plugin(path);
   for (const path of input.agents) discovery.pointedAgents(path);
   for (const path of input.skills) discovery.pointedSkills(path);
   for (const path of input.mcp) discovery.pointedServers(path);
-  for (const path of input.plugins ?? []) discovery.plugin(path);
   const { found } = discovery;
   found.hosts.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
   return found;

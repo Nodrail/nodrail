@@ -1,8 +1,10 @@
 // `nodrail import --plugin <folder>`: a Claude Code plugin's agents, skills
 // and MCP servers into nodrail.yaml, and everything else it brings named.
+import { existsSync, mkdirSync, rmSync, symlinkSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 import { parse } from "yaml";
-import { filesUnder, project } from "./support/setup-project.ts";
+import { filesUnder, project, windows } from "./support/setup-project.ts";
 
 const agent = (front: string, body: string) => `---\n${front}\n---\n${body}`;
 
@@ -131,6 +133,162 @@ describe("nodrail import --plugin", () => {
     );
     expect(out).toContain(
       "plugin kit: server ledger runs from ${CLAUDE_PLUGIN_ROOT}, and the plugin is outside the project, so it isn't carried",
+    );
+  });
+
+  describe("a skill no agent preloads", () => {
+    const LINT = "---\nname: lint\ndescription: How to lint.\n---\nSteps.\n";
+    const WITH_LINT = {
+      ...KIT,
+      "vendor/kit/skills/lint/SKILL.md": LINT,
+      "vendor/kit/skills/lint/scripts/run.sh": "#!/bin/sh\necho lint\n",
+    };
+
+    test("is carried as a project skill, listed, and outlives the plugin", async () => {
+      const p = project(WITH_LINT);
+      const { code, out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--yes",
+      );
+      expect(code, out).toBe(0);
+      expect(out).toContain("Project skills (1)");
+      expect(out).toMatch(
+        /\+ lint\s+from vendor\/kit\/skills\/lint, to \.claude\/skills\/lint: SKILL\.md, scripts\/run\.sh/,
+      );
+      expect(out).toContain("Nodrail doesn't check what a skill says to do");
+      expect(out).not.toContain("so it isn't copied");
+      expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+      rmSync(join(p.cwd, "vendor/kit/skills/lint"), { recursive: true });
+      const before = filesUnder(p.cwd);
+      const applied = await p.run("apply", "--yes");
+      expect(applied.code, applied.out + applied.err).toBe(0);
+      expect(p.read(".claude/skills/lint/SKILL.md")).toBe(LINT);
+      expect((await p.run("destroy", "--yes")).code).toBe(0);
+      expect(p.read(".claude/skills/lint/SKILL.md")).toBe(LINT);
+      const after = filesUnder(p.cwd);
+      for (const [path, content] of Object.entries(before))
+        expect(after[path], path).toEqual(content);
+    });
+
+    test("from a plugin outside the project, it stays once the plugin is gone", async () => {
+      const p = project({});
+      const outside = project(WITH_LINT);
+      const { code, out } = await p.run(
+        "import",
+        "--plugin",
+        `${outside.cwd}/vendor/kit`,
+        "--yes",
+      );
+      expect(code, out).toBe(0);
+      rmSync(outside.cwd, { recursive: true });
+      expect((await p.run("add", "@nodrail/read-only")).code).toBe(0);
+      const applied = await p.run("apply", "--yes");
+      expect(applied.code, applied.out + applied.err).toBe(0);
+      expect(p.read(".claude/skills/lint/SKILL.md")).toBe(LINT);
+      expect(p.read(".claude/skills/answer/SKILL.md")).toContain("Steps.");
+    });
+
+    test("pointed at with --skills as well, it is still carried", async () => {
+      const p = project(WITH_LINT);
+      const { out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--skills",
+        "vendor/kit/skills",
+        "--yes",
+      );
+      expect(out).toContain("Project skills (1)");
+      expect(p.read(".claude/skills/lint/SKILL.md")).toBe(LINT);
+    });
+
+    test("one already there with other content stops the import; nothing is written", async () => {
+      const p = project({
+        ...WITH_LINT,
+        ".claude/skills/lint/scripts/run.sh": "mine\n",
+      });
+      const { code, out } = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--yes",
+      );
+      expect(code).toBe(1);
+      expect(out).toContain(
+        "Already there, with other content: .claude/skills/lint/scripts/run.sh",
+      );
+      expect(p.read(".claude/skills/lint/scripts/run.sh")).toBe("mine\n");
+      expect(existsSync(join(p.cwd, "nodrail.yaml"))).toBe(false);
+    });
+
+    test("a file over 1 MB, a variable only a plugin has, and a name that isn't one are said", async () => {
+      const p = project({
+        ...WITH_LINT,
+        "vendor/kit/skills/lint/big.bin": "x".repeat(1_000_001),
+        "vendor/kit/skills/paths/SKILL.md":
+          "---\nname: paths\n---\nRun ${CLAUDE_PLUGIN_ROOT}/bin/x.\n",
+        "vendor/kit/skills/.hidden/SKILL.md": LINT,
+      });
+      const { out } = await p.run("import", "--plugin", "vendor/kit", "--yes");
+      expect(out).toMatch(/lint\/big\.bin is over 1 MB.*is copied without it/);
+      expect(out).toContain(
+        "skill paths names ${CLAUDE_PLUGIN_ROOT} in SKILL.md, which only an installed plugin has",
+      );
+      expect(out).toContain(
+        "vendor/kit/skills/.hidden: its name isn't one a project skill can have",
+      );
+      expect(existsSync(join(p.cwd, ".claude/skills/lint/big.bin"))).toBe(
+        false,
+      );
+      expect(existsSync(join(p.cwd, ".claude/skills/.hidden"))).toBe(false);
+      const strict = await p.run(
+        "import",
+        "--plugin",
+        "vendor/kit",
+        "--strict",
+        "--force",
+        "--yes",
+      );
+      expect(strict.code).toBe(1);
+    });
+
+    test.skipIf(windows)(
+      "a link out of the plugin isn't copied, and nothing is written through a link",
+      async () => {
+        const p = project(WITH_LINT);
+        const outside = project({ "secret.txt": "marker-secret\n" });
+        symlinkSync(
+          join(outside.cwd, "secret.txt"),
+          join(p.cwd, "vendor/kit/skills/lint/notes.txt"),
+        );
+        const first = await p.run(
+          "import",
+          "--plugin",
+          "vendor/kit",
+          "--dry-run",
+        );
+        expect(first.out).toMatch(
+          /lint\/notes\.txt is a link to .*leads outside/,
+        );
+        expect(first.out).not.toContain("marker-secret");
+
+        mkdirSync(join(p.cwd, ".claude"));
+        symlinkSync(outside.cwd, join(p.cwd, ".claude/skills"));
+        const second = await p.run(
+          "import",
+          "--plugin",
+          "vendor/kit",
+          "--force",
+          "--yes",
+        );
+        expect(second.code).toBe(1);
+        expect(second.out).toContain(
+          ".claude/skills/lint/SKILL.md goes through a link",
+        );
+        expect(existsSync(join(outside.cwd, "lint"))).toBe(false);
+      },
     );
   });
 });

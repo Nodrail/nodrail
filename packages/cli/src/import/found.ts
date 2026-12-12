@@ -13,6 +13,8 @@ export type FoundSkill = {
   files: { path: string; content: Buffer }[];
   /** Files it holds that can't be copied, said whole. */
   losses: string[];
+  /** It came with a plugin, so it goes when the plugin does. */
+  plugin?: true;
 };
 
 /** A host file read and left as it is, which hosts keep reading. */

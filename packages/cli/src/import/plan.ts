@@ -7,6 +7,7 @@ import {
   type Merged,
   type Write,
 } from "./resources.ts";
+import { PROJECT } from "./places.ts";
 import { HOST_NAMES, type Runtime } from "../setup/state.ts";
 import type { Adopted } from "../setup/adopted.ts";
 import type { FoundSkill, Found } from "./discover.ts";
@@ -29,6 +30,11 @@ export type ImportPlan = {
   files: { path: string; content: Buffer; why: string }[];
   agents: { name: string; from: string[] }[];
   skills: { name: string; from: string }[];
+  /**
+   * A plugin's skills no agent preloads, copied as Claude Code's own
+   * project skills: the project's files, which apply and destroy leave.
+   */
+  projectSkills: { name: string; from: string; to: string; files: string[] }[];
   connections: { name: string; from: string }[];
   /** What can't be carried, each said: `--strict` refuses any. */
   losses: string[];
@@ -182,15 +188,62 @@ function chooseSkills(
       return false;
     });
   for (const skill of skills)
-    if (!used.has(skill.name) && skill.place)
+    if (used.has(skill.name)) continue;
+    else if (skill.place)
       plan.kept.push(
         `${skill.place}: no agent preloads this skill, so it stays as it is; the host keeps offering it and your policy decides who may load it`,
       );
-    else if (!used.has(skill.name))
+    else if (!skill.plugin)
       plan.losses.push(
         `${skill.from}: no agent preloads skill ${skill.name}, so it isn't copied`,
       );
   return [...used].sort().map((name) => byName.get(name)!);
+}
+
+/** A folder name every system and host takes for a skill. */
+const SKILL_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+/**
+ * A plugin's skills no agent preloads, copied to the project's own: the
+ * person is told to uninstall the plugin, which would take them with it.
+ */
+function carrySkills(
+  skills: FoundSkill[],
+  preloaded: FoundSkill[],
+  write: Write,
+  plan: ImportPlan,
+) {
+  const done = new Map<string, string>();
+  for (const skill of skills) {
+    const { name, from } = skill;
+    if (!skill.plugin || preloaded.some((each) => each.name === name)) continue;
+    if (!SKILL_NAME.test(name)) {
+      plan.losses.push(
+        `${from}: its name isn't one a project skill can have (letters, digits, - and _), so it isn't copied`,
+      );
+      continue;
+    }
+    // Names that differ only in case are one folder on macOS and Windows.
+    const earlier = done.get(name.toLowerCase());
+    if (earlier !== undefined) {
+      if (earlier !== name)
+        plan.problems.push(
+          `Skills ${earlier} and ${name} would share one folder on macOS and Windows. Rename one, then import again.`,
+        );
+      continue;
+    }
+    done.set(name.toLowerCase(), name);
+    const to = `${PROJECT["claude-code"].skills}/${name}`;
+    plan.losses.push(...skill.losses);
+    for (const file of skill.files)
+      write(`${to}/${file.path}`, file.content, `skill ${name}`);
+    const files = skill.files.map((file) => file.path);
+    plan.projectSkills.push({ name, from, to, files });
+  }
+  if (done.size > 0)
+    plan.notes.push(
+      "The project skills above are copied as they are, without execute permission, and are yours: apply and destroy leave them. Nodrail doesn't check what a skill says to do, so read each one before you commit it; your policy still decides every call it leads to.",
+    );
 }
 
 const sameFiles = (a: FoundSkill, b: FoundSkill) =>
@@ -347,6 +400,7 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
     files: [],
     agents: [],
     skills: [],
+    projectSkills: [],
     connections: [],
     losses: [...found.pluginLosses],
     rewrites: [],
@@ -393,6 +447,7 @@ export function importPlan(found: Found, options: ImportOptions): ImportPlan {
           `skill ${skill.name}`,
         );
     }
+  carrySkills(found.skills, skills, write, plan);
   writeAgents(merged, { ...options, skills: refs }, write, plan);
   for (const skill of skills)
     plan.skills.push({ name: skill.name, from: skill.from });

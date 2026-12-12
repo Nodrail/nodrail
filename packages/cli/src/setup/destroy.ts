@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import type { Env } from "../config.ts";
 import { CliError } from "../io.ts";
 import { journalWriter, onDisk, replayReviewed } from "../project/journal.ts";
+import { sha256 } from "../project/lockfile.ts";
 import { holdProject, type Place } from "../project/store.ts";
 import { claudeUndoSteps, type UndoStep } from "./claude-settings.ts";
 import type { Step } from "./plan.ts";
@@ -16,6 +17,12 @@ import {
   readAdopted,
   type Adopted,
 } from "./adopted.ts";
+import {
+  dropOriginals,
+  originalFolders,
+  originalOf,
+  SHARED_FILES,
+} from "./originals.ts";
 import { CODEX_MARKETPLACE } from "./plugins.ts";
 import {
   applyUserUsage,
@@ -45,6 +52,8 @@ export type DestroyPlan = {
   steps: Step[];
   /** Shared settings files with nodrail's entries out, by path. */
   merged: Record<string, Record<string, unknown>>;
+  /** Shared settings files put back whole, by path: nobody edited them. */
+  originals: Record<string, Buffer>;
   notes: string[];
   state: SetupState | null;
   /**
@@ -81,13 +90,18 @@ export function planDestroy(input: {
   const staying = recorded.filter((host) => !hosts.includes(host));
   const steps: Step[] = [];
   const merged: Record<string, Record<string, unknown>> = {};
+  const originals: Record<string, Buffer> = {};
   const adopted = readAdopted(root);
   for (const host of hosts)
-    hostSteps({ root, state: state!, host, staying, adopted }, steps, merged);
+    hostSteps({ root, state: state!, host, staying, adopted }, steps, {
+      merged,
+      originals,
+    });
   return {
     hosts,
     steps,
     merged,
+    originals,
     restore: steps
       .filter(
         (step) =>
@@ -112,13 +126,23 @@ function hostSteps(
     adopted: Adopted;
   },
   steps: Step[],
-  merged: Record<string, Record<string, unknown>>,
+  { merged, originals }: Pick<DestroyPlan, "merged" | "originals">,
 ) {
   const entry = at.state.hosts[at.host]!;
   const known = (path: string) => steps.some((step) => step.path === path);
   for (const [path, hash] of Object.entries(entry.files))
     if (!known(path)) steps.push(fileStep(at, path, hash));
   if (at.host !== "claude-code") return;
+  for (const path of SHARED_FILES) {
+    const before = originalOf(at.root, path);
+    if (before === null || known(path)) continue;
+    steps.push({
+      path,
+      action: "update",
+      why: "not edited since apply: your file from before apply put back as it was",
+    });
+    originals[path] = before;
+  }
   for (const undo of claudeUndoSteps(at.root, entry.settings)) {
     if (known(undo.path)) continue;
     steps.push(withoutValue(undo));
@@ -254,6 +278,10 @@ const fingerprint = (plan: DestroyPlan) =>
     hosts: plan.hosts,
     steps: plan.steps,
     merged: plan.merged,
+    originals: Object.entries(plan.originals).map(([path, bytes]) => [
+      path,
+      sha256(bytes),
+    ]),
     state: plan.state,
     user: plan.user,
     restore: plan.restore,
@@ -309,9 +337,11 @@ function journalFor(root: string, plan: DestroyPlan) {
     else if (step.action === "update")
       change(
         step.path,
-        Buffer.from(`${JSON.stringify(plan.merged[step.path], null, 2)}\n`),
+        plan.originals[step.path] ??
+          Buffer.from(`${JSON.stringify(plan.merged[step.path], null, 2)}\n`),
       );
   }
+  if (plan.hosts.includes("claude-code")) dropOriginals(root, change);
   const state = nextState(plan);
   if (state === null) {
     if (onDisk(root, STATE_FILE) !== null) change(STATE_FILE, null);
@@ -356,6 +386,9 @@ export function destroySetup(
     if (step.action === "remove") pruneFolders(place.root, dirname(step.path));
   for (const path of reviewed.restore)
     pruneFolders(place.root, dirname(adoptedCopy(path)));
+  if (reviewed.hosts.includes("claude-code"))
+    for (const path of originalFolders())
+      pruneFolders(place.root, dirname(path));
   if (left.length > 0)
     throw new CliError(
       [

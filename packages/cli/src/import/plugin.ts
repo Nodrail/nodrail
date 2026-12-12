@@ -3,6 +3,7 @@
 // that an Agent or a connection has no place for, such as its hooks and
 // commands, is named, never dropped quietly.
 import { join } from "node:path";
+import type { FoundSkill } from "./found.ts";
 import type { Runtime } from "../setup/state.ts";
 import { CliError } from "../io.ts";
 import { jsonServers, type FoundAgent, type FoundServer } from "./hosts.ts";
@@ -19,6 +20,7 @@ export type PluginDiscovery = {
   readonly found: {
     agents: FoundAgent[];
     servers: FoundServer[];
+    skills: FoundSkill[];
     unreadable: string[];
     notes: string[];
     pluginLosses: string[];
@@ -99,6 +101,27 @@ function readAgents(d: PluginDiscovery, plugin: Plugin) {
     for (const file of walk(agents, plugin.roots, d.skip))
       if (file.endsWith(".md"))
         d.agent(join(agents, file), "claude-code", plugin.roots);
+  }
+}
+
+/**
+ * Its skills, wherever the manifest puts them, marked as the plugin's. One
+ * that names the plugin's own folder is said: no copy of it can.
+ */
+function readSkills(d: PluginDiscovery, plugin: Plugin) {
+  const before = d.found.skills.length;
+  for (const skills of partPaths(plugin, "skills"))
+    if (d.kind(skills, plugin.roots) === "folder")
+      d.skillsIn(skills, plugin.roots);
+  for (const skill of d.found.skills.slice(before)) {
+    skill.plugin = true;
+    const naming = skill.files.filter(({ content }) =>
+      content.includes("CLAUDE_PLUGIN_ROOT"),
+    );
+    if (naming.length > 0)
+      plugin.losses.push(
+        `${plugin.at}: skill ${skill.name} names ${PLUGIN_ROOT} in ${naming.map(({ path }) => path).join(", ")}, which only an installed plugin has: change it to a path in the project`,
+      );
   }
 }
 
@@ -208,8 +231,7 @@ export function readPlugin(d: PluginDiscovery, folder: string, given: string) {
   };
   const before = d.found.agents.length;
   readAgents(d, plugin);
-  for (const skills of partPaths(plugin, "skills"))
-    if (d.kind(skills, roots) === "folder") d.skillsIn(skills, roots);
+  readSkills(d, plugin);
   notCarried(d, plugin);
   readServers(d, plugin);
   renameTools(d.found.agents.slice(before), name);

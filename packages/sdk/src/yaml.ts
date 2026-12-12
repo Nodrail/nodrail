@@ -10,7 +10,9 @@ export { unreachableAllowed, usesUnreachable } from "./unreachable-entries.ts";
 export { UNREACHABLE_ENGINE_LEVEL } from "./policy-schema.ts";
 export { CALLS_ENGINE_LEVEL, usesCallLimits } from "./coordination-rules.ts";
 export {
+  checkChanges,
   permissionChanges,
+  type DeclaredCheck,
   type PermissionChange,
   type PermissionImpact,
 } from "./permission-changes.ts";

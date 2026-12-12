@@ -18,6 +18,8 @@ import {
   unprotectedArgs,
 } from "../src/contracts/check-subjects.ts";
 import { serverFor } from "../src/mcp/main.ts";
+import { readLock, type Lock } from "../src/project/lockfile.ts";
+import { checkGateNotes } from "../src/setup/check-gates.ts";
 import { projectFolder } from "./support/project-folder.ts";
 
 const node = JSON.stringify(process.execPath);
@@ -231,4 +233,51 @@ ${effective.replace("- required_engine_version: 10\n", "")}`,
       "accepts signoff for this run's issue from any time",
     ),
   ]);
+});
+
+test("policy lock lists a subject: none check as a permission change, until it is committed", async () => {
+  const { project, lock } = await lockedOn("ENG-9");
+  expect(lock.code, lock.out + lock.err).toBe(0);
+  expect(lock.out).toMatch(
+    /Permissions, compared with .*:\n  5 permission changes\./,
+  );
+  expect(lock.out).toMatch(/^ +Checks$/m);
+  expect(lock.out).toMatch(
+    /granted\s+check approval "approval": added with subject: none: it runs as you, with what your account can reach/,
+  );
+  expect(lock.out).toContain("command: ");
+  // Committed as it is, it is no longer a change; its command changed is.
+  project.write(
+    "nodrail.yaml",
+    MANIFEST().replace("asked about", "asked now about"),
+  );
+  const again = await project.run("policy", "lock");
+  expect(again.code, again.err).toBe(0);
+  expect(again.out).toMatch(
+    /needs review\s+check approval "approval": changed, with subject: none/,
+  );
+  expect(again.out).toContain("asked now about");
+  // Locked but not committed, it is still shown to whoever locks next.
+  const unchanged = await project.run("policy", "lock");
+  expect(unchanged.out).toContain("nodrail.lock.yaml is up to date.");
+  expect(unchanged.out).toContain('check approval "approval": changed');
+});
+
+test("plan prints the command that gives the host the check tool", async () => {
+  const { project } = await lockedOn("ENG-10");
+  const notes = (runtime: "claude-code" | "codex" | "copilot") =>
+    checkGateNotes(
+      { root: project.cwd },
+      (readLock(project.read("nodrail.lock.yaml")) as Lock).baseline,
+      runtime,
+    ).filter((note) => note.includes("--allow-checks"));
+  expect(notes("claude-code")).toEqual([
+    "Check approval opens a gate. An agent runs it with the MCP tool nodrail_run_check, which apply doesn't set up: run `claude mcp add checks -- npx -y @nodrail/cli mcp --allow-checks` in this folder, unless you have already.",
+  ]);
+  expect(notes("codex")[0]).toContain(
+    "`codex mcp add checks -- npx -y @nodrail/cli mcp --allow-checks`",
+  );
+  expect(notes("copilot")[0]).toContain(
+    "`copilot mcp add checks -- npx -y @nodrail/cli mcp --allow-checks`",
+  );
 });
