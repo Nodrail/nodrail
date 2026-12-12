@@ -51,9 +51,7 @@ function unsharedFields(need: QueryNeed, document: PolicyDocument) {
   // With no declared receipt, a step has no value on the machine either.
   if (!read.length) return [];
   return valuePaths(need)
-    .filter((path) =>
-      read.every(({ shape }) => !sharesPath(shape, path)),
-    )
+    .filter((path) => read.every(({ shape }) => !sharesPath(shape, path)))
     .map((path) => `${VALUE}${path}`);
 }
 

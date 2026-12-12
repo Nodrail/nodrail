@@ -36,4 +36,5 @@ export const queryStatusQuery = z
  * wasn't counted. Never a part of the count: the hook holds the gate.
  */
 export type QueryStatusDto =
-  { values: Record<string, number | null> } | { values: null; problem: Uncounted };
+  | { values: Record<string, number | null> }
+  | { values: null; problem: Uncounted };

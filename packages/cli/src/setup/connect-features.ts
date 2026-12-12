@@ -18,8 +18,10 @@ export async function unservedFeature(
   // The server is asked only when the policy needs something of it.
   if (!needed.length) return null;
   const listed = new Set((await live()).features ?? []);
-  for (const { feature, refusal, problem } of needed) {
-    const said = listed.has(feature) ? problem?.(compiled.document) : refusal;
+  for (const each of needed) {
+    const said = listed.has(each.feature)
+      ? each.problem?.(compiled.document)
+      : each.refusal;
     if (said) return said;
   }
   return null;

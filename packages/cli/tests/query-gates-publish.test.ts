@@ -47,7 +47,10 @@ describe("publishing a gate on a saved query", () => {
   const lists = async () => ({ features: ["gate.query"] });
 
   test("is refused when its key stays on each machine, naming the key", async () => {
-    const said = await unservedFeature(GATED.replace(", share: cloud", ""), lists);
+    const said = await unservedFeature(
+      GATED.replace(", share: cloud", ""),
+      lists,
+    );
     expect(said).toContain("Gate Shipped reads query shipped by key issue");
     expect(said).toContain("share: cloud");
   });
