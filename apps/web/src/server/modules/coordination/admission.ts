@@ -1,6 +1,7 @@
 import "server-only";
 import { createHash } from "node:crypto";
 import {
+  countsCalls,
   limitCount,
   limitPer,
   type RunLimit,
@@ -126,8 +127,7 @@ const sameRun = (row: string) =>
 /**
  * The live holders of a (limit, value), oldest first: runs or sessions of
  * the registry, with the value's key when `per` is one, or dispatches, or
- * calls. A
- * stopped run's are left out: its calls are refused anyway.
+ * calls. A stopped run's are left out: its calls are refused anyway.
  */
 async function holders(
   context: RuntimeContext,
@@ -382,25 +382,33 @@ export async function admitRun(
   return admission;
 }
 
+/** A limit whose places one call holds, not its session: a full one ends no session. */
+const perCall = (limit: RunLimit) =>
+  ["dispatches", "calls"].includes(limitCount(limit));
+
+/** Whether a limit says anything of this call: one it counts, or a session's own. */
+function covers(limit: RunLimit, beat: Beat, calls: ReadonlySet<string>) {
+  if (!perCall(limit)) return true;
+  return countsCalls(limit) ? calls.has(limit.id) : startsDispatch(beat);
+}
+
 /** The admission under each limit, in id order: the first that refuses wins. */
 async function admitUnder(
   context: RuntimeContext,
   beat: Beat,
   { limits, calls }: { limits: RunLimit[]; calls: ReadonlySet<string> },
 ): Promise<Admission> {
-  const dispatch = startsDispatch(beat);
-  const sorted = [...limits].sort((a, b) => (a.id < b.id ? -1 : 1));
+  const sorted = limits
+    .filter((limit) => covers(limit, beat, calls))
+    .sort((a, b) => (a.id < b.id ? -1 : 1));
   const warned: RunLimitRefusal[] = [];
   const dispatches: { limit: RunLimit; value: string }[] = [];
   const held: typeof dispatches = [];
   for (const limit of sorted) {
     const counted = limitCount(limit);
-    if (counted === "dispatches" && !dispatch) continue;
-    if (counted === "calls" && !calls.has(limit.id)) continue;
     const { value, full } = await check(context, beat, limit);
     if (full && limit.mode !== "warn") {
-      if (counted !== "dispatches" && counted !== "calls")
-        await letGo(context, beat);
+      if (!perCall(limit)) await letGo(context, beat);
       return { refused: full, warned: null, calls: [] };
     }
     if (full) warned.push(full);

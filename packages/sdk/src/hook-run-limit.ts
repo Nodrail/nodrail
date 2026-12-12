@@ -22,7 +22,6 @@ import {
   SESSION_HEARTBEAT_EVENTS,
   type RunLimit,
 } from "./coordination-rules.ts";
-import type { HostDenial } from "./host-denial.ts";
 import { dispatchStart } from "./host-dispatch.ts";
 import { currentKeys } from "./hook-keys.ts";
 import { legacyGroup } from "./lease-carry.ts";
@@ -53,7 +52,6 @@ import { keysOf, runLimitsOf, type PolicyDocument } from "./policies.ts";
 import { runKey, type Environment } from "./run-key.ts";
 import { latestStop } from "./run-stop.ts";
 import type { LimitWait } from "./run-waited.ts";
-import type { WatchedDenial } from "./run-watched.ts";
 
 export { dispatchValues, type RunLimitAnswer } from "./limit-values.ts";
 export { fullAnswer } from "./limit-wait.ts";
@@ -378,7 +376,6 @@ export function runLimitGate(
   const answers = place.connected
     ? [shared]
     : notCountedHere(event, limits, place.host, now);
-  const attemptId = randomUUID();
   if (here.length)
     answers.push(
       countHere(event, here, {
@@ -388,20 +385,25 @@ export function runLimitGate(
         host: place.host,
         watch: place.watch,
         connected: place.connected,
-        attemptId,
+        attemptId: randomUUID(),
       }),
     );
-  const answer = combined(answers);
-  // Refused by another limit: what this attempt took is given back.
-  if (answer.refusal && answer.dispatchClaims?.length) {
-    rollbackDeniedDispatch(
-      { cwd: nonEmptyText(event.cwd) ?? process.cwd(), env },
-      answer.dispatchClaims,
-    );
-    const { dispatchClaims: _, ...rest } = answer;
-    return rest;
-  }
-  return answer;
+  return withoutRefusedClaims(combined(answers), event, env);
+}
+
+/** Refused by another limit: what this attempt took is given back. */
+function withoutRefusedClaims(
+  answer: RunLimitAnswer,
+  event: Record<string, unknown>,
+  env: Environment,
+): RunLimitAnswer {
+  if (!answer.refusal || !answer.dispatchClaims?.length) return answer;
+  rollbackDeniedDispatch(
+    { cwd: nonEmptyText(event.cwd) ?? process.cwd(), env },
+    answer.dispatchClaims,
+  );
+  const { dispatchClaims: _, ...rest } = answer;
+  return rest;
 }
 
 /**
@@ -442,59 +444,3 @@ export const runLimitPlace = (
   env,
   now: run.now,
 });
-
-/** A run limit's refusal that a watched call goes ahead past. */
-export const pastLimit = (
-  refusal: string,
-  denial?: HostDenial,
-): WatchedDenial => ({
-  reason: "limit",
-  refusal,
-  ...(denial ? { denial } : {}),
-});
-
-/**
- * The access check's answer with the run limits' own: their refusal, as
- * what denies the call (or, watched, what it goes ahead past), or their
- * warning next to the access check's. A refused call holds no slot either
- * way, so what audit mode counts is what enforcement would.
- */
-export function withRunLimits<
-  T extends {
-    accessRefusal?: string;
-    accessDenial?: HostDenial;
-    accessWarning?: string;
-    watchedDenial?: WatchedDenial;
-  },
->(access: T, gate: RunLimitAnswer, watch = false): T {
-  const claims = gate.dispatchClaims
-    ? { dispatchClaims: gate.dispatchClaims }
-    : {};
-  if (gate.refusal && watch)
-    return {
-      ...access,
-      ...claims,
-      watchedDenial:
-        access.watchedDenial ?? pastLimit(gate.refusal, gate.denial),
-    };
-  if (gate.refusal)
-    return {
-      ...access,
-      ...claims,
-      accessRefusal: gate.refusal,
-      ...(gate.denial ? { accessDenial: gate.denial } : {}),
-    };
-  const warning = [access.accessWarning, gate.warning]
-    .filter(Boolean)
-    .join("\n");
-  return warning
-    ? { ...access, ...claims, accessWarning: warning }
-    : { ...access, ...claims };
-}
-
-/** A call a full run limit only warns of: it goes ahead, told so. */
-export const withWarning = (
-  result: HookResult,
-  warning: string | undefined,
-): HookResult =>
-  warning ? { ...result, stderr: `${result.stderr}${warning}\n` } : result;

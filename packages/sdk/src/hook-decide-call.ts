@@ -6,7 +6,7 @@ import type { HookRun } from "./hook-command.ts";
 import type { HostDenial } from "./host-denial.ts";
 import type { HookPolicy } from "./hook-policy.ts";
 import type { budgetExecution } from "./hook-budget-execution.ts";
-import { withWarning } from "./hook-run-limit.ts";
+import { withWarning } from "./limit-on-access.ts";
 import {
   deniesCall,
   sendTouches,
