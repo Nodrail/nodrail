@@ -394,7 +394,7 @@ function holderReason(limit: FullRunLimit) {
   if (count === "calls")
     return {
       oldest,
-      free: `It is given back when that call finishes or its session's turn ends; else its lease runs out ${within(holder.expires_in_seconds)} from now.${ended}`,
+      free: `It is given back when that call finishes or, except on Codex, its session's turn ends; else its lease runs out ${within(holder.expires_in_seconds)} from now.${ended}`,
     };
   const stop = holder.run
     ? `Stop that run (nodrail stop ${holder.run} --reason <why>)`

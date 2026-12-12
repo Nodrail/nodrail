@@ -425,11 +425,11 @@ const RELEASE_TRIES = 3;
 
 /**
  * What to give back: a session's (by id or short ref); with `dispatches`,
- * only what its main agent's tool calls hold, as its turn ends; a
- * subagent's calls, as it stops; a dispatch's; or an admission's.
+ * only what its main agent's tool calls hold, as its turn ends, and with
+ * `keepCalls` not what a limit that counts calls holds; a subagent's calls, as it stops; a dispatch's; or an admission's.
  */
 export type LeaseRelease =
-  | { session: string; dispatches?: boolean }
+  | { session: string; dispatches?: boolean; keepCalls?: boolean }
   | { session: string; agent: string }
   | { run: string }
   | { session: string; call: string }
@@ -456,7 +456,8 @@ function matcher(release: LeaseRelease) {
   return (lease: Lease) =>
     mine(lease) &&
     (!release.dispatches ||
-      (lease.call !== undefined && lease.agent === undefined));
+      (lease.call !== undefined && lease.agent === undefined)) &&
+    !(release.keepCalls && lease.kind === "call");
 }
 
 /**
