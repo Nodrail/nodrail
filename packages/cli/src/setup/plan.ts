@@ -172,18 +172,7 @@ export function planSetup(input: SetupInput): SetupPlan {
   const policy = lockedPolicy(input, checks);
   const { setup } = policy;
   const runtime = chooseRuntime(setup.runtimes, input.runtime);
-  if (setup.team === null)
-    throw new CliError(`${MANIFEST_FILE} has no Team to start.`);
-  const base = {
-    runtime,
-    runtimes: setup.runtimes,
-    team: setup.team.name,
-    entry: setup.team.entry,
-    start: setup.start,
-    checks,
-    state: readState(root),
-    revision: lockedRevision(root, input.proposed?.lock),
-  };
+  const base = { ...projectBase(input, setup), runtime, checks };
   const host = hostSetup(runtime, {
     ...input,
     ...policy,
@@ -245,6 +234,20 @@ export function planSetup(input: SetupInput): SetupPlan {
     userUsage,
     plugins: setup.plugins,
     accountable: level5,
+  };
+}
+
+/** What the plan says of the project itself, whichever host it is for. */
+function projectBase({ root, proposed }: SetupInput, setup: ProjectSetup) {
+  if (setup.team === null)
+    throw new CliError(`${MANIFEST_FILE} has no Team to start.`);
+  return {
+    runtimes: setup.runtimes,
+    team: setup.team.name,
+    entry: setup.team.entry,
+    start: setup.start,
+    state: readState(root),
+    revision: lockedRevision(root, proposed?.lock),
   };
 }
 
