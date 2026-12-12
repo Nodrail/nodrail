@@ -5,6 +5,7 @@ import {
   Fk,
   Id,
   Int,
+  OptionalText,
   OptionalTime,
   OptionalUuid,
   Text,
@@ -26,6 +27,7 @@ import { PublishedToEnvironment } from "./published-base";
  */
 
 const name = (column: string) => `"${column}" ~ '^[a-z][a-z0-9-]{0,62}$'`;
+const keyName = `"subject_key" ~ '^[a-z][a-z0-9_]{0,31}$'`;
 const revision = `"workspace_revision" ~ '^[0-9a-f]{64}$'`;
 
 /**
@@ -152,12 +154,14 @@ const PINNED = [
 @Unique("evidence_bindings_target", [...PINNED, "evidence"])
 @Check(
   "evidence_bindings_values",
-  `${revision} AND ${name("evidence")} AND "contract_digest" ~ '^sha256:[0-9a-f]{64}$' AND cardinality("verifiers") <= 10 AND "subject" IN ('revision', 'none')`,
+  `${revision} AND ${name("evidence")} AND "contract_digest" ~ '^sha256:[0-9a-f]{64}$' AND cardinality("verifiers") <= 10 AND "subject" IN ('revision', 'none', 'key') AND ("subject" = 'key') = ("subject_key" IS NOT NULL) AND ("subject_key" IS NULL OR ${keyName})`,
 )
 export class EvidenceBinding extends PinnedToRevision {
   @Text() contractDigest!: string;
   @Column({ type: "text", array: true }) verifiers!: string[];
-  @Text() subject!: "revision" | "none";
+  @Text() subject!: "revision" | "none" | "key";
+  /** With `subject: key`, the declared key its results are about. */
+  @OptionalText() subjectKey!: string | null;
 }
 
 /**
@@ -171,10 +175,20 @@ export class EvidenceBinding extends PinnedToRevision {
   "evidence_requirements_values",
   `${revision} AND ${name("evidence")} AND length("gate") BETWEEN 1 AND 200 AND "requirement_index" BETWEEN 0 AND 19 AND "authority" IN ('agent-reported', 'runtime-observed', 'externally-verified') AND jsonb_typeof("where") = 'array' AND jsonb_array_length("where") <= 20 AND length("where"::text) <= 8192`,
 )
+@Check(
+  "evidence_requirements_history",
+  `("subject_key" IS NULL OR ${keyName}) AND ("max_age_seconds" IS NULL OR "max_age_seconds" BETWEEN 60 AND 863913600) AND ("min_count" IS NULL OR "min_count" BETWEEN 1 AND 20)`,
+)
 export class EvidenceRequirement extends PinnedToRevision {
   @Text() gate!: string;
   @Int() requirementIndex!: number;
   @Text() authority!: string;
   @Column({ type: "jsonb", default: () => "'[]'" })
   where!: CompiledCondition[];
+  /** The declared key it is read by; null reads the work's revision. */
+  @OptionalText() subjectKey!: string | null;
+  /** Only results this recent, by the server's clock (`max_age`). */
+  @Int({ nullable: true }) maxAgeSeconds!: number | null;
+  /** At least this many passing results (`count`); null asks for the latest. */
+  @Int({ nullable: true }) minCount!: number | null;
 }

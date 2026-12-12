@@ -1,4 +1,4 @@
-import { CONTROL_PLANE_FEATURES } from "@nodrail/sdk/protocol";
+import { servedFeatures } from "@/server/features";
 import { runtimeRoute } from "@/server/runtime-api";
 
 /**
@@ -8,5 +8,5 @@ import { runtimeRoute } from "@/server/runtime-api";
  */
 export const GET = runtimeRoute(
   ["decisions:write", "actions:submit"],
-  async () => ({ features: [...CONTROL_PLANE_FEATURES] }),
+  async () => ({ features: servedFeatures() }),
 );
