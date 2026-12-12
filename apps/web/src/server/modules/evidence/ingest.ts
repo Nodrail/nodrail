@@ -24,6 +24,7 @@ import {
   type ActionsClaims,
   type KeySource,
 } from "./oidc";
+import { checkKeyValue, keyValueDigest } from "./key-subject";
 import { evidenceAudience } from "./verifiers";
 
 /**
@@ -32,7 +33,9 @@ import { evidenceAudience } from "./verifiers";
  *
  * - The workspace comes from the token's audience; the verifier from the
  *   token's repository and exact workflow, looked up in that workspace only.
- * - The subject is computed here, `cleanRevision(claims.sha)`.
+ * - The subject is computed here, `cleanRevision(claims.sha)`, or for
+ *   evidence declared about a key, the value the body names, checked against
+ *   the published declaration and the token's `ref`.
  * - The value is validated by the server against the contract the intended
  *   revision published; the event keeps its projection, and for the gate
  *   evaluator only, the valid value without classified paths.
@@ -74,7 +77,7 @@ type VerifierRow = z.infer<typeof verifierRow>;
 const storedRow = z.object({
   id: z.string(),
   body_digest: z.string(),
-  subject_revision: z.string(),
+  subject: z.string(),
   contract_digest: z.string(),
   validation: z.enum(["valid", "invalid"]),
   issues: z.array(z.object({ path: z.string().nullable(), code: z.string() })),
@@ -90,7 +93,7 @@ const toDto = (
 ): EvidenceStoredDto => ({
   id: row.id,
   evidence,
-  subject: row.subject_revision,
+  subject: row.subject,
   contract: row.contract_digest,
   validation: row.validation,
   issues: row.issues,
@@ -99,8 +102,11 @@ const toDto = (
   replayed,
 });
 
-const STORED = `SELECT id, body_digest, subject_revision, contract_digest,
-         validation, issues, issue_count, received_at
+const STORED_COLUMNS = `id, body_digest, contract_digest, validation, issues,
+  issue_count, received_at,
+  COALESCE(subject_revision, 'key.' || subject_key) AS subject`;
+
+const STORED = `SELECT ${STORED_COLUMNS}
   FROM nodrail.contract_events`;
 
 /** The token's single audience, which must name the body's workspace. */
@@ -178,10 +184,22 @@ export async function trustedVerifiers(
   return { verifiers: here, environmentId: environment.id };
 }
 
+type PublishedBinding = {
+  contract_digest: string;
+  verifiers: string[];
+  subject_key: string | null;
+  project_id: string;
+  workspace_revision: string;
+};
+
+/** What evidence about a key is kept under; null: the commit's revision. */
+type AboutKey = { key: string; digest: string } | null;
+
 /**
  * The verifier this token speaks for: one it may speak for in the
  * environment, named by an evidence binding of the environment's intended
- * revision.
+ * revision that is about what the body says. For a key, also whose it is and
+ * the value's digest, once the value is one this token may speak for.
  */
 async function resolveVerifier(
   scope: Scope,
@@ -193,26 +211,84 @@ async function resolveVerifier(
     claims,
     body.environment,
   );
-  const bindings: { contract_digest: string; verifiers: string[] }[] =
-    await scope.manager.query(
-      `SELECT b.contract_digest, b.verifiers
+  const { subject } = body;
+  const published: PublishedBinding[] = await scope.manager.query(
+    `SELECT b.contract_digest, b.verifiers, b.subject_key, b.project_id,
+              b.workspace_revision
        FROM nodrail.evidence_bindings b
        JOIN nodrail.intended_revisions i
          ON i.workspace_id = b.workspace_id
         AND i.environment_id = b.environment_id
         AND i.project_id = b.project_id AND i.revision = b.workspace_revision
        WHERE b.workspace_id = $1 AND b.environment_id = $2 AND b.evidence = $3`,
-      [scope.workspaceId, environmentId, body.evidence],
-    );
-  const verifier = here.find((v) =>
-    bindings.some((b) => b.verifiers.includes(v.name)),
+    [scope.workspaceId, environmentId, body.evidence],
   );
-  if (!verifier) throw new EvidenceError("producer-not-allowed");
-  const allowed = bindings.filter((b) => b.verifiers.includes(verifier.name));
-  if (!allowed.some((b) => b.contract_digest === body.contract))
-    throw new EvidenceError("contract-mismatch");
-  return { verifier, environmentId };
+  const bindings = published.filter(
+    (b) =>
+      b.subject_key === (subject?.key ?? null) &&
+      (!subject?.project || b.project_id === subject.project),
+  );
+  const named = (among: PublishedBinding[]) =>
+    here.find((v) => among.some((b) => b.verifiers.includes(v.name)));
+  const verifier = named(bindings);
+  if (!verifier)
+    throw new EvidenceError(
+      named(published) ? "subject-mismatch" : "producer-not-allowed",
+    );
+  const allowed = bindings.filter(
+    (b) =>
+      b.verifiers.includes(verifier.name) &&
+      b.contract_digest === body.contract,
+  );
+  const [binding] = allowed;
+  if (!binding) throw new EvidenceError("contract-mismatch");
+  if (!subject) return { verifier, environmentId, about: null };
+  // One intended revision per project: two bindings are two projects'.
+  if (allowed.length > 1) throw new EvidenceError("project-required");
+  const { project_id: projectId, workspace_revision: revision } = binding;
+  await checkKeyValue(
+    scope,
+    { environmentId, projectId, revision },
+    subject,
+    claims,
+  );
+  const { key, value } = subject;
+  return {
+    verifier,
+    environmentId,
+    about: {
+      key,
+      digest: keyValueDigest({
+        workspaceId: scope.workspaceId,
+        projectId,
+        key,
+        value,
+      }),
+    },
+  };
 }
+
+/**
+ * The one event a submission can store: this run and attempt, the evidence
+ * and its event key, and for evidence about a key, that project's value, so
+ * one run may speak for several values but for each only once.
+ */
+const eventKey = (
+  claims: ActionsClaims,
+  body: EvidenceSubmitInput,
+  about: AboutKey,
+) =>
+  `gh:${createHash("sha256")
+    .update(
+      JSON.stringify([
+        claims.run_id,
+        claims.run_attempt,
+        body.evidence,
+        body.event_key,
+        ...(about ? [about.digest] : []),
+      ]),
+    )
+    .digest("hex")}`;
 
 /** The event a key already holds, if any. */
 async function storedEvent(
@@ -331,11 +407,12 @@ async function keepEvent(
     claims: ActionsClaims;
     verifierId: string;
     environmentId: string;
+    about: AboutKey;
     key: string;
     bodyDigest: string;
   },
 ) {
-  const { body, claims } = input;
+  const { body, claims, about } = input;
   const { name, kept, authorized } = await readValue(scope, body);
   const [row] = parseRows(
     storedRow,
@@ -343,17 +420,17 @@ async function keepEvent(
       `INSERT INTO nodrail.contract_events
          (workspace_id, environment_id, authority, producer_class, surface,
           contract_name, contract_digest, projection_digest, verifier_id,
-          evidence, idempotency_key, subject_revision, subject_source,
+          evidence, idempotency_key, subject_revision, subject_key,
+          subject_value_digest, subject_source,
           capture, validation, validated_by, projection_validation, payload,
           redacted, issues, issue_count, authorized_value, provenance,
           body_digest, occurred_at)
        VALUES ($1, $2, 'authoritative', 'externally-verified', 'evidence',
-               $3, $4, $5, $6, $7, $8, $9, 'externally-verified', 'captured',
-               $10, 'server', $11, $12, $13, $14, $15, $16, $17, $18,
-               clock_timestamp())
+               $3, $4, $5, $6, $7, $8, $9, $10, $11, 'externally-verified',
+               'captured', $12, 'server', $13, $14, $15, $16, $17, $18, $19,
+               $20, clock_timestamp())
        ON CONFLICT ON CONSTRAINT contract_events_verified_once DO NOTHING
-       RETURNING id, body_digest, subject_revision, contract_digest,
-                 validation, issues, issue_count, received_at`,
+       RETURNING ${STORED_COLUMNS}`,
       [
         scope.workspaceId,
         input.environmentId,
@@ -363,7 +440,9 @@ async function keepEvent(
         input.verifierId,
         body.evidence,
         input.key,
-        cleanRevision(claims.sha),
+        about ? null : cleanRevision(claims.sha),
+        about?.key ?? null,
+        about?.digest ?? null,
         kept.validation,
         kept.projectionValidation,
         JSON.stringify(kept.payload),
@@ -397,23 +476,14 @@ export async function ingestEvidence(
     throw new EvidenceError("event-unsupported");
   if (body.commit !== claims.sha) throw new EvidenceError("subject-mismatch");
   const bodyDigest = fingerprint(body);
-  const key = `gh:${createHash("sha256")
-    .update(
-      JSON.stringify([
-        claims.run_id,
-        claims.run_attempt,
-        body.evidence,
-        body.event_key,
-      ]),
-    )
-    .digest("hex")}`;
 
   return asSystem(body.workspace, async (scope) => {
-    const { verifier, environmentId } = await resolveVerifier(
+    const { verifier, environmentId, about } = await resolveVerifier(
       scope,
       claims,
       body,
     );
+    const key = eventKey(claims, body, about);
     const use = {
       verifierId: verifier.id,
       jti: claims.jti,
@@ -445,6 +515,7 @@ export async function ingestEvidence(
       claims,
       verifierId: verifier.id,
       environmentId,
+      about,
       key,
       bodyDigest,
     });

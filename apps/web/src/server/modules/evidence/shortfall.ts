@@ -22,9 +22,13 @@ export type EvidenceNeed = {
   verifiers: string[];
   /** Runtime reads are limited to verifiers in the project pin. */
   projectScoped?: boolean;
+  /** Only results received this recently count. */
+  maxAgeSeconds?: number | null;
+  /** At least this many passing results in a row, the latest among them. */
+  count?: number | null;
 };
 
-type LatestEvidence = {
+type Result = {
   id: string;
   producer_class: ProducerClass;
   contract_digest: string;
@@ -35,13 +39,75 @@ type LatestEvidence = {
   revoked_at: Date | null;
 };
 
+/** What a requirement reads now: the revision, or a key's value digest. */
+export type EvidenceSubject =
+  { revision: string } | { key: string; digest: string };
+
+/**
+ * The results about the subject that count, newest first: those received
+ * inside `maxAgeSeconds` by this database's clock, which nothing a job or a
+ * hook says can move, and no more than the `count` needs.
+ */
+function resultsAbout(
+  scope: { manager: EntityManager; workspaceId: string },
+  environmentIds: string[],
+  need: EvidenceNeed,
+  subject: EvidenceSubject,
+): Promise<Result[]> {
+  const about =
+    "revision" in subject
+      ? { where: "e.subject_revision = $8", values: [subject.revision] }
+      : {
+          where: "e.subject_key = $8 AND e.subject_value_digest = $9",
+          values: [subject.key, subject.digest],
+        };
+  return scope.manager.query(
+    `SELECT e.id, e.producer_class, e.contract_digest, e.validation,
+            e.authorized_value, e.received_at, v.name AS verifier, v.revoked_at
+     FROM nodrail.contract_events e
+     JOIN nodrail.evidence_verifiers v
+       ON v.workspace_id = e.workspace_id AND v.id = e.verifier_id
+     WHERE e.workspace_id = $1 AND e.environment_id = ANY($2::uuid[])
+       AND e.evidence = $3 AND ${about.where}
+       AND e.authority = 'authoritative'
+       AND ($4::text[] IS NULL OR (v.name = ANY($4) AND e.contract_digest = $5))
+       AND ($6::int IS NULL
+            OR e.received_at >= clock_timestamp() - make_interval(secs => $6))
+     ORDER BY e.seq DESC
+     LIMIT $7`,
+    [
+      scope.workspaceId,
+      environmentIds,
+      need.evidence,
+      need.projectScoped ? need.verifiers : null,
+      need.contractDigest,
+      need.maxAgeSeconds ?? null,
+      need.count ?? 1,
+      ...about.values,
+    ],
+  );
+}
+
+/** What one result says of the requirement, first failure first. */
+function judge(need: EvidenceNeed, row: Result): EvidenceReason {
+  if (!satisfiesAuthority(row.producer_class, need.authority))
+    return "authority";
+  if (!need.verifiers.includes(row.verifier)) return "producer_not_allowed";
+  if (row.revoked_at) return "verifier_revoked";
+  if (row.contract_digest !== need.contractDigest) return "contract_mismatch";
+  if (row.validation !== "valid") return "invalid";
+  if (!matchWhere(need.where, row.authorized_value ?? {})) return "where_unmet";
+  return "met";
+}
+
 /**
  * Whether evidence meets a requirement for one subject, checked
  * in the design's order, first failure first: the subject is known; an
- * event exists for it (the last received decides, by `seq`); its producer
- * class reaches the authority; the revision's binding names its verifier;
- * that verifier isn't revoked (retroactively); it was validated
- * against the pinned contract; it is valid; `where` holds on its value.
+ * event exists for it, recent enough (the last received decides, by `seq`);
+ * its producer class reaches the authority; the revision's binding names its
+ * verifier; that verifier isn't revoked (retroactively); it was validated
+ * against the pinned contract; it is valid; `where` holds on its value; and
+ * as many in a row as `count` asks pass the same way.
  *
  * Only verifier events are read: a reported row, or an installation's,
  * never satisfies a Cloud evaluation.
@@ -50,12 +116,9 @@ export async function evidenceShortfall(
   scope: { manager: EntityManager; workspaceId: string },
   environmentIds: string[],
   need: EvidenceNeed,
-  subject: string | null,
+  subject: EvidenceSubject | null,
 ): Promise<EvidenceStatusDto> {
-  const status = (
-    reason: EvidenceReason,
-    row?: LatestEvidence,
-  ): EvidenceStatusDto => ({
+  const status = (reason: EvidenceReason, row?: Result): EvidenceStatusDto => ({
     met: reason === "met",
     reason_code: reason,
     event_id: row?.id ?? null,
@@ -68,37 +131,11 @@ export async function evidenceShortfall(
     received_at: row?.received_at.toISOString() ?? null,
   });
   if (!subject) return status("subject_unknown");
-  const [row]: LatestEvidence[] = await scope.manager.query(
-    `SELECT e.id, e.producer_class, e.contract_digest, e.validation,
-            e.authorized_value, e.received_at, v.name AS verifier, v.revoked_at
-     FROM nodrail.contract_events e
-     JOIN nodrail.evidence_verifiers v
-       ON v.workspace_id = e.workspace_id AND v.id = e.verifier_id
-     WHERE e.workspace_id = $1 AND e.environment_id = ANY($2::uuid[])
-       AND e.evidence = $3 AND e.subject_revision = $4
-       AND e.authority = 'authoritative'
-       AND ($5::text[] IS NULL OR (v.name = ANY($5) AND e.contract_digest = $6))
-     ORDER BY e.seq DESC
-     LIMIT 1`,
-    [
-      scope.workspaceId,
-      environmentIds,
-      need.evidence,
-      subject,
-      need.projectScoped ? need.verifiers : null,
-      need.contractDigest,
-    ],
-  );
-  if (!row) return status("no_event");
-  if (!satisfiesAuthority(row.producer_class, need.authority))
-    return status("authority", row);
-  if (!need.verifiers.includes(row.verifier))
-    return status("producer_not_allowed", row);
-  if (row.revoked_at) return status("verifier_revoked", row);
-  if (row.contract_digest !== need.contractDigest)
-    return status("contract_mismatch", row);
-  if (row.validation !== "valid") return status("invalid", row);
-  if (!matchWhere(need.where, row.authorized_value ?? {}))
-    return status("where_unmet", row);
-  return status("met", row);
+  const results = await resultsAbout(scope, environmentIds, need, subject);
+  const [latest] = results;
+  if (!latest) return status("no_event");
+  const reason = judge(need, latest);
+  if (reason !== "met") return status(reason, latest);
+  const passing = results.filter((row) => judge(need, row) === "met").length;
+  return status(passing >= (need.count ?? 1) ? "met" : "too_few", latest);
 }
