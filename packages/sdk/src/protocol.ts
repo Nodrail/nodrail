@@ -28,20 +28,33 @@ export const CONTROL_PLANE_FEATURES = [
 ] as const;
 export type ControlPlaneFeature = (typeof CONTROL_PLANE_FEATURES)[number];
 
+/*
+ * The names below are what a control plane lists in `features` once it does
+ * the thing itself, and only then: a name here is no claim that any server
+ * does. `apply` refuses to publish a policy that needs one to a server that
+ * doesn't list it.
+ */
+
 /**
- * What a control plane lists in `features` when it decides gates on saved
- * queries (engine level 10) itself, for the hosts it decides for. No
- * control plane does yet: `apply` refuses to publish such a gate to one
- * that doesn't list it, and a host's own hook decides it locally.
+ * Decides gates on saved queries (engine level 10), for the hosts it
+ * decides for. Without it a host's own hook decides them locally.
  */
 export const GATE_QUERY_FEATURE = "gate.query";
 
-/**
- * What a control plane lists in `features` when it counts run limits that
- * count calls (engine level 12) itself. None does yet: `apply` refuses to
- * publish such a limit to one that doesn't list it.
- */
+/** Counts run limits that count calls (engine level 12). */
 export const LIMIT_CALLS_FEATURE = "limit.calls";
+
+/** Takes and answers for verified evidence about a key, by age or count. */
+export const EVIDENCE_KEYED_FEATURE = "evidence.keyed";
+
+/** Says, refusing a call for a full run limit, when to try again. */
+export const LIMIT_RETRY_AFTER_FEATURE = "limit.retry_after";
+
+/** Takes the calls a hook let by while the server couldn't answer. */
+export const RUN_UNANSWERED_FEATURE = "run.unanswered";
+
+/** Signs its "neither stopped nor paused" answers. */
+export const ACCESS_SIGNED_FEATURE = "access.signed";
 
 /**
  * How a hand-back is named to the rules: `claude-code subagenthandback`.
