@@ -1,6 +1,5 @@
 import {
   compilePolicies,
-  isRemote,
   permissionChanges,
   renderPermissionChanges,
   unreachableAllowed,
@@ -32,7 +31,7 @@ const indent = (text: string) =>
 export type Baseline = {
   text: string;
   source: string;
-  remotes?: Record<string, string>;
+  remotes?: Record<string, Remote>;
 };
 
 const git = (root: string, args: string[]) =>
@@ -50,7 +49,7 @@ export function reviewBaseline(root: string, onDisk: Lock | null): Baseline {
       ? {
           text: last.lock.baseline,
           source: last.source,
-          remotes: committedRemotes(root),
+          remotes: lockedRemotes(root, last.lock),
         }
       : { text: "", source: last.source, remotes: {} };
   if (!onDisk?.effective)
@@ -107,44 +106,155 @@ export function contractsReview(
     : { baseline: null, source: "nothing yet: no lock" };
 }
 
-/** The remote servers the last committed nodrail.yaml declared, by connection. */
-function committedRemotes(root: string): Record<string, string> {
-  const committed = git(root, ["show", `HEAD:./${MANIFEST_FILE}`]);
-  if (committed.status !== 0) return {};
+/** What a review compares of a remote server: where, what is sent, and what is called. */
+type Remote = {
+  url: string;
+  /** Whether the host connects and signs in itself (`sign_in: host`). */
+  hostRun: boolean;
+  /** Each header sent, by name: the secret it is read from, or its plain value. */
+  headers: Record<string, string>;
+  operations: string[];
+};
+
+/**
+ * The remote servers of the nodrail.yaml the committed lock was made from,
+ * by connection. That is the manifest the lock names by its digest: the one
+ * at HEAD, or, when nodrail.yaml was committed again since without a new
+ * lock, the one committed with the lock. Found in neither, nothing is taken
+ * as reviewed, so every remote server shows as new.
+ */
+function lockedRemotes(root: string, lock: Lock): Record<string, Remote> {
+  const at = (revision: string) => {
+    const shown = git(root, ["show", `${revision}:./${MANIFEST_FILE}`]);
+    if (shown.status !== 0) return null;
+    // Git may keep the line ends of a file locked with Windows' own.
+    const digests = [shown.stdout, shown.stdout.replace(/\r?\n/g, "\r\n")];
+    return digests.some((text) => sha256(text) === lock.manifest.sha256)
+      ? shown.stdout
+      : null;
+  };
+  const withLock = () =>
+    git(root, ["log", "-1", "--format=%H", "--", LOCK_FILE]).stdout.trim();
+  const text = at("HEAD") ?? at(withLock() || "HEAD");
+  if (text === null) return {};
   let connections: unknown;
   try {
-    connections = (parse(committed.stdout) as { connections?: unknown })
-      ?.connections;
+    connections = (parse(text) as { connections?: unknown })?.connections;
   } catch {
     return {};
   }
-  if (typeof connections !== "object" || connections === null) return {};
-  return Object.fromEntries(
-    Object.entries(connections).flatMap(([name, spec]) => {
-      const url = (spec as { url?: unknown } | null)?.url;
-      return typeof url === "string" ? [[name, url]] : [];
-    }),
-  );
+  return remotesOf(Object.entries(record(connections)));
 }
 
+const record = (value: unknown) =>
+  typeof value === "object" && value !== null
+    ? (value as Record<string, unknown>)
+    : {};
+
+/** The remote ones of these connections, whichever way they were read. */
+const remotesOf = (connections: [string, unknown][]): Record<string, Remote> =>
+  Object.fromEntries(
+    connections.flatMap(([name, value]) => {
+      const spec = record(value);
+      if (typeof spec.url !== "string") return [];
+      const sent = {
+        ...record(spec.headers),
+        ...(spec.bearer ? { "a bearer token": spec.bearer } : {}),
+      };
+      const remote: Remote = {
+        url: spec.url,
+        hostRun: spec.sign_in === "host",
+        headers: Object.fromEntries(
+          Object.entries(sent).map(([header, from]) => [
+            header,
+            JSON.stringify(from),
+          ]),
+        ),
+        operations: Object.keys(record(spec.operations)).sort(),
+      };
+      return [[name, remote]];
+    }),
+  );
+
+/** A header by name and the secret it is read from; never a plain value. */
+const headerText = ([name, from]: [string, string]) => {
+  const { fromEnv, fromKeychain } = record(JSON.parse(from)) as {
+    fromEnv?: string;
+    fromKeychain?: { service?: string };
+  };
+  const secret = fromEnv ?? fromKeychain?.service;
+  return secret ? `${name} (secret ${secret})` : name;
+};
+
+const HOST_RUN =
+  "the host connects and signs in itself, so Nodrail neither holds it to that URL nor checks its tools";
+
 /**
- * Each remote server agents may now reach that they couldn't at the last
- * review, or reach at another URL: a permission change, as a rule that
+ * Each change to the remote servers agents may reach since the last review:
+ * one added or gone, its URL, who connects to it, the headers sent and the
+ * operations agents may call. Each is a permission change, as a rule that
  * allows more is. Without a baseline, every one is new.
  */
 function remoteChanges(baseline: Baseline, plan: ProjectPlan) {
   const before = baseline.remotes ?? {};
-  return plan.resolution.setup.connections.flatMap(({ name, spec }) => {
-    if (!isRemote(spec) || before[name] === spec.url) return [];
-    const operations = Object.keys(spec.operations).join(", ");
-    return before[name] === undefined
-      ? [
-          `+ connection ${name}: agents may call the remote server ${spec.url} (${operations})`,
-        ]
-      : [
-          `~ connection ${name}: the remote server is now ${spec.url}, was ${before[name]} (${operations})`,
-        ];
+  const after = remotesOf(
+    plan.resolution.setup.connections.map(({ name, spec }) => [name, spec]),
+  );
+  const gone = Object.entries(before)
+    .filter(([name]) => !after[name])
+    .map(
+      ([name, { url }]) =>
+        `- connection ${name}: agents no longer call the remote server ${url}`,
+    );
+  return [
+    ...Object.entries(after).flatMap(([name, now]) =>
+      remoteChange(`connection ${name}`, before[name], now),
+    ),
+    ...gone,
+  ];
+}
+
+function remoteChange(name: string, was: Remote | undefined, now: Remote) {
+  const operations = now.operations.join(", ");
+  if (!was)
+    return [
+      `+ ${name}: agents may call the remote server ${now.url} (${operations})${now.hostRun ? `; ${HOST_RUN}` : ""}`,
+    ];
+  const added = now.operations.filter((each) => !was.operations.includes(each));
+  const removed = was.operations.filter(
+    (each) => !now.operations.includes(each),
+  );
+  const names = new Set([
+    ...Object.keys(was.headers),
+    ...Object.keys(now.headers),
+  ]);
+  const headers = [...names].flatMap((header) => {
+    const [old, next] = [was.headers[header], now.headers[header]];
+    if (old === next) return [];
+    if (next === undefined) return [`- ${name}: no longer sends ${header}`];
+    return [
+      `${old === undefined ? "+" : "~"} ${name}: ${old === undefined ? "sends" : "sends another"} ${headerText([header, next])}`,
+    ];
   });
+  return [
+    ...(was.url === now.url
+      ? []
+      : [
+          `~ ${name}: the remote server is now ${now.url}, was ${was.url} (${operations})`,
+        ]),
+    ...(was.hostRun === now.hostRun
+      ? []
+      : [
+          `~ ${name}: ${now.hostRun ? `now ${HOST_RUN}` : "Nodrail now connects to it, at that URL alone"}`,
+        ]),
+    ...headers,
+    ...(added.length > 0
+      ? [`+ ${name}: agents may also call ${added.join(", ")}`]
+      : []),
+    ...(removed.length > 0
+      ? [`- ${name}: agents may no longer call ${removed.join(", ")}`]
+      : []),
+  ];
 }
 
 /**

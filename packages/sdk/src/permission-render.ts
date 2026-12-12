@@ -1,6 +1,7 @@
 // Permission changes as plain text for a terminal: agent, then operation, then
 // resource, with the changes a reviewer must not miss marked "!".
 import { sortChanges, type PermissionChange } from "./permission-changes.ts";
+import { reviewableLine } from "./terminal-text.ts";
 
 const labels = {
   granted: "granted",
@@ -57,5 +58,6 @@ export function renderPermissionChanges(changes: PermissionChange[]): string {
     lines.push(...changeLines(change));
     last = { agent, operation, resource: change.resource };
   }
-  return `${lines.join("\n")}\n`;
+  // Rules name themselves: no name draws on the terminal or adds a line.
+  return `${lines.map(reviewableLine).join("\n")}\n`;
 }

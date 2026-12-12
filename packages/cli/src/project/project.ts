@@ -1,3 +1,4 @@
+import { hostRunContractProblems } from "../setup/mediated.ts";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { keysOf, type PolicyDocument } from "@nodrail/sdk";
@@ -140,6 +141,13 @@ export function planProject(input: {
   const { resolution, contracts, entry } = resolveWithContracts({
     ...input,
     catalog,
+  });
+  failOn({
+    ...resolution,
+    problems: hostRunContractProblems(
+      resolution.setup.connections,
+      contracts,
+    ).map((problem) => ({ ...problem, from: MANIFEST_FILE })),
   });
   // The contracts go first, in their own entry: the hook reads them there.
   // The checks' pins go last: they name evidence the contracts declare.
