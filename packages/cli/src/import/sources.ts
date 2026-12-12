@@ -233,11 +233,14 @@ export function readSource(
  * Every file under a folder, by path relative to it. A link inside is
  * followed only into the roots, and a folder reached twice is a loop. With
  * `skip`, a link it doesn't follow is handed to it and the walk goes on.
+ * Git's own `.git`, a folder or a worktree's file, is never read: `git` is
+ * handed each.
  */
 export function walk(
   folder: string,
   roots: Roots,
   skip?: (skipped: Skipped) => void,
+  git?: (path: string) => void,
 ): string[] {
   const found: string[] = [];
   const folders = new Set<string>();
@@ -253,6 +256,10 @@ export function walk(
     folders.add(real);
     for (const entry of readdirSync(full).sort()) {
       const inside = relativePath ? `${relativePath}/${entry}` : entry;
+      if (entry.toLowerCase() === ".git") {
+        git?.(inside);
+        continue;
+      }
       skipping(() => {
         const kind = kindAt(join(folder, inside), roots);
         if (kind === "folder") visit(inside);

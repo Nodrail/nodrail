@@ -252,7 +252,11 @@ class Discovery {
   skill(folder: string, roots: Roots = this.roots) {
     if (!this.once(folder)) return;
     const losses: string[] = [];
-    const files = walk(folder, roots, this.skillSkip).flatMap((path) => {
+    const git: string[] = [];
+    const walked = walk(folder, roots, this.skillSkip, (path) =>
+      git.push(path),
+    );
+    const files = walked.flatMap((path) => {
       const full = join(folder, path);
       const source = skipping(
         () => this.source(full, roots),
@@ -294,6 +298,7 @@ class Discovery {
       real: this.realIn(folder),
       files,
       losses,
+      git,
     });
   }
 
@@ -446,10 +451,11 @@ export function discover(input: ImportSources): Found {
   const discovery = new Discovery(input);
   for (const host of ORDER) discovery.project(host);
   if (input.user) discovery.user();
+  // A plugin first: what it brings is the plugin's, also when pointed at.
+  for (const path of input.plugins ?? []) discovery.plugin(path);
   for (const path of input.agents) discovery.pointedAgents(path);
   for (const path of input.skills) discovery.pointedSkills(path);
   for (const path of input.mcp) discovery.pointedServers(path);
-  for (const path of input.plugins ?? []) discovery.plugin(path);
   const { found } = discovery;
   found.hosts.sort((a, b) => ORDER.indexOf(a) - ORDER.indexOf(b));
   return found;

@@ -1,5 +1,7 @@
 import {
+  checkChanges,
   compilePolicies,
+  type DeclaredCheck,
   isRemote,
   permissionChanges,
   renderPermissionChanges,
@@ -33,6 +35,10 @@ export type Baseline = {
   text: string;
   source: string;
   remotes?: Record<string, string>;
+  /** The `subject: none` checks as last locked, when the lock records any. */
+  checks?: Record<string, DeclaredCheck>;
+  /** The lock compared with, when it records none: an older one never does. */
+  noChecks?: string;
 };
 
 const git = (root: string, args: string[]) =>
@@ -51,20 +57,31 @@ export function reviewBaseline(root: string, onDisk: Lock | null): Baseline {
           text: last.lock.baseline,
           source: last.source,
           remotes: committedRemotes(root),
+          ...checksIn(last.lock, `the last committed ${LOCK_FILE}`),
         }
       : { text: "", source: last.source, remotes: {} };
+  const checks = onDisk ? checksIn(onDisk, `${LOCK_FILE} on disk`) : {};
   if (!onDisk?.effective)
-    return { text: "", source: "nothing yet: no policy was in effect" };
+    return {
+      text: "",
+      source: "nothing yet: no policy was in effect",
+      ...checks,
+    };
   return sha256(onDisk.baseline) === onDisk.effective.sha256
     ? {
         text: onDisk.baseline,
         source: `${LOCK_FILE} on disk (not a git repository)`,
+        ...checks,
       }
     : {
         text: "",
         source: `nothing: ${LOCK_FILE} on disk doesn't hold its own review`,
       };
 }
+
+/** The checks a lock records, or that it records none. */
+export const checksIn = ({ checks }: Lock, where: string) =>
+  checks === undefined ? { noChecks: where } : { checks };
 
 /**
  * The lock as last committed, or why there is none to compare with; null
@@ -107,14 +124,19 @@ export function contractsReview(
     : { baseline: null, source: "nothing yet: no lock" };
 }
 
+/** nodrail.yaml as last committed, or null. */
+function committedManifest(root: string) {
+  const committed = git(root, ["show", `HEAD:./${MANIFEST_FILE}`]);
+  return committed.status === 0 ? committed.stdout : null;
+}
+
 /** The remote servers the last committed nodrail.yaml declared, by connection. */
 function committedRemotes(root: string): Record<string, string> {
-  const committed = git(root, ["show", `HEAD:./${MANIFEST_FILE}`]);
-  if (committed.status !== 0) return {};
+  const committed = committedManifest(root);
+  if (committed === null) return {};
   let connections: unknown;
   try {
-    connections = (parse(committed.stdout) as { connections?: unknown })
-      ?.connections;
+    connections = (parse(committed) as { connections?: unknown })?.connections;
   } catch {
     return {};
   }
@@ -180,6 +202,12 @@ function reviewed(baseline: Baseline) {
   return result.ok ? result.document : null;
 }
 
+/** Whether the project differs from what was last reviewed. */
+export const changedSince = (baseline: Baseline, plan: ProjectPlan) =>
+  plan.effective !== null &&
+  (plan.effective.text !== baseline.text ||
+    checkChanges(baseline.checks ?? {}, plan.checks).length > 0);
+
 /** A waiting module's own policy files, as they would be added. */
 function pendingSources(plan: ProjectPlan, use: ModuleUse) {
   const rules = plan.resolution.inputs.filter(
@@ -208,9 +236,17 @@ function pendingSources(plan: ProjectPlan, use: ModuleUse) {
  */
 export function reviewText(baseline: Baseline, plan: ProjectPlan) {
   const lines: string[] = [];
+  const checks = checkChanges(baseline.checks ?? {}, plan.checks);
+  if (checks.length > 0 && baseline.noChecks !== undefined)
+    lines.push(
+      `Checks: nothing to compare with, as ${baseline.noChecks} records none (an older nodrail never does), so each is shown as added.`,
+    );
   if (plan.effective) {
     const before = reviewed(baseline);
-    const changes = permissionChanges(before, plan.effective.document);
+    const changes = [
+      ...permissionChanges(before, plan.effective.document),
+      ...checks,
+    ];
     lines.push(
       `Permissions, compared with ${baseline.source}:`,
       ...indent(renderPermissionChanges(changes)),
@@ -226,6 +262,11 @@ export function reviewText(baseline: Baseline, plan: ProjectPlan) {
       lines.push("Effective policy:", ...diff.map((line) => `  ${line}`));
   } else {
     lines.push("Permissions: pending until every module has its values.");
+    if (checks.length > 0)
+      lines.push(
+        `Checks, compared with ${baseline.source}:`,
+        ...indent(renderPermissionChanges(checks)),
+      );
   }
   const remotes = remoteChanges(baseline, plan);
   if (remotes.length > 0)
