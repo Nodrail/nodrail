@@ -6,13 +6,14 @@ import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import { execFile } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { afterEach, describe, expect, test, vi } from "vitest";
 import { hookCommand } from "../src/hook-command.ts";
@@ -317,6 +318,73 @@ describe("a connected call the control plane can't answer", () => {
       expect(all[at + 1]).toMatchObject({ type: "action", outcome: "allow" });
     },
   );
+
+  test("waits in the queue for the server, by its names and the entries' ids alone", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], ALLOWED));
+    const { run, root } = setup(ALLOWED);
+    const queued = () =>
+      readdirSync(join(root, ".nodrail"), { recursive: true })
+        .map(String)
+        .filter((name) => name.endsWith("spool.jsonl"))
+        .flatMap((name) =>
+          readFileSync(join(root, ".nodrail", name), "utf8")
+            .split("\n")
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as { type: string }),
+        )
+        .filter(({ type }) => type === "unanswered");
+    await run();
+    expect(queued()).toEqual([]);
+    state.up = false;
+    expect((await run()).denied).toBe(false);
+    expect((await run()).denied).toBe(false);
+    const sent = queued();
+    expect(sent).toEqual(
+      Array(2).fill({
+        type: "unanswered",
+        item: {
+          run_ref: createHash("sha256")
+            .update("shared")
+            .digest("hex")
+            .slice(0, 32),
+          call: {
+            digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+            tool: "outbox",
+            operation: "publish",
+            entries: ["two-runs", "daily"],
+            at: expect.any(String),
+          },
+        },
+      }),
+    );
+    expect(
+      new Set(sent.map((entry) => JSON.stringify(entry))).size,
+      "two calls alike are two",
+    ).toBe(2);
+  });
+
+  test("goes ahead, recorded, when its report can't be queued", async () => {
+    const state: State = { up: true };
+    vi.stubGlobal("fetch", server(state, [], ALLOWED));
+    const { run, events, root } = setup(ALLOWED);
+    await run();
+    // Every queue folder becomes a file: nothing can be added to it.
+    for (const name of readdirSync(join(root, ".nodrail"), {
+      recursive: true,
+    })
+      .map(String)
+      .filter((each) => each.endsWith("spool.jsonl"))) {
+      const folder = dirname(join(root, ".nodrail", name));
+      rmSync(folder, { recursive: true, force: true });
+      writeFileSync(folder, "");
+    }
+    state.up = false;
+    const result = await run();
+    expect(result.denied).toBe(false);
+    expect(result.stderr).toContain("decision reporting failed");
+    expect(events().some(({ type }) => type === "run.unreachable")).toBe(true);
+  });
 
   test("goes ahead when only the access check goes unanswered, and the budget is still counted", async () => {
     const state: State = { up: true };
