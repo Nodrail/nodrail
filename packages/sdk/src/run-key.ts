@@ -68,7 +68,10 @@ export function gitPlace(cwd: string): GitPlace | null {
   }
   // Outside git it prints nothing at all: no need to ask again.
   if (!common) return null;
-  // No commit yet, or a folder's name git can't print on one line.
+  // No commit yet: git repeats the word it couldn't resolve.
+  if (own && head === "HEAD" && said.length === 4)
+    return { common, own, head: null };
+  // A folder's name git can't print on one line.
   const shared = git(cwd, ["rev-parse", "--git-common-dir"]);
   if (!shared) return null;
   return {

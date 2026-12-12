@@ -269,6 +269,10 @@ for (let n = 0; n < 3; n += 1) {
     expect(asks("second")).toBe(1);
     // Outside git, once per use: a folder may become a repository meanwhile.
     expect(asks("outside", folder())).toBe(12);
+    // With no commit yet, the same, and origin each time the store is named.
+    const unborn = folder();
+    sh(unborn, "init", "--quiet");
+    expect(asks("unborn", unborn)).toBe(12 + 3);
   }, 30_000);
 
   test("its first root commit names it, so no remote setting moves its slots", () => {
