@@ -15,7 +15,8 @@ const RECORD_WAIT_MS = 500;
 
 /**
  * Most waits a run keeps. They don't count toward its most events, so
- * without this nothing would bound its file.
+ * without this nothing would bound its file. Past it the hook says nothing,
+ * call after call: `runs audit` and `leases list` say the run is full.
  */
 export const MAX_WAITS = 1000;
 
@@ -40,8 +41,7 @@ export function recordWait(
         const waits = readWholeRun(ledger, run).filter(
           ({ type }) => type === "run.waited",
         );
-        if (waits.length >= MAX_WAITS)
-          throw new Error(`run "${run}" has ${MAX_WAITS} of them`);
+        if (waits.length >= MAX_WAITS) return;
         record(ledger, run, {
           type: "run.waited",
           step: step?.id ?? null,
