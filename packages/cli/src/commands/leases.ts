@@ -13,7 +13,12 @@ import {
 } from "@nodrail/sdk/ledger";
 import type { Command } from "../context.ts";
 import { CliError, UsageError } from "../io.ts";
-import { durationsIn, waitsOf, waitsText } from "../limit-waits.ts";
+import {
+  durationsIn,
+  fullRunNotes,
+  waitsOf,
+  waitsText,
+} from "../limit-waits.ts";
 import { windowStart } from "./audit.ts";
 
 const USAGE =
@@ -69,7 +74,7 @@ function waitsHere({ io: { cwd, env } }: Command, now: Date) {
   }
   return {
     ...waitsOf(runs, windowStart("7d", now), durationsIn(cwd, env, now)),
-    notes,
+    notes: [...notes, ...fullRunNotes(runs)],
   };
 }
 

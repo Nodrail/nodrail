@@ -9,7 +9,13 @@ import { ledgerDirectory, readRuns } from "@nodrail/sdk/ledger";
 import type { Command } from "../context.ts";
 import { table } from "../format.ts";
 import { UsageError } from "../io.ts";
-import { durationsIn, waitsOf, waitsText, type Waits } from "../limit-waits.ts";
+import {
+  durationsIn,
+  fullRunNotes,
+  waitsOf,
+  waitsText,
+  type Waits,
+} from "../limit-waits.ts";
 
 export const AUDIT_USAGE =
   "Usage: nodrail runs audit [--since <24h|7d|30d>] [--json]";
@@ -188,7 +194,7 @@ export function localAudit(
     notes.push(`Skipped ${file}: ${why}`),
   );
   const audit = auditOf(runs, since, now, durationsIn(cwd, env, now));
-  return { ...audit, notes };
+  return { ...audit, notes: [...notes, ...fullRunNotes(runs)] };
 }
 
 const list = (items: string[], max = 3) =>
