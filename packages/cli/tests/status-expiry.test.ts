@@ -1,10 +1,14 @@
 // `nodrail status` shows when the saved login expires, from what login and
 // whoami recorded: offline, and never a part of the token.
-import { readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { readSecretFile, writeSecretFile } from "@nodrail/sdk/command-line";
 import { describe, expect, test } from "vitest";
 import { DEFAULT_URL } from "../src/api.ts";
-import { recordExpiry, saveToken, savedExpiry } from "../src/config.ts";
+import {
+  configPath,
+  recordExpiry,
+  saveToken,
+  savedExpiry,
+} from "../src/config.ts";
 import { fakeApi, TOKEN } from "./support/fake-api.ts";
 import { fakeIo } from "./support/fake-io.ts";
 import { locked } from "./support/setup-project.ts";
@@ -95,17 +99,17 @@ describe("a recorded expiry is about one token", () => {
     await saveToken(p.home, CLOUD, TOKEN);
     await recordExpiry(p.home, TOKEN, "2027-01-30T00:00:00.000Z");
     // An older nodrail changes the token and keeps the fields it doesn't know.
-    const file = join(p.home, ".nodrail", "cli.json");
-    const stored = JSON.parse(readFileSync(file, "utf8")) as {
+    const file = configPath(p.home);
+    const stored = JSON.parse(readSecretFile(file)!) as {
       tokens: Record<string, string>;
     };
     stored.tokens[CLOUD] = OTHER;
-    writeFileSync(file, JSON.stringify(stored));
+    writeSecretFile(file, JSON.stringify(stored));
     expect(await savedExpiry(p.home, OTHER)).toBeUndefined();
     expect((await p.run("status")).out).toContain("isn't recorded here");
     // And the old token's record goes at the next write.
     await saveToken(p.home, CLOUD, OTHER);
-    expect(readFileSync(file, "utf8")).not.toContain("2027-01-30");
+    expect(readSecretFile(file)).not.toContain("2027-01-30");
   });
 
   test("a token from NODRAIL_TOKEN is not saved, nor its expiry", async () => {
