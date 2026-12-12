@@ -21,7 +21,8 @@ import { fingerprint, type ActionDescriptor } from "./protocol.ts";
 import type { RunContext, RunEvent, Subject } from "./runs.ts";
 import { HANDBACK_ACTION } from "./hook-runs.ts";
 import type { HostDenial } from "./host-denial.ts";
-import type { WatchedDenial } from "./run-watched.ts";
+import { refused } from "./hook-answer.ts";
+import { asEnforced, type WatchedDenial } from "./run-watched.ts";
 import { resolveHookCaller, type CallerEvent } from "./hook-caller.ts";
 import { loneLiftedCommand } from "./lone-lift.ts";
 import { movedRefusal } from "./unknown-folder.ts";
@@ -197,18 +198,6 @@ export type Judged = {
   brief?: DispatchBrief;
 };
 
-const refused = (
-  text: string,
-  action: ActionDescriptor | null = null,
-  denial?: HostDenial,
-): Judged => ({
-  result: deny(text),
-  action,
-  decision: null,
-  refusal: text,
-  ...(denial ? { denial } : {}),
-});
-
 const heldByRun = (decision: SimulationResult) =>
   decision.reason === "gate" || decision.reason === "budget";
 
@@ -363,29 +352,6 @@ function handbackDefault(
     : decision;
 }
 
-/** Whether the call goes ahead: allowed, or covered by no rule where those are allowed. */
-export const wentAhead = (
-  outcome: string | undefined,
-  unmatched: LocalHookOptions["unmatched"],
-) => outcome === "allow" || (outcome === "none" && unmatched === "allow");
-
-/**
- * The limit or lock a watched call goes ahead past, when that is what
- * enforcement would have answered: a run limit is asked before the rules, a
- * path lock only once they allow the call.
- */
-export function watchedPast(
-  { action, decision }: Pick<Judged, "action" | "decision">,
-  options: LocalHookOptions,
-): WatchedDenial | null {
-  const past = options.watch ? options.watchedDenial : undefined;
-  if (!past || !action) return null;
-  return past.reason === "limit" ||
-    wentAhead(decision?.outcome, options.unmatched)
-    ? past
-    : null;
-}
-
 /**
  * Decides a Claude Code PreToolUse event from local rules, with no server.
  * A call is allowed or denied with its reason; nothing ever waits for a person.
@@ -397,10 +363,8 @@ export function judgeToolCall(
   const judged = judgeCall(stdin, options);
   if (options.observe) {
     const event = parseEvent(stdin);
-    const past = watchedPast(judged, options);
     options.observe({
-      // Past a limit or a lock, told as enforcement would have refused it.
-      judged: past ? refused(past.refusal, judged.action, past.denial) : judged,
+      judged: asEnforced(judged, options),
       event: event as Record<string, unknown> | null,
       agent: callerOf(event ?? {}, options).agent ?? null,
       run: options.pausedRun ?? options.run?.run ?? null,

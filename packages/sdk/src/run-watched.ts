@@ -3,7 +3,9 @@
 // and beside a call that went ahead while the control plane couldn't
 // answer, past entries marked `unreachable: allow`.
 import { z } from "zod";
+import { refused } from "./hook-answer.ts";
 import type { HostDenial } from "./host-denial.ts";
+import type { Judged, LocalHookOptions } from "./local-hook.ts";
 import { runName } from "./policies.ts";
 
 /**
@@ -30,6 +32,35 @@ export type WatchedDenial = {
   refusal: string;
   denial?: HostDenial;
 };
+
+/** Whether the call goes ahead: allowed, or covered by no rule where those are allowed. */
+export const wentAhead = (
+  outcome: string | undefined,
+  unmatched: LocalHookOptions["unmatched"],
+) => outcome === "allow" || (outcome === "none" && unmatched === "allow");
+
+/**
+ * The limit or lock a watched call goes ahead past, when that is what
+ * enforcement would have answered: a run limit is asked before the rules, a
+ * path lock only once they allow the call.
+ */
+export function watchedPast(
+  { action, decision }: Pick<Judged, "action" | "decision">,
+  options: LocalHookOptions,
+): WatchedDenial | null {
+  const past = options.watch ? options.watchedDenial : undefined;
+  if (!past || !action) return null;
+  return past.reason === "limit" ||
+    wentAhead(decision?.outcome, options.unmatched)
+    ? past
+    : null;
+}
+
+/** A judged call as it is reported: past a limit or a lock, as enforcement would have refused it. */
+export function asEnforced(judged: Judged, options: LocalHookOptions): Judged {
+  const past = watchedPast(judged, options);
+  return past ? refused(past.refusal, judged.action, past.denial) : judged;
+}
 
 /** Most characters a watched call's name keeps. */
 export const MAX_WATCHED_CALL = 300;

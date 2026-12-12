@@ -66,7 +66,7 @@ export async function decideCall(
     giveBack: () => void;
   },
 ) {
-  const { run, base, env, connected, watch, execution, runs } = input;
+  const { run, base, env, watch, execution, runs } = input;
   const { caller, accessWarning } = context;
   const coordinated = { document: run.document, connected: !!input.target };
   const integrity = watch ? toolIntegrity(event, base) : null;

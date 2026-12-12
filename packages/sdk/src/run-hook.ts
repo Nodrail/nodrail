@@ -12,8 +12,6 @@ import { runPlacement, type Environment } from "./run-key.ts";
 import {
   judgeToolCall,
   parseEvent,
-  watchedPast,
-  wentAhead,
   type LocalHookOptions,
 } from "./local-hook.ts";
 import { hasContracts } from "./policies.ts";
@@ -30,6 +28,7 @@ import { latestStop, pendingGuardStop, stopRefusal } from "./run-stop.ts";
 import { stopDenial } from "./host-denial.ts";
 import { limitedJob } from "./job-hook.ts";
 import { type RunEvent } from "./runs.ts";
+import { watchedPast, wentAhead } from "./run-watched.ts";
 import {
   releaseDispatchOutcome,
   rollbackDeniedDispatch,
