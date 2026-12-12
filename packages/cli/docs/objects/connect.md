@@ -69,7 +69,7 @@ connect:
 
 `nodrail connect --local --watch` writes this block and locks it. On a repository with no `nodrail.yaml` yet, `nodrail import --watch` does the same. Then `nodrail apply`. `plan`, `apply` and `status` show watch as the mode.
 
-The repository's policy decides, and nothing is sent anywhere. A call the policy would deny goes ahead. The run ledger records it as it happened, with its real `change` and the budgets it used, and adds a `run.watched` entry naming the rule, gate, budget, guard, run limit or path lock that would have denied it. `nodrail runs audit` reads those entries back, grouped by rule, with which calls they were:
+The repository's policy decides, and nothing is sent anywhere. A call the policy would deny goes ahead. The run ledger records it as it happened, with its real `change` and the budgets it used, and adds a `run.watched` entry naming the rule, gate, budget, guard, run limit or path lock that would have denied it, by the id you declared. A subagent started without the brief its contract asks for, or a connection call whose input doesn't follow its contract, has the reason `contract`. `nodrail runs audit` reads those entries back, grouped by rule, with which calls they were:
 
 ```text
 local · last 7d · 15 calls would have been denied
@@ -80,16 +80,19 @@ RULE               REASON     CALLS  AGENTS     WHICH CALLS
 one-suite          limit      2      main       pnpm test:e2e ×2
 ```
 
-A call is named by what a rule would match, and nothing more: a command's program and its subcommand, a file's path in the project, a subagent or skill, a web address's host, a connection and its operation. No argument or value is recorded, and the name stays on this machine. A subcommand is shown only for programs known to have them, such as `git`; after any other program, the next word could be a secret. A command the rules can't split, such as one with a redirect or a substitution, is `(unparseable command)`. `nodrail plan` prints how many calls would have been denied in the last 7 days.
+A call is named by what a rule would match, and nothing more: a command's program and its subcommand, a file's path in the project, a subagent or skill, a web address's host, a connection and its operation. The name stays on this machine. Of a command, the first word is kept, and a subcommand for programs known to have them, such as `git`; everything after that is left out, as it could be a secret. A program outside the project is shown without its folders. A command the rules can't split, such as one with a redirect or a substitution, or whose first word holds an `@` or a `:`, is `(unparseable command)`. `nodrail plan` prints how many calls would have been denied in the last 7 days.
 
 ### What still blocks in audit mode
 
 Nothing the policy says blocks a call: not its rules, gates, budgets and loop guards, nor a full run limit or a held path lock. A call past a full run limit goes ahead at once, without the limit's `wait`. It takes no slot, so the counts stay what enforcement would have. These still deny it:
 
-- **A stopped run or a paused agent.** A person decided that, not the policy. It holds for `nodrail stop` without a server and for a stop or pause in the console.
-- **No answer about a stop.** When the server of a connected project doesn't answer, refuses the request, or can't be told the call's run, the call is denied, as it is with `enforce: on`: the hook can't tell whether the run is stopped. `unreachable: allow` changes nothing in audit mode. Without a server, a run ledger that can't be read denies for the same reason. To audit with no dependency on a server, use `decide: local`.
+- **A stopped run or a paused agent.** A person decided that, not the policy. It holds for `nodrail stop` without a server and for a stop or pause in the console. A stop a loop guard made while the hook enforced holds too, also while the server hasn't taken it yet.
+- **No answer about a stop.** When the server of a connected project doesn't answer, refuses the request, or can't be told the call's run, the call is denied, as it is with `enforce: on`: the hook can't tell whether the run is stopped. `unreachable: allow` changes nothing in audit mode. A run ledger that can't be read denies for the same reason, with or without a server. To audit with no dependency on a server, use `decide: local`.
+- **A server too busy to count.** A run limit the server counts (`decide: cloud`) is taken in turn with other calls under the same limit. When one waits longer than 250 ms for its turn, the server answers with an error, and the call is denied as one without an answer. Retry it. A limit that is full never denies in audit mode.
 - **The setup guard.** An agent can't change the hook's own files, or reach a connection's data around the connection. A job whose setup changed while it ran has every call denied.
 - **A connection that isn't this project's.** The lock pins `enforce`, so if an agent edits `.nodrail/connect.json`, its calls are refused. So are the calls of a credential of another project or environment.
+
+A run whose ledger reaches 20,000 events isn't blocked in audit mode, but its later calls go unrecorded, so the audit doesn't list them. The hook says so on stderr for each one. Start a new run with `NODRAIL_RUN`.
 
 Telemetry budgets aren't asked about in audit mode, so the audit doesn't list the calls they would have denied.
 

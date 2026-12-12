@@ -47,6 +47,13 @@ describe("a watched shell command", () => {
     [`cat <<EOF\n${SECRET} value\nEOF`, "(unparseable command)"],
     [`echo "${SECRET}`, "(unparseable command)"],
     [`"${SECRET} with spaces" x`, "(unparseable command)"],
+    [`deploy:${SECRET}@example.com x`, "(unparseable command)"],
+    ["tool@1.2 x", "(unparseable command)"],
+    // Outside the project, the folder it is in says nothing a rule needs.
+    [`/opt/${SECRET}/bin/tool x`, "tool"],
+    [`~/${SECRET}/tool x`, "tool"],
+    [`../${SECRET}/tool x`, "tool"],
+    ["/usr/bin/git push origin", "git push"],
     [`AKIAIOSFODNN7EXAMPLE x`, "(unparseable command)"],
   ])("%j is named %j", async (command, expected) => {
     const { call, r, answer } = await named("Bash", () => ({ command }));
@@ -54,6 +61,13 @@ describe("a watched shell command", () => {
     const kept = JSON.stringify(r.events()) + answer.stdout + answer.stderr;
     expect(kept).not.toContain(SECRET);
     expect(kept).not.toContain("AKIAIOSFODNN7EXAMPLE");
+  });
+
+  test("a program in the project is named by its path there", async () => {
+    const { call } = await named("Bash", (repo) => ({
+      command: `${join(repo, "scripts", "deploy.sh").replaceAll("\\", "/")} x`,
+    }));
+    expect(call).toBe("scripts/deploy.sh");
   });
 
   test("a long chain is cut, with how many are left out", async () => {

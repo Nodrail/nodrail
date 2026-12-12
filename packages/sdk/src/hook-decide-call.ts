@@ -27,7 +27,7 @@ import {
 } from "./local-hook.ts";
 import { runPlacement, type Environment } from "./run-key.ts";
 import { judgeInRun, runHook, stepOf } from "./run-hook.ts";
-import { unledgeredStop } from "./run-stop.ts";
+import { unledgeredStop, watchedStop } from "./run-stop.ts";
 
 /** What preparing a call needs from the hook's evaluation. */
 export type CallInput = {
@@ -70,13 +70,10 @@ export async function decideCall(
   const { caller, accessWarning } = context;
   const coordinated = { document: run.document, connected: !!input.target };
   const integrity = watch ? toolIntegrity(event, base) : null;
-  // Rules that keep no ledger still honour a local `nodrail stop`. So does a
-  // watched call, whose decision in the run's lock holds nothing back: a
-  // stop, or a ledger that can't say there is none, is read here.
-  const stopped = unledgeredStop(event, env, {
-    ledgered: (runs && !watch) || !!base.controlPlaneStops,
-    refused: !!caller.accessRefusal,
-  });
+  // The setup guard's refusal already holds, and says more.
+  const { refusal: stopped, placed } = integrity
+    ? {}
+    : stopOf(event, input, caller);
   // Refused whatever the policy says, in audit mode too: a stopped run, a
   // paused agent, a connection that isn't this project's or didn't answer.
   const held = !!(caller.accessRefusal ?? stopped?.accessRefusal);
@@ -109,7 +106,7 @@ export async function decideCall(
       try {
         // runHook gives back what a denied call claimed; past here, the call owns them.
         const result = runs
-          ? runHook(event, options, env)
+          ? runHook(event, options, env, placed)
           : decideToolCall(event, options);
         context.done();
         return result;
@@ -132,6 +129,24 @@ export async function decideCall(
       ? { ...(integrity ?? allowQuietly), stderr: result.stderr }
       : result;
   };
+}
+
+/**
+ * The run's stop, where its decision in the run's lock doesn't hold it:
+ * rules that keep no ledger still honour a local `nodrail stop`, and so
+ * does a watched call, whose decision there holds nothing back. A ledger
+ * that can't say there is none refuses the call too.
+ */
+function stopOf(
+  event: string,
+  { base, env, watch, runs }: CallInput,
+  { accessRefusal }: { accessRefusal?: string },
+): Partial<ReturnType<typeof watchedStop>> {
+  if (accessRefusal) return {};
+  if (watch) return watchedStop(event, env, base);
+  return runs || base.controlPlaneStops
+    ? {}
+    : { refusal: unledgeredStop(event, env) };
 }
 
 /** What the call's gates read: evidence, and the history saved queries answer from. */

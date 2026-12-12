@@ -72,6 +72,7 @@ export function hookOptions(
     : null;
   return {
     document,
+    declared: run.declared,
     now,
     protect: [...protectedPaths(paths), ...(guards.setup?.paths ?? [])],
     ...guards,

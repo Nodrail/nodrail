@@ -75,6 +75,8 @@ export type LocalHookOptions = Identity & {
   accessDenial?: HostDenial;
   /** Watched: a full run limit or a held path lock the call goes ahead past. */
   watchedDenial?: WatchedDenial;
+  /** The declared id of each rule and gate compiled under another: see declaredIds. */
+  declared?: ReadonlyMap<string, string>;
   pausedAgents?: string[];
   admission?: { id: string; call: string };
   /** Local dispatch leases taken before rule evaluation, rolled back if it throws. */
@@ -191,6 +193,8 @@ export type Judged = {
   refusal?: string;
   /** What refused it before the rules, when that is known: see HostDenial. */
   denial?: HostDenial;
+  /** Watched: why its brief or input would have been refused before the rules. */
+  offContract?: string;
   /**
    * A dispatch's validated brief and the agent it starts, when its brief is
    * declared: what `brief:` key sources read (see keysOfDispatch).
@@ -429,8 +433,10 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
     action,
     input as ToolInput,
   );
-  if ("refusal" in contracted) return refused(contracted.refusal);
-  const { values } = contracted;
+  const offContract = "refusal" in contracted ? contracted.refusal : null;
+  // Watched, the rules still say what its run's history holds.
+  if (offContract && !options.watch) return refused(offContract);
+  const values = "values" in contracted ? contracted.values : null;
 
   const { document, now, unmatched, run } = options;
   const caller = callerOf(event, options);
@@ -468,9 +474,10 @@ function judgeCall(stdin: string, options: LocalHookOptions): Judged {
   );
   const subject = `${view.tool} ${view.operation} on ${view.resource.id}`;
   const judged = (result: HookResult) => ({
-    result,
+    result: offContract ? deny(offContract) : result,
     action,
     decision,
+    ...(offContract ? { offContract } : {}),
     ...(values?.brief !== undefined
       ? { brief: { agent: action.resource.id, value: values.brief } }
       : {}),

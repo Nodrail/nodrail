@@ -7,7 +7,6 @@ import { existsSync } from "node:fs";
 import { nonEmptyText } from "./actions.ts";
 import {
   ledgerDirectory,
-  readRun,
   readWholeRun,
   record,
   runFile,
@@ -16,7 +15,8 @@ import {
   type Environment,
 } from "./ledger.ts";
 import { stopDenial } from "./host-denial.ts";
-import { parseEvent } from "./local-hook.ts";
+import { parseEvent, type LocalHookOptions } from "./local-hook.ts";
+import { runPlacement, type Placement } from "./run-key.ts";
 import type { RunEvent } from "./runs.ts";
 
 export type RunStopped = Extract<RunEvent, { type: "run.stopped" }>;
@@ -91,35 +91,81 @@ export function ledgerStop(
   return stop ? { run, stop } : null;
 }
 
-/**
- * A local stop, for rules that keep no run ledger: where the run's ledger
- * (or the control plane) decides, or the call is refused already, none.
- */
-export const unledgeredStop = (
-  stdin: string,
-  env: Environment,
-  { ledgered, refused }: { ledgered: boolean; refused: boolean },
-) => (ledgered || refused ? null : localStop(stdin, env));
+type FoundStop = { run: string; stop: RunStopped };
 
-/** The refusal for a call in a run stopped in the local ledger, or null. */
-function localStop(stdin: string, env: Environment) {
-  const event = parseEvent(stdin);
-  if (!event) return null;
+/** What a stop refuses the call with, before the rules. */
+const stopped = ({ run, stop }: FoundStop) => ({
+  accessRefusal: stopRefusal(run, stop),
+  accessDenial: stopDenial(stop),
+  pausedRun: run,
+});
+
+/** The refusal for a call in the stopped run `find` gives, or null. */
+function refusedBy(find: () => FoundStop | null) {
   try {
-    const found = ledgerStop(event, env);
-    return found
-      ? {
-          accessRefusal: stopRefusal(found.run, found.stop),
-          accessDenial: stopDenial(found.stop),
-          pausedRun: found.run,
-        }
-      : null;
+    const found = find();
+    return found && stopped(found);
   } catch (error) {
     // The ledger couldn't be read: the stop it may hold can't be ignored.
     return {
       accessRefusal: `Nodrail: ${(error as Error).message} So this action is blocked.`,
     };
   }
+}
+
+/** A local stop, for rules that keep no run ledger, so never read it. */
+export function unledgeredStop(stdin: string, env: Environment) {
+  const event = parseEvent(stdin);
+  return event && refusedBy(() => ledgerStop(event, env));
+}
+
+/**
+ * The stop in force for a run in its ledger. Connected, the control plane
+ * holds the stop and the access check said, except a guard's stop it hasn't
+ * confirmed: told again, and still in force here.
+ */
+export function stopInForce(
+  events: readonly RunEvent[],
+  options: Pick<LocalHookOptions, "controlPlaneStops" | "guardStopped">,
+  { directory, run }: { directory: string; run: string },
+) {
+  if (!options.controlPlaneStops) return latestStop(events);
+  const pending = pendingGuardStop(events);
+  if (pending?.guard)
+    options.guardStopped?.({
+      run,
+      guard: pending.guard,
+      reason: pending.reason,
+      directory,
+    });
+  return pending;
+}
+
+/**
+ * The stop of a watched call's run, read before its decision in the run's
+ * lock, which holds nothing back; and where the run is, so that decision
+ * doesn't ask git again. A run too long to decide on still says it.
+ */
+export function watchedStop(
+  stdin: string,
+  env: Environment,
+  options: Parameters<typeof stopInForce>[1],
+) {
+  const event = parseEvent(stdin);
+  let placed: Placement | undefined;
+  const refusal =
+    event &&
+    refusedBy(() => {
+      placed = runPlacement(event as Record<string, unknown>, env, {
+        pin: false,
+      });
+      const { directory, run } = placed;
+      if (!run) return null;
+      const events = readWholeRun(directory, run);
+      const stop = stopInForce(events, options, { directory, run });
+      return stop && { run, stop };
+    });
+  return { refusal, placed };
 }
 
 /** Whether the ledger changed, and the stop in force afterwards (null: running). */
@@ -137,7 +183,7 @@ export function stopInLedger(
   const reason = stopReason(stop.reason);
   if (!reason) throw new Error("A stop needs a reason.");
   return withRunLock(directory, run, () => {
-    const now = latestStop(readRun(directory, run));
+    const now = latestStop(readWholeRun(directory, run));
     if (now) return { changed: false, stop: now };
     const event: RunStopped = {
       type: "run.stopped",
@@ -157,7 +203,7 @@ export function resumeInLedger(
   at: Date,
 ): StopChange {
   return withRunLock(directory, run, () => {
-    if (!latestStop(readRun(directory, run)))
+    if (!latestStop(readWholeRun(directory, run)))
       return { changed: false, stop: null };
     const event: RunResumed = {
       type: "run.resumed",
@@ -232,7 +278,7 @@ export async function tellStop(
  */
 export function handOverStop(directory: string, run: string, at: Date) {
   return withRunLock(directory, run, () => {
-    if (!pendingGuardStop(readRun(directory, run))) return false;
+    if (!pendingGuardStop(readWholeRun(directory, run))) return false;
     const event: RunResumed = {
       type: "run.resumed",
       at: at.toISOString(),

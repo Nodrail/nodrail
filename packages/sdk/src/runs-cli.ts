@@ -6,6 +6,7 @@ import {
   type Environment,
 } from "./ledger.ts";
 import { pinnedKeys } from "./run-keys.ts";
+import { visible } from "./terminal-text.ts";
 import { isAgentEvent, jobState, type RunEvent } from "./runs.ts";
 
 type Out = { log: (text: string) => void; error: (text: string) => void };
@@ -149,9 +150,14 @@ export function checkRunsArgs([what = "list", run, ...rest]: string[]) {
 
 export function runsCommand(
   args: string[],
-  out: Out,
+  io: Out,
   env: Environment = process.env,
 ) {
+  // Agents choose file, branch and step names: none reaches a terminal raw.
+  const out: Out = {
+    log: (text) => io.log(visible(text)),
+    error: (text) => io.error(visible(text)),
+  };
   const { what, run } = checkRunsArgs(args);
   const directory = ledgerDirectory(process.cwd(), env);
   if (what === "show" && run) {

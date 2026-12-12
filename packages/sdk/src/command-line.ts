@@ -36,6 +36,7 @@ import { caseHistory, caseRun, toRunContext } from "./case-runs.ts";
 import { checkRunsArgs, runsCommand } from "./runs-cli.ts";
 import type { ActionDescriptor } from "./protocol.ts";
 import { compilePolicies } from "./compile.ts";
+import { declaredIds } from "./declared-ids.ts";
 import { type PolicyIssue, type PolicySource } from "./rules-file.ts";
 import {
   starterPacks,
@@ -105,6 +106,7 @@ async function compileOrReport(
   quietWarnings = false,
 ): Promise<{
   document: PolicyDocument;
+  declared: ReadonlyMap<string, string>;
   count: number;
   policyDigest: string | null;
 } | null> {
@@ -116,6 +118,7 @@ async function compileOrReport(
   if (result.ok)
     return {
       document: result.document,
+      declared: declaredIds(result),
       count: result.rules.length,
       policyDigest:
         paths.length === 1 && sources[0]?.name === paths[0]

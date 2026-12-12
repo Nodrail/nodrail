@@ -82,7 +82,7 @@ export function actionEntry(
     ahead: boolean;
     /** The policy would have denied it, and it went ahead because the hook only watches. */
     watched?: boolean;
-    /** The run limit or path lock it went past, if that came first. */
+    /** The run limit, contract or path lock it went past, if that came first. */
     past?: WatchedDenial | null;
   },
 ): Extract<RunEvent, { type: "action" }> {
@@ -125,14 +125,23 @@ const WATCHED_REASON: Record<Decision["reason"], WatchedReason> = {
 
 /**
  * What enforcement would have done with a watched call that went ahead: the
- * rule, gate, budget, guard, limit or lock that would have denied it, why,
- * and which call it was.
+ * rule, gate, budget, guard, limit or lock that would have denied it, under
+ * the id the person declared, why, and which call it was.
  */
 export function watchedEntry(
   action: Extract<RunEvent, { type: "action" }>,
   decision: Decision,
-  { past, call }: { past?: WatchedDenial | null; call?: string | null } = {},
+  {
+    past,
+    call,
+    declared,
+  }: {
+    past?: WatchedDenial | null;
+    call?: string | null;
+    declared?: LocalHookOptions["declared"];
+  } = {},
 ): Extract<RunEvent, { type: "run.watched" }> {
+  const id = decision.matchedRuleId;
   return {
     type: "run.watched",
     step: action.step,
@@ -149,7 +158,7 @@ export function watchedEntry(
         }
       : {
           outcome: decision.outcome === "none" ? "none" : "deny",
-          rule: decision.matchedRuleId ?? null,
+          rule: id && (declared?.get(id) ?? id),
           reason: WATCHED_REASON[decision.reason],
         }),
     ...(call ? { call } : {}),
@@ -250,6 +259,7 @@ export function recordCall(
       watchedEntry(entry, call.decision, {
         past: call.past,
         call: watchedCall(call.action, cwd),
+        declared: options.declared,
       }),
     );
   if (call.ahead && options.unanswered)

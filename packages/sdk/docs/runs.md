@@ -421,13 +421,13 @@ In audit mode (`connect: { decide: local, enforce: watch }` in `nodrail.yaml`), 
   "tool": "shell",
   "operation": "command.run",
   "outcome": "deny",
-  "rule": "no-push-args",
+  "rule": "no-push",
   "reason": "rule",
   "call": "git push"
 }
 ```
 
-`reason` is `rule`, `gate`, `budget`, `guard`, `limit` (a run limit was full, or couldn't count the call), `path_lock` (held by another run, or it couldn't be asked for) or `unmatched` (no rule matched). `rule` is the id that would have denied the call, or null. `call` says which call it was, as far as a rule would match it: a command's program and subcommand, a file's path in the project, a subagent or skill, a web address's host. It never holds an argument's value, it is never sent to a control plane, and it is missing when `tool` and `operation` say it all, and in older records. `nodrail runs audit` groups these entries. They are records and decide no call. Readers from before `run.watched` skip it, as they skip every `run.*` type they don't know.
+`reason` is `rule`, `gate`, `budget`, `guard`, `contract` (a dispatch's brief or a connection call's input didn't follow its contract), `limit` (a run limit was full, or couldn't count the call), `path_lock` (held by another run, or it couldn't be asked for) or `unmatched` (no rule matched). `rule` is the id, as you declared it, of the entry that would have denied the call, or null. `call` says which call it was, as far as a rule would match it: a command's program and subcommand, a file's path in the project, a subagent or skill, a web address's host. Of a command it keeps the first word, without the folders of a program outside the project, and a known program's subcommand, never what follows. It is never sent to a control plane, and it is missing when `tool` and `operation` say it all, and in older records. `nodrail runs audit` groups these entries. They are records and decide no call, so a reader accepts a `reason` or a field a later nodrail added. Readers from before `run.watched` skip it, as they skip every `run.*` type they don't know.
 
 ### Calls that went ahead unanswered
 
@@ -601,4 +601,4 @@ Two numbers are involved, and neither is the package version:
 
 - The run key, steps and receipts are what your integration reports. The engine does not authenticate them, just as it does not authenticate `agent` or `installation`.
 - A receipt is what the agent said. An agent told to say `pass` will. The gate guarantees the step happened and reported, in order, not that its judgement was right.
-- Up to 200 compiled gates, 50 budgets and 20,000 events in one decision. The local ledger refuses a run that reaches 20,000 events, which blocks its next action: start a new run with `NODRAIL_RUN`.
+- Up to 200 compiled gates, 50 budgets and 20,000 events in one decision. The local ledger refuses a run that reaches 20,000 events, which blocks its next action: start a new run with `NODRAIL_RUN`. In audit mode the action goes ahead instead, unrecorded, and the hook warns on stderr. `nodrail stop` and `nodrail resume` work on a run of any length.

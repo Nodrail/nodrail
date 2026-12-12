@@ -3,8 +3,8 @@
 import { appendFileSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, test } from "vitest";
-import { MAX_EVENTS, readRuns, record, runFile } from "../src/ledger.ts";
-import { stopInLedger } from "../src/run-stop.ts";
+import { MAX_EVENTS, readRuns, runFile } from "../src/ledger.ts";
+import { resumeInLedger, stopInLedger } from "../src/run-stop.ts";
 import { hookAnswer } from "./support/hook-answers.ts";
 import { watchedRepo } from "./support/watched-repo.ts";
 
@@ -138,7 +138,7 @@ describe("a full run limit in audit mode", () => {
     await r.call("Bash", heavy, { session_id: "b" });
     await r.call("Bash", fast, { session_id: "c" });
     expect(r.watched()).toMatchObject([
-      { reason: "rule", rule: expect.stringMatching(/^no-fast/) },
+      { reason: "rule", rule: "no-fast" },
       { reason: "limit", rule: "heavy" },
     ]);
   });
@@ -187,6 +187,109 @@ describe("a path lock in audit mode", () => {
   });
 });
 
+describe("a slot a watched call doesn't keep", () => {
+  const WRITES = `
+- required_engine_version: 12
+- rule: Write files
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+  effect: allow
+- path_lock: The database one run at a time
+  id: database
+  exclusive_paths: ["db/**"]
+- run_limit: One write at a time
+  id: one-write
+  max_active_runs: 1
+  count: calls
+  tool: files
+  operation: file.write
+  resource: { kind: file, match: any }
+`;
+
+  test("a change past a path lock gives back its run limit slot, as a denied one does", async () => {
+    const r = watchedRepo(WRITES);
+    const write = (session_id: string, path: string) =>
+      r.call(
+        "Write",
+        { file_path: join(r.repo, path), content: "a" },
+        { session_id },
+      );
+    await write("a", "db/a.sql");
+    await write("b", "src/b");
+    expect(r.watched()).toMatchObject([
+      { reason: "path_lock", rule: "database" },
+    ]);
+    // The change the lock doesn't cover holds its slot until it ends.
+    await write("c", "src/c");
+    expect(r.watched().at(-1)).toMatchObject({
+      reason: "limit",
+      rule: "one-write",
+    });
+  });
+});
+
+describe("a call off its contract in audit mode", () => {
+  const BRIEFED = `
+- required_engine_version: 6
+- contracts:
+    shapes:
+      work-brief:
+        properties:
+          issue: { type: string, max: 40 }
+    agents:
+      dev: { brief: work-brief }
+- rule: Start agents
+  tool: claude-code
+  operation: agent
+  resource: { kind: agent, match: any }
+  effect: allow
+- run_limit: One dispatch at a time
+  id: one-dispatch
+  max_active_runs: 1
+  count: dispatches
+  across: project
+`;
+  const start = (
+    r: ReturnType<typeof watchedRepo>,
+    session_id: string,
+    prompt: string,
+  ) => r.call("Agent", { subagent_type: "dev", prompt }, { session_id });
+  const valid = "Go.\n\n```nodrail-brief\nissue: ABC-1\n```";
+
+  test("a dispatch with no valid brief goes ahead, recorded, and holds no slot", async () => {
+    const r = watchedRepo(BRIEFED);
+    expect(decision(await start(r, "a", "Fix hunter2"))).toBe("allow");
+    expect(r.watched()).toMatchObject([
+      {
+        tool: "claude-code",
+        operation: "agent",
+        outcome: "deny",
+        reason: "contract",
+        rule: null,
+        call: "agent dev",
+      },
+    ]);
+    expect(r.events().filter((e) => e.type === "action")).toMatchObject([
+      { operation: "agent", outcome: "allow" },
+    ]);
+    expect(JSON.stringify(r.events())).not.toContain("hunter2");
+    await start(r, "b", valid);
+    expect(r.watched()).toHaveLength(1);
+    // A full limit is asked first, as when enforced.
+    await start(r, "c", "No brief");
+    expect(r.watched().at(-1)).toMatchObject({ reason: "limit" });
+  });
+
+  test("enforced, it is denied and recorded nowhere", async () => {
+    const r = watchedRepo(BRIEFED, "on");
+    const answer = await start(r, "a", "Fix it");
+    expect(decision(answer)).toBe("deny");
+    expect(answer.stdout).toContain("the brief for dev");
+    expect(r.events()).toEqual([]);
+  });
+});
+
 describe("what still holds in audit mode", () => {
   /** The run the calls so far were recorded in. */
   const runOf = (r: ReturnType<typeof watchedRepo>) =>
@@ -212,14 +315,16 @@ describe("what still holds in audit mode", () => {
     const file = runFile(r.ledger, run);
     appendFileSync(file, readFileSync(file, "utf8").repeat(MAX_EVENTS));
     expect(decision(await r.call("Bash", { command: "ls" }))).toBe("allow");
-    const event = {
-      type: "run.stopped",
-      at: new Date().toISOString(),
-      by: "person",
-      reason: "Wrong branch",
-    } as const;
-    record(r.ledger, run, event);
+    // Said, since `nodrail runs audit` won't list it.
+    const unrecorded = await r.call("Bash", { command: "ls" });
+    expect(unrecorded.stderr).toMatch(
+      /has 20000 events.*goes ahead in audit mode, unrecorded/s,
+    );
+    const stop = { reason: "Wrong branch", at: new Date() };
+    expect(stopInLedger(r.ledger, run, stop).changed).toBe(true);
     expect(decision(await r.call("Bash", { command: "ls" }))).toBe("deny");
+    expect(resumeInLedger(r.ledger, run, new Date()).changed).toBe(true);
+    expect(decision(await r.call("Bash", { command: "ls" }))).toBe("allow");
   });
 
   test("a run whose ledger can't say whether it is stopped is denied", async () => {

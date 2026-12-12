@@ -48,7 +48,7 @@ describe("audit mode with no server", () => {
       tool: "shell",
       operation: "command.run",
       outcome: "deny",
-      rule: expect.stringMatching(/^no-push/),
+      rule: "no-push",
       reason: "rule",
     });
     expect(action).toMatchObject({ type: "action", outcome: "allow" });
@@ -63,7 +63,7 @@ describe("audit mode with no server", () => {
     const watched = r.events().filter((e) => e.type === "run.watched");
     expect(watched).toMatchObject([
       {
-        rule: expect.stringMatching(/^review-before-commit/),
+        rule: "review-before-commit",
         reason: "gate",
         outcome: "deny",
       },
@@ -130,4 +130,34 @@ describe("audit mode with no server", () => {
     expect(types[0]).toMatch(/^run\.[a-z_.]{1,40}$/);
     expect(readRuns(folder)[0]?.events.map((e) => e.type)).toEqual(types);
   });
+});
+
+test("a rule or gate that compiles to several is recorded under the id it was declared with", async () => {
+  const r = repoWith(`
+- required_engine_version: 3
+- list: shared-branches
+  items: [git push origin main, git push origin release]
+- gate: Review first
+  command: { prefix: git commit }
+  requires:
+    - { agent: reviewer, verdict: ship }
+  otherwise: deny
+- rule: Shared branches
+  id: shared
+  command: { list: shared-branches, match: prefix }
+  effect: deny
+`);
+  for (const command of [
+    "git commit",
+    "git commit -m x",
+    "git push origin main",
+    "git push origin release --force",
+  ])
+    await r.call("Bash", { command });
+  expect(r.watched().map(({ reason, rule }) => [reason, rule])).toEqual([
+    ["gate", "review-first"],
+    ["gate", "review-first"],
+    ["rule", "shared"],
+    ["rule", "shared"],
+  ]);
 });

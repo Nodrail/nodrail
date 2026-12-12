@@ -33,7 +33,7 @@ import {
   renewAcross,
   peekAcross,
 } from "./lease-stores.ts";
-import { ledgerDirectory, readRun } from "./ledger.ts";
+import { ledgerDirectory, readWholeRun } from "./ledger.ts";
 import {
   cannot,
   combined,
@@ -84,7 +84,7 @@ const uncounted = (limit: RunLimit): RunLimitAnswer =>
 /** Whether a run was stopped in this repository's ledger (`nodrail stop`). */
 export const stoppedIn = (ledger: string) => (run: string) => {
   try {
-    return latestStop(readRun(ledger, run)) !== null;
+    return latestStop(readWholeRun(ledger, run)) !== null;
   } catch {
     return false;
   }

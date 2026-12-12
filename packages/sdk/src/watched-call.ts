@@ -1,12 +1,14 @@
 // Which call audit mode let go ahead, named as far as a rule would match it
 // and no further: a program and its subcommand, a path in the project, an
 // agent, a web address's host. Read from the call as the rules see it, with
-// its secrets already hidden, and never an argument or a value.
+// its secrets already hidden. Of a command it keeps the first word of each
+// one, and a known program's subcommand; nothing after them.
+import { existsSync } from "node:fs";
+import { dirname, isAbsolute, join } from "node:path";
 import type { ActionDescriptor } from "./protocol.ts";
 import { chainedCommands, commandWords } from "./commands.ts";
 import { fullPath, relativePath } from "./paths.ts";
 import { redact } from "./redact.ts";
-import { git } from "./run-key.ts";
 import { MAX_WATCHED_CALL } from "./run-watched.ts";
 
 /** A command the rules can't split into plain ones: said, never shown. */
@@ -28,16 +30,31 @@ const WITH_SUBCOMMANDS = new Set(
    turbo uv vercel wrangler yarn`.split(/\s+/),
 );
 
-/** A program as a command line writes it: a name, or a path to one. */
-const PROGRAM = /^[A-Za-z0-9_.~/@+:-]{1,80}$/;
+/** A program, or its path in the project: no `@` or `:`, as a URL or a login has. */
+const PROGRAM = /^[A-Za-z0-9_.~/+-]{1,80}$/;
 const SUBCOMMAND = /^[a-z][a-z0-9:_-]{0,39}$/;
 
 /** Whether redaction leaves the word as it is: nothing in it looks secret. */
 const plain = (word: string, shape: RegExp) =>
   shape.test(word) && redact(word) === word;
 
+/**
+ * A program as it is shown: its name; in the project, its path there, as a
+ * rule would match it. Outside, the folders it is in are left out.
+ */
+function programName(word: string, cwd: string) {
+  if (!word.includes("/")) return word;
+  const path = fullPath(word, cwd);
+  const inside = path && relativePath(projectRoot(cwd) ?? cwd, path);
+  if (!inside) return word.split("/").pop() ?? "";
+  return isAbsolute(word) || word.startsWith("~")
+    ? inside.replaceAll("\\", "/")
+    : word;
+}
+
 /** A command's program, with its subcommand when it has them; null if neither is safe to name. */
-function nameOf([program = "", next = ""]: string[]) {
+function nameOf([word = "", next = ""]: string[], cwd: string) {
+  const program = programName(word, cwd);
   if (!plain(program, PROGRAM)) return null;
   const base = program.split("/").pop() ?? "";
   return WITH_SUBCOMMANDS.has(base) && plain(next, SUBCOMMAND)
@@ -54,22 +71,28 @@ function listed(names: string[]) {
   );
 }
 
-function shellName({ operation, params }: ActionDescriptor) {
+function shellName({ operation, params }: ActionDescriptor, cwd: string) {
   const line = typeof params.command === "string" ? params.command : "";
   const lone = operation === "command.run" ? commandWords(line) : null;
-  const names = (lone ? [lone] : chainedCommands(line))?.map(nameOf);
+  const names = (lone ? [lone] : chainedCommands(line))?.map((words) =>
+    nameOf(words, cwd),
+  );
   return names?.length && names.every((name) => name !== null)
     ? listed(names)
     : UNPARSEABLE;
 }
 
-/** The project's folder: its repository's, so every folder of it names a file alike. */
+/**
+ * The project's folder: its repository's, so every folder of it names a file
+ * alike. Found by its `.git` (a file in a worktree), without starting git.
+ */
 function projectRoot(cwd: string) {
-  try {
-    return fullPath(git(cwd, ["rev-parse", "--show-toplevel"]) || cwd, null);
-  } catch {
-    return fullPath(cwd, null);
+  const from = fullPath(cwd, null);
+  for (let folder = from; folder; folder = dirname(folder)) {
+    if (existsSync(join(folder, ".git"))) return folder;
+    if (dirname(folder) === folder) break;
   }
+  return from;
 }
 
 function fileName({ params }: ActionDescriptor, cwd: string) {
@@ -92,7 +115,7 @@ function fileName({ params }: ActionDescriptor, cwd: string) {
  */
 function nameOfCall(action: ActionDescriptor, cwd: string) {
   const { tool, resource } = action;
-  if (tool === "shell") return shellName(action);
+  if (tool === "shell") return shellName(action, cwd);
   if (tool === "files") return fileName(action, cwd);
   if (tool === "web" && resource.kind === "url" && URL.canParse(resource.id))
     return redact(new URL(resource.id).hostname);
