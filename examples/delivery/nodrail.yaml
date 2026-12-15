@@ -1,0 +1,40 @@
+version: 1
+project: delivery
+exporter:
+  protocol: otlp-http-protobuf
+  endpoint_env: NODRAIL_OTLP_ENDPOINT
+projection:
+  names: true
+stages:
+  build: {}
+  test: {}
+  gate: {}
+  qa: {}
+  review: {}
+  publish: {}
+relationships: [checks, repeats, publishes]
+shapes:
+  candidate:
+    fields:
+      work: {type: string, share: export}
+      revision: {type: string, share: export}
+      number: {type: integer, share: export}
+  outcome:
+    fields:
+      revision: {type: string, share: export}
+      result:
+        type: string
+        values: [DONE, PASS, FAIL, ENV, SHIP, SHIP-WITH-DEBT, FIX-FIRST, PUBLISHED]
+        share: export
+      note: {type: string, optional: true, share: local}
+sources:
+  assigned: {class: event, shape: candidate}
+  handback: {class: receipt, shape: outcome}
+  check: {class: evidence, shape: outcome}
+  publication: {class: evidence, shape: outcome}
+measures:
+  delivery.checks:
+    source: check
+    kind: counter
+    unit: "1"
+    by: [result]

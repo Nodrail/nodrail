@@ -1,0 +1,12 @@
+{
+  "name": "nodrail-local",
+  "description": "Local Nodrail Observe plugin for Claude Code.",
+  "owner": { "name": "Nodrail" },
+  "plugins": [
+    {
+      "name": "nodrail-observe",
+      "source": "./claude-code",
+      "description": "Observe Claude Code sessions, subagents and tool calls through local Nodrail hooks."
+    }
+  ]
+}

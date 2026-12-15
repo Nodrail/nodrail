@@ -1,0 +1,24 @@
+# For a Python function accepting a Claude Code hook as its payload argument.
+parameters: [function, container, denial, target, event, actor, tokens, elapsed, receipt]
+python:
+  functions:
+    "{{function}}":
+      target: run
+      rules:
+        - when: {args.payload.hook_event_name: PreToolUse, args.payload.tool_name: Agent}
+          start:
+            id: args.payload.tool_use_id
+            actor: args.payload.tool_input.subagent_type
+            deny:
+              when: {output.hookSpecificOutput.permissionDecision: deny}
+              container: "{{container}}"
+              event: "{{denial}}"
+              fields: {"{{target}}": args.payload.tool_input.subagent_type}
+        - when: {args.payload.hook_event_name: PostToolUse, args.payload.tool_name: Agent}
+          end: args.payload.tool_use_id
+          event: "{{event}}"
+          fields:
+            "{{actor}}": args.payload.tool_response.agentType
+            "{{tokens}}": args.payload.tool_response.totalTokens
+            "{{elapsed}}": args.payload.duration_ms
+          receipt: "{{receipt}}"

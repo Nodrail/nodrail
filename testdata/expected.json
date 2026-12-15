@@ -1,0 +1,126 @@
+{
+  "script": {
+    "logs": 15,
+    "spans": 5,
+    "actors": {
+      "lead": "organizer",
+      "a": "maker",
+      "b": "maker",
+      "probe1": "sensor",
+      "c": "maker"
+    },
+    "parents": {
+      "lead": null,
+      "a": "lead",
+      "b": "lead",
+      "probe1": "lead",
+      "c": "lead"
+    },
+    "links": [
+      [
+        "e09",
+        "checks",
+        "a"
+      ],
+      [
+        "e11",
+        "repeats",
+        "a"
+      ]
+    ],
+    "durations_ms": {
+      "lead": 900,
+      "a": 200,
+      "b": 300,
+      "probe1": 30,
+      "c": 150
+    },
+    "metrics": {
+      "sample.claims": {
+        "ready": 2,
+        "redo": 1
+      },
+      "sample.issues": {
+        "count": 3,
+        "sum": 4,
+        "buckets": [
+          1,
+          1,
+          1,
+          0
+        ]
+      },
+      "sample.elapsed": {
+        "count": 5,
+        "sum": 1580,
+        "buckets": [
+          1,
+          3,
+          1,
+          0
+        ]
+      },
+      "sample.units": 17
+    }
+  },
+  "alt": {
+    "logs": 3,
+    "spans": 1,
+    "metrics": {
+      "warehouse.mass": {
+        "intact": {
+          "count": 1,
+          "sum": 2,
+          "buckets": [
+            0,
+            1,
+            0,
+            0
+          ]
+        }
+      }
+    }
+  },
+  "native": {
+    "logs": 8,
+    "spans": 3,
+    "receipt_count": 1,
+    "metrics": {
+      "sample.claims": {
+        "ready": 1
+      },
+      "sample.issues": {
+        "count": 1,
+        "sum": 1,
+        "buckets": [
+          0,
+          1,
+          0,
+          0
+        ]
+      },
+      "sample.elapsed": {
+        "count": 1,
+        "sum": 300,
+        "buckets": [
+          0,
+          1,
+          0,
+          0
+        ]
+      }
+    }
+  },
+  "dangling": {
+    "logs": 3,
+    "spans": 1,
+    "unresolved": 1,
+    "metrics": {
+      "sample.elapsed": {
+        "count": 1,
+        "sum": 50,
+        "buckets": [1, 0, 0, 0]
+      }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "nodrail-observe",
+  "version": "0.1.0",
+  "description": "Collect privacy-scoped lifecycle observations for Nodrail Observe.",
+  "extensions": {
+    "com.openai": {
+      "hooks": "./hooks/hooks.json"
+    }
+  }
+}

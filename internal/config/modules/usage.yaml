@@ -1,0 +1,5 @@
+parameters: {source: usage, field: units, name: nodrail.units, unit: "1"}
+observations:
+  "{{source}}": {kind: event, share: export, fields: {"{{field}}": number}}
+measures:
+  "{{name}}": {kind: counter, source: "{{source}}", field: "{{field}}", unit: "{{unit}}"}

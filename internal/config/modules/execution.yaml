@@ -1,0 +1,5 @@
+parameters:
+  name: nodrail.duration
+  bounds: [100, 1000, 10000, 60000, 300000]
+observations:
+  "{{name}}": {kind: histogram, from: "@attempt.duration_ms", unit: ms, bounds: "{{bounds}}"}

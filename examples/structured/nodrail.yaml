@@ -1,0 +1,30 @@
+version: 1
+project: sample_review
+exporter:
+  protocol: otlp-http-protobuf
+  endpoint_env: NODRAIL_OTLP_ENDPOINT
+stages:
+  review: {}
+shapes:
+  review:
+    fields:
+      verdict:
+        type: string
+        values: [SHIP, SHIP-WITH-DEBT, FIX-FIRST, BLOCKED]
+        share: export
+      blocking_findings: {type: integer, share: export}
+      verified: {type: boolean, share: export}
+      category:
+        type: string
+        values: [correctness, environment]
+        optional: true
+        share: export
+      summary: {type: string, share: local}
+sources:
+  review_result: {class: receipt, shape: review}
+measures:
+  review.decisions:
+    source: review_result
+    kind: counter
+    unit: "1"
+    by: [verdict]

@@ -1,0 +1,7 @@
+{"id":"e04","at":"2026-01-01T00:00:00.210Z","run":"demo","op":"record","attempt":"a","source":"report","data":{"decision":"alien","issues":1}}
+{"id":"e04","at":"2026-01-01T00:00:00.210Z","run":"demo","op":"record","attempt":"a","source":"report","data":{"decision":"ready","issues":"1"}}
+{"id":"e04","at":"2026-01-01T00:00:00.210Z","run":"demo","op":"record","attempt":"a","source":"report","data":{"decision":"ready","issues":1,"extra":"CANARY_EXTRA"}}
+{"id":"e09","at":"2026-01-01T00:00:00.510Z","run":"demo","op":"record","attempt":"probe1","source":"probe","data":{"outcome":"blocked"},"links":[{"relation":"unlisted","target":"b"}]}
+{"id":"e01","at":"2026-01-01T00:00:00.000Z","run":"demo","op":"start","attempt":"lead","actor":"organizer","parent":"lead"}
+{"id":"e01","at":"2026-01-01T00:00:00.000Z","run":"demo","op":"start","attempt":"lead","actor":"organizer","traceparent":"00-00000000000000000000000000000000-0000000000000000-01"}
+{"id":"e04","at":"2026-01-01T00:00:00.210Z","run":"demo","op":"record","attempt":"a","source":"unknown","data":{"decision":"redo","issues":3,"note":"CANARY_NOTE"}}

@@ -1,0 +1,46 @@
+{
+  "observe": {
+    "version": 1, "project": "sample_python",
+    "projection": {"names": true},
+    "exporter": {"protocol": "otlp-http-protobuf", "endpoint_env": "NODRAIL_OTLP_ENDPOINT"},
+    "hosts": {"claude-code": {}, "codex": {}},
+    "keys": {"task": {"env": "SAMPLE_TASK", "share": "export"}},
+    "stages": {"validation": {}},
+    "shapes": {
+      "usage": {"fields": {
+        "units": {"type": "integer", "optional": true, "share": "export"},
+        "available": {"type": "boolean", "share": "export"}
+      }},
+      "process": {"fields": {"code": {"type": "integer", "share": "export"}}},
+      "decision": {"fields": {"name": {"type": "string", "values": ["ok", "redo"], "share": "export"}}}
+    },
+    "sources": {
+      "usage": {"shape": "usage", "class": "event"},
+      "finished": {"shape": "process", "class": "event"},
+      "decision": {"shape": "decision", "class": "receipt"}
+    },
+    "measures": {
+      "example.units": {"source": "usage", "kind": "counter", "unit": "1", "field": "units"},
+      "example.coverage": {"source": "usage", "kind": "counter", "unit": "1", "by": ["available"]},
+      "example.results": {"source": "decision", "kind": "counter", "unit": "1", "by": ["name"]},
+      "example.duration": {"source": "@attempt", "kind": "histogram", "unit": "ms", "field": "duration_ms", "bounds": [10,100,1000,10000]}
+    }
+  },
+  "python": {
+    "functions": {
+      "normalize": {"rules": [{
+        "event": "usage", "fields": {"units": "output.count"}, "constants": {"available": true},
+        "receipt": {"source": "decision", "from": "output.summary", "format": "json", "fields": {"name": "quality"}}
+      }]},
+      "lookup": {"rules": [{"event": "finished", "fields": {"code": "output"}}]}
+    },
+    "commands": [{
+      "executable": "sample-worker", "requires": ["--json"], "actor": "worker",
+      "actor_argument": "--role", "actors": {"check": "verifier"},
+      "capture": "usage", "exit": "finished", "exit_field": "code"
+    }],
+    "bindings": {
+      "usage": {"extract": {"units": {"path": ["stats", "used"], "min": 0, "present": "available"}}}
+    }
+  }
+}

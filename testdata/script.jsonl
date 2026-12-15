@@ -1,0 +1,15 @@
+{"id":"e01","at":"2026-01-01T00:00:00.000Z","run":"demo","op":"start","attempt":"lead","actor":"organizer"}
+{"id":"e02","at":"2026-01-01T00:00:00.100Z","run":"demo","op":"start","attempt":"a","actor":"maker","parent":"lead"}
+{"id":"e03","at":"2026-01-01T00:00:00.150Z","run":"demo","op":"start","attempt":"b","actor":"maker","parent":"lead"}
+{"id":"e04","at":"2026-01-01T00:00:00.210Z","run":"demo","op":"record","attempt":"a","source":"report","data":{"decision":"redo","issues":3,"note":"CANARY_NOTE"}}
+{"id":"e05","at":"2026-01-01T00:00:00.300Z","run":"demo","op":"end","attempt":"a"}
+{"id":"e06","at":"2026-01-01T00:00:00.350Z","run":"demo","op":"record","attempt":"b","source":"report","data":{"decision":"ready","issues":0}}
+{"id":"e07","at":"2026-01-01T00:00:00.450Z","run":"demo","op":"end","attempt":"b"}
+{"id":"e08","at":"2026-01-01T00:00:00.500Z","run":"demo","op":"start","attempt":"probe1","actor":"sensor","parent":"lead"}
+{"id":"e09","at":"2026-01-01T00:00:00.510Z","run":"demo","op":"record","attempt":"probe1","source":"probe","data":{"outcome":"blocked"},"links":[{"relation":"checks","target":"a"}]}
+{"id":"e10","at":"2026-01-01T00:00:00.530Z","run":"demo","op":"end","attempt":"probe1"}
+{"id":"e11","at":"2026-01-01T00:00:00.550Z","run":"demo","op":"start","attempt":"c","actor":"maker","parent":"lead","links":[{"relation":"repeats","target":"a"}]}
+{"id":"e12","at":"2026-01-01T00:00:00.560Z","run":"demo","op":"record","attempt":"c","source":"effort_reading","data":{"units":17}}
+{"id":"e13","at":"2026-01-01T00:00:00.670Z","run":"demo","op":"record","attempt":"c","source":"report","data":{"decision":"ready","issues":1}}
+{"id":"e14","at":"2026-01-01T00:00:00.700Z","run":"demo","op":"end","attempt":"c"}
+{"id":"e15","at":"2026-01-01T00:00:00.900Z","run":"demo","op":"end","attempt":"lead"}

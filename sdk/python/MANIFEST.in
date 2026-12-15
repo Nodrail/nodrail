@@ -1,0 +1,4 @@
+include LICENSE PACKAGE.md README.md nodrail.yaml
+recursive-include nodrail *.py *.sh
+prune tests
+global-exclude *.pyc

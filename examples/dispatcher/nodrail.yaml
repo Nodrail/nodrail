@@ -1,0 +1,27 @@
+version: 1
+project: sample_dispatch
+exporter: {protocol: otlp-http-protobuf, endpoint_env: NODRAIL_OTLP_ENDPOINT}
+keys:
+  work: {env: SAMPLE_WORK, share: export}
+stages:
+  dispatch: {}
+  review: {start: {agent: reviewer}}
+hosts:
+  claude-code: {}
+  codex: {}
+relationships: [repeats]
+shapes:
+  refusal:
+    fields:
+      target: {type: string, values: [review, deploy], share: export}
+      reason: {type: string, values: [missing_check, unavailable], share: export}
+  result:
+    fields:
+      verdict: {type: string, values: [redo, ready], share: export}
+sources:
+  refused: {class: event, shape: refusal}
+  assessment: {class: receipt, shape: result}
+measures:
+  dispatcher.denials: {kind: counter, source: refused, unit: "1", by: [reason]}
+  dispatcher.reviews: {kind: counter, source: assessment, unit: "1", by: [verdict]}
+  dispatcher.attempts: {kind: counter, source: "@attempt", unit: "1"}

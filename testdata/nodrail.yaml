@@ -1,0 +1,60 @@
+version: 1
+project: sample
+exporter:
+  protocol: otlp-http-protobuf
+  endpoint_env: NODRAIL_OTLP_ENDPOINT
+projection:
+  names: true
+keys:
+  work:
+    env: SAMPLE_WORK
+    share: export
+  scratch:
+    env: SAMPLE_PRIVATE
+    share: local
+revision_env: SAMPLE_REV
+hosts:
+  claude-code:
+    receipts: { maker: report }
+  codex:
+    receipts: { maker: report }
+shapes:
+  claim:
+    fields:
+      decision: { type: string, values: [ready, redo], share: export }
+      issues: { type: integer, share: export }
+      note: { type: string, optional: true }
+  result:
+    fields:
+      outcome: { type: string, values: [clear, blocked], share: export }
+  effort:
+    fields:
+      units: { type: integer, share: export }
+sources:
+  report: { class: receipt, shape: claim }
+  probe: { class: evidence, shape: result }
+  effort_reading: { class: event, shape: effort }
+relationships: [checks, repeats, passes_to]
+measures:
+  sample.claims:
+    source: report
+    kind: counter
+    unit: "1"
+    by: [decision]
+  sample.issues:
+    source: report
+    kind: histogram
+    field: issues
+    unit: "1"
+    bounds: [0, 1, 3]
+  sample.elapsed:
+    source: "@attempt"
+    kind: histogram
+    field: duration_ms
+    unit: ms
+    bounds: [100, 500, 1000]
+  sample.units:
+    source: effort_reading
+    kind: counter
+    field: units
+    unit: "1"

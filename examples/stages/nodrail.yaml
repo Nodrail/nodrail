@@ -1,0 +1,49 @@
+version: 1
+project: workflow
+exporter:
+  protocol: otlp-http-protobuf
+  endpoint_env: NODRAIL_OTLP_ENDPOINT
+projection:
+  names: true
+keys:
+  work: { env: SAMPLE_WORK, share: export }
+revision_env: SAMPLE_REV
+stages:
+  implement:
+    start: { agent: maker, tool: apply_patch }
+  verify:
+    start: { agent: tester, tool: RunTests, skill: run-tests }
+  review:
+    start: { agent: reviewer, skill: code-review }
+  handoff: {}
+hosts:
+  codex:
+    receipts: { reviewer: assessment }
+  claude-code:
+    receipts: { reviewer: assessment }
+shapes:
+  activity:
+    fields:
+      phase: { type: string, values: [implement, verify, review], share: export }
+  report:
+    fields:
+      verdict: { type: string, values: [ready, redo], share: export }
+  test_result:
+    fields:
+      result: { type: string, values: [pass, fail], share: export }
+sources:
+  entered: { class: event, shape: activity }
+  assessment: { class: receipt, shape: report }
+  suite: { class: evidence, shape: test_result }
+relationships: [checks, repeats]
+measures:
+  workflow.entries:
+    source: entered
+    kind: counter
+    unit: "1"
+    by: [phase]
+  workflow.results:
+    source: suite
+    kind: counter
+    unit: "1"
+    by: [result]

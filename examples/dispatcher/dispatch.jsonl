@@ -1,0 +1,9 @@
+{"id":"s","at":"2026-01-01T00:00:00Z","run":"r1","attempt":"driver","op":"start","stage":"dispatch","actor":"runner"}
+{"id":"d","at":"2026-01-01T00:00:01Z","run":"r1","attempt":"driver","op":"record","source":"refused","data":{"target":"deploy","reason":"missing_check"}}
+{"id":"s1","at":"2026-01-01T00:00:02Z","run":"r1","attempt":"a","op":"start","stage":"review","actor":"reviewer","parent":"driver"}
+{"id":"v1","at":"2026-01-01T00:00:03Z","run":"r1","attempt":"a","op":"record","source":"assessment","data":{"verdict":"redo"}}
+{"id":"e1","at":"2026-01-01T00:00:04Z","run":"r1","attempt":"a","op":"end"}
+{"id":"s2","at":"2026-01-01T00:00:05Z","run":"r1","attempt":"b","op":"start","stage":"review","actor":"reviewer","parent":"driver","links":[{"relation":"repeats","target":"a"}]}
+{"id":"v2","at":"2026-01-01T00:00:06Z","run":"r1","attempt":"b","op":"record","source":"assessment","data":{"verdict":"ready"}}
+{"id":"e2","at":"2026-01-01T00:00:07Z","run":"r1","attempt":"b","op":"end"}
+{"id":"e","at":"2026-01-01T00:00:08Z","run":"r1","attempt":"driver","op":"end"}

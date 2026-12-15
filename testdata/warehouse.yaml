@@ -1,0 +1,23 @@
+version: 1
+project: warehouse
+exporter:
+  protocol: otlp-http-protobuf
+  endpoint_env: NODRAIL_OTLP_ENDPOINT
+keys:
+  consignment: { env: SAMPLE_WORK, share: export }
+shapes:
+  parcel:
+    fields:
+      seal: { type: string, values: [intact, damaged], share: export }
+      weight: { type: number, share: export }
+      address: { type: string }
+sources:
+  weigh: { class: event, shape: parcel }
+measures:
+  warehouse.mass:
+    kind: histogram
+    source: weigh
+    field: weight
+    bounds: [0.5, 2, 5]
+    unit: kg
+    by: [seal]

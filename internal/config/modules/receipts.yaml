@@ -1,0 +1,4 @@
+parameters: [source, field, values, name]
+observations:
+  "{{source}}": {kind: receipt, share: export, fields: {"{{field}}": "{{values}}"}}
+  "{{name}}": {kind: counter, from: "{{source}}", by: ["{{field}}"]}

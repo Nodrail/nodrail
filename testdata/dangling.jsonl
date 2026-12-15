@@ -1,0 +1,3 @@
+{"id":"e01","at":"2026-01-01T00:00:00.000Z","run":"dangling","op":"start","attempt":"root","actor":"runner"}
+{"id":"e02","at":"2026-01-01T00:00:00.020Z","run":"dangling","op":"record","attempt":"root","source":"probe","data":{"outcome":"clear"},"links":[{"relation":"checks","target":"absent"}]}
+{"id":"e03","at":"2026-01-01T00:00:00.050Z","run":"dangling","op":"end","attempt":"root"}

@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77.0.3"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nodrail"
+version = "0.5.0"
+description = "Instrument agent workflows, Python functions and subprocesses with the Nodrail OpenTelemetry recorder"
+readme = "PACKAGE.md"
+requires-python = ">=3.9"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
+dependencies = []
+keywords = ["observability", "agents", "opentelemetry", "otlp", "tracing"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Operating System :: MacOS",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3 :: Only",
+    "Topic :: System :: Monitoring",
+]
+
+[project.urls]
+Source = "https://github.com/Nodrail/nodrail/tree/main/sdk/python"
+Documentation = "https://github.com/Nodrail/nodrail/blob/main/sdk/python/README.md"
+Issues = "https://github.com/Nodrail/nodrail/issues"
+
+[tool.setuptools]
+packages = ["nodrail"]
+
+[tool.setuptools.package-data]
+nodrail = ["shell.sh"]

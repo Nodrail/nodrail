@@ -1,0 +1,7 @@
+{"hook_event_name":"SessionStart","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","source":"startup"}
+{"hook_event_name":"SubagentStart","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","agent_id":"x7","agent_type":"maker","turn_id":"t1"}
+{"hook_event_name":"PreToolUse","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","tool_name":"Bash","tool_use_id":"u1","turn_id":"t1","tool_input":{"command":"CANARY_COMMAND"}}
+{"hook_event_name":"PostToolUse","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","tool_name":"Bash","tool_use_id":"u1","turn_id":"t1","tool_input":{"command":"CANARY_COMMAND"},"tool_response":"CANARY_TOOL"}
+{"hook_event_name":"SubagentStop","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","agent_id":"x7","agent_type":"maker","turn_id":"t1","stop_hook_active":false,"agent_transcript_path":"/CANARY_AGENT_PATH","last_assistant_message":"CANARY_BODY\n```nodrail-receipt\n{\"decision\":\"ready\",\"issues\":1,\"note\":\"CANARY_NOTE\"}\n```"}
+{"hook_event_name":"Stop","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","stop_hook_active":false,"last_assistant_message":"CANARY_TURN","turn_id":"t1"}
+{"hook_event_name":"SessionEnd","session_id":"s1","cwd":"/demo","transcript_path":"/CANARY_PATH","model":"example-model","reason":"other"}

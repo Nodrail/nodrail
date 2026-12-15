@@ -1,0 +1,35 @@
+name: Check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: go.mod
+          cache: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+        with:
+          python-version: "3.12"
+      - name: Check engine and packaged plugins
+        run: |
+          go mod verify
+          go vet ./...
+          go test -race -count=1 ./...
+          make demo-stages
+      - name: Check SDK
+        run: |
+          python3 -m pip install --no-deps ./sdk/python
+          python3 -B -m unittest discover -s sdk/python/tests
+          go build -o "$RUNNER_TEMP/reader" ./examples/claude-pilot
+          make build
+          export PYTHONPATH=""
+          for check in compact recovery; do
+            python3 -B "sdk/python/tests/$check.py" "$PWD/nodrail" "$RUNNER_TEMP/reader"
+          done
