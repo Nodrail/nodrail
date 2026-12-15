@@ -1,2 +1,8 @@
 /dist/
 /nodrail
+/coverage.out
+__pycache__/
+.ruff_cache/
+.venv/
+*.egg-info/
+/sdk/python/build/

@@ -1,0 +1,14 @@
+# Changelog
+
+## v0.1.0-preview.1
+
+First public observability preview. Includes the 0.1.0 recorder and native plugins plus the 0.5.0 Python SDK.
+
+- Trace single-agent work and delegated stages using Claude Code, Codex, Python or script events.
+- Define fields, receipts, evidence, durations and counters in YAML and export OTLP/HTTP to your receiver.
+- Recover admitted native observations through an encrypted local inbox and inspect outstanding work with `nodrail status`.
+- Test with the included synthetic workflows before instrumenting a live project.
+
+**Known limits.** Native coverage follows the events emitted by each host. Queues have finite capacity and retention. A lost receiver acknowledgement can lead to redelivery. A reported receipt alone cannot establish that an independent check passed.
+
+The previous policy and workspace tooling remains in [nodrail-legacy](https://github.com/Nodrail/nodrail-legacy). Keep those configurations separate.
