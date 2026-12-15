@@ -139,7 +139,7 @@ func TestDeliveryNativeReceiptFormats(t *testing.T) {
 					raw, _ := json.Marshal(v)
 					runHookProcess(t, bin, host, env, string(raw))
 				}
-				waitForDrain(t, bin, cfg, env)
+				waitForPackagedDrain(t, state, bin, cfg, env)
 				want := float64(1)
 				if i == 0 {
 					want = 0

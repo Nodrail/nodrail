@@ -1,14 +1,26 @@
 version: 2
 updates:
   - package-ecosystem: gomod
+    groups:
+      weekly-gomod:
+        applies-to: version-updates
+        patterns: ["*"]
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 3
   - package-ecosystem: pip
+    groups:
+      weekly-pip:
+        applies-to: version-updates
+        patterns: ["*"]
     directory: /sdk/python
     schedule: { interval: weekly }
     open-pull-requests-limit: 2
   - package-ecosystem: github-actions
+    groups:
+      weekly-github-actions:
+        applies-to: version-updates
+        patterns: ["*"]
     directory: /
     schedule: { interval: weekly }
     open-pull-requests-limit: 3
