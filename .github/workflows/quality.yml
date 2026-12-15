@@ -37,7 +37,7 @@ jobs:
           go run honnef.co/go/tools/cmd/staticcheck@v0.8.2 ./...
       - name: SDK and shell checks
         run: |
-          python3 -m pip install ruff==0.17.7
+          python3 -m pip install --require-hashes --only-binary=:all: -r .github/python/quality.txt
           ruff format --check --target-version py39 sdk/python/nodrail scripts
           ruff check --target-version py39 --select E9,F,B,S,ASYNC sdk/python/nodrail scripts
           shellcheck scripts/*.sh examples/structured/*.sh
@@ -59,7 +59,7 @@ jobs:
           python-version: "3.12"
       - name: Review Actions permissions, inputs and pins
         run: |
-          python3 -m pip install zizmor==1.32.0
+          python3 -m pip install --require-hashes --only-binary=:all: -r .github/python/audit.txt
           zizmor --offline .github/workflows
           go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 .github/workflows/*.yml
       - name: Scan tracked source for credentials

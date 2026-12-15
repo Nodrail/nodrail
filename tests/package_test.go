@@ -72,7 +72,7 @@ func TestPackagedPluginCommandsAreNeutral(t *testing.T) {
 	target := runtime.GOOS + "-" + runtime.GOARCH
 	for _, platform := range []string{"darwin-arm64", "darwin-amd64", "linux-arm64", "linux-amd64"} {
 		t.Run(platform, func(t *testing.T) {
-			market, err := zip.OpenReader(filepath.Join(dist, "nodrail-local-marketplace-0.1.0-"+platform+".zip"))
+			market, err := zip.OpenReader(filepath.Join(dist, "nodrail-local-marketplace-0.1.1-"+platform+".zip"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -82,7 +82,7 @@ func TestPackagedPluginCommandsAreNeutral(t *testing.T) {
 		})
 	}
 	for _, host := range []string{"claude-code", "codex"} {
-		archivePath := filepath.Join(dist, "nodrail-observe-"+host+"-0.1.0-"+target+".zip")
+		archivePath := filepath.Join(dist, "nodrail-observe-"+host+"-0.1.1-"+target+".zip")
 		archive, err := zip.OpenReader(archivePath)
 		if err != nil {
 			t.Fatal(err)
@@ -136,7 +136,7 @@ func TestPackagedPluginCommandsAreNeutral(t *testing.T) {
 		if err = json.Unmarshal(data, &identity); err != nil {
 			t.Fatal(err)
 		}
-		if identity.Name != "nodrail-observe" || identity.Version != "0.1.0" {
+		if identity.Name != "nodrail-observe" || identity.Version != "0.1.1" {
 			t.Fatalf("unexpected %s manifest: %s", host, data)
 		}
 		if host == "codex" && identity.Extensions.OpenAI.Hooks != "./hooks/hooks.json" {

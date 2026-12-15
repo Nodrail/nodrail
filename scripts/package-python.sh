@@ -11,7 +11,11 @@ cd "$root/sdk/python"
 cp pyproject.toml setup.py MANIFEST.in LICENSE PACKAGE.md README.md nodrail.yaml "$tmp/"
 cp nodrail/*.py nodrail/shell.sh "$tmp/nodrail/"
 cd "$tmp"
-python3 -m build --outdir "$tmp/packages"
+set -- --outdir "$tmp/packages"
+if [ "${NODRAIL_BUILD_NO_ISOLATION:-0}" = 1 ]; then
+  set -- "$@" --no-isolation
+fi
+python3 -m build "$@"
 python3 -m twine check --strict packages/*
 cd packages
 for file in *.whl *.tar.gz; do

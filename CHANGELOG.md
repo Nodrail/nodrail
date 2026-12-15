@@ -1,5 +1,12 @@
 # Changelog
 
+## v0.1.1-preview.2
+
+- Update the recorder's OpenTelemetry, gRPC and protobuf dependencies. The recorder and plugins are now 0.1.1.
+- Link the Python 0.5.1 distribution to verified downloads. SDK runtime behavior is unchanged.
+- Verify Python build tools and dependencies by hash and build the wheel and source distribution without resolving new packages.
+- Publish with immutable assets and a protected tag. The original preview remains available.
+
 ## v0.1.0-preview.1
 
 First public observability preview. Includes the 0.1.0 recorder and native plugins plus the 0.5.0 Python SDK.
