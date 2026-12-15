@@ -8,9 +8,40 @@ import (
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"golang.org/x/sys/unix"
 
 	common "go.opentelemetry.io/proto/otlp/common/v1"
 )
+
+// After the last hook exits another sender may already have drained its
+// entry while the elected worker still owns the inbox lock. Wait for that
+// handoff before checking the queue or walking and removing its directory.
+func waitForPackagedDrain(t *testing.T, dir, bin, config string, env []string) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(dir, "*", "inbox.drain"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected one packaged inbox: %v %v", matches, err)
+	}
+	f, err := os.Open(matches[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	deadline := time.Now().Add(8 * time.Second)
+	for {
+		err = unix.Flock(int(f.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+		if err == nil {
+			break
+		}
+		if err != unix.EWOULDBLOCK || time.Now().After(deadline) {
+			t.Fatalf("inbox handoff: %v", err)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	waitForDrain(t, bin, config, env)
+}
 
 // Each input crosses the packaged shell command, private state and OTLP
 // transport. Check the decoded events in FIFO order independently of spans.
@@ -118,7 +149,7 @@ func exerciseStageHooks(t *testing.T, host, plugin string, commands map[string]s
 	emit("PreToolUse", "", "", "unfinished", "RunTests", want{"verify", "open", false})
 	emit("SessionEnd", "", "", "", "", none)
 	bin := filepath.Join(plugin, "bin", "nodrail")
-	waitForDrain(t, bin, config, env)
+	waitForPackagedDrain(t, state, bin, config, env)
 	counts := operationStatus(t, bin, config, env)["counters"].(map[string]any)
 	if counts["duplicate"] != float64(1) || counts["rejected"] != float64(1) {
 		t.Errorf("replay/conflict counters: %v", counts)

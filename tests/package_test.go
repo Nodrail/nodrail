@@ -229,6 +229,7 @@ func TestPackagedPluginCommandsAreNeutral(t *testing.T) {
 		timedFlush(t, filepath.Join(pluginRoot, "bin", "nodrail"), env, sink, func() bool {
 			return sink.spans["nodrail.session"] > 0 && sink.metrics["sample.elapsed"] > 0 && sink.metrics["sample.claims"] > 0 && sink.metrics["sample.issues"] > 0
 		})
+		waitForPackagedDrain(t, state, filepath.Join(pluginRoot, "bin", "nodrail"), configPath, env)
 		sink.Lock()
 		logs := 0
 		for _, n := range sink.events {
