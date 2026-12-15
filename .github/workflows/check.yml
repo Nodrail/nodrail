@@ -1,9 +1,17 @@
 name: Check
-on: [push, pull_request]
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
   verify:
+    name: verify
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -21,7 +29,8 @@ jobs:
         run: |
           go mod verify
           go vet ./...
-          go test -race -count=1 ./...
+          go test -race -count=1 -coverprofile="$RUNNER_TEMP/coverage.out" ./...
+          python3 scripts/coverage_gate.py "$RUNNER_TEMP/coverage.out"
           make demo-stages
       - name: Check SDK
         run: |

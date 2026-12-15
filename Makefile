@@ -1,4 +1,4 @@
-.PHONY: package-python build test vet race package e2e-offline e2e-codex demo demo-stages e2e-stages e2e-pressure e2e-delivery e2e-schema
+.PHONY: bump versions package-python build test vet race package e2e-offline e2e-codex demo demo-stages e2e-stages e2e-pressure e2e-delivery e2e-schema
 
 build:
 	CGO_ENABLED=0 go build -buildvcs=false -trimpath -o nodrail ./cmd/nodrail
@@ -17,6 +17,14 @@ package:
 
 package-python:
 	sh scripts/package-python.sh
+
+versions:
+	python3 scripts/version.py
+
+PRODUCT ?= engine
+PART ?= patch
+bump:
+	python3 scripts/version.py "$(PRODUCT)" "$(PART)"
 
 e2e-offline:
 	go test -count=1 -v ./tests/...

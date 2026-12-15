@@ -132,7 +132,7 @@ func run(args []string, stdin io.Reader, out, stderr io.Writer) int {
 			}
 			property := map[string]any{"type": typ}
 			if field.Values != nil {
-				values := make([]any, 0, len(field.Values)+1)
+				values := make([]any, 0, len(field.Values))
 				for _, value := range field.Values {
 					values = append(values, value)
 				}

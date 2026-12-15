@@ -1,4 +1,15 @@
-# Observe a function or command
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../../docs/media/nodrail-dark.svg">
+  <img src="../../docs/media/nodrail.svg" alt="Nodrail" width="158">
+</picture>
+
+# Trace Python functions and subprocesses
+
+A decorator can tell you how long a step took. A declared field can tell you how much work it did. Keep function arguments and return values in your process and select the measurements you want to share.
+
+[Install from source](#run-a-first-example) · [Select fields](#extract-only-what-matters) · [Check coverage](#check-coverage) · [Recover after failures](#keep-evidence-across-recorder-failures)
+
+## Observe a function or command
 
 The Python SDK can time an ordinary function or an existing executable. Neither requires an agent host, a checkpoint or a scheduler. With the recorder configured as below, add a decorator to the function you want to measure.
 
@@ -22,7 +33,7 @@ printf 'north\nwest\n' | python3 -m nodrail run lookup -- grep -F west
 
 The command inherits stdin, stdout and stderr. The wrapper returns the child's exit status, translating a termination signal to 128 plus its number. It records no command arguments or stream contents. Choose short, stable names. A named command needs no stage declaration. The three-line starter gives it a duration. Check stderr and the receiver even when the child succeeds. Any language can also submit [JSONL directly](../../docs/dispatchers.md) to the same Go recorder.
 
-Python 3.9+ can send explicit observations to the installed Go recorder. Importing the package has no effect on existing processes. Run `python3 -m pip install ./sdk/python` from the engine directory inside a virtual environment. SDK 0.5 validates both [compact recipes](../../docs/recipes.md) and expanded JSON through a matching binary supporting `config expand --sdk`. No Python YAML dependency is needed. An older binary leaves observation disabled and produces a warning.
+Python 3.9+ can send explicit observations to the installed Go recorder. Importing the package has no effect on existing processes. Run `python3 -m pip install ./sdk/python` from the engine directory inside a virtual environment. The SDK validates both [compact recipes](../../docs/recipes.md) and expanded JSON through a matching binary supporting `config expand --sdk`. No Python YAML dependency is needed. An older binary leaves observation disabled and produces a warning.
 
 ## Run a first example
 

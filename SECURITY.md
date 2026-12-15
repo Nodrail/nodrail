@@ -1,6 +1,6 @@
 # Reporting a security issue
 
-Contact hello@nodrail.com privately with a synthetic reproduction, operating system and affected version. Remove credentials, customer data, state snapshots and live traces. Avoid posting private details in an issue.
+[Open a private security advisory](https://github.com/Nodrail/nodrail/security/advisories/new) or contact hello@nodrail.com privately with a synthetic reproduction, operating system and affected version. Remove credentials, customer data, state snapshots and live traces. Avoid posting private details in an issue.
 
 ## Trust boundaries
 
