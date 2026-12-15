@@ -55,7 +55,7 @@ func TestLiveCodex(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	bin := filepath.Join(artifact, "nodrail-observe-0.1.0-"+runtime.GOOS+"-"+runtime.GOARCH)
+	bin := filepath.Join(artifact, "nodrail-observe-0.1.1-"+runtime.GOOS+"-"+runtime.GOARCH)
 	if _, err := os.Stat(bin); err != nil {
 		t.Fatal("run make package and install the native Codex package first")
 	}

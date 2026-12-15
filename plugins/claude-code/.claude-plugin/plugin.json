@@ -2,6 +2,6 @@
   "name": "nodrail-observe",
   "author": { "name": "Nodrail" },
   "displayName": "Nodrail Observe",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Collect privacy-scoped lifecycle observations for Nodrail Observe."
 }

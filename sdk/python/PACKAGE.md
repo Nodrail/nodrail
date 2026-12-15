@@ -4,7 +4,7 @@ Time a function or subprocess, connect it to its parent, and report a result thr
 
 ## Before running a measurement
 
-Use Python 3.9 or later on macOS or Linux. Install the matching [Nodrail recorder](https://github.com/Nodrail/nodrail) separately. This package contains the Python adapter and shell helpers. It has no third-party runtime dependencies.
+Use Python 3.9 or later on macOS or Linux. Install the matching [Nodrail recorder](https://github.com/Nodrail/nodrail/releases) separately. [Verify the checksums and signed build provenance](https://github.com/Nodrail/nodrail/blob/main/docs/releases.md) before installation. This package contains the Python adapter and shell helpers. It has no third-party runtime dependencies.
 
 In a new directory with the recorder on PATH and your OTLP/HTTP receiver listening on port 4318, run
 

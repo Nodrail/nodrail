@@ -7,7 +7,7 @@ The Go engine, native host plugins and shared marketplace use one version. The P
 Choose assets from the same [release](https://github.com/Nodrail/nodrail/releases). Download the corresponding `SHA256SUMS` or `PYTHON-SHA256SUMS`. Check the digest for the exact file and verify the GitHub build attestation before running a binary. This example uses the Apple silicon executable.
 
 ```sh
-file=nodrail-observe-0.1.0-darwin-arm64
+file=nodrail-observe-0.1.1-darwin-arm64
 awk -v file="$file" '$2 == file' SHA256SUMS | shasum -a 256 -c - &&
   gh attestation verify "$file" --repo Nodrail/nodrail --signer-workflow Nodrail/nodrail/.github/workflows/release.yml &&
   install -m 755 "$file" ./nodrail
@@ -36,4 +36,16 @@ The release workflow builds on Linux, cross-compiles the four targets, verifies 
 
 1. Verify the selected commit is on the protected main branch. Check tests, coverage, dependency and workflow checks, CodeQL, Scorecard and the release build. Inspect findings directly.
 2. Download the matching release workflow artifact with `gh run download RUN_ID -n nodrail-COMMIT_SHA`. Verify every checksum and attestation, including the source commit. Smoke-test the matching native build on macOS and Linux.
-3. Stage a draft GitHub release targeting that exact commit with the tag, changelog, all 18 packages and two manifests. Verify the uploaded files and mark preview releases as prereleases. Publish only after review. Never replace published bytes under an existing version.
+3. Stage a draft GitHub release targeting that exact commit with the tag, changelog, 18 packages, two manifests and the verified provenance bundle. Confirm that the signed statement lists all 20 exact digests. Verify uploaded files and mark previews as prereleases. Publication locks the tag and assets. Correct mistakes in a new release.
+
+## Python build inputs
+
+CI uses CPython 3.12 and Linux x86-64 wheels. Regenerate each lock from the repository root with uv, review version and digest changes and run the package workflow. Local builds use isolated build environments by default. CI installs the locked build backend into a fresh environment and disables network resolution during the build.
+
+```sh
+for name in package quality audit; do
+  uv pip compile --python-version 3.12 --python-platform x86_64-unknown-linux-gnu \
+    --only-binary :all: --generate-hashes --no-header --no-annotate \
+    --output-file ".github/python/$name.txt" ".github/python/$name.in"
+done
+```

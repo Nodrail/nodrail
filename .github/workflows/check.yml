@@ -34,11 +34,10 @@ jobs:
           make demo-stages
       - name: Check SDK
         run: |
-          python3 -m pip install --no-deps ./sdk/python
+          export PYTHONPATH="$PWD/sdk/python"
           python3 -B -m unittest discover -s sdk/python/tests
           go build -o "$RUNNER_TEMP/reader" ./examples/claude-pilot
           make build
-          export PYTHONPATH=""
           for check in compact recovery; do
             python3 -B "sdk/python/tests/$check.py" "$PWD/nodrail" "$RUNNER_TEMP/reader"
           done

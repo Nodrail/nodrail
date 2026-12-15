@@ -2,6 +2,12 @@
 
 [Open a private security advisory](https://github.com/Nodrail/nodrail/security/advisories/new) or contact hello@nodrail.com privately with a synthetic reproduction, operating system and affected version. Remove credentials, customer data, state snapshots and live traces. Avoid posting private details in an issue.
 
+## Vulnerability disclosure
+
+Please include the impact, affected releases, minimal steps to reproduce and any mitigation you know. For the preview, fixes target the current main branch and the next release. Older preview builds have no separate patch series.
+
+We aim to acknowledge a private vulnerability report within three working days. We will assess the impact, discuss a coordinated disclosure timeline with the reporter and share any available workaround. When a fix is available, we will identify affected versions, remediation steps and credit the reporter with their consent. Contact us privately if a deadline or active exploitation requires faster coordination.
+
 ## Trust boundaries
 
 - Run trusted binaries, plugins and YAML. A recipe can select environment variables and application fields for export. Use scoped credentials. Review the expanded configuration before installing it on other machines.
