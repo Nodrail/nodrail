@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -101,6 +102,23 @@ class Delivery(unittest.TestCase):
         self.assertEqual(len({r["id"] for r in events}),72)
         for key in {r["run"] for r in events}:
             self.assertEqual([r["op"] for r in events if r["run"]==key],["start","record","end"])
+
+    def test_span_survives_a_briefly_locked_outbox(self):
+        self.down=False
+        c=Client()
+        held,release=threading.Event(),threading.Event()
+        def hold():
+            with c.journal.connect() as db:
+                db.execute("BEGIN IMMEDIATE")
+                held.set()
+                release.wait(0.6)
+        holder=threading.Thread(target=hold)
+        holder.start()
+        self.addCleanup(holder.join)
+        self.assertTrue(held.wait(5))
+        with c.run("a") as root:
+            self.assertTrue(root.active)
+        self.assertNotIn("outbox_unavailable",c.diagnostics())
 
     def test_limits_keep_old_rows_and_report_pressure(self):
         self.spec["observe"]["limits"]["queue_items"]=1

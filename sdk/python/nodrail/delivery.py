@@ -83,7 +83,8 @@ class Journal:
 
     @contextmanager
     def connect(self):
-        with closing(sqlite3.connect(self.db, timeout=0.25)) as db:
+        # Concurrent writers queue here; giving up early loses the span for good.
+        with closing(sqlite3.connect(self.db, timeout=5)) as db:
             db.execute("PRAGMA synchronous=FULL")
             with db:
                 yield db
