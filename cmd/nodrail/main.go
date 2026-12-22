@@ -220,6 +220,13 @@ func hook(adapter string, stdin io.Reader) {
 	if !ok {
 		return
 	}
+	if observation.Op == "session.start" {
+		// Never queue a malformed value. The session then starts its own trace.
+		parent := os.Getenv("NODRAIL_TRACEPARENT")
+		if _, _, _, valid := input.TraceContext(parent); valid {
+			observation.Traceparent = parent
+		}
+	}
 	endpoint, err := config.Endpoint(os.Getenv(cfg.Exporter.EndpointEnv))
 	if err != nil {
 		return

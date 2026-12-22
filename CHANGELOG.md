@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Link a Claude Code or Codex session to the process that launched it when `NODRAIL_TRACEPARENT` carries a valid trace context. Sessions without one still start their own trace.
+
 ## v0.1.1-preview.2
 
 - Update the recorder's OpenTelemetry, gRPC and protobuf dependencies. The recorder and plugins are now 0.1.1.
