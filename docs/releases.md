@@ -7,7 +7,7 @@ The Go engine, native host plugins and shared marketplace use one version. The P
 Choose assets from the same [release](https://github.com/Nodrail/nodrail/releases). Download the corresponding `SHA256SUMS` or `PYTHON-SHA256SUMS`. Check the digest for the exact file and verify the GitHub build attestation before running a binary. This example uses the Apple silicon executable.
 
 ```sh
-file=nodrail-observe-0.1.1-darwin-arm64
+file=nodrail-observe-0.1.2-darwin-arm64
 awk -v file="$file" '$2 == file' SHA256SUMS | shasum -a 256 -c - &&
   gh attestation verify "$file" --repo Nodrail/nodrail --signer-workflow Nodrail/nodrail/.github/workflows/release.yml &&
   install -m 755 "$file" ./nodrail
