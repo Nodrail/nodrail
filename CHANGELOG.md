@@ -1,7 +1,8 @@
 # Changelog
 
-## Unreleased
+## v0.1.2-preview.3
 
+- The recorder and plugins are now 0.1.2. The Python SDK stays at 0.5.1.
 - Link a Claude Code or Codex session to the process that launched it when `NODRAIL_TRACEPARENT` carries a valid trace context. Sessions without one still start their own trace.
 
 ## v0.1.1-preview.2

@@ -25,7 +25,7 @@ import (
 	"nodrail.local/observe/internal/model"
 )
 
-const version = "0.1.1"
+const version = "0.1.2"
 const maxNative = 1 << 20
 
 func main() { os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr)) }
