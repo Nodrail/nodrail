@@ -34,7 +34,7 @@ def container(*args):
 @contextmanager
 def lab(out, recipe=HERE / "nodrail.yaml"):
     arch = docker("image", "inspect", BASE, "--format", "{{.Architecture}}")
-    binary = HERE.parents[1] / "dist" / f"nodrail-observe-0.1.1-linux-{arch}"
+    binary = HERE.parents[1] / "dist" / f"nodrail-observe-0.1.2-linux-{arch}"
     if not binary.is_file():
         raise RuntimeError("Run make package in observe-core first")
     with container("--network", "none", "--user", f"{os.getuid()}:{os.getgid()}",

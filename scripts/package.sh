@@ -3,7 +3,7 @@ set -eu
 
 ROOT=$(CDPATH="" cd -- "$(dirname -- "$0")/.." && pwd)
 DIST=${DIST_DIR:-"$ROOT/dist"}
-VERSION=0.1.1
+VERSION=0.1.2
 TMP=$(mktemp -d "${TMPDIR:-/tmp}/nodrail-package.XXXXXX")
 trap 'rm -rf "$TMP"' EXIT HUP INT TERM
 
