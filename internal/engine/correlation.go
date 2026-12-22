@@ -285,6 +285,10 @@ func (s *Store) applyObservation(d *state, now time.Time, o model.Observation, c
 					d.Counters["incomplete"]++
 				}
 				v.Run, v.Caller = v.Ref, "root"
+				// Retried or resumed sessions may share one remote parent.
+				if trace, parent, flags, ok := input.TraceContext(o.Traceparent); ok {
+					v.Trace, v.Parent, v.Flags, v.ParentKind, v.Caller = trace, parent, flags, "remote", "explicit"
+				}
 				ack.Run, attrs["nodrail.run"] = v.Run, v.Run
 			} else if native {
 				v.Caller = "unknown"
