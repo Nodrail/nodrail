@@ -1,10 +1,12 @@
 # Changelog
 
-## Unreleased
+## v0.2.0-preview.4
 
+- The recorder and plugins are now 0.2.0. The Python SDK is now 0.5.2.
 - Export why a Claude Code tool call failed with `projection.failures: true`: an error type, the exit code and a listed program name. Count failures by type with the `@tool_failure` measure source.
 - Export the host's session and tool-call IDs with `projection.native_ids: true` to join Nodrail events with the host's own telemetry.
-- Both options are off by default. Existing recipes export the same fields.
+- Both options are off by default. Existing recipes export the same fields. Install this version before adding the options, because older recorders reject them.
+- Python SDK: wait up to 5 seconds for the durable outbox lock instead of losing the span.
 
 ## v0.1.2-preview.3
 

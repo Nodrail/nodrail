@@ -68,7 +68,7 @@ projection:
   native_ids: true   # the host's own session and tool-call IDs
 ```
 
-To enable an option on a recipe that is already in use, close open sessions and run `nodrail flush`. Edit the recipe, then run `nodrail status` with the same environment as the hooks. Until a foreground command starts the new configuration, hooks wait in the local inbox.
+To enable an option on a recipe that is already in use, close open sessions and run `nodrail flush`. Edit the recipe only after flush exits 0. It exits 3 when work is deferred, unavailable or permanently rejected, and editing the recipe then discards the telemetry that is still unsent. After the edit, run `nodrail status` with the same environment as the hooks. Until a foreground command starts the new configuration, hooks wait in the local inbox.
 
 `failures` adds these fields to the `nodrail.tool.end` log and the tool span.
 
@@ -83,11 +83,11 @@ To enable an option on a recipe that is already in use, close open sessions and 
 | `interrupted` | The host reported that the call was aborted |
 | `timeout` | The host stopped a command after its time limit, or the error starts with `ETIMEDOUT` |
 | `non_zero_exit` | A shell command finished with an exit code other than zero. 127 usually means command not found |
-| `not_found` | The error starts with `ENOENT` |
+| `not_found` | The error starts with `ENOENT` or with Claude Code's `File does not exist.` |
 | `permission_denied` | The error starts with `EACCES` or `EPERM` |
 | `_OTHER` | Nothing above matched |
 
-Nodrail reads the error text and command in the hook process and keeps only a type, a number and a listed name. The text itself is never stored or exported. The program is exported only when it is on a [built-in list](../internal/hosts/failure.go) of common tools. It is absent for other programs, and for pipelines, lists and substitutions, where the failing program is unknown. A command can print a line that looks like the host's timeout message, so treat the type as a description of the error text.
+Nodrail reads the error text and command in the hook process and keeps only a type, a number and a listed name. The text itself is never stored or exported. The program is exported only when it is on a [built-in list](../internal/hosts/failure.go) of common tools. It is absent for other programs, and for pipelines, lists and substitutions, where the failing program is unknown. A command run through a wrapper such as `sudo`, `timeout` or `env` has no program name either. A command can print a line that looks like the host's timeout message, so treat the type as a description of the error text.
 
 These fields come from the Claude Code [PostToolUseFailure hook](https://code.claude.com/docs/en/hooks#posttoolusefailure). It does not run when a call is denied or its input is rejected, so those cases produce no failure. Codex has no failure hook. It runs PostToolUse after a failed command too, in an undocumented form, so Nodrail reports no failure for Codex.
 

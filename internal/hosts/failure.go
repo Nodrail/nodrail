@@ -18,6 +18,10 @@ var systemErrors = map[string]string{
 	"ENOENT": "not_found", "EACCES": "permission_denied", "EPERM": "permission_denied", "ETIMEDOUT": "timeout",
 }
 
+// Claude Code starts the error with this sentence when a file is missing. The
+// rest of the message holds the working directory.
+const missingFile = "File does not exist."
+
 // Only names on this list are exported. The first word of a command can be a
 // path, a private script or a pasted secret, so anything else stays absent.
 var programs = func() map[string]bool {
@@ -62,6 +66,8 @@ func describeFailure(o *model.Observation, in map[string]any) {
 		o.ErrorType = "non_zero_exit"
 	case systemErrors[prefix] != "":
 		o.ErrorType = systemErrors[prefix]
+	case strings.HasPrefix(text, missingFile):
+		o.ErrorType = "not_found"
 	default:
 		o.ErrorType = "_OTHER"
 	}
