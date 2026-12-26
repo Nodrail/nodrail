@@ -187,6 +187,52 @@ func TestFailureDetailsAreOptIn(t *testing.T) {
 	}
 }
 
+// Claude Code 2.1.358 sends the first form for a Read of a missing file.
+func TestMissingFileFailure(t *testing.T) {
+	for text, want := range map[string]string{
+		"File does not exist. Note: your current working directory is /demo.": "not_found",
+		"File does not exist.":                      "not_found",
+		"ENOENT: no such file or directory":         "not_found",
+		"File does not exist in the archive":        "_OTHER",
+		"Upload failed. File does not exist.":       "_OTHER",
+		"EACCES: permission denied, open '/demo/a'": "permission_denied",
+	} {
+		var o model.Observation
+		describeFailure(&o, map[string]any{"tool_name": "Read", "error": text})
+		if o.ErrorType != want {
+			t.Errorf("%q = %q, want %q", text, o.ErrorType, want)
+		}
+	}
+	var o model.Observation
+	describeFailure(&o, map[string]any{"tool_name": "Bash", "error": "Exit code 1\nFile does not exist."})
+	if o.ErrorType != "non_zero_exit" {
+		t.Errorf("command output set the type: %q", o.ErrorType)
+	}
+}
+
+func TestWrappedCommandHasNoProgram(t *testing.T) {
+	for _, command := range []string{"sudo npm test", "timeout 60 npm test", "env CI=1 npm test", "/usr/bin/env npm test"} {
+		if got := program(command); got != "" {
+			t.Errorf("program(%q) = %q", command, got)
+		}
+	}
+}
+
+// Codex has no failure hook, so a payload with that name proves nothing.
+func TestCodexFailurePayloadIsIgnored(t *testing.T) {
+	cfg := fixtureConfig(t)
+	cfg.Projection.Failures = true
+	root := t.TempDir()
+	raw, _ := json.Marshal(map[string]any{"hook_event_name": "PostToolUseFailure", "session_id": "s1", "cwd": root, "tool_name": "Bash",
+		"tool_use_id": "u1", "tool_input": map[string]any{"command": "npm test"}, "error": "Exit code 1"})
+	if _, ok := Decode("claude-code", root, raw, cfg, time.Unix(1, 0)); !ok {
+		t.Fatal("the payload must be valid for Claude Code")
+	}
+	if o, ok := Decode("codex", root, raw, cfg, time.Unix(1, 0)); ok || o.Failure {
+		t.Fatalf("codex failure was recorded: %#v", o)
+	}
+}
+
 func FuzzFailure(f *testing.F) {
 	f.Add("Bash", "Exit code 1\nx", "TOKEN=x npm test")
 	f.Add("PowerShell", "Command timed out after 2m 0s", `"/a b/git" log 2>&1`)
