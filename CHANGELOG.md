@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- Export token counts per Claude Code session and subagent with `projection.usage: true`, and total them by model and stage with the `nodrail.usage.tokens` counter. With this option on, Nodrail reads token counts from the local transcript, which it otherwise never opens.
+- Export token counts per Claude Code session and subagent with `projection.usage: true`, and total them by model and stage with the `nodrail.usage.tokens` counter. With this option on, Nodrail reads token counts from the local transcript, which it otherwise never opens. Usage is `partial` after a compaction, because the transcript leaves out its tokens. Requests that the transcript does not record at all are not counted.
 - The option is off by default. Existing recipes export the same fields. Older recorders reject it.
 
 ## v0.2.0-preview.4

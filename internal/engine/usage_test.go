@@ -192,6 +192,37 @@ func TestUsageOfSessionAndAttempts(t *testing.T) {
 	}
 }
 
+func TestUsageMissingInThePeriod(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		missing  int
+		requests []int
+		status   string
+		count    int64
+	}{
+		{"before the start", 9, []int{12}, "complete", 1},
+		{"at the start", 10, []int{12}, "partial", 1},
+		{"after the start", 13, []int{12}, "partial", 1},
+		{"nothing else", 13, nil, "unavailable", 0},
+		{"request at the start", 9, []int{10}, "complete", 1},
+	} {
+		r := newUsageRun(t)
+		r.send(10, "session.start", "", nil)
+		u := r.requests(tc.requests...)
+		u.Requests = append(u.Requests, model.UsageRequest{At: r.at(tc.missing), Partial: true})
+		r.end(20, "session.end", "", u)
+		span := r.spans()[0]
+		t.Log(tc.name)
+		r.want(span, tc.status, tc.count)
+		if tc.count > 0 && span["gen_ai.response.model"] != "claude-sample-1" {
+			t.Errorf("%s: %v", tc.name, span)
+		}
+		if got := len(r.metric()); (got > 0) != (tc.status == "complete") {
+			t.Errorf("%s: %d metric points", tc.name, got)
+		}
+	}
+}
+
 func TestUsageOfTruncatedFile(t *testing.T) {
 	for since, status := range map[int]string{9: "complete", 10: "complete", 11: "partial"} {
 		r := newUsageRun(t)

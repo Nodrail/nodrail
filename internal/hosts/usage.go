@@ -31,10 +31,10 @@ const (
 var modelRE = regexp.MustCompile(`^((us|eu|jp|au|apac|us-gov|global)\.)?(anthropic\.)?claude-[a-z0-9.-]{1,48}(@[0-9]{8})?(:[0-9]{1,2})?(\[1m\])?$`)
 
 type transcriptRecord struct {
-	Type, RequestID, AgentID string
-	IsSidechain              bool
-	Timestamp                time.Time
-	Message                  struct {
+	Type, Subtype, RequestID, AgentID string
+	IsSidechain                       bool
+	Timestamp                         time.Time
+	Message                           struct {
 		ID, Model  string
 		StopReason *string `json:"stop_reason"`
 		Content    json.RawMessage
@@ -101,20 +101,33 @@ func parseUsage(data []byte, agent string, truncated bool) *model.Usage {
 	index := map[string]int{}
 	var last transcriptRecord
 	for line := range bytes.Lines(data) {
-		if !bytes.Contains(line, []byte(`"usage"`)) {
+		// Only lines with these words are decoded, to stay within the time
+		// limit. The others only have to be intact.
+		if !bytes.Contains(line, []byte(`"assistant"`)) && !bytes.Contains(line, []byte(`"compact_boundary"`)) {
+			out.Partial = out.Partial || len(bytes.TrimSpace(line)) > 0 && !json.Valid(line)
 			continue
 		}
 		var r transcriptRecord
 		if err := json.Unmarshal(line, &r); err != nil {
 			// Type is set when only another field had an unexpected shape.
-			out.Partial = out.Partial || r.Type == "" || r.Type == "assistant"
+			out.Partial = out.Partial || r.Type == "" || r.Type == "assistant" || r.Subtype == "compact_boundary"
 			continue
 		}
 		// Subagents have their own files. Skip their records in a session's
 		// file so that a request is counted once. The host writes <synthetic>
 		// for messages that no model produced.
-		if r.Type != "assistant" || r.Message.Model == "<synthetic>" ||
+		compaction := r.Type == "system" && r.Subtype == "compact_boundary"
+		if r.Type != "assistant" && !compaction || r.Message.Model == "<synthetic>" ||
 			(agent == "" && (r.IsSidechain || r.AgentID != "")) || (agent != "" && r.AgentID != "" && r.AgentID != agent) {
+			continue
+		}
+		// The host does not record the usage of the request that compacts.
+		if compaction {
+			if r.Timestamp.IsZero() {
+				out.Partial = true
+			} else {
+				out.Requests = append(out.Requests, model.UsageRequest{At: r.Timestamp, Partial: true})
+			}
 			continue
 		}
 		u := r.Message.Usage
@@ -128,6 +141,9 @@ func parseUsage(data []byte, agent string, truncated bool) *model.Usage {
 				continue
 			}
 			*field.to = *field.from
+		}
+		if u.Input == nil && u.Output == nil && u.CacheRead == nil && u.CacheWrite == nil {
+			request.Model = ""
 		}
 		// The totals leave out iterations of any other type.
 		for _, iteration := range u.Iterations {
@@ -153,9 +169,9 @@ func parseUsage(data []byte, agent string, truncated bool) *model.Usage {
 	if truncated && len(out.Requests) > 0 {
 		out.Since = out.Requests[0].At
 	}
-	// The host writes the file late. After a tool call another response is
-	// due, so the file ends too early unless that tool ends the work.
-	if stop := last.Message.StopReason; stop != nil && *stop == "tool_use" && !endsWork(last.Message.Content) {
+	// The host writes the file late. After a pause or a tool call another
+	// response is due, so the file ends too early unless that tool ends the work.
+	if stop := last.Message.StopReason; stop != nil && (*stop == "pause_turn" || *stop == "tool_use" && !endsWork(last.Message.Content)) {
 		out.Partial = true
 	}
 	return out

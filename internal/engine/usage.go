@@ -45,6 +45,9 @@ func (s *Store) usage(d *state, now time.Time, v interval, u *model.Usage, attrs
 			continue
 		}
 		partial = partial || r.Partial
+		if r.Model == "" {
+			continue
+		}
 		total = addUsage(total, r)
 		models[r.Model] = addUsage(models[r.Model], r)
 	}

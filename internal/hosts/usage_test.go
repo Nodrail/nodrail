@@ -47,6 +47,12 @@ func TestParseUsage(t *testing.T) {
 	}
 	unknownRead := open
 	unknownRead.CacheRead = 0
+	zero, most := first, first
+	zero.CacheRead, most.CacheRead = 0, maxTokens
+	// No model marks missing usage: its time is known and its counts are not.
+	gap := model.UsageRequest{At: usageStart.Add(2 * time.Second), Partial: true}
+	noUsage := func(_, m map[string]any) { delete(m, "usage") }
+	boundary := `{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T00:00:02Z"}` + "\n"
 	for _, tc := range []struct {
 		name, data, agent string
 		want              []model.UsageRequest
@@ -55,7 +61,7 @@ func TestParseUsage(t *testing.T) {
 		{"one", good, "", []model.UsageRequest{first}, false},
 		{"empty", "", "", nil, false},
 		{"last record of a request wins", usageLine(1, "a", 9, 9, 9, 9, "tool_use") + good, "", []model.UsageRequest{first}, false},
-		{"other lines", "{\"type\":\"user\",\"message\":{\"content\":\"\\\"usage\\\"\"}}\n{\"type\":\"summary\",\"usage\":1}\n{\"message\":\"\\\"usage\\\"\",\"type\":\"system\",\"usage\":1}\nnot json\n" + good, "", []model.UsageRequest{first}, false},
+		{"other lines", "{\"type\":\"user\",\"message\":{\"content\":\"\\\"usage\\\"\"}}\n{\"type\":\"summary\",\"usage\":1}\n{\"message\":\"\\\"usage\\\"\",\"type\":\"system\",\"usage\":1}\n{\"type\":\"user\",\"message\":\"\",\"role\":\"assistant\"}\n\n" + good, "", []model.UsageRequest{first}, false},
 		{"message id only", usageLine(1, "a", 1, 2, 3, 4, "end_turn", set("requestId", nil)), "", []model.UsageRequest{first}, false},
 		{"two messages of one request", good + usageLine(1, "b", 1, 2, 3, 4, "end_turn", set("requestId", "req_a")), "", []model.UsageRequest{first, first}, false},
 		{"one message id in two requests", good + usageLine(1, "a", 1, 2, 3, 4, "end_turn", set("requestId", "req_b")), "", []model.UsageRequest{first, first}, false},
@@ -68,6 +74,21 @@ func TestParseUsage(t *testing.T) {
 		{"huge count", usageLine(1, "a", 1, 2, 3, 4, "end_turn", usage("cache_read_input_tokens", int64(1)<<60)), "", []model.UsageRequest{unknownRead}, false},
 		{"other iteration", usageLine(1, "a", 1, 2, 3, 4, "end_turn", usage("iterations", []any{map[string]any{"type": "compaction"}})), "", []model.UsageRequest{open}, false},
 		{"text count", good + usageLine(2, "b", 1, 2, 3, 4, "end_turn", usage("input_tokens", "7")), "", []model.UsageRequest{first}, true},
+		{"no usage", good + usageLine(2, "b", 1, 2, 3, 4, "end_turn", noUsage), "", []model.UsageRequest{first, gap}, false},
+		{"renamed counts", good + usageLine(2, "b", 1, 2, 3, 4, "end_turn", func(_, m map[string]any) { m["usage"] = map[string]any{"input": 1} }), "", []model.UsageRequest{first, gap}, false},
+		{"no usage in a subagent's record", good + usageLine(2, "b", 1, 2, 3, 4, "end_turn", noUsage, set("agentId", "a1")), "", []model.UsageRequest{first}, false},
+		{"unfinished record, then final", usageLine(1, "a", 1, 2, 3, 4, "", func(_, m map[string]any) { m["stop_reason"] = nil }) + good, "", []model.UsageRequest{first}, false},
+		{"zero count", usageLine(1, "a", 1, 2, 0, 4, "end_turn"), "", []model.UsageRequest{zero}, false},
+		{"largest count", usageLine(1, "a", 1, 2, maxTokens, 4, "end_turn"), "", []model.UsageRequest{most}, false},
+		{"compaction", good + boundary, "", []model.UsageRequest{first, gap}, false},
+		{"compaction of a subagent", good + strings.Replace(boundary, "{", `{"agentId":"a1",`, 1), "", []model.UsageRequest{first}, false},
+		{"compaction without a time", good + strings.Replace(boundary, "timestamp", "time", 1), "", []model.UsageRequest{first}, true},
+		{"compaction with a bad time", good + strings.Replace(boundary, "2026", "x", 1), "", []model.UsageRequest{first}, true},
+		{"response due after a pause", usageLine(1, "a", 1, 2, 3, 4, "pause_turn"), "", []model.UsageRequest{first}, true},
+		{"response after a pause", usageLine(1, "b", 1, 2, 3, 4, "pause_turn") + good, "", []model.UsageRequest{first, first}, false},
+		{"line cut before usage", `{"type":"assistant","message":{"id":"m` + "\n" + good, "", []model.UsageRequest{first}, true},
+		{"line cut before its type", `{"parentUuid":"` + "\n" + good, "", []model.UsageRequest{first}, true},
+		{"line cut and joined to the next", `{"parentUuid":"` + good, "", nil, true},
 		{"cut line", good + `{"type":"assistant","message":{"usa`, "", []model.UsageRequest{first}, true},
 		{"damaged line", good + "{\"usage\":\n", "", []model.UsageRequest{first}, true},
 		{"subagent in a session file", good + usageLine(2, "b", 5, 5, 5, 5, "end_turn", set("isSidechain", true)) + usageLine(3, "c", 5, 5, 5, 5, "end_turn", set("agentId", "a1")), "", []model.UsageRequest{first}, false},
@@ -202,11 +223,20 @@ func FuzzUsage(f *testing.F) {
 	f.Add([]byte(good+good), "")
 	f.Add([]byte(good+usageLine(2, "b", 1, 2, 3, 4, "tool_use")), "a1")
 	f.Add([]byte("{\"usage\":\xff\x00"), "")
+	f.Add([]byte(good+`{"type":"system","subtype":"compact_boundary","timestamp":"2026-01-01T00:00:02Z"}`+"\n"), "")
 	f.Add([]byte(strings.Replace(good, "claude-sample-1", "PLANTED", 1)), "")
+	counted := func(u *model.Usage) (n int) {
+		for _, r := range u.Requests {
+			if r.Model != "" {
+				n++
+			}
+		}
+		return n
+	}
 	f.Fuzz(func(t *testing.T, data []byte, agent string) {
 		got := parseUsage(data, agent, false)
-		if len(got.Requests) > bytes.Count(data, []byte(`"usage"`)) {
-			t.Fatal("more requests than usage records")
+		if len(got.Requests) > bytes.Count(data, []byte("\n"))+1 {
+			t.Fatal("more requests than records")
 		}
 		for _, r := range got.Requests {
 			for _, n := range []int64{r.Input, r.Output, r.CacheRead, r.CacheWrite} {
@@ -214,11 +244,11 @@ func FuzzUsage(f *testing.F) {
 					t.Fatalf("count out of range: %d", n)
 				}
 			}
-			if r.At.IsZero() || r.Model != "_OTHER" && !modelRE.MatchString(r.Model) {
+			if r.At.IsZero() || r.Model != "" && r.Model != "_OTHER" && !modelRE.MatchString(r.Model) {
 				t.Fatalf("unexpected request: %+v", r)
 			}
 		}
-		if again := parseUsage(append(bytes.Clone(data), data...), agent, false); len(data) > 0 && data[len(data)-1] == '\n' && len(again.Requests) != len(got.Requests) {
+		if again := parseUsage(append(bytes.Clone(data), data...), agent, false); len(data) > 0 && data[len(data)-1] == '\n' && counted(again) != counted(got) {
 			t.Fatal("a repeated record was counted twice")
 		}
 	})

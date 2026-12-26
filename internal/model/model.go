@@ -31,7 +31,8 @@ type Observation struct {
 }
 
 // Usage lists model requests so the engine can keep those after a start.
-// Since is set when older requests were not read.
+// Since is set when older requests were not read. A request without a model has
+// unknown counts.
 type Usage struct {
 	Requests []UsageRequest
 	Since    time.Time
