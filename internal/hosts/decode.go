@@ -143,6 +143,9 @@ func Decode(adapter, root string, raw []byte, cfg *config.Config, now time.Time)
 		if cfg.Projection.Names {
 			o.ToolName = nativeName(in, "tool_name")
 		}
+		if cfg.Projection.Failures {
+			describeFailure(&o, in)
+		}
 		o.Attempt = nativeID(in, "agent_id")
 		if o.Tool == "" {
 			return model.Observation{}, false

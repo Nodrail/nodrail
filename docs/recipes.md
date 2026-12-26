@@ -104,14 +104,14 @@ An explicit `inspection` receipt now accepts the three declared grades. The modu
 | `identity` | An environment-backed key. Use `share: export` only for identifiers safe to export |
 | `stage` | A stage with an optional exact agent, tool or skill selector under `start` |
 | `event`, `receipt`, `evidence` | A typed source. Use `fields` to define a shape or `shape` alone to reuse one |
-| `counter`, `histogram` | A measure from a source or `source.field`. Use `by` for bounded labels, `unit` for units and `bounds` for histograms |
+| `counter`, `histogram` | A measure from a source or `source.field`, or from the built-in `@attempt` and [`@tool_failure`](operator.md#why-a-tool-call-failed). Use `by` for bounded labels, `unit` for units and `bounds` for histograms |
 | `interval` | A Python SDK interval declared with actor, identity and ticket keys, start and end events, category, duration and handoff. The producer starts it and the consumer closes it |
 
 A field can be a type, a list of allowed strings, or a full field mapping with `type`, `values`, `optional` and `share`. A source's share setting applies to fields that omit their own. Fields default to local. Numeric measurements and dimensions require explicit export. Inspect bundled module defaults before use. Receipt `bind` accepts a host and an `actors` map from literal prefix to exact actor names. Optional `aliases_to` writes the alias mapping to an extension field.
 
 ## Inspect, validate and deploy
 
-- `nodrail explain` lists modules, metrics, hosts, local and exported fields, and the destination variable name. It excludes environment values and callback constants.
+- `nodrail explain` lists modules, the `projection` options, metrics, hosts, local and exported fields, and the destination variable name. It excludes environment values and callback constants.
 - `nodrail config expand` emits the portable JSON recipe with the engine under `observe` and adapter sections alongside it. `--engine` emits only the engine configuration. The output includes literal settings, so keep secrets out of the recipe.
 - Compact recipes accept the existing low-level declarations alongside kinds. Existing engine files and expanded bundles remain valid inputs. Use `extensions` for adapter-owned mappings. Only the root configures project, version, projection, revision, exporter and limits. Override the destination variable with `export: {otlp: MY_ENDPOINT}`.
 - `parameters` is a mapping of typed defaults or a list of required names. `with` supplies inputs. A quoted `"{{name}}"` replaces an entire value or key. In a list `"{{...name}}"` inserts the elements of a list. No expression evaluation, shell execution, environment interpolation or remote import occurs.

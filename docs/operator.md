@@ -54,9 +54,51 @@ Open /hooks in interactive Codex and review the exact commands and their resolve
 
 Both plugins observe session and subagent start/end events, pre/post tool events and turn stop. Claude also registers PostToolUseFailure. Only a host-reported matching child identity establishes a direct tool caller. A tool can belong to a session with its direct caller unknown. Absence of a matching terminal event yields an incomplete interval. Native durations measure the wall-clock distance between observed hooks and include host scheduling.
 
-For an exact role with a receipt binding, a child can use a terminal fenced JSON block tagged nodrail-receipt. Its fields must match the declared receipt shape. Claude versions that hand back a report through another tool may omit the final assistant message from the hook. A script record is the fallback. General prompt text, transcript locations, tool arguments and tool results are excluded.
+For an exact role with a receipt binding, a child can use a terminal fenced JSON block tagged nodrail-receipt. Its fields must match the declared receipt shape. Claude versions that hand back a report through another tool may omit the final assistant message from the hook. A script record is the fallback. General prompt text, transcript locations, tool arguments and tool results are excluded. [Failure details](#why-a-tool-call-failed) are an opt-in reduction of the error and command to fixed values.
 
 Codex PostModelRequest can map numeric token_usage leaves into a declared source. The host can return null or omit the leaf. An unavailable configured reading increments a local diagnostic. Model and token availability varies by host version. A synthetic mapped zero is covered by adapter tests. Use script data for explicitly reported consumption from sources with reliable measurements.
+
+## Why a tool call failed
+
+By default a failed tool call exports only `nodrail.tool.failure`. Two independent options in the root recipe add detail. Both are off unless you set them.
+
+```yaml
+projection:
+  failures: true     # why a tool call failed
+  native_ids: true   # the host's own session and tool-call IDs
+```
+
+To enable an option on a recipe that is already in use, close open sessions and run `nodrail flush`. Edit the recipe, then run `nodrail status` with the same environment as the hooks. Until a foreground command starts the new configuration, hooks wait in the local inbox.
+
+`failures` adds these fields to the `nodrail.tool.end` log and the tool span.
+
+| Field | Value |
+|---|---|
+| `error.type` | One of the types below |
+| `process.exit.code` | The exit code of a `Bash` or `PowerShell` call, when the host reports one |
+| `nodrail.tool.program` | The program of a `Bash` or `PowerShell` call, such as `npm`, without its path or arguments |
+
+| `error.type` | Meaning |
+|---|---|
+| `interrupted` | The host reported that the call was aborted |
+| `timeout` | The host stopped a command after its time limit, or the error starts with `ETIMEDOUT` |
+| `non_zero_exit` | A shell command finished with an exit code other than zero. 127 usually means command not found |
+| `not_found` | The error starts with `ENOENT` |
+| `permission_denied` | The error starts with `EACCES` or `EPERM` |
+| `_OTHER` | Nothing above matched |
+
+Nodrail reads the error text and command in the hook process and keeps only a type, a number and a listed name. The text itself is never stored or exported. The program is exported only when it is on a [built-in list](../internal/hosts/failure.go) of common tools. It is absent for other programs, and for pipelines, lists and substitutions, where the failing program is unknown. A command can print a line that looks like the host's timeout message, so treat the type as a description of the error text.
+
+These fields come from the Claude Code [PostToolUseFailure hook](https://code.claude.com/docs/en/hooks#posttoolusefailure). It does not run when a call is denied or its input is rejected, so those cases produce no failure. Codex has no failure hook. It runs PostToolUse after a failed command too, in an undocumented form, so Nodrail reports no failure for Codex.
+
+Count failures by type with the built-in `@tool_failure` source. It requires `failures: true` and accepts `error.type` as its only label.
+
+```yaml
+observations:
+  tool.failures: {kind: counter, from: "@tool_failure", by: [error.type]}
+```
+
+`native_ids` adds the host's session ID as `session.id` and its tool-call ID as `gen_ai.tool.call.id` to the logs of hook events and to native spans. Nodrail's opaque references stay. Claude Code's [own telemetry](https://code.claude.com/docs/en/monitoring-usage) carries the same `session.id`, and the same tool-call ID as `tool_use_id`. Join on them to read the full error or cost there, if you enabled it. Codex hooks supply both IDs too. Late receipt logs and `nodrail.stage.incomplete` logs do not carry them, script records never do, and they are never metric labels.
 
 ## Claude Code continuations
 
