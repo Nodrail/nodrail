@@ -235,7 +235,7 @@ func TestFailureAndNativeIDOptIns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Projection.Failures || c.Projection.NativeIDs {
+	if c.Projection.Failures || c.Projection.NativeIDs || c.Projection.Usage {
 		t.Fatal("opt-ins must default to off")
 	}
 	// The store generation hashes this form, so existing recipes must not change.
@@ -269,5 +269,35 @@ func TestFailureAndNativeIDOptIns(t *testing.T) {
 		if !errors.As(err, &got) || got.Code != tc.code || got.Path != tc.path || got.Message == "" {
 			t.Errorf("%s: %#v", tc.name, err)
 		}
+	}
+}
+
+func TestUsageProjection(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/nodrail.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(option, measures string) error {
+		c, err := Parse([]byte(strings.Replace(string(raw), "names: true", option, 1) + measures))
+		if err == nil && c.Projection.Usage != (option == "usage: true") {
+			t.Errorf("%s was not applied", option)
+		}
+		return err
+	}
+	counter := "  Nodrail.usage.tokens: {source: report, kind: counter, unit: \"1\"}\n"
+	if err := with("usage: true", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := with("names: true", counter); err != nil {
+		t.Fatalf("an existing recipe may use the name: %v", err)
+	}
+	for option, want := range map[string]string{"usage: all": "$.projection.usage", `usage: "true"`: "$.projection.usage", "tokens: true": "$.projection"} {
+		var got *ValidationError
+		if err := with(option, ""); !errors.As(err, &got) || got.Path != want {
+			t.Errorf("%s: %v", option, err)
+		}
+	}
+	if err := with("usage: true", counter); err == nil || !strings.Contains(err.Error(), "reserved by projection.usage") {
+		t.Errorf("name collision: %v", err)
 	}
 }

@@ -26,6 +26,22 @@ type Observation struct {
 	ErrorType, Program string `json:",omitempty"`
 	ExitCode           int64  `json:",omitempty"`
 	Extra              *Observation
+	// Token counts of the work that ended. Nil unless projection.usage is on.
+	Usage *Usage `json:"-"`
+}
+
+// Usage lists model requests so the engine can keep those after a start.
+// Since is set when older requests were not read.
+type Usage struct {
+	Requests []UsageRequest
+	Since    time.Time
+	Partial  bool
+}
+type UsageRequest struct {
+	At                                   time.Time
+	Model                                string
+	Input, Output, CacheRead, CacheWrite int64
+	Partial                              bool
 }
 
 type Link struct{ Relation, Target string }

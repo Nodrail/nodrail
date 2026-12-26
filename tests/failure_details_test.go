@@ -289,7 +289,7 @@ func TestNativeIDsForOtherProducers(t *testing.T) {
 
 func TestProjectionErrorsNameTheOption(t *testing.T) {
 	bin := buildScriptCLI(t)
-	for option, want := range map[string]string{"failures: full": "projection.failures", "native_ids: 1": "projection.native_ids", "failure: true": "projection"} {
+	for option, want := range map[string]string{"failures: full": "projection.failures", "native_ids: 1": "projection.native_ids", "usage: tokens": "projection.usage", "failure: true": "projection"} {
 		config := writeRecipe(t, "version: 1\nproject: sample\nmodules: [claude-code]\nexport: {otlp: NODRAIL_OTLP_ENDPOINT}\nprojection: {"+option+"}\n")
 		out, err := exec.Command(bin, "validate", "--config", config).CombinedOutput()
 		if err == nil || !strings.Contains(string(out), want) {

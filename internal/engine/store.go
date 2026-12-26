@@ -50,6 +50,7 @@ type state struct {
 	WorkerUntil          time.Time
 	Counters             map[string]int64
 	Last                 string
+	Models               []string `json:",omitempty"`
 }
 
 type interval struct {
@@ -61,6 +62,7 @@ type interval struct {
 	Evidence         bool         `json:",omitempty"`
 	Stage            string       `json:",omitempty"`
 	StageRef         string       `json:",omitempty"`
+	UsageFrom        time.Time    `json:",omitzero"`
 
 	Owner                                                                                               string
 	Run, Ref, Kind, Trace, Span, Parent, ParentRef, Actor, Caller, ParentKind, Revision, ToolName, Turn string

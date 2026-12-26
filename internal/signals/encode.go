@@ -110,6 +110,12 @@ func encodeMetrics(in []model.Point) ([]*metrics.Metric, error) {
 		dp := &metrics.NumberDataPoint{StartTimeUnixNano: uint64(nanos(p.Start)), TimeUnixNano: uint64(nanos(p.End)), Attributes: attrs(p.Labels), Value: &metrics.NumberDataPoint_AsDouble{AsDouble: p.Value}}
 		switch p.Kind {
 		case "counter":
+			// Points of one instrument belong to one metric.
+			if n := len(out); n > 0 && out[n-1].Name == p.Name && out[n-1].GetSum() != nil {
+				sum := out[n-1].GetSum()
+				sum.DataPoints = append(sum.DataPoints, dp)
+				continue
+			}
 			out = append(out, &metrics.Metric{Name: p.Name, Unit: p.Unit, Data: &metrics.Metric_Sum{Sum: &metrics.Sum{AggregationTemporality: metrics.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA, IsMonotonic: true, DataPoints: []*metrics.NumberDataPoint{dp}}}})
 		case "histogram":
 			bounds := append([]float64(nil), p.Bounds...)
