@@ -133,7 +133,7 @@ The `gen_ai` names follow OpenTelemetry's generative AI conventions, which are s
 | Status | Meaning |
 |---|---|
 | `complete` | Every request that the transcript records since the work started had final counts. Requests that Claude Code does not record are [not included](#requests-that-are-not-counted) |
-| `partial` | Part of the usage is missing, so the numbers are a minimum. The conversation was compacted, a line was damaged or unfinished, a response had no readable count, another response was due, or the file was too large to read back to the start |
+| `partial` | Part of the usage is missing, so the numbers are a minimum. The conversation was compacted during the work, a line was damaged or unfinished, a response had no readable count, another response was due, or the file was too large to read back to the start |
 | `unavailable` | No usage could be read. No numbers are sent, and it is never reported as zero |
 
 The `nodrail.usage.tokens` counter adds up `complete` usage only. Its labels are `nodrail.usage.type` (`uncached_input`, `output`, `cache_read` or `cache_write`, which do not overlap), `gen_ai.response.model` and, when known, `nodrail.stage`. After 20 model names in one state directory, further names count as `_OTHER`. Compare the number of `partial` and `unavailable` spans before you rely on the counter. The `usage_unavailable` counter in `nodrail status` counts matched work without usage.
@@ -144,15 +144,14 @@ To get the tokens spent per accepted result, join the attempt's usage with its r
 
 Claude Code makes some model requests without writing their usage to the transcript. Nodrail does not estimate them.
 
-- **Compaction.** The transcript shows that it happened but not its tokens, so the status is `partial`.
-- **Requests that leave no trace**, for example the one that `/model` makes. Nodrail cannot detect them, so the status can still be `complete`. Read `complete` as complete for what the transcript records, not as the amount billed.
+- **Compaction.** The transcript shows that it happened but not its tokens. The status is `partial`, or `unavailable` if the work did nothing else. A session resumed after the compaction is not affected.
+- **Requests that leave no trace.** The one that `/model` makes is an example, not the only case. Nodrail cannot detect them, so the status can still be `complete`. Read `complete` as complete for what the transcript records, not as the amount billed.
 
 ### Other limits
 
-
 - The transcript format is undocumented and Claude Code can change it. Expect `partial` or `unavailable` after such a change.
 - Claude Code writes the file with a short delay. `complete` describes the file as it was read, and a last request that was not yet written is missed.
-- A session that is killed never ends, so its own usage is not reported. If the same launcher resumes it, the next end includes that usage. Usage is not divided between the runs that a compaction creates. The last one reports what the transcript records for all of them, as `partial`.
+- A session that is killed never ends, so its own usage is not reported. If the same launcher resumes it, the next end includes that usage. Usage is not divided between the runs that a compaction creates. The last one reports what the transcript records for all of them.
 - If a stop hook makes a subagent continue, tokens after its first stop are not counted. A stop that matches no start has no span, and its usage is `unavailable`.
 - Only regular `.jsonl` files are read, at most the last 16 MiB and 4,096 requests, for at most 100 ms. The file itself must not be a symbolic link. Links in its parent directories are followed, and its location is not checked.
 - Codex describes its transcript as unstable for hooks, so it is not read and this option does nothing for Codex. Map `token_usage` from its PostModelRequest hook with `hosts.codex.usage` instead.

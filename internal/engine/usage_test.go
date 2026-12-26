@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"strings"
 	"testing"
 	"time"
 
@@ -219,6 +220,35 @@ func TestUsageMissingInThePeriod(t *testing.T) {
 		}
 		if got := len(r.metric()); (got > 0) != (tc.status == "complete") {
 			t.Errorf("%s: %d metric points", tc.name, got)
+		}
+	}
+}
+
+func TestUsageWithReceipt(t *testing.T) {
+	for status, series := range map[string]int{"complete": 4, "partial": 0} {
+		r := newUsageRun(t)
+		r.send(10, "attempt.start", "a1", nil)
+		r.send(20, "attempt.end", "a1", func(o *model.Observation) {
+			o.Usage = r.requests(12)
+			o.Usage.Partial = status == "partial"
+			o.Extra = &model.Observation{Source: "report", Class: "receipt", Data: map[string]any{"decision": "ready", "issues": int64(2)}}
+		})
+		r.want(r.spans()[0], status, 1)
+		if got := r.log("nodrail.attempt.end")["nodrail.usage.status"]; got != status {
+			t.Errorf("end log: %v, want %s", got, status)
+		}
+		receipt := r.log("nodrail.record")
+		if receipt["nodrail.source"] != "report" {
+			t.Errorf("no receipt: %v", receipt)
+		}
+		for key := range receipt {
+			if strings.HasPrefix(key, "gen_ai.") || strings.HasPrefix(key, "nodrail.usage.") {
+				t.Errorf("%s: the receipt repeats %s", status, key)
+			}
+		}
+		got := r.metric()
+		if len(got) != series || series > 0 && got["output/claude-sample-1/"] != 2 {
+			t.Errorf("%s: metric = %v", status, got)
 		}
 	}
 }
