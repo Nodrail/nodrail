@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Export why a Claude Code tool call failed with `projection.failures: true`: an error type, the exit code and a listed program name. Count failures by type with the `@tool_failure` measure source.
+- Export the host's session and tool-call IDs with `projection.native_ids: true` to join Nodrail events with the host's own telemetry.
+- Both options are off by default. Existing recipes export the same fields.
+
 ## v0.1.2-preview.3
 
 - The recorder and plugins are now 0.1.2. The Python SDK stays at 0.5.1.

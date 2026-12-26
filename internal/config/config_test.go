@@ -228,3 +228,46 @@ func TestStageDeclarationsValidateAndMatchExactSelectors(t *testing.T) {
 		}
 	}
 }
+
+func TestFailureAndNativeIDOptIns(t *testing.T) {
+	raw := string(fixture(t))
+	c, err := Parse([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Projection.Failures || c.Projection.NativeIDs {
+		t.Fatal("opt-ins must default to off")
+	}
+	// The store generation hashes this form, so existing recipes must not change.
+	b, _ := json.Marshal(c)
+	if !strings.Contains(string(b), `"Projection":{"Names":true}`) {
+		t.Fatalf("default projection changed the stored configuration: %s", b)
+	}
+	measure := func(spec string) string {
+		return strings.Replace(raw, "names: true", "names: true\n  failures: true\n  native_ids: true", 1) + "  tool.failures: " + spec + "\n"
+	}
+	for _, ok := range []string{`{source: "@tool_failure", kind: counter, unit: "1"}`, `{source: "@tool_failure", kind: counter, unit: "1", by: [error.type]}`} {
+		if c, err = Parse([]byte(measure(ok))); err != nil || !c.Projection.Failures || !c.Projection.NativeIDs {
+			t.Fatalf("rejected %s: %v", ok, err)
+		}
+	}
+	good := `{source: "@tool_failure", kind: counter, unit: "1", by: [error.type]}`
+	for _, tc := range []struct{ name, recipe, code, path string }{
+		{"unknown option", strings.Replace(raw, "names: true", "failure: true", 1), "unknown_or_invalid", "$.projection"},
+		{"level", strings.Replace(raw, "names: true", "failures: full", 1), "unknown_or_invalid", "$.projection.failures"},
+		{"quoted", strings.Replace(raw, "names: true", `native_ids: "true"`, 1), "unknown_or_invalid", "$.projection.native_ids"},
+		{"not enabled", strings.Replace(measure(good), "failures: true", "failures: false", 1), "measure_field", "measures.tool.failures.source"},
+		{"histogram", measure(`{source: "@tool_failure", kind: histogram, unit: "1", bounds: [1]}`), "measure_field", "measures.tool.failures"},
+		{"field", measure(`{source: "@tool_failure", kind: counter, unit: "1", field: exit}`), "measure_field", "measures.tool.failures"},
+		{"unit", measure(`{source: "@tool_failure", kind: counter, unit: ms}`), "measure_field", "measures.tool.failures"},
+		{"program label", measure(`{source: "@tool_failure", kind: counter, unit: "1", by: [program]}`), "measure_dimension", "measures.tool.failures.by"},
+		{"repeated label", measure(`{source: "@tool_failure", kind: counter, unit: "1", by: [error.type, error.type]}`), "measure_dimension", "measures.tool.failures.by"},
+		{"label on a source", measure(`{source: report, kind: counter, unit: "1", by: [error.type]}`), "identifier", "measures.tool.failures.by"},
+	} {
+		_, err := Parse([]byte(tc.recipe))
+		var got *ValidationError
+		if !errors.As(err, &got) || got.Code != tc.code || got.Path != tc.path || got.Message == "" {
+			t.Errorf("%s: %#v", tc.name, err)
+		}
+	}
+}

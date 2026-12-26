@@ -233,6 +233,21 @@ func (s *Store) applyObservation(d *state, now time.Time, o model.Observation, c
 	if o.Failure {
 		attrs["nodrail.tool.failure"] = true
 	}
+	if o.ErrorType != "" {
+		attrs["error.type"] = o.ErrorType
+	}
+	if o.ExitCode != 0 {
+		attrs["process.exit.code"] = o.ExitCode
+	}
+	if o.Program != "" {
+		attrs["nodrail.tool.program"] = o.Program
+	}
+	if native && s.cfg.Projection.NativeIDs {
+		attrs["session.id"] = o.Run
+		if o.Tool != "" {
+			attrs["gen_ai.tool.call.id"] = o.Tool
+		}
+	}
 	reference := key
 	if !native {
 		ack.Attempt = key
@@ -484,6 +499,9 @@ func (s *Store) applyObservation(d *state, now time.Time, o model.Observation, c
 	l := model.Log{Op: o.Op, At: o.At, Observed: o.Observed, Trace: v.Trace, Span: v.Span, Flags: v.Flags, Attributes: attrs, Data: o.Data}
 	logs := []model.Log{l}
 	var points []model.Point
+	if o.ErrorType != "" {
+		points = s.measure(d, now, "@tool_failure", map[string]any{"error.type": o.ErrorType}, points)
+	}
 	if late != nil {
 		logs = append(logs, *late)
 		points = s.measure(d, now, late.Attributes["nodrail.source"].(string), late.Data, points)

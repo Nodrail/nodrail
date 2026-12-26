@@ -33,6 +33,9 @@ type Config struct {
 	} `yaml:"exporter"`
 	Projection struct {
 		Names bool `yaml:"names"`
+		// Omit the zero values from the store generation of existing recipes.
+		Failures  bool `yaml:"failures" json:",omitempty"`
+		NativeIDs bool `yaml:"native_ids" json:",omitempty"`
 	} `yaml:"projection"`
 	Keys          map[string]Key     `yaml:"keys"`
 	RevisionEnv   string             `yaml:"revision_env"`
@@ -506,7 +509,14 @@ func (c *Config) Validate() error {
 		if m.Unit == "" || len(m.Unit) > 63 || strings.IndexFunc(m.Unit, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
 			return invalid("unit", "measures."+n+".unit", "unit must be a bounded printable ASCII string")
 		}
-		if m.Source != "@attempt" {
+		if m.Source == "@tool_failure" {
+			if m.Kind != "counter" || m.Field != "" || m.Unit != "1" {
+				return invalid("measure_field", "measures."+n, "@tool_failure supports only a counter with unit 1")
+			}
+			if !c.Projection.Failures {
+				return invalid("measure_field", "measures."+n+".source", "@tool_failure requires projection.failures")
+			}
+		} else if m.Source != "@attempt" {
 			s, ok := c.Sources[m.Source]
 			if !ok {
 				return invalid("reference", "measures."+n+".source", "unknown source")
@@ -542,6 +552,13 @@ func (c *Config) Validate() error {
 		cardinality := 1
 		dimensions := map[string]bool{}
 		for _, by := range m.By {
+			if m.Source == "@tool_failure" {
+				if by != "error.type" || dimensions[by] {
+					return invalid("measure_dimension", "measures."+n+".by", "@tool_failure supports only error.type")
+				}
+				dimensions[by] = true
+				continue
+			}
 			if !identRE.MatchString(by) {
 				return invalid("identifier", "measures."+n+".by", "invalid field name")
 			}

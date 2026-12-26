@@ -118,7 +118,8 @@ func loadForRecorder(path string) (*config.Config, error) {
 // values, extension data or potentially large actor lists.
 func explain(recipe *config.Recipe) map[string]any {
 	cfg := recipe.Engine
-	result := map[string]any{"project": cfg.Project, "endpoint_env": cfg.Exporter.EndpointEnv, "project_names": cfg.Projection.Names}
+	result := map[string]any{"project": cfg.Project, "endpoint_env": cfg.Exporter.EndpointEnv, "project_names": cfg.Projection.Names,
+		"project_failures": cfg.Projection.Failures, "project_native_ids": cfg.Projection.NativeIDs}
 	if len(recipe.Modules) > 0 {
 		result["modules"] = recipe.Modules
 	}

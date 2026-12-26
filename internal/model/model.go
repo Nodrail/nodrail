@@ -22,7 +22,10 @@ type Observation struct {
 	Fingerprint                                                     []byte
 	Failure                                                         bool
 	Stage                                                           string `json:",omitempty"`
-	Extra                                                           *Observation
+	// Closed vocabulary and numbers only. Error text and commands never get here.
+	ErrorType, Program string `json:",omitempty"`
+	ExitCode           int64  `json:",omitempty"`
+	Extra              *Observation
 }
 
 type Link struct{ Relation, Target string }
