@@ -245,7 +245,13 @@ func (s *Store) AdmitHook(o model.Observation) (*os.File, error) {
 		return nil, ErrState
 	}
 	defer unix.Close(dir)
-	if err = s.publishHook(dir, o); err != nil {
+	err = s.publishHook(dir, o)
+	if err == ErrFull && o.Usage != nil && len(o.Usage.Requests) > 0 {
+		// The counts are optional. The event is not.
+		o.Usage = &model.Usage{}
+		err = s.publishHook(dir, o)
+	}
+	if err != nil {
 		s.inboxFailure(true)
 		return nil, err
 	}

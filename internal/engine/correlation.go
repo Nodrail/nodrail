@@ -304,6 +304,9 @@ func (s *Store) applyObservation(d *state, now time.Time, o model.Observation, c
 				if trace, parent, flags, ok := input.TraceContext(o.Traceparent); ok {
 					v.Trace, v.Parent, v.Flags, v.ParentKind, v.Caller = trace, parent, flags, "remote", "explicit"
 				}
+				if s.cfg.Projection.Usage {
+					startUsage(d, &v, previous, exists)
+				}
 				ack.Run, attrs["nodrail.run"] = v.Run, v.Run
 			} else if native {
 				v.Caller = "unknown"
@@ -518,6 +521,10 @@ func (s *Store) applyObservation(d *state, now time.Time, o model.Observation, c
 		logs = append(logs, extra)
 		points = s.measure(d, now, o.Extra.Source, o.Extra.Data, points)
 	}
+	if o.Usage != nil {
+		// After the receipt copied its fields, so totals appear once per event.
+		points = s.usage(d, now, v, o.Usage, attrs, points)
+	}
 	if end && duration >= 0 {
 		a := maps.Clone(attrs)
 		delete(a, "nodrail.event.id")
@@ -596,20 +603,26 @@ func (s *Store) measure(d *state, now time.Time, source string, data map[string]
 		for _, dim := range m.By {
 			labels[dim] = data[dim]
 		}
-		encoded, _ := json.Marshal(labels)
-		series := opaque(d.Secret, "series", name, string(encoded))
-		first := now.Add(-time.Nanosecond)
-		if last, ok := d.Cursors[series]; ok {
-			first = last
-		}
-		end := now
-		if !end.After(first) {
-			end = first.Add(time.Nanosecond)
-		}
-		d.Cursors[series] = end
+		first, end := advance(d, now, name, labels)
 		points = append(points, model.Point{Name: name, Unit: m.Unit, Kind: m.Kind, Labels: labels, Start: first, End: end, Value: value, Bounds: m.Bounds})
 	}
 	return points
+}
+
+// advance opens the next delta window of one series.
+func advance(d *state, now time.Time, name string, labels map[string]any) (first, end time.Time) {
+	encoded, _ := json.Marshal(labels)
+	series := opaque(d.Secret, "series", name, string(encoded))
+	first = now.Add(-time.Nanosecond)
+	if last, ok := d.Cursors[series]; ok {
+		first = last
+	}
+	end = now
+	if !end.After(first) {
+		end = first.Add(time.Nanosecond)
+	}
+	d.Cursors[series] = end
+	return first, end
 }
 
 func (s *Store) bound(d *state, now time.Time) {
@@ -732,5 +745,6 @@ func (s *Store) projectContext(d *state, attrs map[string]any, v interval, o mod
 		// Never attach a stage to the whole containing session.
 		set("stage", o.Stage)
 		set("stage.ref", event)
+		delete(attrs, "nodrail.stage.inherited")
 	}
 }

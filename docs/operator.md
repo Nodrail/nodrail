@@ -54,13 +54,13 @@ Open /hooks in interactive Codex and review the exact commands and their resolve
 
 Both plugins observe session and subagent start/end events, pre/post tool events and turn stop. Claude also registers PostToolUseFailure. Only a host-reported matching child identity establishes a direct tool caller. A tool can belong to a session with its direct caller unknown. Absence of a matching terminal event yields an incomplete interval. Native durations measure the wall-clock distance between observed hooks and include host scheduling.
 
-For an exact role with a receipt binding, a child can use a terminal fenced JSON block tagged nodrail-receipt. Its fields must match the declared receipt shape. Claude versions that hand back a report through another tool may omit the final assistant message from the hook. A script record is the fallback. General prompt text, transcript locations, tool arguments and tool results are excluded. [Failure details](#why-a-tool-call-failed) are an opt-in reduction of the error and command to fixed values.
+For an exact role with a receipt binding, a child can use a terminal fenced JSON block tagged nodrail-receipt. Its fields must match the declared receipt shape. Claude versions that hand back a report through another tool may omit the final assistant message from the hook. A script record is the fallback. General prompt text, transcript locations, tool arguments and tool results are never stored or exported. The transcript itself is not opened unless [`projection.usage`](#tokens-per-stage-and-attempt) is on. [Failure details](#why-a-tool-call-failed) are an opt-in reduction of the error and command to fixed values.
 
 Codex PostModelRequest can map numeric token_usage leaves into a declared source. The host can return null or omit the leaf. An unavailable configured reading increments a local diagnostic. Model and token availability varies by host version. A synthetic mapped zero is covered by adapter tests. Use script data for explicitly reported consumption from sources with reliable measurements.
 
 ## Why a tool call failed
 
-By default a failed tool call exports only `nodrail.tool.failure`. Two independent options in the root recipe add detail. Both are off unless you set them.
+By default a failed tool call exports only `nodrail.tool.failure`. Two independent options in the root recipe add detail. Both are off unless you set them, like [token counts](#tokens-per-stage-and-attempt).
 
 ```yaml
 projection:
@@ -100,6 +100,62 @@ observations:
 
 `native_ids` adds the host's session ID as `session.id` and its tool-call ID as `gen_ai.tool.call.id` to the logs of hook events and to native spans. Nodrail's opaque references stay. Claude Code's [own telemetry](https://code.claude.com/docs/en/monitoring-usage) carries the same `session.id`, and the same tool-call ID as `tool_use_id`. Join on them to read the full error or cost there, if you enabled it. Codex hooks supply both IDs too. Late receipt logs and `nodrail.stage.incomplete` logs do not carry them, script records never do, and they are never metric labels.
 
+## Tokens per stage and attempt
+
+`usage` exports how many tokens each Claude Code session and subagent used. It is off by default.
+
+```yaml
+projection:
+  usage: true
+```
+
+Claude Code hooks carry no token counts. With this option on, the hook process opens the session's local transcript file, reads the usage numbers and closes it. It keeps the request time, model name and four token counts of each model request. Prompts, answers, tool contents and the file's path are never stored or exported. With the option off, no transcript is opened. Enable it on a recipe in use [the same way as the options above](#why-a-tool-call-failed).
+
+| Work | Read when | Reported on | Stage |
+|---|---|---|---|
+| Subagent | It stops | `nodrail.attempt.end` log and `nodrail.attempt` span | The stage its role maps to, if any |
+| Session, without its subagents | It ends | `nodrail.session.end` log and `nodrail.session` span | The stage that launched it, if any |
+
+Add both kinds for the total of a run. No request is in both, because Claude Code keeps subagent requests in separate files. A headless session gets a stage when a script starts one with [`nodrail stage start`](stages.md#start-a-stage-from-a-script), passes its `traceparent` to the host as `NODRAIL_TRACEPARENT`, and the stage is still open when the session starts. Both must use the same recipe and state directory. The stage then appears on the session's logs and span too. In any other session the tokens belong to the run only. Tool and skill stages get no tokens, because one model request can serve several of them.
+
+| Field | Value |
+|---|---|
+| `nodrail.usage.status` | `complete`, `partial` or `unavailable` |
+| `gen_ai.usage.input_tokens` | All input tokens, **including** both cache counts below. Claude's own `input_tokens` excludes them |
+| `gen_ai.usage.output_tokens` | Output tokens |
+| `gen_ai.usage.cache_read.input_tokens` | Input tokens read from the cache |
+| `gen_ai.usage.cache_write.input_tokens` | Input tokens written to the cache |
+| `gen_ai.response.model` | The model, when only one was used. Names that do not look like a Claude model become `_OTHER`. A custom name that starts with `claude-` is exported |
+| `nodrail.usage.models` | The number of models, when several were used |
+
+The `gen_ai` names follow OpenTelemetry's generative AI conventions, which are still in development and may change.
+
+| Status | Meaning |
+|---|---|
+| `complete` | Every request that the transcript records since the work started had final counts. Requests that Claude Code does not record are [not included](#requests-that-are-not-counted) |
+| `partial` | Part of the usage is missing, so the numbers are a minimum. The conversation was compacted during the work, a line was damaged or unfinished, a response had no readable count, another response was due, or the file was too large to read back to the start |
+| `unavailable` | No usage could be read. No numbers are sent, and it is never reported as zero |
+
+The `nodrail.usage.tokens` counter adds up `complete` usage only. Its labels are `nodrail.usage.type` (`uncached_input`, `output`, `cache_read` or `cache_write`, which do not overlap), `gen_ai.response.model` and, when known, `nodrail.stage`. After 20 model names in one state directory, further names count as `_OTHER`. Compare the number of `partial` and `unavailable` spans before you rely on the counter. The `usage_unavailable` counter in `nodrail status` counts matched work without usage.
+
+To get the tokens spent per accepted result, join the attempt's usage with its receipt or evidence on `nodrail.attempt` in your own backend. Nodrail exports no prices.
+
+### Requests that are not counted
+
+Claude Code makes some model requests without writing their usage to the transcript. Nodrail does not estimate them.
+
+- **Compaction.** The transcript shows that it happened but not its tokens. The status is `partial`, or `unavailable` if the work did nothing else. A session resumed after the compaction is not affected.
+- **Requests that leave no trace.** The one that `/model` makes is an example, not the only case. Nodrail cannot detect them, so the status can still be `complete`. Read `complete` as complete for what the transcript records, not as the amount billed.
+
+### Other limits
+
+- The transcript format is undocumented and Claude Code can change it. Expect `partial` or `unavailable` after such a change.
+- Claude Code writes the file with a short delay. `complete` describes the file as it was read, and a last request that was not yet written is missed.
+- A session that is killed never ends, so its own usage is not reported. If the same launcher resumes it, the next end includes that usage. Usage is not divided between the runs that a compaction creates. The last one reports what the transcript records for all of them.
+- If a stop hook makes a subagent continue, tokens after its first stop are not counted. A stop that matches no start has no span, and its usage is `unavailable`.
+- Only regular `.jsonl` files are read, at most the last 16 MiB and 4,096 requests, for at most 100 ms. The file itself must not be a symbolic link. Links in its parent directories are followed, and its location is not checked.
+- Codex describes its transcript as unstable for hooks, so it is not read and this option does nothing for Codex. Map `token_usage` from its PostModelRequest hook with `hosts.codex.usage` instead.
+
 ## Claude Code continuations
 
 Claude may reuse both the agent ID and prompt ID on a later `SendMessage`. The default `strict` mode leaves reused IDs ambiguous. If the host delivers start and stop hooks in order, opt in per recipe in `nodrail.yaml`. The setting composes with receipt bindings contributed by a module.
@@ -112,7 +168,7 @@ hosts:
 
 Group native attempts by `nodrail.agent.ref` within one capture. Each accepted start has its own `nodrail.attempt`, span and, when mapped, stage reference. A continuation carries `nodrail.agent.previous` and `nodrail.correlation=ordered`. Filter on that attribute to separate inferred pairs from first executions. Count durations from completed spans only. An agent may produce several receipts with the same verdict.
 
-With ordered matching, a background agent can finish under a different parent prompt on its first execution. When both prompt IDs are present and differ, the stop must identify a single open start in the same session by agent ID and matching nonempty role. It must carry a response digest and occur at or after the start. Reusing an agent ID requires a closed previous occurrence and a matching role. On resumed executions the start and stop prompt IDs must match or both be absent. These checks cannot distinguish every resume. For replay checks the adapter digests the final response locally. The pilot translator preserves a comparison digest before reducing a reply to its declared verdict. The state retains only keyed comparison values for the active identity and exports neither the comparison values nor the text. No transcript is read.
+With ordered matching, a background agent can finish under a different parent prompt on its first execution. When both prompt IDs are present and differ, the stop must identify a single open start in the same session by agent ID and matching nonempty role. It must carry a response digest and occur at or after the start. Reusing an agent ID requires a closed previous occurrence and a matching role. On resumed executions the start and stop prompt IDs must match or both be absent. These checks cannot distinguish every resume. For replay checks the adapter digests the final response locally. The pilot translator preserves a comparison digest before reducing a reply to its declared verdict. The state retains only keyed comparison values for the active identity and exports neither the comparison values nor the text. Matching never reads a transcript.
 
 An identical response under the same prompt, including a repeated empty response, can be a delayed duplicate. A `possible_replay` leaves the new start open for a distinct stop. Overlapping starts stay ambiguous. Replay history is bounded to 64 completions per retained identity. Further reuse fails closed. Expiry or eviction removes that identity's history. A previously unseen delayed stop can still be indistinguishable from a genuine completion. Use strict mode or explicitly identified script attempts when ordering cannot be assumed.
 
@@ -170,7 +226,7 @@ Claude may send another `SessionStart` while a child is working. Within one loca
 
 A Claude Code or Codex session can join the trace of the process that launched it. Set `NODRAIL_TRACEPARENT` in the host's environment to a start acknowledgement's `traceparent`. The Python SDK's `child_env()` does this for you. The session span becomes a child of that span with `nodrail.parent.kind=remote`, and its subagents and tools share the trace. Several sessions may name the same parent. Every `SessionStart` reads the variable again, so a resumed session joins the trace of its current launcher while work already open keeps its original trace. A missing or malformed value starts a new trace. The generic `TRACEPARENT` is ignored by hooks.
 
-The Claude adapter checks `SubagentStop.last_assistant_message` and successful `SubagentHandback` deliveries in `PostToolUse.tool_input.message` using the existing exact role binding in `hosts.claude-code.receipts`. The latter requires a matched pre-hook, tool ID, agent ID and matching agent type. The adapter never reads a transcript. The optional pilot translator converts its declared plain-text format to the fenced JSON format on a private copy of either message.
+The Claude adapter checks `SubagentStop.last_assistant_message` and successful `SubagentHandback` deliveries in `PostToolUse.tool_input.message` using the existing exact role binding in `hosts.claude-code.receipts`. The latter requires a matched pre-hook, tool ID, agent ID and matching agent type. The adapter never takes a receipt from a transcript. The optional pilot translator converts its declared plain-text format to the fenced JSON format on a private copy of either message.
 
 A successful delivery can precede the stop. Only its export projection is held with the bounded attempt. Equal results count once. Conflicting results available at close suppress the outcome. A successful delivery after a matched stop can supply a missing result when its tool started on that same attempt. An already exported result cannot be retracted. A conflicting late delivery is flagged and produces no additional outcome. Group records by attempt and check conflicts before scoring.
 

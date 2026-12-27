@@ -36,6 +36,7 @@ type Config struct {
 		// Omit the zero values from the store generation of existing recipes.
 		Failures  bool `yaml:"failures" json:",omitempty"`
 		NativeIDs bool `yaml:"native_ids" json:",omitempty"`
+		Usage     bool `yaml:"usage" json:",omitempty"`
 	} `yaml:"projection"`
 	Keys          map[string]Key     `yaml:"keys"`
 	RevisionEnv   string             `yaml:"revision_env"`
@@ -107,6 +108,9 @@ func (e *ValidationError) Error() string {
 func invalid(code, path, msg string) error {
 	return &ValidationError{Code: code, Path: path, Message: msg}
 }
+
+// UsageMetric is the counter that projection.usage exports.
+const UsageMetric = "nodrail.usage.tokens"
 
 var identRE = regexp.MustCompile(`^[a-z][a-z0-9_]{0,62}$`)
 var envRE = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,127}$`)
@@ -503,6 +507,9 @@ func (c *Config) Validate() error {
 			return invalid("instrument", "measures", "invalid or conflicting instrument name")
 		}
 		inst[strings.ToLower(n)] = true
+		if c.Projection.Usage && strings.EqualFold(n, UsageMetric) {
+			return invalid("instrument", "measures", UsageMetric+" is reserved by projection.usage")
+		}
 		if m.Kind != "counter" && m.Kind != "histogram" {
 			return invalid("measure_kind", "measures."+n+".kind", "unsupported measure kind")
 		}

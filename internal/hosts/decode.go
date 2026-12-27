@@ -163,10 +163,16 @@ func Decode(adapter, root string, raw []byte, cfg *config.Config, now time.Time)
 		if source, ok := hostCfg.Receipts[agentType]; ok && source != "" {
 			decodeReceipt(&o, cfg, source, str(in, "last_assistant_message"))
 		}
+		if cfg.Projection.Usage && adapter == "claude-code" {
+			o.Usage = readUsage(str(in, "agent_transcript_path"), o.Attempt)
+		}
 	case "Stop":
 		o.Op = "turn.end"
 	case "SessionEnd":
 		o.Op = "session.end"
+		if cfg.Projection.Usage && adapter == "claude-code" {
+			o.Usage = readUsage(str(in, "transcript_path"), "")
+		}
 	default:
 		return model.Observation{}, false
 	}
